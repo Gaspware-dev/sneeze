@@ -316,6 +316,17 @@ class Api
             Response::json(['chrome' => DesignRepository::saveChrome(self::jsonBody())]);
         }
 
+        if ($uri === '/api/design/chrome/render' && $method === 'POST') {
+            // Preset settings as editable HTML, for "Switch to custom HTML".
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $layout = ChromeLayouts::normalize(self::jsonBody()['layout'] ?? []);
+            Response::json([
+                'header_html' => ChromeLayouts::renderHeader($layout['header']),
+                'footer_html' => ChromeLayouts::renderFooter($layout['footer']),
+            ]);
+        }
+
         if ($uri === '/api/design/tokens' && $method === 'PUT') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -589,7 +600,7 @@ class Api
 
     private static function navigationPayload(): array
     {
-        $header = DesignRepository::chrome()['header_html'];
+        $header = DesignRepository::effectiveChrome()['header_html'];
         return [
             'navigation' => NavRepository::settings(),
             // The header must loop over {{#each nav}} for these settings to show on the site.

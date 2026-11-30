@@ -131,7 +131,7 @@ class PluginApi
             self::method('site.write', 'saveBlockType', 'Create or update a block type. Pass id to update. schema is the field schema object.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteBlockType', 'Delete a block type that is not in use.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'saveTokens', 'Replace design tokens.', 'tokens: array', 'array', 'site.write'),
-            self::method('site.write', 'saveChrome', 'Replace sitewide header_html and footer_html.', 'data: array', 'array', 'site.write'),
+            self::method('site.write', 'saveChrome', 'Save sitewide header_html, footer_html and/or layout (header and footer presets). Keys left out keep their value. Writing header_html or footer_html without layout switches that piece to HTML mode.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'saveStylesheet', 'Create or update a global stylesheet.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteStylesheet', 'Delete a global stylesheet.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'saveScript', 'Create or update a global script. placement is head or footer.', 'data: array', 'array', 'site.write'),

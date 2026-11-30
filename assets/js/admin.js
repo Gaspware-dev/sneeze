@@ -3,6 +3,7 @@ import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fie
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
+import { loadChromeEditor } from './chrome.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -1438,6 +1439,13 @@ async function loadDesign() {
   setCodeValue(footerEl, chrome.footer_html || '');
   bindCodeTextarea(headerEl, 'html');
   bindCodeTextarea(footerEl, 'html');
+  loadChromeEditor(chrome, {
+    pickMedia,
+    onSaved(saved) {
+      state.design.chrome = saved;
+      schedulePreview();
+    },
+  });
 
   renderAssetEditors('stylesheet-list', state.design.stylesheets, 'css', 'stylesheet');
   renderAssetEditors('script-list', state.design.scripts, 'js', 'script');
@@ -1536,23 +1544,6 @@ function bindDesign() {
       });
       state.design.toolchain = data.toolchain;
       showStatus(toast, 'Toolchain saved');
-      schedulePreview();
-    } catch (e) {
-      showStatus(toast, e.message, true);
-    }
-  });
-
-  document.getElementById('btn-save-chrome')?.addEventListener('click', async () => {
-    try {
-      const data = await api('api/design/chrome', {
-        method: 'PUT',
-        body: JSON.stringify({
-          header_html: document.getElementById('chrome-header').value,
-          footer_html: document.getElementById('chrome-footer').value,
-        }),
-      });
-      state.design.chrome = data.chrome;
-      showStatus(toast, 'Chrome saved');
       schedulePreview();
     } catch (e) {
       showStatus(toast, e.message, true);

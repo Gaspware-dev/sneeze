@@ -244,20 +244,52 @@ $user = Auth::user();
           <button type="button" class="btn btn--primary" id="btn-save-tokens">Save tokens</button>
         </div>
       </section>
-      <section class="card card--flat">
-        <h3>Site chrome</h3>
-        <p class="muted">Sitewide header and footer injected where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pages can inherit, override, or hide them.</p>
-        <div class="contact-form__field">
-          <label for="chrome-header">Header HTML</label>
-          <textarea id="chrome-header" rows="10" class="code-textarea" spellcheck="false"></textarea>
+      <section class="card card--flat chrome-editor" id="chrome-editor">
+        <h3>Header &amp; footer</h3>
+        <p class="muted">Placed where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pick a layout and fill in the fields, or write your own HTML. Pages can inherit, override, or hide them.</p>
+
+        <div class="chrome-editor__part">
+          <div class="chrome-editor__head">
+            <h4>Header</h4>
+            <fieldset class="chrome-editor__source">
+              <legend class="sr-only">Header source</legend>
+              <label class="toolchain-check"><input type="radio" name="chrome-header-source" value="preset" checked> Layout</label>
+              <label class="toolchain-check"><input type="radio" name="chrome-header-source" value="html"> Custom HTML</label>
+            </fieldset>
+          </div>
+          <div id="chrome-header-preset"></div>
+          <div class="hidden" id="chrome-header-html">
+            <div class="contact-form__field">
+              <label for="chrome-header">Header HTML</label>
+              <textarea id="chrome-header" rows="10" class="code-textarea" spellcheck="false"></textarea>
+            </div>
+            <button type="button" class="btn btn--ghost btn--sm" id="chrome-header-from-layout">Start from the selected layout</button>
+          </div>
         </div>
-        <div class="contact-form__field">
-          <label for="chrome-footer">Footer HTML</label>
-          <textarea id="chrome-footer" rows="8" class="code-textarea" spellcheck="false"></textarea>
+
+        <div class="chrome-editor__part">
+          <div class="chrome-editor__head">
+            <h4>Footer</h4>
+            <fieldset class="chrome-editor__source">
+              <legend class="sr-only">Footer source</legend>
+              <label class="toolchain-check"><input type="radio" name="chrome-footer-source" value="preset" checked> Layout</label>
+              <label class="toolchain-check"><input type="radio" name="chrome-footer-source" value="html"> Custom HTML</label>
+            </fieldset>
+          </div>
+          <div id="chrome-footer-preset"></div>
+          <div class="hidden" id="chrome-footer-html">
+            <div class="contact-form__field">
+              <label for="chrome-footer">Footer HTML</label>
+              <textarea id="chrome-footer" rows="8" class="code-textarea" spellcheck="false"></textarea>
+            </div>
+            <button type="button" class="btn btn--ghost btn--sm" id="chrome-footer-from-layout">Start from the selected layout</button>
+          </div>
         </div>
+
         <div class="contact-form__actions">
-          <button type="button" class="btn btn--primary" id="btn-save-chrome">Save chrome</button>
+          <button type="button" class="btn btn--primary" id="btn-save-chrome">Save header &amp; footer</button>
         </div>
+        <p class="contact-form__status hidden" id="chrome-status" role="status"></p>
       </section>
       <section class="card card--flat">
         <h3>Global CSS</h3>
@@ -402,7 +434,7 @@ $user = Auth::user();
           Choose pages, labels and subitems
         </label>
       </fieldset>
-      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not loop over <code>{{#each nav}}</code>, so these settings will not show on the site. Edit the header in Design, or copy the menu markup from the default header.</p>
+      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
       <div class="nav-editor hidden" id="nav-editor">
         <ul class="nav-editor__list" id="nav-items"></ul>
         <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>

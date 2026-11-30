@@ -176,7 +176,9 @@ expectContains('aria current', $html, 'aria-current="page"');
 expectContains('style in head', $html, '</style>' . "\n</head>");
 expectContains('minified css', $html, ':root{');
 expect('no empty class', str_contains($html, 'class=""'), false);
-expect('no unused js tag', str_contains($html, '<script'), false);
+expectContains('seeded header is a preset', $html, 'class="sz-hd sz-hd--classic sz-hd--dark"');
+expect('only the menu script', substr_count($html, '<script'), 1);
+expectContains('menu toggle script', $html, 'sz-hd--js');
 expect('no css comments', str_contains($html, '/* Theme'), false);
 expectContains('quote figure', $html, '<figure class="quote wrap">');
 expectContains('seeded quote html', $html, 'The live site is just files.');
@@ -232,7 +234,7 @@ $customNav = (new Compiler())->compilePage((int) $home['id'], false);
 expectContains('nav label override', $customNav, '>Start</a>');
 expect('nav override replaces title', str_contains($customNav, '>Home</a>'), false);
 expectContains('nav keeps page title without label', $customNav, '>About</a>');
-expectContains('nav submenu rendered', $customNav, '<ul class="site-nav__sub">');
+expectContains('nav submenu rendered', $customNav, '<ul class="sz-nav__sub">');
 expectContains('nav subitem escaped', $customNav, '>Our &lt;team&gt;</a>');
 expectContains('nav subitem url', $customNav, 'team.html');
 expect('nav hides unlisted page', str_contains($customNav, 'secret.html'), false);
@@ -240,13 +242,13 @@ expectContains('nav current on home', $customNav, 'class="is-current" aria-curre
 $teamNav = (new Compiler())->compilePage((int) $navTeam['id'], false);
 expectContains('nav parent active for subpage', $teamNav, 'class="is-active">About</a>');
 expectContains('nav subitem current', $teamNav, 'aria-current="page">Our &lt;team&gt;</a>');
-expect('nav subitem only one level', substr_count($teamNav, '<ul class="site-nav__sub">'), 1);
+expect('nav subitem only one level', substr_count($teamNav, '<ul class="sz-nav__sub">'), 1);
 
 PageRepository::archive($navAboutId);
 $liftedNav = (new Compiler())->compilePage((int) $home['id'], false);
 expect('nav hides archived parent', str_contains($liftedNav, '>About</a>'), false);
 expectContains('nav lifts children of archived parent', $liftedNav, '>Our &lt;team&gt;</a>');
-expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="site-nav__sub">'), false);
+expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="sz-nav__sub">'), false);
 PageRepository::restore($navAboutId);
 
 NavRepository::save(['mode' => 'auto', 'items' => NavRepository::settings()['items']]);
@@ -271,6 +273,7 @@ Database::pdo()->exec('PRAGMA user_version = 8');
 remigrate();
 expect('edited header kept', DesignRepository::chrome()['header_html'], '<header>{{#each pages}}{{title}}{{/each}}</header>');
 Database::pdo()->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute([Seed::defaultHeader()]);
+Database::pdo()->exec("UPDATE site_chrome SET layout_json = '' WHERE id = 1");
 $quoted = (new Compiler())->compilePage((int) $home['id'], false, [
     'blocks' => [[
         'block_type_id' => (int) $quoteType['id'],
@@ -331,14 +334,101 @@ if (str_contains($html, 'sneeze-block')) {
 }
 
 $noHeader = (new Compiler())->compilePage((int) $home['id'], false, ['header_mode' => 'none']);
-expect('header none', str_contains($noHeader, '<header class="site-header">'), false);
-expectContains('footer still', $noHeader, '<footer class="site-footer">');
+expect('header none', str_contains($noHeader, 'data-sz-header'), false);
+expectContains('footer still', $noHeader, '<footer class="sz-ft');
+expect('no header css without header', str_contains($noHeader, '.sz-hd__bar'), false);
+expect('no menu script without header', str_contains($noHeader, '<script'), false);
 $customHeader = (new Compiler())->compilePage((int) $home['id'], false, [
     'header_mode' => 'custom',
     'header_html' => '<header class="custom-only">CustomNav</header>',
 ]);
 expectContains('custom header', $customHeader, 'CustomNav');
-expect('custom replaces site header', str_contains($customHeader, '<header class="site-header">'), false);
+expect('custom replaces site header', str_contains($customHeader, 'data-sz-header'), false);
+
+// Header and footer presets.
+$presetChrome = DesignRepository::chrome();
+expect('seeded header uses preset', $presetChrome['layout']['header']['source'], 'preset');
+expect('seeded footer uses preset', $presetChrome['layout']['footer']['source'], 'preset');
+expect('layout normalize drops unknown layout', ChromeLayouts::normalize(['header' => ['layout' => 'bogus']])['header']['layout'], 'classic');
+expect('layout normalize drops js url', ChromeLayouts::normalize(['header' => ['cta' => ['label' => 'x', 'url' => 'javascript:alert(1)']]])['header']['cta']['url'], '');
+$presetLayout = ChromeLayouts::defaults();
+$presetLayout['header'] = array_merge($presetLayout['header'], [
+    'layout' => 'cta',
+    'theme' => 'light',
+    'sticky' => true,
+    'logo_text' => 'Acme <Co>',
+    'cta' => ['label' => 'Get in touch', 'page_id' => $navAboutId, 'url' => ''],
+]);
+$presetLayout['footer'] = array_merge($presetLayout['footer'], [
+    'layout' => 'columns',
+    'theme' => 'dark',
+    'about' => "Small studio.\n\nSecond line",
+    'columns' => [['title' => 'Explore', 'links' => [
+        ['label' => 'About us', 'page_id' => $navAboutId],
+        ['label' => 'Docs', 'url' => 'https://example.com/docs'],
+        ['label' => '', 'url' => 'https://example.com/dropped'],
+    ]]],
+    'links' => [['label' => 'Privacy', 'url' => 'privacy.html']],
+]);
+DesignRepository::saveChrome(['layout' => $presetLayout]);
+$presetHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('preset header classes', $presetHtml, 'class="sz-hd sz-hd--cta sz-hd--light sz-hd--sticky"');
+expectContains('preset logo text escaped', $presetHtml, 'Acme &lt;Co&gt;</a>');
+expectContains('preset cta links to page', $presetHtml, 'class="sz-hd__cta" href="about.html">Get in touch</a>');
+expectContains('preset menu kept', $presetHtml, '<nav class="sz-nav" id="sz-menu" aria-label="Main">');
+expectContains('preset footer columns', $presetHtml, 'class="sz-ft sz-ft--columns sz-ft--dark"');
+expectContains('preset footer heading', $presetHtml, '<p class="sz-ft__heading">Explore</p>');
+expectContains('preset footer page link', $presetHtml, 'href="about.html">About us</a>');
+expectContains('preset footer external link', $presetHtml, 'href="https://example.com/docs" rel="noopener">Docs</a>');
+expect('preset footer drops unlabeled link', str_contains($presetHtml, 'dropped'), false);
+expectContains('preset footer about paragraphs', $presetHtml, '<p>Small studio.</p><p>Second line</p>');
+expectContains('preset footer year', $presetHtml, '© ' . date('Y') . ' ');
+expectContains('preset footer css', $presetHtml, '.sz-ft--dark');
+
+$minimal = $presetLayout;
+$minimal['header']['layout'] = 'minimal';
+$minimal['header']['logo_image'] = 'uploads/logo.png';
+$minimal['header']['logo_text'] = '';
+$minimalHeader = ChromeLayouts::renderHeader($minimal['header']);
+expect('minimal header has no menu', str_contains($minimalHeader, '{{#each nav}}'), false);
+expect('minimal header has no toggle', str_contains($minimalHeader, 'sz-hd__toggle'), false);
+expectContains('logo image alt is site title', $minimalHeader, 'alt="{{site.title}}"');
+DesignRepository::saveChrome(['layout' => $minimal]);
+$minimalHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expect('no menu script without menu', str_contains($minimalHtml, '<script'), false);
+expect('nav warning for menu-less preset', preg_match('/\{\{\s*#each\s+nav\s*\}\}/', DesignRepository::effectiveChrome()['header_html']), 0);
+
+$customPresetPage = (new Compiler())->compilePage((int) $home['id'], false, [
+    'header_mode' => 'custom',
+    'header_html' => '<header>Own</header>',
+]);
+expect('page custom header skips preset css', str_contains($customPresetPage, '.sz-hd__bar'), false);
+
+$htmlOnly = DesignRepository::saveChrome(['header_html' => '<header class="hand">Hand</header>']);
+expect('html save switches header to html', $htmlOnly['layout']['header']['source'], 'html');
+expect('html save leaves footer preset', $htmlOnly['layout']['footer']['source'], 'preset');
+expect('html save keeps footer html', $htmlOnly['footer_html'], $presetChrome['footer_html']);
+$handHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('hand header used', $handHtml, '<header class="hand">Hand</header>');
+expect('no header preset css for html header', str_contains($handHtml, '.sz-hd__bar'), false);
+expectContains('footer preset still used', $handHtml, 'sz-ft--columns');
+
+// Migration: stock HTML moves to presets, edited HTML stays.
+Database::pdo()->prepare('UPDATE site_chrome SET header_html = ?, footer_html = ?, layout_json = ? WHERE id = 1')
+    ->execute([Seed::legacyHeaderV8(), '<footer>Mine</footer>', '']);
+Database::pdo()->exec('PRAGMA user_version = 9');
+remigrate();
+$migrated = DesignRepository::chrome()['layout'];
+expect('stock header migrates to preset', $migrated['header']['source'], 'preset');
+expect('edited footer stays html', $migrated['footer']['source'], 'html');
+expect('migrated header layout', $migrated['header']['layout'], 'classic');
+
+DesignRepository::saveChrome([
+    'header_html' => $presetChrome['header_html'],
+    'footer_html' => $presetChrome['footer_html'],
+    'layout' => ChromeLayouts::defaults(),
+]);
+expect('preset chrome restored', DesignRepository::chrome()['layout'], ChromeLayouts::defaults());
 
 $script = DesignRepository::saveScript([
     'name' => 'Tracker',
@@ -416,7 +506,7 @@ expect('wrote file', is_file($siteRoot . '/index.html'), true);
 $written = file_get_contents($siteRoot . '/index.html') ?: '';
 expectContains('written hero', $written, 'How it works');
 expectContains('published minified', $written, ':root{');
-expect('published no script', str_contains($written, '<script'), false);
+expect('published only menu script', substr_count($written, '<script'), 1);
 expect('sitemap written', is_file($siteRoot . '/sitemap.xml'), true);
 expect('page publish skips feed', is_file($siteRoot . '/feed.xml'), false);
 $sitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
@@ -1364,7 +1454,7 @@ Database::pdo()->exec('PRAGMA user_version = 6');
 remigrate();
 expect('legacy copy skipped', pluginOption('cms', 'posts')[0]['title'] ?? '', 'Legacy post');
 expect('legacy table not dropped', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
-expect('user version 9', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 9);
+expect('user version 10', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 10);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
