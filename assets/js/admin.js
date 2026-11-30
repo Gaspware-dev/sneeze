@@ -6,6 +6,7 @@ import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
+import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
@@ -208,6 +209,7 @@ function bindShell() {
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
   document.getElementById('btn-history').addEventListener('click', () => openHistory());
   document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
+  bindHistoryExtras();
   document.getElementById('history-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-revision-id]');
     if (btn) selectRevision(Number(btn.dataset.revisionId));
@@ -1403,9 +1405,11 @@ function renderHistoryList() {
     const who = rev.created_by_name ? escapeHtml(rev.created_by_name) : 'system';
     const live = index === 0 ? ' · live' : '';
     const htmlOnly = rev.has_draft ? '' : ' · live page only';
+    const pin = rev.pinned ? ' · pinned' : '';
+    const name = rev.label ? `<span class="history-list__name">${escapeHtml(rev.label)}</span>` : '';
     return `<li><button type="button" data-revision-id="${rev.id}" aria-current="${current}">
-      <span class="history-list__when">${escapeHtml(formatRevisionTime(rev.created_at))}</span>
-      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${htmlOnly}</span>
+      ${name}<span class="history-list__when">${escapeHtml(formatRevisionTime(rev.created_at))}</span>
+      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${pin}${htmlOnly}</span>
     </button></li>`;
   }).join('');
 }
@@ -1436,8 +1440,10 @@ async function selectRevision(id) {
     const rev = data.revision;
     frame.srcdoc = withBaseHref(rev.html);
     const who = rev.created_by_name || 'system';
-    meta.textContent = `Published ${formatRevisionTime(rev.created_at)} by ${who}${rev.id === latestId ? ' (live now)' : ''}`;
+    const name = rev.label ? `“${rev.label}” · ` : '';
+    meta.textContent = `${name}Published ${formatRevisionTime(rev.created_at)} by ${who}${rev.id === latestId ? ' (live now)' : ''}`;
     restoreBtn.disabled = rev.id === latestId;
+    syncHistoryActions(rev);
   } catch (e) {
     if (token !== revisionHistory.loadToken) return;
     meta.textContent = e.message;
@@ -1455,6 +1461,9 @@ async function openHistory() {
   document.getElementById('history-meta').textContent = 'Loading…';
   document.getElementById('btn-history-restore').disabled = true;
   document.getElementById('history-list').innerHTML = '';
+  document.getElementById('history-actions').hidden = true;
+  closeCompare();
+  showHistoryTab('published');
   document.getElementById('modal-history').showModal();
   try {
     const data = await api(`api/pages/${page.id}/revisions`);
@@ -1514,6 +1523,228 @@ async function rollBackToSelected() {
     showStatus(toast, e.message, true);
   }
 }
+
+// ---- History: names, pins, compare and draft checkpoints ----
+
+const checkpointHistory = { checkpoints: [], selectedId: null, loadToken: 0 };
+
+function revisionLabel(rev) {
+  const name = rev.label ? `“${rev.label}” ` : '';
+  return `${name}${formatRevisionTime(rev.created_at)}`;
+}
+
+function syncHistoryActions(rev) {
+  const actions = document.getElementById('history-actions');
+  actions.hidden = false;
+  const pin = document.getElementById('btn-history-pin');
+  pin.textContent = rev.pinned ? 'Unpin' : 'Pin';
+  pin.setAttribute('aria-pressed', rev.pinned ? 'true' : 'false');
+  pin.title = rev.pinned ? 'Let the 30-version limit remove this version again' : 'Keep this version even after 30 newer ones';
+  const others = revisionHistory.revisions.filter((r) => r.id !== rev.id);
+  const select = document.getElementById('history-compare-with');
+  select.innerHTML = others.map((r) => `<option value="${r.id}">${escapeHtml(revisionLabel(r))}</option>`).join('');
+  document.getElementById('btn-history-compare').disabled = others.length === 0;
+  select.disabled = others.length === 0;
+}
+
+function patchRevision(updated) {
+  const i = revisionHistory.revisions.findIndex((r) => r.id === updated.id);
+  if (i >= 0) revisionHistory.revisions[i] = { ...revisionHistory.revisions[i], ...updated };
+  renderHistoryList();
+}
+
+async function setRevisionMeta(patch) {
+  const id = revisionHistory.selectedId;
+  if (!id) return;
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/meta`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+    patchRevision(data.revision);
+    syncHistoryActions(data.revision);
+    return data.revision;
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+  return null;
+}
+
+async function nameSelectedRevision() {
+  const rev = revisionHistory.revisions.find((r) => r.id === revisionHistory.selectedId);
+  if (!rev) return;
+  const label = window.prompt('Name this version (leave empty to clear)', rev.label || '');
+  if (label === null) return;
+  // Naming a version is how people mark one worth keeping, so pin it with its first name.
+  const updated = await setRevisionMeta(label.trim() !== '' && !rev.pinned ? { label, pinned: true } : { label });
+  if (updated) {
+    const meta = document.getElementById('history-meta');
+    meta.textContent = meta.textContent.replace(/^“[^”]*” · /, '');
+    if (updated.label) meta.textContent = `“${updated.label}” · ${meta.textContent}`;
+  }
+}
+
+async function toggleSelectedPin() {
+  const rev = revisionHistory.revisions.find((r) => r.id === revisionHistory.selectedId);
+  if (rev) await setRevisionMeta({ pinned: !rev.pinned });
+}
+
+function closeCompare() {
+  document.getElementById('history-compare').hidden = true;
+  document.getElementById('history-frame').hidden = false;
+}
+
+async function runCompare() {
+  const selected = revisionHistory.selectedId;
+  const other = Number(document.getElementById('history-compare-with').value);
+  if (!selected || !other) return;
+  // Older on the left, newer on the right.
+  const [fromId, toId] = selected < other ? [selected, other] : [other, selected];
+  const diff = document.getElementById('history-compare-diff');
+  document.getElementById('history-frame').hidden = true;
+  document.getElementById('history-compare').hidden = false;
+  diff.innerHTML = '<p class="muted">Comparing…</p>';
+  const token = ++revisionHistory.loadToken;
+  try {
+    const [cmp, a, b] = await Promise.all([
+      api(`api/pages/${revisionHistory.pageId}/revisions/${fromId}/compare/${toId}`),
+      api(`api/pages/${revisionHistory.pageId}/revisions/${fromId}`),
+      api(`api/pages/${revisionHistory.pageId}/revisions/${toId}`),
+    ]);
+    if (token !== revisionHistory.loadToken) return;
+    document.getElementById('history-compare-from-label').textContent = `Older: ${revisionLabel(a.revision)}`;
+    document.getElementById('history-compare-to-label').textContent = `Newer: ${revisionLabel(b.revision)}`;
+    document.getElementById('history-compare-from').srcdoc = withBaseHref(a.revision.html);
+    document.getElementById('history-compare-to').srcdoc = withBaseHref(b.revision.html);
+    diff.innerHTML = renderCompare(cmp.compare);
+  } catch (e) {
+    diff.innerHTML = `<p class="contact-form__status contact-form__status--error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function showHistoryTab(name) {
+  const drafts = name === 'drafts';
+  document.getElementById('history-published').hidden = drafts;
+  document.getElementById('history-drafts').hidden = !drafts;
+  document.getElementById('history-tab-published').setAttribute('aria-selected', drafts ? 'false' : 'true');
+  document.getElementById('history-tab-drafts').setAttribute('aria-selected', drafts ? 'true' : 'false');
+  if (drafts) loadCheckpoints();
+}
+
+const CHECKPOINT_KINDS = { auto: 'Automatic', manual: 'Saved by you', 'before-restore': 'Before a restore' };
+
+function renderCheckpointList() {
+  const list = document.getElementById('checkpoint-list');
+  if (!checkpointHistory.checkpoints.length) {
+    list.innerHTML = '<li class="muted">No checkpoints yet. One is saved automatically when you edit a page that has unpublished changes.</li>';
+    return;
+  }
+  list.innerHTML = checkpointHistory.checkpoints.map((cp) => {
+    const current = cp.id === checkpointHistory.selectedId ? 'true' : 'false';
+    const who = cp.created_by_name ? escapeHtml(cp.created_by_name) : 'system';
+    const name = cp.label ? `<span class="history-list__name">${escapeHtml(cp.label)}</span>` : '';
+    return `<li><button type="button" data-checkpoint-id="${cp.id}" aria-current="${current}">
+      ${name}<span class="history-list__when">${escapeHtml(formatUtc(cp.created_at))}</span>
+      <span class="history-list__meta">${who} · ${escapeHtml(CHECKPOINT_KINDS[cp.kind] || cp.kind)}</span>
+    </button></li>`;
+  }).join('');
+}
+
+async function loadCheckpoints() {
+  const pageId = revisionHistory.pageId;
+  if (!pageId) return;
+  document.getElementById('checkpoint-diff').innerHTML = '';
+  document.getElementById('btn-checkpoint-restore').disabled = true;
+  checkpointHistory.selectedId = null;
+  try {
+    const data = await api(`api/pages/${pageId}/checkpoints`);
+    checkpointHistory.checkpoints = data.checkpoints || [];
+    renderCheckpointList();
+    document.getElementById('checkpoint-meta').textContent = checkpointHistory.checkpoints.length
+      ? 'Select a checkpoint to see how it differs from the current draft.'
+      : 'Nothing saved yet.';
+  } catch (e) {
+    document.getElementById('checkpoint-meta').textContent = e.message;
+  }
+}
+
+async function selectCheckpoint(id) {
+  checkpointHistory.selectedId = id;
+  renderCheckpointList();
+  const meta = document.getElementById('checkpoint-meta');
+  const diff = document.getElementById('checkpoint-diff');
+  const restore = document.getElementById('btn-checkpoint-restore');
+  restore.disabled = true;
+  meta.textContent = 'Loading…';
+  const token = ++checkpointHistory.loadToken;
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/checkpoints/${id}`);
+    if (token !== checkpointHistory.loadToken) return;
+    const cp = data.checkpoint;
+    meta.textContent = `Draft as it was ${formatUtc(cp.created_at)}${cp.label ? ` (${cp.label})` : ''}. Restoring replaces the current draft; the live page is not changed.`;
+    diff.innerHTML = renderCheckpointChanges(cp.changes);
+    restore.disabled = false;
+  } catch (e) {
+    if (token !== checkpointHistory.loadToken) return;
+    meta.textContent = e.message;
+    diff.innerHTML = '';
+  }
+}
+
+async function saveCheckpointNow() {
+  const label = window.prompt('Name this checkpoint (optional)', '');
+  if (label === null) return;
+  try {
+    // Push any pending autosave first so the checkpoint holds what is on screen.
+    if (state.dirty) await saveDraft(true);
+    const data = await api(`api/pages/${revisionHistory.pageId}/checkpoints`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+    checkpointHistory.checkpoints = data.checkpoints || [];
+    renderCheckpointList();
+    showStatus(toast, 'Checkpoint saved');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function restoreSelectedCheckpoint() {
+  const id = checkpointHistory.selectedId;
+  const cp = checkpointHistory.checkpoints.find((c) => c.id === id);
+  if (!cp || !state.page || state.page.id !== revisionHistory.pageId) return;
+  if (!window.confirm(`Replace the current draft with the checkpoint from ${formatUtc(cp.created_at)}? The current draft is saved as a checkpoint first.`)) return;
+  clearTimeout(state.saveTimer);
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/checkpoints/${id}/restore`, { method: 'POST' });
+    state.dirty = false;
+    await openPage(revisionHistory.pageId);
+    checkpointHistory.checkpoints = data.checkpoints || [];
+    renderCheckpointList();
+    document.getElementById('checkpoint-diff').innerHTML = '';
+    document.getElementById('btn-checkpoint-restore').disabled = true;
+    const skipped = data.skipped_blocks ? ` (${data.skipped_blocks} block${data.skipped_blocks === 1 ? '' : 's'} of a deleted type left out)` : '';
+    showStatus(toast, `Draft restored${skipped}. Publish to make it live.`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+function bindHistoryExtras() {
+  document.getElementById('btn-history-name').addEventListener('click', () => nameSelectedRevision());
+  document.getElementById('btn-history-pin').addEventListener('click', () => toggleSelectedPin());
+  document.getElementById('btn-history-compare').addEventListener('click', () => runCompare());
+  document.getElementById('btn-history-compare-close').addEventListener('click', () => closeCompare());
+  document.getElementById('history-tab-published').addEventListener('click', () => showHistoryTab('published'));
+  document.getElementById('history-tab-drafts').addEventListener('click', () => showHistoryTab('drafts'));
+  document.getElementById('checkpoint-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-checkpoint-id]');
+    if (btn) selectCheckpoint(Number(btn.dataset.checkpointId));
+  });
+  document.getElementById('btn-checkpoint-save').addEventListener('click', () => saveCheckpointNow());
+  document.getElementById('btn-checkpoint-restore').addEventListener('click', () => restoreSelectedCheckpoint());
+}
+
 
 function pickMedia(cb, options = {}) {
   return media.pick(options).then((item) => {
@@ -2359,6 +2590,7 @@ function bindSettings() {
   bindGitHubUpdates(toast);
   bindBackups(toast);
   bindSchedule(toast);
+  bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
     const input = document.getElementById('settings-update-zip');
     const file = input?.files?.[0];
@@ -2449,6 +2681,7 @@ async function loadSettings() {
   loadGitHubUpdates();
   loadBackups();
   loadSchedule();
+  loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));

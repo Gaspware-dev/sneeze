@@ -870,3 +870,131 @@
   padding-left: 1.25rem;
   font-size: 0.875rem;
 }
+/* Version history: tabs, actions, compare and diffs */
+.history-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.history-tabs button {
+  padding: 0.5rem 0.875rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.history-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--color-brand-red);
+  color: inherit;
+  font-weight: 600;
+}
+
+.history-list__name {
+  display: block;
+  font-weight: 700;
+}
+
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.history-actions__compare {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-left: auto;
+}
+
+.history-actions[hidden],
+.history-compare[hidden],
+.history-preview iframe[hidden] {
+  display: none;
+}
+
+.history-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 60dvh;
+  overflow-y: auto;
+}
+
+.history-compare__frames {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.history-compare__frames figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.history-compare__frames figcaption {
+  margin-bottom: 0.25rem;
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.history-compare__frames iframe {
+  height: 28dvh;
+}
+
+.history-diff {
+  font-size: 0.8125rem;
+  overflow-x: auto;
+}
+
+.history-diff h4 {
+  margin: 0.75rem 0 0.375rem;
+}
+
+.history-diff__settings {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.history-diff__hunks {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-white);
+}
+
+.history-diff__line {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 0.5rem;
+}
+
+.history-diff__line code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.history-diff__line--add {
+  background: #e6f6e6;
+}
+
+.history-diff__line--del {
+  background: #fbe9e7;
+}
+
+.history-diff__gap {
+  padding: 0 0.5rem;
+  color: var(--color-text-muted);
+  background: var(--color-cream);
+}
+
+@media (max-width: 720px) {
+  .history-compare__frames {
+    grid-template-columns: 1fr;
+  }
+}

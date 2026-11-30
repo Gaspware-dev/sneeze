@@ -215,6 +215,8 @@ class PageRepository
     public static function update(int $id, array $body): array
     {
         $page = self::get($id, false);
+        // Keep the draft as it is now before this save replaces it.
+        PageHistory::autoCheckpoint($id);
         $title = trim((string) ($body['title'] ?? $page['title']));
         if ($title === '') {
             Response::error('title required');
@@ -697,8 +699,9 @@ class PageRepository
             'INSERT INTO page_revisions (page_id, html, snapshot_json, created_by) VALUES (?, ?, ?, ?)'
         )->execute([$pageId, $html, $snapshot === null ? null : Json::encode($snapshot), $userId]);
 
+        // Pinned versions never count toward the limit and are never removed by it.
         $keep = Database::pdo()->prepare(
-            'SELECT id FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 30'
+            'SELECT id FROM page_revisions WHERE page_id = ? AND pinned = 0 ORDER BY id DESC LIMIT ' . PageHistory::KEEP_REVISIONS
         );
         $keep->execute([$pageId]);
         $ids = $keep->fetchAll(PDO::FETCH_COLUMN);
@@ -707,7 +710,7 @@ class PageRepository
             $params = $ids;
             array_unshift($params, $pageId);
             Database::pdo()->prepare(
-                "DELETE FROM page_revisions WHERE page_id = ? AND id NOT IN ($placeholders)"
+                "DELETE FROM page_revisions WHERE page_id = ? AND pinned = 0 AND id NOT IN ($placeholders)"
             )->execute($params);
         }
     }
@@ -809,7 +812,7 @@ class PageRepository
         self::get($pageId, false);
         $stmt = Database::pdo()->prepare(
             'SELECT r.id, r.page_id, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes,
-                    r.snapshot_json IS NOT NULL AS has_draft, u.username AS created_by_name
+                    r.snapshot_json IS NOT NULL AS has_draft, r.label, r.pinned, u.username AS created_by_name
              FROM page_revisions r
              LEFT JOIN users u ON u.id = r.created_by
              WHERE r.page_id = ?
@@ -832,7 +835,7 @@ class PageRepository
     {
         $stmt = Database::pdo()->prepare(
             'SELECT r.id, r.page_id, r.html, r.snapshot_json, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes,
-                    r.snapshot_json IS NOT NULL AS has_draft, u.username AS created_by_name
+                    r.snapshot_json IS NOT NULL AS has_draft, r.label, r.pinned, u.username AS created_by_name
              FROM page_revisions r
              LEFT JOIN users u ON u.id = r.created_by
              WHERE r.id = ? AND r.page_id = ?'
@@ -862,6 +865,8 @@ class PageRepository
             'created_at' => (string) $row['created_at'],
             'bytes' => (int) $row['bytes'],
             'has_draft' => (bool) $row['has_draft'],
+            'label' => (string) ($row['label'] ?? ''),
+            'pinned' => (bool) ($row['pinned'] ?? false),
         ];
     }
 }
