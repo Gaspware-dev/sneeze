@@ -3708,6 +3708,11 @@ expect('no options, no wrapper', BlockOptions::wrapper(5, ['title' => 'x']), nul
 expect('lock flag alone renders nothing', BlockOptions::wrapper(5, ['_settings' => ['locked' => true]]), null);
 expect('lock flag kept', BlockOptions::cleanSettings(['locked' => false, 'junk' => 1]), ['locked' => false]);
 expect('design cleaned', BlockOptions::cleanDesign(['bg' => 'dark', 'space' => 'huge', 'custom' => ['on' => true, 'bg' => 'red;x', 'padding' => ['mobile' => ['top' => '2rem', 'bottom' => 'url(x)']]]]), ['bg' => 'dark', 'custom' => ['on' => true, 'padding' => ['mobile' => ['top' => '2rem']]]]);
+expect('margin cleaned', BlockOptions::cleanDesign(['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px', 'bottom' => 'x']]]]), ['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px']]]]);
+$sampleType = BlockTypeRepository::all()[0];
+$sample = (new Compiler())->compileBlockSample($sampleType);
+expect('block sample renders a document', str_contains($sample, '<html') && !str_contains($sample, 'sneeze-bar'), true);
+expect('margin css emitted', str_contains((string) (BlockOptions::wrapper(7, ['_design' => ['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px']]]]])['css'] ?? ''), 'margin-top:24px'), true);
 expect('settings cleaned', BlockOptions::cleanSettings(['anchor' => '1bad', 'anim' => 'fade', 'class' => 'a"><b', 'attrs' => "data-x=1\nonclick=evil\naria-label=Hi"]), ['anim' => 'fade', 'attrs' => "data-x=1\naria-label=Hi"]);
 $optWrap = BlockOptions::wrapper(7, ['_design' => ['bg' => 'brand', 'custom' => ['on' => true, 'padding' => ['desktop' => ['top' => '40'], 'mobile' => ['top' => '1rem']]]], '_settings' => ['anchor' => 'pricing', 'hide_mobile' => true, 'class' => 'x y']]);
 expectContains('wrapper id', $optWrap['open'], 'id="pricing"');

@@ -36,11 +36,13 @@ final class BlockOptions
             if (preg_match('/^#[0-9a-f]{3,8}$/i', $bg) || preg_match('/^rgba?\(\s*[\d.\s,%]+\)$/i', $bg)) {
                 $clean['bg'] = $bg;
             }
-            foreach (array_keys(self::BREAKPOINTS) as $bp) {
-                foreach (['top', 'bottom'] as $side) {
-                    $value = trim((string) ($custom['padding'][$bp][$side] ?? ''));
-                    if (preg_match('/^\d{1,4}(\.\d{1,2})?(px|rem|em|%)?$/', $value)) {
-                        $clean['padding'][$bp][$side] = $value;
+            foreach (['padding', 'margin'] as $prop) {
+                foreach (array_keys(self::BREAKPOINTS) as $bp) {
+                    foreach (['top', 'bottom'] as $side) {
+                        $value = trim((string) ($custom[$prop][$bp][$side] ?? ''));
+                        if (preg_match('/^\d{1,4}(\.\d{1,2})?(px|rem|em|%)?$/', $value)) {
+                            $clean[$prop][$bp][$side] = $value;
+                        }
                     }
                 }
             }
@@ -116,10 +118,12 @@ final class BlockOptions
                 if ($bp === 'desktop' && isset($design['custom']['bg'])) {
                     $decl .= 'background:' . $design['custom']['bg'] . ';';
                 }
-                foreach (['top', 'bottom'] as $side) {
-                    $v = $design['custom']['padding'][$bp][$side] ?? null;
-                    if ($v !== null) {
-                        $decl .= 'padding-' . $side . ':' . (ctype_digit($v) ? $v . 'px' : $v) . ';';
+                foreach (['padding', 'margin'] as $prop) {
+                    foreach (['top', 'bottom'] as $side) {
+                        $v = $design['custom'][$prop][$bp][$side] ?? null;
+                        if ($v !== null) {
+                            $decl .= $prop . '-' . $side . ':' . (ctype_digit($v) ? $v . 'px' : $v) . ';';
+                        }
                     }
                 }
                 if ($decl !== '') {

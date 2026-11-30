@@ -425,6 +425,11 @@ class Api
             Response::json(['block_types' => BlockTypeRepository::all()]);
         }
 
+        if (preg_match('#^/api/block-types/(\d+)/sample$#', $uri, $m) && $method === 'GET') {
+            $type = BlockTypeRepository::get((int) $m[1]);
+            Response::html((new Compiler())->compileBlockSample($type));
+        }
+
         if ($uri === '/api/block-types' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();

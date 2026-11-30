@@ -7,7 +7,7 @@ The switch in the top bar changes how much the Studio shows. The layout is the s
 | | Simple | Pro |
 | --- | --- | --- |
 | Left drawer | Sections, flat page outline, brand colors and font pairs | Adds primitives (Columns, Spacer, HTML), the full layer tree and every design token |
-| Canvas | Block toolbar, variants, "+ Add section", click an image to swap it | Adds breadcrumb bar, padding handles on the selected block, column guides |
+| Canvas | Block toolbar, variants, "+ Add section", click an image to swap it | Adds breadcrumb bar, padding (red) and margin (amber) drag handles on the selected block, column guides |
 | Inspector | Content, Design presets, Settings (anchor, visibility, animation) | Adds custom background and per-breakpoint padding, CSS classes and `data-*`/`aria-*` attributes, header and footer overrides, Code tab |
 
 Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
@@ -53,3 +53,7 @@ Undo and Redo cover structure, text, presets and page fields for the open page (
 | Alt+M | Switch Simple and Pro |
 
 Shortcuts leave text fields alone, except Ctrl/Cmd+S.
+
+## Section previews
+
+Section cards (left drawer and "+ Add section") show a scaled, lazy-loaded render of the section with sample text, served by `GET /api/block-types/{id}/sample`. The icon shows until it loads.

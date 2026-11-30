@@ -733,7 +733,7 @@ function bindStudio() {
       return;
     }
     if (e.data?.type === 'sneeze:padding') {
-      setBlockPadding(e.data.id, e.data.side, e.data.value);
+      setBlockPadding(e.data.id, e.data.side, e.data.value, e.data.prop);
     }
   });
 
@@ -915,6 +915,26 @@ async function openPage(id) {
 
 const SECTION_CATEGORIES = ['sections', 'content', 'media'];
 
+/** Scaled, lazy-loaded rendering of a section; the icon shows until it loads (or if it fails). */
+function sectionThumb(type) {
+  const wrap = document.createElement('span');
+  wrap.className = 'thumb';
+  wrap.setAttribute('aria-hidden', 'true');
+  const frame = document.createElement('iframe');
+  frame.loading = 'lazy';
+  frame.tabIndex = -1;
+  frame.setAttribute('sandbox', '');
+  frame.src = `api/block-types/${type.id}/sample`;
+  frame.addEventListener('load', () => {
+    const scale = (wrap.clientWidth || 120) / 1200;
+    frame.style.transform = `scale(${scale})`;
+    frame.style.height = `${Math.round(wrap.clientHeight / scale)}px`;
+    wrap.classList.add('is-loaded');
+  });
+  wrap.append(frame);
+  return wrap;
+}
+
 function renderPalette() {
   const sections = document.getElementById('block-palette');
   const primitives = document.getElementById('primitive-palette');
@@ -929,6 +949,7 @@ function renderPalette() {
       btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
       btn.querySelector('.palette__icon').textContent = type.icon || '■';
       btn.querySelector('.palette__name').textContent = type.name;
+      btn.prepend(sectionThumb(type));
     } else {
       btn.textContent = `${type.icon || ''} ${type.name}`.trim();
     }
@@ -1213,6 +1234,7 @@ function openAddSection({ parentId, slot, index }) {
       btn.innerHTML = '<span class="palette__icon"></span><span></span>';
       btn.firstChild.textContent = type.icon || '■';
       btn.lastChild.textContent = type.name;
+      btn.prepend(sectionThumb(type));
       btn.addEventListener('click', () => {
         document.getElementById('modal-add-section').close();
         addBlockAt(type.id, parentId, slot || 'content', index);
@@ -1222,8 +1244,9 @@ function openAddSection({ parentId, slot, index }) {
   document.getElementById('modal-add-section').showModal();
 }
 
-/** Pro canvas handle: set top/bottom padding for the breakpoint the preview is showing. */
-function setBlockPadding(id, side, px) {
+/** Pro canvas handle: set top/bottom padding or margin for the breakpoint the preview is showing. */
+function setBlockPadding(id, side, px, prop = 'padding') {
+  if (!['padding', 'margin'].includes(prop)) return;
   const node = findBlock(id);
   if (!node || !['top', 'bottom'].includes(side)) return;
   const width = document.querySelector('.preview-widths .is-active')?.dataset.width;
@@ -1231,9 +1254,9 @@ function setBlockPadding(id, side, px) {
   node.data = node.data || {};
   const design = node.data._design || {};
   const custom = design.custom || {};
-  const padding = { ...(custom.padding || {}) };
-  padding[bp] = { ...(padding[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
-  node.data._design = { ...design, custom: { ...custom, on: true, padding } };
+  const spacing = { ...(custom[prop] || {}) };
+  spacing[bp] = { ...(spacing[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
+  node.data._design = { ...design, custom: { ...custom, on: true, [prop]: spacing } };
   markDirty();
   renderInspector();
 }

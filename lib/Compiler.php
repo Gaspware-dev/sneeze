@@ -111,6 +111,44 @@ class Compiler
     }
 
     /**
+     * Static thumbnail document for one block type: sample text in every field, no editor chrome.
+     *
+     * @param array<string, mixed> $type
+     */
+    public function compileBlockSample(array $type): string
+    {
+        $data = [];
+        foreach (($type['schema']['fields'] ?? []) as $field) {
+            $name = (string) ($field['name'] ?? '');
+            if ($name === '') {
+                continue;
+            }
+            $label = (string) ($field['label'] ?? $name);
+            $data[$name] = match ($field['type'] ?? 'text') {
+                'number' => $name === 'height' ? 48 : 0,
+                'textarea', 'richtext' => '<p>' . htmlspecialchars($label) . ': a short line of sample text.</p>',
+                'url', 'link' => '#',
+                'image', 'media', 'color' => '',
+                default => $label,
+            };
+        }
+        $templates = TemplateRepository::all();
+        if (!$templates) {
+            return '';
+        }
+        $block = [
+            'id' => 0, 'block_type_id' => (int) $type['id'], 'block_type' => $type,
+            'parent_id' => null, 'slot' => 'content', 'data' => $data, 'children' => [],
+        ];
+        return $this->compileDraft(
+            ['id' => null, 'title' => 'Sample', 'slug' => 'sample', 'header_mode' => 'none', 'footer_mode' => 'none'],
+            $templates[0],
+            [$block],
+            false
+        );
+    }
+
+    /**
      * Render a template around slot HTML. No block tree and no preview selection chrome.
      *
      * @param array<string, mixed> $spec
@@ -1086,6 +1124,9 @@ class Compiler
 }
 .sneeze-pad--top { top: 0; }
 .sneeze-pad--bottom { bottom: 0; }
+.sneeze-pad--margin { background: #e8a33d; width: 32px; }
+.sneeze-pad--margin.sneeze-pad--top { top: -8px; }
+.sneeze-pad--margin.sneeze-pad--bottom { bottom: -8px; }
 .sneeze-pad-tip {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 56; padding: 2px 6px; border-radius: 6px;
   background: #2a2438; color: #fff; font: 600 11px system-ui, sans-serif; pointer-events: none;
@@ -1210,16 +1251,17 @@ class Compiler
   var guidesOn = false;
   function cap(side) { return side === "top" ? "Top" : "Bottom"; }
   function addPadHandles(block, id) {
-    ["top", "bottom"].forEach(function (side) {
+    [["padding", "top"], ["padding", "bottom"], ["margin", "top"], ["margin", "bottom"]].forEach(function (pair) {
+      var prop = pair[0], side = pair[1];
       var h = document.createElement("div");
-      h.className = "sneeze-pad sneeze-pad--" + side;
-      h.title = "Drag to change padding";
+      h.className = "sneeze-pad sneeze-pad--" + side + (prop === "margin" ? " sneeze-pad--margin" : "");
+      h.title = "Drag to change " + prop;
       h.setAttribute("contenteditable", "false");
       h.addEventListener("mousedown", function (e) {
         e.preventDefault();
         e.stopPropagation();
         var target = block.querySelector(".sz-b") || block;
-        var start = parseFloat(getComputedStyle(target)["padding" + cap(side)]) || 0;
+        var start = parseFloat(getComputedStyle(target)[prop + cap(side)]) || 0;
         var y0 = e.clientY;
         var value = start;
         var tip = document.createElement("div");
@@ -1229,14 +1271,14 @@ class Compiler
         function move(ev) {
           var d = ev.clientY - y0;
           value = Math.max(0, Math.round((side === "top" ? start + d : start - d) / 4) * 4);
-          target.style["padding" + cap(side)] = value + "px";
+          target.style[prop + cap(side)] = value + "px";
           tip.textContent = value + "px";
         }
         function up() {
           document.removeEventListener("mousemove", move, true);
           document.removeEventListener("mouseup", up, true);
           if (tip.parentNode) tip.parentNode.removeChild(tip);
-          post({ type: "sneeze:padding", id: id, side: side, value: value });
+          post({ type: "sneeze:padding", id: id, prop: prop, side: side, value: value });
         }
         document.addEventListener("mousemove", move, true);
         document.addEventListener("mouseup", up, true);

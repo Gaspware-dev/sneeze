@@ -1485,3 +1485,35 @@ body[data-mode="simple"] .pro-only {
   gap: 0.5rem;
   margin-top: 1rem;
 }
+
+.thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-white);
+}
+
+.thumb iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1200px;
+  height: 750px;
+  border: 0;
+  transform: scale(var(--thumb-scale, 0.14));
+  transform-origin: 0 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.thumb.is-loaded iframe {
+  opacity: 1;
+}
+
+.thumb.is-loaded ~ .palette__icon {
+  display: none;
+}
