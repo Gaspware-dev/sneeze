@@ -11,6 +11,20 @@ export default function boot(sneeze) {
   sneeze.studio.on('page', show);
   sneeze.studio.on('saved', show);
 
+  const selected = document.getElementById('example-selected');
+  const showSelection = (payload) => {
+    if (!selected) return;
+    const id = payload?.id ?? sneeze.studio.getState().selectedId;
+    selected.textContent = id == null || id === '' ? 'none' : String(id);
+  };
+  showSelection({ id: sneeze.studio.getState().selectedId });
+  sneeze.studio.on('selection', showSelection);
+
+  document.getElementById('example-toolbar')?.addEventListener('click', () => {
+    const id = sneeze.studio.getState().selectedId;
+    sneeze.studio.notify(id == null || id === '' ? 'No block selected' : `Selected block ${id}`);
+  });
+
   document.getElementById('example-ping')?.addEventListener('click', async () => {
     try {
       const data = await sneeze.api(`api/plugin/${sneeze.plugin.id}/ping`);

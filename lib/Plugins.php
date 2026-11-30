@@ -249,6 +249,7 @@ class Plugins
                 'Plugin routes are /api/plugin/{id}/{path}. They require a signed-in user. Requests that are not GET require the studio CSRF header. The handler receives the JSON body, the query, and $_FILES.',
                 'A JSON plugin route ends when PHP max_execution_time does, often 30 seconds. sneeze.api has no client timeout. A route with stream: true answers text/event-stream, lifts that limit for the request, and holds one PHP worker until the generator finishes. A reverse proxy can still close the connection. Read it with sneeze.stream.',
                 'GET /api/plugins/reference returns this document. Render it for Plugin API documentation.',
+                'Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.',
             ],
         ];
     }
@@ -455,7 +456,7 @@ class Plugins
         $booted = !empty($record['booted']);
         $contributions = $enabled && $booted && is_array($record['contributions'] ?? null)
             ? $record['contributions']
-            : ['workspaces' => [], 'side_tabs' => []];
+            : self::emptyContributions();
         $hookError = PluginHooks::errors()[$id] ?? null;
         $error = $record['error'] ?? null;
         if ($hookError) {
@@ -586,7 +587,7 @@ class Plugins
             'manifest' => null,
             'booted' => false,
             'error' => null,
-            'contributions' => ['workspaces' => [], 'side_tabs' => []],
+            'contributions' => self::emptyContributions(),
         ];
         try {
             $manifest = PluginManifest::parse($directory);
@@ -624,7 +625,7 @@ class Plugins
             self::forgetRoutes($id);
             $record['booted'] = false;
             $record['error'] = $e->getMessage();
-            $record['contributions'] = ['workspaces' => [], 'side_tabs' => []];
+            $record['contributions'] = self::emptyContributions();
         }
         self::$records[$id] = $record;
     }
@@ -673,7 +674,22 @@ class Plugins
             'enabled' => false,
             'manifest' => null,
             'error' => 'Plugin not found',
-            'contributions' => ['workspaces' => [], 'side_tabs' => []],
+            'contributions' => self::emptyContributions(),
+        ];
+    }
+
+    /**
+     * @return array{workspaces: list<mixed>, side_tabs: list<mixed>, write_panels: list<mixed>, media_panels: list<mixed>, settings_panels: list<mixed>, toolbar_items: list<mixed>}
+     */
+    private static function emptyContributions(): array
+    {
+        return [
+            'workspaces' => [],
+            'side_tabs' => [],
+            'write_panels' => [],
+            'media_panels' => [],
+            'settings_panels' => [],
+            'toolbar_items' => [],
         ];
     }
 

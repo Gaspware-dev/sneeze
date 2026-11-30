@@ -41,6 +41,18 @@ class PluginApi
     /** @var list<array<string, mixed>> */
     private array $sideTabs = [];
 
+    /** @var list<array<string, mixed>> */
+    private array $writePanels = [];
+
+    /** @var list<array<string, mixed>> */
+    private array $mediaPanels = [];
+
+    /** @var list<array<string, mixed>> */
+    private array $settingsPanels = [];
+
+    /** @var list<array<string, mixed>> */
+    private array $toolbarItems = [];
+
     /**
      * @param array<string, mixed> $manifest parsed plugin.json
      */
@@ -83,9 +95,13 @@ class PluginApi
             self::method('hooks', 'apply', 'Run a filter, including a name this plugin invented. Lower priority runs first.', 'hook: string, value: mixed, context?: array', 'mixed', null),
             self::method('hooks', 'do', 'Run an action, including a name this plugin invented.', 'hook: string, context?: array', 'void', null),
             self::method('routes', 'route', 'Handle /api/plugin/{id}/{path}. The handler is function (array $body, array $query, array $files): array|string. opts.stream returns a generator of event arrays and is sent as text/event-stream. Auth is required. Non-GET requests require CSRF. opts.admin requires an admin.', 'method: string, path: string, handler: callable, opts?: {admin?: bool, stream?: bool}', 'void', 'routes'),
-            self::method('studio', 'workspace', 'Add a studio workspace. script and style are files under assets/. The script module default-exports boot(sneeze).', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'sideTab', 'Add a tab beside Blocks, Write, and Code. Same spec as workspace().', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'contributions', 'Workspaces and side tabs registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list}', null),
+            self::method('studio', 'workspace', 'Add a studio workspace button in the admin sidebar and a scrollable panel. script and style are files under assets/. The script module default-exports boot(sneeze). section is content, site, system, or plugins. An unknown section is plugins. order is an integer; lower numbers come first among plugin links in that section.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string, section?: string, order?: int}', 'void', 'studio'),
+            self::method('studio', 'sideTab', 'Add a tab beside Blocks, Write, and Code. Same spec as workspace(), except section and order are ignored.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('studio', 'writePanel', 'Mount HTML under the Write tab in #write-plugin-slots. The panel stays when the selected block changes. Listen with sneeze.studio.on("selection"). Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('studio', 'mediaPanel', 'Mount HTML at the end of the Media workspace in #media-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('studio', 'settingsPanel', 'Mount HTML at the end of the Settings workspace in #settings-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('studio', 'toolbarItem', 'Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, and toolbar items registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list}', null),
             self::method('draft', 'insertBlock', 'Return a new block tree with one block inserted. Does not write the database. index counts blocks in the same slot. A missing index appends. The new block uses a negative id, which saveBlocks stores as an insert.', 'tree: list, spec: {type_id?: int, slug?: string, parent_id?: int|string|null, slot?: string, index?: int, data?: array}', 'list', null),
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
@@ -315,7 +331,10 @@ class PluginApi
     public function workspace(array $spec): void
     {
         $this->requireCapability('studio');
-        $this->workspaces[] = $this->contribution($spec);
+        $item = $this->contribution($spec);
+        $item['section'] = self::navSection($spec['section'] ?? 'plugins');
+        $item['order'] = isset($spec['order']) ? (int) $spec['order'] : 0;
+        $this->workspaces[] = $item;
     }
 
     /**
@@ -330,14 +349,71 @@ class PluginApi
     }
 
     /**
-     * @return array{workspaces: list<array<string, mixed>>, side_tabs: list<array<string, mixed>>}
+     * Mount a panel under the Write tab. It is not cleared when the selection changes.
+     *
+     * @param array<string, mixed> $spec
+     */
+    public function writePanel(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $this->writePanels[] = $this->contribution($spec);
+    }
+
+    /**
+     * Mount a panel at the end of the Media workspace.
+     *
+     * @param array<string, mixed> $spec
+     */
+    public function mediaPanel(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $this->mediaPanels[] = $this->contribution($spec);
+    }
+
+    /**
+     * Mount a panel at the end of the Settings workspace.
+     *
+     * @param array<string, mixed> $spec
+     */
+    public function settingsPanel(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $this->settingsPanels[] = $this->contribution($spec);
+    }
+
+    /**
+     * Mount controls in the top bar, before the user menu.
+     *
+     * @param array<string, mixed> $spec
+     */
+    public function toolbarItem(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $this->toolbarItems[] = $this->contribution($spec);
+    }
+
+    /**
+     * @return array{workspaces: list<array<string, mixed>>, side_tabs: list<array<string, mixed>>, write_panels: list<array<string, mixed>>, media_panels: list<array<string, mixed>>, settings_panels: list<array<string, mixed>>, toolbar_items: list<array<string, mixed>>}
      */
     public function contributions(): array
     {
         return [
             'workspaces' => $this->workspaces,
             'side_tabs' => $this->sideTabs,
+            'write_panels' => $this->writePanels,
+            'media_panels' => $this->mediaPanels,
+            'settings_panels' => $this->settingsPanels,
+            'toolbar_items' => $this->toolbarItems,
         ];
+    }
+
+    private static function navSection(mixed $section): string
+    {
+        $section = is_string($section) ? $section : '';
+        if (!in_array($section, ['content', 'site', 'system', 'plugins'], true)) {
+            return 'plugins';
+        }
+        return $section;
     }
 
     /**

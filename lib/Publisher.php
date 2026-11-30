@@ -11,7 +11,7 @@ class Publisher
             Response::error('Restore this page before publishing');
         }
         $result = $this->publishPageWithoutFeeds($pageId, $userId);
-        $this->writeSitemap();
+        $this->writeSitemap('page');
         $this->finishPublish('page', $userId, [$pageId]);
         return $result;
     }
@@ -24,7 +24,7 @@ class Publisher
             $pageIds[] = (int) $page['id'];
             $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
         }
-        $this->writeSitemap();
+        $this->writeSitemap('all');
         $this->finishPublish('all', $userId, $pageIds);
         return ['ok' => true, 'pages' => $results];
     }
@@ -45,7 +45,14 @@ class Publisher
                 Response::error('Failed to remove published file', 500);
             }
         }
-        $this->writeSitemap();
+        $this->writeSitemap('unpublish');
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::UNPUBLISH_AFTER, [
+            'page_id' => (int) ($page['id'] ?? 0),
+            'slug' => (string) ($page['slug'] ?? ''),
+            'path' => $relative,
+            'user_id' => $user ? (int) $user['id'] : null,
+        ]);
     }
 
     /**
@@ -60,9 +67,20 @@ class Publisher
         ]);
     }
 
-    private function writeSitemap(): void
+    private function writeSitemap(string $scope): void
     {
-        $this->writeSiteFile('sitemap.xml', (new Compiler())->compileSitemap(PageRepository::active()));
+        $entries = [];
+        foreach (PageRepository::active() as $page) {
+            $entries[] = [
+                'loc' => Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? ''))),
+                'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
+            ];
+        }
+        $filtered = PluginHooks::filter(PluginHooks::SITEMAP_URLS, $entries, ['scope' => $scope]);
+        if (!is_array($filtered)) {
+            $filtered = $entries;
+        }
+        $this->writeSiteFile('sitemap.xml', (new Compiler())->compileSitemap($filtered));
     }
 
     private function publishPageWithoutFeeds(int $pageId, ?int $userId = null): array

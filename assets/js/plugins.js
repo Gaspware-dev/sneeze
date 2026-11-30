@@ -83,6 +83,10 @@ function studioBridge(host) {
 
 function clearPluginUi() {
   document.querySelectorAll('[data-plugin-ui]').forEach((el) => el.remove());
+  const plugins = document.querySelector('[data-nav-section="plugins"]');
+  if (plugins && !plugins.querySelector('[data-workspace]')) {
+    plugins.classList.add('hidden');
+  }
 }
 
 async function bootScript(contribution, studio) {
@@ -117,24 +121,28 @@ export async function mountPlugins(host) {
     return;
   }
 
-  const nav = document.getElementById('workspace-nav');
   const tabs = document.getElementById('side-tabs');
   const seenStyles = new Set();
+  const scripts = [];
+  const groups = [
+    ['workspaces', mountWorkspace],
+    ['side_tabs', (item) => mountSideTab(tabs, item)],
+    ['write_panels', (item) => mountSlot('write-plugin-slots', item)],
+    ['media_panels', (item) => mountSlot('media-plugin-slots', item)],
+    ['settings_panels', (item) => mountSlot('settings-plugin-slots', item)],
+    ['toolbar_items', (item) => mountSlot('toolbar-plugin-slots', item)],
+  ];
 
   for (const plugin of payload.plugins || []) {
     if (!plugin.enabled) continue;
     const contributions = plugin.contributions || {};
-    for (const workspace of contributions.workspaces || []) {
-      if (workspace.admin && !host.isAdmin) continue;
-      mountWorkspace(nav, workspace);
-      if (workspace.style_url) seenStyles.add(workspace.style_url);
-      await bootScript(workspace, studio);
-    }
-    for (const tab of contributions.side_tabs || []) {
-      if (tab.admin && !host.isAdmin) continue;
-      mountSideTab(tabs, tab);
-      if (tab.style_url) seenStyles.add(tab.style_url);
-      await bootScript(tab, studio);
+    for (const [key, mount] of groups) {
+      for (const item of contributions[key] || []) {
+        if (item.admin && !host.isAdmin) continue;
+        mount(item);
+        if (item.style_url) seenStyles.add(item.style_url);
+        if (item.script_url) scripts.push(item);
+      }
     }
   }
 
@@ -145,25 +153,52 @@ export async function mountPlugins(host) {
     link.dataset.pluginUi = '1';
     document.head.appendChild(link);
   });
+
+  for (const item of scripts) {
+    await bootScript(item, studio);
+  }
 }
 
-function mountWorkspace(nav, workspace) {
-  if (!nav) return;
+function mountWorkspace(workspace) {
   const name = `plugin-${workspace.plugin_id}-${workspace.id}`;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'studio-workspaces__btn';
   button.dataset.workspace = name;
   button.dataset.pluginUi = '1';
+  button.dataset.order = String(Number.isFinite(Number(workspace.order)) ? Number(workspace.order) : 0);
   button.textContent = workspace.label;
-  nav.appendChild(button);
+
+  const allowed = ['content', 'site', 'system', 'plugins'];
+  const sectionName = allowed.includes(workspace.section) ? workspace.section : 'plugins';
+  const section = document.querySelector(`[data-nav-section="${sectionName}"]`);
+  const list = section?.querySelector('.studio-nav-section__links');
+  if (section) section.classList.remove('hidden');
+  if (list) insertByOrder(list, button);
 
   const panel = document.createElement('div');
   panel.className = 'workspace workspace--scroll';
   panel.id = `workspace-${name}`;
   panel.dataset.pluginUi = '1';
   panel.innerHTML = workspace.html || '';
-  document.body.appendChild(panel);
+  (document.querySelector('.studio-main') || document.body).appendChild(panel);
+}
+
+function insertByOrder(list, button) {
+  const order = Number(button.dataset.order) || 0;
+  const next = [...list.querySelectorAll('[data-plugin-ui]')].find((el) => (Number(el.dataset.order) || 0) > order);
+  if (next) list.insertBefore(button, next);
+  else list.appendChild(button);
+}
+
+function mountSlot(id, item) {
+  const host = document.getElementById(id);
+  if (!host) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'plugin-slot';
+  wrap.dataset.pluginUi = '1';
+  wrap.innerHTML = item.html || '';
+  host.appendChild(wrap);
 }
 
 function mountSideTab(tabs, tab) {

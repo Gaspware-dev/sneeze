@@ -19,7 +19,41 @@ $user = Auth::user();
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
 </head>
 <body class="studio-app">
+  <div class="studio-shell">
+    <aside class="studio-sidebar" id="studio-sidebar">
+      <nav class="studio-nav" id="workspace-nav" aria-label="Workspaces">
+        <div class="studio-nav-section" data-nav-section="content">
+          <p class="studio-nav-section__label">Content</p>
+          <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
+            <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
+          </div>
+        </div>
+        <div class="studio-nav-section" data-nav-section="site">
+          <p class="studio-nav-section__label">Site</p>
+          <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="design">Design</button>
+          </div>
+        </div>
+        <div class="studio-nav-section" data-nav-section="system">
+          <p class="studio-nav-section__label">System</p>
+          <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="plugins">Plugins</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings">Settings</button>
+          </div>
+        </div>
+        <div class="studio-nav-section hidden" data-nav-section="plugins">
+          <p class="studio-nav-section__label">Plugins</p>
+          <div class="studio-nav-section__links"></div>
+        </div>
+      </nav>
+    </aside>
+
+    <div class="studio-main" id="studio-main">
   <header class="studio-top">
+    <button type="button" class="btn btn--header btn--sm" id="btn-nav-toggle" aria-controls="studio-sidebar" aria-expanded="true">Menu</button>
     <div class="studio-top__brand">
       <img src="<?= htmlspecialchars($assetBase) ?>/img/favicon.png" alt="" class="brand-logo brand-logo--icon" width="32" height="32">
       <span id="app-title"><?= htmlspecialchars($title) ?></span>
@@ -34,21 +68,15 @@ $user = Auth::user();
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-import-html">Import HTML</button>
 
-    <nav class="studio-workspaces" id="workspace-nav">
-      <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="design">Design</button>
-      <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="plugins">Plugins</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings">Settings</button>
-    </nav>
+    <div class="studio-top__spacer"></div>
 
     <div class="studio-top__status">
       <span id="save-state" class="save-state">Ready</span>
       <button type="button" class="btn btn--header btn--sm" id="btn-save-draft">Save draft</button>
       <button type="button" class="btn btn--primary btn--sm" id="btn-publish">Publish</button>
     </div>
+
+    <div id="toolbar-plugin-slots" class="studio-toolbar-slots"></div>
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
@@ -136,6 +164,7 @@ $user = Auth::user();
         <div id="write-fields" class="write-fields">
           <p class="muted">Select a block in the outline or preview.</p>
         </div>
+        <div id="write-plugin-slots" class="plugin-slots"></div>
       </div>
 
       <div class="side-tab" id="tab-code">
@@ -256,6 +285,7 @@ $user = Auth::user();
       <p class="muted">Files are stored in the studio (<code>sneeze/data/uploads</code>) until you publish. Publish copies used files into the site asset folder.</p>
       <div class="media-grid" id="media-grid"></div>
     </section>
+    <div id="media-plugin-slots" class="plugin-slots"></div>
   </div>
 
   <!-- Users -->
@@ -358,6 +388,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
       </div>
     </section>
+    <div id="settings-plugin-slots" class="plugin-slots"></div>
   </div>
 
   <dialog class="contact-modal" id="modal-browse">
@@ -425,6 +456,9 @@ $user = Auth::user();
       <div class="media-grid" id="media-pick-grid"></div>
     </div>
   </dialog>
+
+    </div>
+  </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
