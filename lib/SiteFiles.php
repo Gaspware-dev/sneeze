@@ -225,7 +225,7 @@ class SiteFiles
         $items = '';
         $notFound = $s['not_found_page_id'];
         foreach (PageRepository::active() as $page) {
-            if ((int) $page['id'] === $notFound || ($page['status'] ?? '') !== 'published') {
+            if ((int) $page['id'] === $notFound || ($page['status'] ?? '') !== 'published' || !empty($page['noindex'])) {
                 continue;
             }
             $label = trim((string) ($page['seo_title'] ?? '')) ?: (string) $page['title'];

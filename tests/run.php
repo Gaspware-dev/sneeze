@@ -838,6 +838,18 @@ expect('block type duplicate is custom', $dupType['is_system'], 0);
 expect('block type duplicate schema', $dupType['schema'], $srcType['schema']);
 expect('block type duplicate html', $dupType['html'], $srcType['html']);
 expect('block type duplicate slug again', BlockTypeRepository::duplicate((int) $typeIdBySlug['columns'])['slug'], 'columns-copy-2');
+PageRepository::update((int) $dupSource['id'], [
+    'og_title' => 'Dup social',
+    'og_image' => 'https://example.test/dup.png',
+    'canonical_url' => 'https://example.test/dup-source.html',
+    'noindex' => true,
+]);
+$dupSocial = PageRepository::duplicate((int) $dupSource['id']);
+expect('duplicate keeps social title', $dupSocial['og_title'], 'Dup social');
+expect('duplicate keeps social image', $dupSocial['og_image'], 'https://example.test/dup.png');
+expect('duplicate keeps hide from search', $dupSocial['noindex'], true);
+expect('duplicate drops canonical url', $dupSocial['canonical_url'], '');
+expect('duplicate has no published slug', $dupSocial['published_slug'], null);
 
 // robots.txt, llms.txt, AI crawler settings and the custom 404 page
 $sfPublisher = new Publisher();
@@ -872,6 +884,11 @@ $llms = file_get_contents($siteRoot . '/llms.txt') ?: '';
 expect('llms starts with title', str_starts_with($llms, '# Sneeze Admin'), true);
 expectContains('llms summary quoted', $llms, "> A test site.\n> Second line.");
 expectContains('llms lists home', $llms, '](https://example.test/index.html)');
+$llmsHidden = PageRepository::create(['title' => 'Hidden from llms', 'slug' => 'llms-hidden', 'template_id' => $home['template_id']]);
+PageRepository::update((int) $llmsHidden['id'], ['noindex' => true]);
+(new Publisher())->publishPage((int) $llmsHidden['id']);
+expect('llms skips page hidden from search', str_contains(SiteFiles::llmsTxt(), 'llms-hidden'), false);
+$hostApi->deletePage((int) $llmsHidden['id']);
 (new Publisher())->publishPage((int) $home['id']);
 expectContains('sitemap absolute with site url', file_get_contents($siteRoot . '/sitemap.xml') ?: '', '<loc>https://example.test/index.html</loc>');
 expect('unchanged robots not rewritten', SiteFiles::writeTextFiles($sfPublisher)['robots.txt'], 'unchanged');

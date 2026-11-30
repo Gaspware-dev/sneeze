@@ -259,8 +259,9 @@ class PageRepository
         try {
             $pdo->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
-                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
+                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
+                    og_title, og_image, noindex, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
             )->execute([
                 $title,
                 $slug,
@@ -275,6 +276,10 @@ class PageRepository
                 $source['footer_html'],
                 Json::encode($source['disabled_stylesheet_ids']),
                 Json::encode($source['disabled_script_ids']),
+                // Social title and image carry over; the canonical URL names the source page's address, so it does not.
+                $source['og_title'],
+                $source['og_image'],
+                $source['noindex'] ? 1 : 0,
             ]);
             $newId = (int) $pdo->lastInsertId();
 
