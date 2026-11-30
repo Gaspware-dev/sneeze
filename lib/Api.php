@@ -569,6 +569,19 @@ class Api
             Response::json(['settings' => $settings]);
         }
 
+        if ($uri === '/api/site-files' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(SiteFiles::payload());
+        }
+
+        if ($uri === '/api/site-files' && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $report = SiteFiles::save(self::jsonBody(), new Publisher());
+            Auth::audit((int) $user['id'], 'site_files', implode(', ', array_keys(array_filter($report, static fn ($r) => $r === 'written' || $r === 'removed'))));
+            Response::json(SiteFiles::payload($report));
+        }
+
         if ($uri === '/api/settings/browse' && $method === 'GET') {
             Auth::requireAdmin();
             Response::json($pathBrowser->browse($_GET['path'] ?? null));

@@ -5,6 +5,7 @@ import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { loadSiteFiles } from './site-files.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -2268,6 +2269,7 @@ async function loadSettings() {
   loadGitHubUpdates();
   loadBackups();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
+  loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
 }
 
 function bindPageCodeEditors() {

@@ -839,6 +839,89 @@ expect('block type duplicate schema', $dupType['schema'], $srcType['schema']);
 expect('block type duplicate html', $dupType['html'], $srcType['html']);
 expect('block type duplicate slug again', BlockTypeRepository::duplicate((int) $typeIdBySlug['columns'])['slug'], 'columns-copy-2');
 
+// robots.txt, llms.txt, AI crawler settings and the custom 404 page
+$sfPublisher = new Publisher();
+expect('site url normalized', SiteFiles::normalizeSiteUrl('HTTPS://Example.com:8443/blog/?x=1'), 'https://example.com:8443');
+expect('site url rejects other schemes', SiteFiles::normalizeSiteUrl('ftp://example.com'), '');
+expect('site url rejects credentials', SiteFiles::normalizeSiteUrl('https://a:b@example.com'), '');
+$sfDefault = SiteFiles::settings();
+expect('robots default mode', $sfDefault['robots_mode'], 'generated');
+expect('ai bots default none', $sfDefault['ai_blocked_bots'], []);
+expect('llms default off', $sfDefault['llms_enabled'], false);
+(new Publisher())->publishPage((int) $home['id']);
+$robots = file_get_contents($siteRoot . '/robots.txt') ?: '';
+expect('robots generated on publish', str_starts_with($robots, SiteFiles::MARKER), true);
+expectContains('robots allows all', $robots, "User-agent: *\nAllow: /");
+expect('robots no sitemap without site url', str_contains($robots, 'Sitemap:'), false);
+expect('llms not written by default', is_file($siteRoot . '/llms.txt'), false);
+
+$sfReport = SiteFiles::save([
+    'site_url' => 'https://example.test/',
+    'ai_blocked_bots' => ['gptbot', 'ClaudeBot', 'NotARealBot', 'CCBot'],
+    'llms_enabled' => true,
+    'llms_summary' => "A test site.\nSecond line.",
+], $sfPublisher);
+expect('save reports robots written', $sfReport['robots.txt'], 'written');
+expect('save reports llms written', $sfReport['llms.txt'], 'written');
+expect('ai bots normalized', SiteFiles::settings()['ai_blocked_bots'], ['GPTBot', 'ClaudeBot', 'CCBot']);
+$robots = file_get_contents($siteRoot . '/robots.txt') ?: '';
+expectContains('robots blocks ai group', $robots, "User-agent: GPTBot\nUser-agent: ClaudeBot\nUser-agent: CCBot\nDisallow: /\n");
+expect('robots skips unknown bot', str_contains($robots, 'NotARealBot'), false);
+expectContains('robots sitemap absolute', $robots, 'Sitemap: https://example.test/sitemap.xml');
+$llms = file_get_contents($siteRoot . '/llms.txt') ?: '';
+expect('llms starts with title', str_starts_with($llms, '# Sneeze Admin'), true);
+expectContains('llms summary quoted', $llms, "> A test site.\n> Second line.");
+expectContains('llms lists home', $llms, '](https://example.test/index.html)');
+(new Publisher())->publishPage((int) $home['id']);
+expectContains('sitemap absolute with site url', file_get_contents($siteRoot . '/sitemap.xml') ?: '', '<loc>https://example.test/index.html</loc>');
+expect('unchanged robots not rewritten', SiteFiles::writeTextFiles($sfPublisher)['robots.txt'], 'unchanged');
+
+file_put_contents($siteRoot . '/robots.txt', "User-agent: *\nDisallow: /private/\n");
+expect('foreign robots kept', str_starts_with(SiteFiles::writeTextFiles($sfPublisher)['robots.txt'], 'skipped'), true);
+expect('foreign robots content kept', file_get_contents($siteRoot . '/robots.txt'), "User-agent: *\nDisallow: /private/\n");
+SiteFiles::save(['robots_mode' => 'custom', 'robots_custom' => "User-agent: *\r\nDisallow: /secret/"], $sfPublisher);
+expect('custom robots written', file_get_contents($siteRoot . '/robots.txt'), "User-agent: *\nDisallow: /secret/\n");
+SiteFiles::save(['robots_mode' => 'generated'], $sfPublisher);
+expect('generated replaces own custom file', str_starts_with(file_get_contents($siteRoot . '/robots.txt') ?: '', SiteFiles::MARKER), true);
+SiteFiles::save(['robots_mode' => 'off'], $sfPublisher);
+expect('off leaves robots alone', str_starts_with(file_get_contents($siteRoot . '/robots.txt') ?: '', SiteFiles::MARKER), true);
+SiteFiles::save(['robots_mode' => 'generated', 'llms_enabled' => false], $sfPublisher);
+expect('llms removed when disabled', is_file($siteRoot . '/llms.txt'), false);
+expectRejected('bad site url rejected', $installDir, 'SiteFiles::save(["site_url" => "javascript:alert(1)"], new Publisher());', 'Site address');
+expectRejected('bad robots mode rejected', $installDir, 'SiteFiles::save(["robots_mode" => "maybe"], new Publisher());', 'Unknown robots.txt mode');
+expectRejected('home as 404 rejected', $installDir, 'SiteFiles::save(["not_found_page_id" => ' . (int) $home['id'] . '], new Publisher());', 'home page cannot');
+
+$missing = PageRepository::create([
+    'title' => 'Not found',
+    'slug' => 'errors/missing',
+    'template_id' => $home['template_id'],
+]);
+$missingId = (int) $missing['id'];
+$sfReport = SiteFiles::save(['not_found_page_id' => $missingId], $sfPublisher);
+expect('404 waits for publish', $sfReport['404.html'], 'publish the page to create 404.html');
+expect('404 not written for draft', is_file($siteRoot . '/404.html'), false);
+(new Publisher())->publishPage($missingId);
+$notFoundHtml = file_get_contents($siteRoot . '/404.html') ?: '';
+expect('404.html written on publish', $notFoundHtml !== '', true);
+expectContains('404 base points at page folder', $notFoundHtml, '<base href="/errors/">');
+expectContains('404 noindex', $notFoundHtml, '<meta name="robots" content="noindex">');
+expect('404 page html still published', is_file($siteRoot . '/errors/missing.html'), true);
+$sfSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expect('sitemap skips 404 page', str_contains($sfSitemap, 'errors/missing'), false);
+expect('nav skips 404 page', in_array('Not found', array_column(NavRepository::build(PageRepository::get((int) $home['id'], false)), 'title'), true), false);
+expect('base not doubled', substr_count(SiteFiles::notFoundHtml('x', '<html><head><base href="/y/"></head></html>'), '<base'), 1);
+expect('404 cleared removes file', SiteFiles::save(['not_found_page_id' => 0], $sfPublisher)['404.html'], 'removed');
+expect('404 file gone', is_file($siteRoot . '/404.html'), false);
+expect('404 set again writes file', SiteFiles::save(['not_found_page_id' => $missingId], $sfPublisher)['404.html'], 'written');
+$hostApi->archivePage($missingId);
+expect('archiving 404 page removes 404.html', is_file($siteRoot . '/404.html'), false);
+expect('archived 404 page not active', SiteFiles::notFoundPageId(), 0);
+$hostApi->restorePage($missingId);
+expect('restored 404 page active again', SiteFiles::notFoundPageId(), $missingId);
+$hostApi->deletePage($missingId);
+expect('deleted 404 page clears choice', SiteFiles::notFoundPageId(), 0);
+SiteFiles::save(['site_url' => ''], $sfPublisher);
+
 // Revision browser and rollback
 $rollPage = PageRepository::create([
     'title' => 'Rollback v1',
