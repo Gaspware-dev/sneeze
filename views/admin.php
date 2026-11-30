@@ -162,12 +162,27 @@ $user = Auth::user();
 
     <aside class="side-pane">
       <div class="side-tabs" id="side-tabs">
-        <button type="button" class="is-active" data-tab="write">Write</button>
+        <button type="button" class="is-active" data-tab="write">Content</button>
+        <button type="button" data-tab="design">Design</button>
+        <button type="button" data-tab="settings">Settings</button>
         <button type="button" class="pro-only" data-tab="code">Code</button>
       </div>
 
       <div class="side-tab is-active" id="tab-write">
+        <div id="write-fields" class="write-fields">
+          <p class="muted">Select a block in the outline or preview.</p>
+        </div>
+        <div id="write-plugin-slots" class="plugin-slots"></div>
+      </div>
+
+      <div class="side-tab" id="tab-design">
+        <div id="design-fields" class="design-fields"></div>
+      </div>
+
+      <div class="side-tab" id="tab-settings">
+        <div id="block-settings" class="block-settings"></div>
         <form id="page-meta" class="meta-form">
+          <details class="acc" open><summary>Page</summary>
           <div class="contact-form__field">
             <label for="page-title">Page title</label>
             <input type="text" id="page-title">
@@ -183,6 +198,8 @@ $user = Auth::user();
             <select id="page-translation-of"></select>
             <div id="page-translate-buttons" style="margin-top:0.5rem"></div>
           </div>
+          </details>
+          <details class="acc"><summary>SEO &amp; social</summary>
           <div class="contact-form__field">
             <label for="page-seo">SEO description</label>
             <textarea id="page-seo" rows="2"></textarea>
@@ -206,6 +223,8 @@ $user = Auth::user();
             <input type="checkbox" id="page-noindex">
             Hide from search engines and site search
           </label>
+          </details>
+          <details class="acc"><summary>Publishing</summary>
           <div class="contact-form__field">
             <label for="page-publish-at">Publish at</label>
             <input type="datetime-local" id="page-publish-at">
@@ -215,6 +234,8 @@ $user = Auth::user();
             <input type="datetime-local" id="page-unpublish-at">
             <p class="muted" style="margin:0.25rem 0 0">Your local time. The saved draft goes live at that time; a cron job (Settings → Scheduled publishing) or a studio visit triggers it.</p>
           </div>
+          </details>
+          <details class="acc pro-only"><summary>Header &amp; footer</summary>
           <div class="contact-form__field">
             <label for="page-header-mode">Header</label>
             <select id="page-header-mode">
@@ -239,15 +260,14 @@ $user = Auth::user();
             <label for="page-footer-html">Custom footer HTML</label>
             <textarea id="page-footer-html" rows="5" class="code-textarea" spellcheck="false"></textarea>
           </div>
+          </details>
+          <details class="acc pro-only"><summary>Global assets</summary>
           <div class="contact-form__field">
             <span class="field-label">Global assets on this page</span>
             <div id="page-asset-excludes" class="page-asset-excludes muted">Load Design assets to choose exclusions.</div>
           </div>
+          </details>
         </form>
-        <div id="write-fields" class="write-fields">
-          <p class="muted">Select a block in the outline or preview.</p>
-        </div>
-        <div id="write-plugin-slots" class="plugin-slots"></div>
       </div>
 
       <div class="side-tab" id="tab-code">

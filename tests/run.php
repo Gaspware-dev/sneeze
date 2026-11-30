@@ -3703,6 +3703,26 @@ expectContains('hero dark variant class', (new Compiler())->compilePage((int) $h
 expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
 PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
 
+// Block Design presets and Settings (data._design / data._settings)
+expect('no options, no wrapper', BlockOptions::wrapper(5, ['title' => 'x']), null);
+expect('design cleaned', BlockOptions::cleanDesign(['bg' => 'dark', 'space' => 'huge', 'custom' => ['on' => true, 'bg' => 'red;x', 'padding' => ['mobile' => ['top' => '2rem', 'bottom' => 'url(x)']]]]), ['bg' => 'dark', 'custom' => ['on' => true, 'padding' => ['mobile' => ['top' => '2rem']]]]);
+expect('settings cleaned', BlockOptions::cleanSettings(['anchor' => '1bad', 'anim' => 'fade', 'class' => 'a"><b', 'attrs' => "data-x=1\nonclick=evil\naria-label=Hi"]), ['anim' => 'fade', 'attrs' => "data-x=1\naria-label=Hi"]);
+$optWrap = BlockOptions::wrapper(7, ['_design' => ['bg' => 'brand', 'custom' => ['on' => true, 'padding' => ['desktop' => ['top' => '40'], 'mobile' => ['top' => '1rem']]]], '_settings' => ['anchor' => 'pricing', 'hide_mobile' => true, 'class' => 'x y']]);
+expectContains('wrapper id', $optWrap['open'], 'id="pricing"');
+expectContains('wrapper classes', $optWrap['open'], 'class="sz-b sz-bg-brand szb-7 sz-hide-mobile x y"');
+expect('wrapper scoped css', $optWrap['css'], '.szb-7{padding-top:40px;}@media (max-width:639px){.szb-7{padding-top:1rem;}}');
+$oStored = PageRepository::get((int) $home['id']);
+$oBlocks = $oStored['blocks'];
+$oBlocks[0]['data']['_settings'] = ['anchor' => 'top', 'anim' => 'slide'];
+$oBlocks[0]['data']['_design'] = ['bg' => 'dark'];
+PageRepository::update((int) $home['id'], ['blocks' => $oBlocks]);
+$oHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('published wrapper', $oHtml, 'id="top"');
+expectContains('published preset css', $oHtml, '.sz-bg-dark{');
+expectContains('published anim js', $oHtml, 'IntersectionObserver');
+PageRepository::update((int) $home['id'], ['blocks' => $oStored['blocks']]);
+expect('options off, no preset css', str_contains((new Compiler())->compilePage((int) $home['id'], false), 'sz-bg-dark'), false);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

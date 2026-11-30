@@ -2,6 +2,7 @@ import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
+import { renderDesign, renderBlockSettings } from './inspector.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
@@ -533,8 +534,8 @@ function bindStudio() {
     document.querySelectorAll('.side-tab').forEach((tab) => {
       tab.classList.toggle('is-active', tab.id === `tab-${btn.dataset.tab}`);
     });
-    if (btn.dataset.tab === 'write') {
-      renderWrite();
+    if (btn.dataset.tab === 'write' || btn.dataset.tab === 'settings') {
+      if (btn.dataset.tab === 'write') renderWrite();
       refreshCodeEditor(document.getElementById('page-header-html'));
       refreshCodeEditor(document.getElementById('page-footer-html'));
     }
@@ -1190,7 +1191,14 @@ function removeBlock(id) {
   renderWrite();
 }
 
+function renderInspector() {
+  const node = findBlock(state.selectedId);
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector });
+  renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
+}
+
 function renderWrite() {
+  renderInspector();
   const box = document.getElementById('write-fields');
   const node = findBlock(state.selectedId);
   if (!node) {

@@ -1,0 +1,181 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Per-block Design presets and Settings (the Studio inspector's Design and Settings tabs).
+ *
+ * Stored on a block as data._design and data._settings. A block with none of them renders
+ * exactly as before. One that has any is wrapped in a div carrying the classes, id and
+ * attributes, plus a scoped rule for custom values.
+ */
+final class BlockOptions
+{
+    public const BACKGROUNDS = ['surface', 'brand', 'dark'];
+    public const SPACES = ['compact', 'spacious'];
+    public const ALIGNS = ['left', 'center'];
+    public const ANIMATIONS = ['fade', 'slide'];
+    public const BREAKPOINTS = ['desktop' => null, 'tablet' => 1023, 'mobile' => 639];
+
+    /** @return array<string, mixed> */
+    public static function cleanDesign(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        foreach (['bg' => self::BACKGROUNDS, 'space' => self::SPACES, 'align' => self::ALIGNS] as $key => $allowed) {
+            if (in_array($raw[$key] ?? '', $allowed, true)) {
+                $out[$key] = $raw[$key];
+            }
+        }
+        $custom = is_array($raw['custom'] ?? null) ? $raw['custom'] : [];
+        if (!empty($custom['on'])) {
+            $clean = ['on' => true];
+            $bg = (string) ($custom['bg'] ?? '');
+            if (preg_match('/^#[0-9a-f]{3,8}$/i', $bg) || preg_match('/^rgba?\(\s*[\d.\s,%]+\)$/i', $bg)) {
+                $clean['bg'] = $bg;
+            }
+            foreach (array_keys(self::BREAKPOINTS) as $bp) {
+                foreach (['top', 'bottom'] as $side) {
+                    $value = trim((string) ($custom['padding'][$bp][$side] ?? ''));
+                    if (preg_match('/^\d{1,4}(\.\d{1,2})?(px|rem|em|%)?$/', $value)) {
+                        $clean['padding'][$bp][$side] = $value;
+                    }
+                }
+            }
+            $out['custom'] = $clean;
+        }
+        return $out;
+    }
+
+    /** @return array<string, mixed> */
+    public static function cleanSettings(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        $anchor = trim((string) ($raw['anchor'] ?? ''));
+        if (preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/', $anchor)) {
+            $out['anchor'] = $anchor;
+        }
+        foreach (['hide_mobile', 'hide_desktop'] as $flag) {
+            if (!empty($raw[$flag])) {
+                $out[$flag] = true;
+            }
+        }
+        if (in_array($raw['anim'] ?? '', self::ANIMATIONS, true)) {
+            $out['anim'] = $raw['anim'];
+        }
+        $class = trim(preg_replace('/\s+/', ' ', (string) ($raw['class'] ?? '')) ?? '');
+        if ($class !== '' && preg_match('/^[A-Za-z0-9_ -]{1,200}$/', $class)) {
+            $out['class'] = $class;
+        }
+        $attrs = [];
+        foreach (preg_split('/\R/', (string) ($raw['attrs'] ?? '')) ?: [] as $line) {
+            if (preg_match('/^\s*((?:data|aria)-[a-z0-9-]{1,40})\s*=\s*(.{0,200}?)\s*$/i', $line, $m)) {
+                $attrs[] = strtolower($m[1]) . '=' . $m[2];
+            }
+        }
+        if ($attrs !== []) {
+            $out['attrs'] = implode("\n", array_slice($attrs, 0, 12));
+        }
+        return $out;
+    }
+
+    /**
+     * Opening tag and scoped CSS for a block, or null when it has no options.
+     *
+     * @param array<string, mixed> $data
+     * @return array{open: string, css: string, anim: bool}|null
+     */
+    public static function wrapper(int|string $blockId, array $data): ?array
+    {
+        $design = self::cleanDesign($data['_design'] ?? null);
+        $settings = self::cleanSettings($data['_settings'] ?? null);
+        if ($design === [] && $settings === []) {
+            return null;
+        }
+        $classes = ['sz-b'];
+        foreach (['bg', 'space', 'align'] as $key) {
+            if (isset($design[$key])) {
+                $classes[] = 'sz-' . $key . '-' . $design[$key];
+            }
+        }
+        $css = '';
+        if (isset($design['custom'])) {
+            $scope = 'szb-' . abs((int) $blockId);
+            $classes[] = $scope;
+            foreach (self::BREAKPOINTS as $bp => $max) {
+                $decl = '';
+                if ($bp === 'desktop' && isset($design['custom']['bg'])) {
+                    $decl .= 'background:' . $design['custom']['bg'] . ';';
+                }
+                foreach (['top', 'bottom'] as $side) {
+                    $v = $design['custom']['padding'][$bp][$side] ?? null;
+                    if ($v !== null) {
+                        $decl .= 'padding-' . $side . ':' . (ctype_digit($v) ? $v . 'px' : $v) . ';';
+                    }
+                }
+                if ($decl !== '') {
+                    $rule = '.' . $scope . '{' . $decl . '}';
+                    $css .= $max === null ? $rule : '@media (max-width:' . $max . 'px){' . $rule . '}';
+                }
+            }
+        }
+        if (!empty($settings['hide_mobile'])) {
+            $classes[] = 'sz-hide-mobile';
+        }
+        if (!empty($settings['hide_desktop'])) {
+            $classes[] = 'sz-hide-desktop';
+        }
+        if (isset($settings['anim'])) {
+            $classes[] = 'sz-anim-' . $settings['anim'];
+        }
+        if (isset($settings['class'])) {
+            $classes[] = $settings['class'];
+        }
+        $esc = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $open = '<div';
+        if (isset($settings['anchor'])) {
+            $open .= ' id="' . $esc($settings['anchor']) . '"';
+        }
+        $open .= ' class="' . $esc(implode(' ', $classes)) . '"';
+        foreach (explode("\n", (string) ($settings['attrs'] ?? '')) as $line) {
+            if ($line !== '' && str_contains($line, '=')) {
+                [$name, $value] = explode('=', $line, 2);
+                $open .= ' ' . $name . '="' . $esc($value) . '"';
+            }
+        }
+        return ['open' => $open . '>', 'css' => $css, 'anim' => isset($settings['anim'])];
+    }
+
+    /** Preset rules, added to a page once when any block uses options. */
+    public static function baseCss(): string
+    {
+        return <<<'CSS'
+.sz-bg-surface{background:var(--color-cream,#faf7f5)}
+.sz-bg-brand{background:var(--color-brand,#d04c4c);color:#fff}
+.sz-bg-dark{background:var(--color-navy,#2a2438);color:#fff}
+.sz-space-compact{padding-top:1rem;padding-bottom:1rem}
+.sz-space-spacious{padding-top:4rem;padding-bottom:4rem}
+.sz-align-left{text-align:left}
+.sz-align-center{text-align:center}
+@media (max-width:767px){.sz-hide-mobile{display:none!important}}
+@media (min-width:768px){.sz-hide-desktop{display:none!important}}
+.sz-js .sz-anim-fade,.sz-js .sz-anim-slide{opacity:0;transition:opacity .6s ease,transform .6s ease}
+.sz-js .sz-anim-slide{transform:translateY(1.5rem)}
+.sz-js .sz-anim-fade.sz-in,.sz-js .sz-anim-slide.sz-in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.sz-js .sz-anim-fade,.sz-js .sz-anim-slide{opacity:1;transform:none;transition:none}}
+CSS;
+    }
+
+    /** Reveals animated blocks as they scroll into view. */
+    public static function animJs(): string
+    {
+        return <<<'JS'
+(function(){var els=document.querySelectorAll(".sz-anim-fade,.sz-anim-slide");if(!els.length||!("IntersectionObserver" in window))return;document.documentElement.classList.add("sz-js");var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sz-in");io.unobserve(e.target)}})},{threshold:.12});els.forEach(function(el){io.observe(el)})})();
+JS;
+    }
+}
