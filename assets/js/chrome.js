@@ -217,6 +217,7 @@ function renderHeaderPreset() {
     toggles.appendChild(checkbox('Show the site menu', h.show_menu, (v) => { h.show_menu = v; }));
   }
   toggles.appendChild(checkbox('Keep the header visible while scrolling', h.sticky, (v) => { h.sticky = v; }));
+  toggles.appendChild(checkbox('Show a language switcher (only when Settings → Languages has two or more)', h.language_switcher !== false, (v) => { h.language_switcher = v; }));
   box.appendChild(toggles);
   if (h.layout !== 'minimal') {
     box.appendChild(el('p', { class: 'muted chrome-editor__hint' },

@@ -148,10 +148,18 @@ class Publisher
             if (!empty($page['noindex']) || (int) $page['id'] === $notFound) {
                 continue;
             }
-            $entries[] = [
+            $entry = [
                 'loc' => SiteFiles::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? '')))),
                 'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
             ];
+            // Translations list each other, so search engines serve the right language.
+            foreach (Languages::alternates($page) as $alt) {
+                $entry['alternates'][] = [
+                    'hreflang' => $alt['hreflang'],
+                    'href' => SiteFiles::absolute($alt['path']),
+                ];
+            }
+            $entries[] = $entry;
         }
         $filtered = PluginHooks::filter(PluginHooks::SITEMAP_URLS, $entries, ['scope' => $scope]);
         if (!is_array($filtered)) {
