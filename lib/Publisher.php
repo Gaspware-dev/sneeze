@@ -30,6 +30,34 @@ class Publisher
     }
 
     /**
+     * Roll a page's live file back to an earlier published snapshot. The snapshot HTML is
+     * written as-is (no recompile), and a new revision records the rollback so it can be undone.
+     * The page's draft blocks are left untouched.
+     */
+    public function restoreRevision(int $pageId, int $revisionId, ?int $userId = null): array
+    {
+        $page = PageRepository::get($pageId, false);
+        if (($page['archived_at'] ?? null) !== null) {
+            Response::error('Restore this page before rolling back');
+        }
+        $revision = PageRepository::revision($pageId, $revisionId);
+        $relative = Compiler::outputPath((string) $page['slug']);
+        $this->writeSiteFile($relative, $revision['html']);
+        PageRepository::addRevision($pageId, $revision['html'], $userId);
+        PageRepository::markPublished($pageId);
+        $this->writeSitemap('rollback');
+        Auth::audit($userId ?? 0, 'rollback', $relative . '#' . $revisionId);
+        return [
+            'ok' => true,
+            'path' => $relative,
+            'url' => Compiler::pageUrl((string) $page['slug']),
+            'restored_revision' => $revisionId,
+            'page' => PageRepository::get($pageId, false),
+            'revisions' => PageRepository::revisions($pageId),
+        ];
+    }
+
+    /**
      * Remove a page's published HTML, keep a backup when a file exists, and rewrite the sitemap
      * from pages that are not archived.
      *

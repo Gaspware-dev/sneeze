@@ -64,6 +64,7 @@ $user = Auth::user();
       <select id="page-select"></select>
     </label>
     <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-import-html">Import HTML</button>
@@ -455,6 +456,24 @@ $user = Auth::user();
       <label class="toolchain-check"><input type="checkbox" id="import-copy-assets" checked> Copy local images and other assets into the studio library</label>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="btn-import-run">Import</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal contact-modal--history" id="modal-history">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Publish history</h2>
+      <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live (the last 30). Rolling back puts a snapshot back on the site. Your draft is not changed.</p>
+      <div class="history-browser">
+        <ul class="history-list" id="history-list" aria-label="Published versions"></ul>
+        <div class="history-preview">
+          <p class="muted" id="history-meta">Select a version to preview it.</p>
+          <iframe id="history-frame" title="Published version preview" sandbox=""></iframe>
+        </div>
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-history-restore" disabled>Roll back to this version</button>
       </div>
     </div>
   </dialog>

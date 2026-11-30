@@ -205,6 +205,19 @@ class Api
             Response::json((new Publisher())->publishPage((int) $m[1], (int) $user['id']));
         }
 
+        if (preg_match('#^/api/pages/(\d+)/revisions$#', $uri, $m) && $method === 'GET') {
+            Response::json(['revisions' => PageRepository::revisions((int) $m[1])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)$#', $uri, $m) && $method === 'GET') {
+            Response::json(['revision' => PageRepository::revision((int) $m[1], (int) $m[2])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id']));
+        }
+
         if ($uri === '/api/publish-all' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();

@@ -77,6 +77,9 @@ function syncPageActions() {
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
   publishBtn.disabled = archived;
+  const historyBtn = document.getElementById('btn-history');
+  historyBtn.disabled = !page || archived;
+  historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
   deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
@@ -186,6 +189,12 @@ function bindShell() {
     document.getElementById('modal-new-page').showModal();
   });
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
+  document.getElementById('btn-history').addEventListener('click', () => openHistory());
+  document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
+  document.getElementById('history-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-revision-id]');
+    if (btn) selectRevision(Number(btn.dataset.revisionId));
+  });
   document.getElementById('btn-delete-page').addEventListener('click', () => deleteCurrentPage());
   document.getElementById('btn-import-html')?.addEventListener('click', () => openImportModal());
 
@@ -1132,6 +1141,122 @@ async function publishPage() {
     live.classList.remove('hidden');
     showStatus(toast, `Published to ${data.path}`);
   } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+const revisionHistory = { pageId: null, revisions: [], selectedId: null, loadToken: 0 };
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function formatRevisionTime(createdAt) {
+  // SQLite datetime('now') is UTC without a zone marker.
+  const date = new Date(`${String(createdAt).replace(' ', 'T')}Z`);
+  return Number.isNaN(date.getTime()) ? String(createdAt) : date.toLocaleString();
+}
+
+function renderHistoryList() {
+  const list = document.getElementById('history-list');
+  if (!revisionHistory.revisions.length) {
+    list.innerHTML = '<li class="muted">This page has not been published yet.</li>';
+    return;
+  }
+  list.innerHTML = revisionHistory.revisions.map((rev, index) => {
+    const current = rev.id === revisionHistory.selectedId ? 'true' : 'false';
+    const who = rev.created_by_name ? escapeHtml(rev.created_by_name) : 'system';
+    const live = index === 0 ? ' · live' : '';
+    return `<li><button type="button" data-revision-id="${rev.id}" aria-current="${current}">
+      <span class="history-list__when">${escapeHtml(formatRevisionTime(rev.created_at))}</span>
+      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}</span>
+    </button></li>`;
+  }).join('');
+}
+
+function siteBaseHref() {
+  return new URL(apiUrl('../'), window.location.href).href;
+}
+
+function withBaseHref(html) {
+  const base = `<base href="${escapeHtml(siteBaseHref()).replace(/"/g, '&quot;')}">`;
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${base}`);
+  return base + html;
+}
+
+async function selectRevision(id) {
+  revisionHistory.selectedId = id;
+  renderHistoryList();
+  const restoreBtn = document.getElementById('btn-history-restore');
+  const meta = document.getElementById('history-meta');
+  const frame = document.getElementById('history-frame');
+  const latestId = revisionHistory.revisions[0]?.id ?? null;
+  restoreBtn.disabled = true;
+  meta.textContent = 'Loading…';
+  const token = ++revisionHistory.loadToken;
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}`);
+    if (token !== revisionHistory.loadToken) return;
+    const rev = data.revision;
+    frame.srcdoc = withBaseHref(rev.html);
+    const who = rev.created_by_name || 'system';
+    meta.textContent = `Published ${formatRevisionTime(rev.created_at)} by ${who}${rev.id === latestId ? ' (live now)' : ''}`;
+    restoreBtn.disabled = rev.id === latestId;
+  } catch (e) {
+    if (token !== revisionHistory.loadToken) return;
+    meta.textContent = e.message;
+    frame.srcdoc = '';
+  }
+}
+
+async function openHistory() {
+  const page = state.page;
+  if (!page || isArchivedPage(page)) return;
+  revisionHistory.pageId = page.id;
+  revisionHistory.revisions = [];
+  revisionHistory.selectedId = null;
+  document.getElementById('history-frame').srcdoc = '';
+  document.getElementById('history-meta').textContent = 'Loading…';
+  document.getElementById('btn-history-restore').disabled = true;
+  document.getElementById('history-list').innerHTML = '';
+  document.getElementById('modal-history').showModal();
+  try {
+    const data = await api(`api/pages/${page.id}/revisions`);
+    revisionHistory.revisions = data.revisions || [];
+    renderHistoryList();
+    if (revisionHistory.revisions.length) {
+      await selectRevision(revisionHistory.revisions[0].id);
+    } else {
+      document.getElementById('history-meta').textContent = 'Publish this page to start its history.';
+    }
+  } catch (e) {
+    document.getElementById('history-meta').textContent = e.message;
+  }
+}
+
+async function rollBackToSelected() {
+  const id = revisionHistory.selectedId;
+  const rev = revisionHistory.revisions.find((r) => r.id === id);
+  if (!rev || !state.page || state.page.id !== revisionHistory.pageId) return;
+  const when = formatRevisionTime(rev.created_at);
+  if (!window.confirm(`Put the version published ${when} back on the live site? Your draft stays as it is, so publishing again replaces this rollback.`)) return;
+  const restoreBtn = document.getElementById('btn-history-restore');
+  restoreBtn.disabled = true;
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/restore`, { method: 'POST' });
+    revisionHistory.revisions = data.revisions || [];
+    state.page.status = 'published';
+    setSaveState('Published');
+    syncPageActions();
+    const live = document.getElementById('btn-live');
+    live.href = data.url;
+    live.classList.remove('hidden');
+    await loadPages();
+    await selectRevision(revisionHistory.revisions[0]?.id ?? id);
+    showStatus(toast, `Rolled back ${data.path} to the version from ${when}`);
+  } catch (e) {
+    restoreBtn.disabled = false;
     showStatus(toast, e.message, true);
   }
 }

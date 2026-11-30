@@ -475,4 +475,66 @@ class PageRepository
             )->execute($params);
         }
     }
+
+    /**
+     * Published snapshots for a page, newest first, without their HTML.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function revisions(int $pageId): array
+    {
+        self::get($pageId, false);
+        $stmt = Database::pdo()->prepare(
+            'SELECT r.id, r.page_id, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes, u.username AS created_by_name
+             FROM page_revisions r
+             LEFT JOIN users u ON u.id = r.created_by
+             WHERE r.page_id = ?
+             ORDER BY r.id DESC'
+        );
+        $stmt->execute([$pageId]);
+        $rows = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $rows[] = self::formatRevision($row);
+        }
+        return $rows;
+    }
+
+    /**
+     * One published snapshot, including its HTML. 404 when it does not belong to the page.
+     *
+     * @return array<string, mixed>
+     */
+    public static function revision(int $pageId, int $revisionId): array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT r.id, r.page_id, r.html, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes, u.username AS created_by_name
+             FROM page_revisions r
+             LEFT JOIN users u ON u.id = r.created_by
+             WHERE r.id = ? AND r.page_id = ?'
+        );
+        $stmt->execute([$revisionId, $pageId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            Response::error('Revision not found', 404);
+        }
+        $revision = self::formatRevision($row);
+        $revision['html'] = (string) $row['html'];
+        return $revision;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function formatRevision(array $row): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'page_id' => (int) $row['page_id'],
+            'created_by' => $row['created_by'] !== null ? (int) $row['created_by'] : null,
+            'created_by_name' => $row['created_by_name'] !== null ? (string) $row['created_by_name'] : null,
+            'created_at' => (string) $row['created_at'],
+            'bytes' => (int) $row['bytes'],
+        ];
+    }
 }
