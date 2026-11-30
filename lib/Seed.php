@@ -227,7 +227,8 @@ CSS;
 
     public static function templateCss(): string
     {
-        return <<<'CSS'
+        $nav = self::navCss();
+        return <<<CSS
 .site-header {
   background: var(--color-navy);
   color: var(--color-white);
@@ -244,9 +245,7 @@ CSS;
   font-size: 1.35rem;
   color: var(--color-white);
 }
-.site-nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
-.site-nav a { color: rgba(255,255,255,.82); font-weight: 600; }
-.site-nav a.is-current, .site-nav a:hover { color: var(--color-white); }
+{$nav}
 .site-main { padding: 0 0 4rem; }
 .site-footer {
   border-top: 1px solid var(--color-border);
@@ -263,6 +262,34 @@ CSS;
 <header class="site-header">
   <div class="wrap">
     <a class="site-logo" href="{{site.home_url}}">{{site.title}}</a>
+    <nav class="site-nav" aria-label="Main">
+      <ul class="site-nav__list">
+        {{#each nav}}
+        <li class="site-nav__item{{#if has_children}} has-children{{/if}}">
+          <a href="{{url}}"{{#if current}} class="is-current" aria-current="page"{{/if}}{{#unless current}}{{#if active}} class="is-active"{{/if}}{{/unless}}>{{title}}</a>
+          {{#if has_children}}
+          <ul class="site-nav__sub">
+            {{#each children}}
+            <li><a href="{{url}}"{{#if current}} class="is-current" aria-current="page"{{/if}}>{{title}}</a></li>
+            {{/each}}
+          </ul>
+          {{/if}}
+        </li>
+        {{/each}}
+      </ul>
+    </nav>
+  </div>
+</header>
+HTML;
+    }
+
+    /** Stock header before navigation settings (schema v8). Used to upgrade untouched sites. */
+    public static function legacyHeaderV8(): string
+    {
+        return <<<'HTML'
+<header class="site-header">
+  <div class="wrap">
+    <a class="site-logo" href="{{site.home_url}}">{{site.title}}</a>
     <nav class="site-nav">
       {{#each pages}}
       <a href="{{url}}"{{#if current}} class="is-current" aria-current="page"{{/if}}>{{title}}</a>
@@ -271,6 +298,45 @@ CSS;
   </div>
 </header>
 HTML;
+    }
+
+    public static function navCss(): string
+    {
+        return <<<'CSS'
+.site-nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.site-nav__list { list-style: none; margin: 0; padding: 0; display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.site-nav__item { position: relative; }
+.site-nav a { color: rgba(255,255,255,.82); font-weight: 600; }
+.site-nav a.is-current, .site-nav a.is-active, .site-nav a:hover { color: var(--color-white); }
+.site-nav__sub {
+  list-style: none;
+  margin: 0;
+  padding: 0.5rem 0;
+  position: absolute;
+  top: 100%;
+  left: -0.75rem;
+  min-width: 12rem;
+  background: var(--color-navy);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  display: none;
+  z-index: 20;
+}
+.site-nav__item:last-child > .site-nav__sub { left: auto; right: -0.75rem; }
+.site-nav__item:hover > .site-nav__sub,
+.site-nav__item:focus-within > .site-nav__sub { display: block; }
+.site-nav__sub a { display: block; padding: 0.4rem 0.75rem; font-weight: 500; }
+CSS;
+    }
+
+    /** Stock nav CSS before navigation settings (schema v8). Used to upgrade untouched templates. */
+    public static function legacyNavCssV8(): string
+    {
+        return <<<'CSS'
+.site-nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.site-nav a { color: rgba(255,255,255,.82); font-weight: 600; }
+.site-nav a.is-current, .site-nav a:hover { color: var(--color-white); }
+CSS;
     }
 
     public static function defaultFooter(): string

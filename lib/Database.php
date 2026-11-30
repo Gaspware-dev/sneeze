@@ -243,6 +243,11 @@ SQL);
         if ($version < 8) {
             self::migrateToV8($pdo);
             $pdo->exec('PRAGMA user_version = 8');
+            $version = 8;
+        }
+        if ($version < 9) {
+            self::migrateToV9($pdo);
+            $pdo->exec('PRAGMA user_version = 9');
         }
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
@@ -445,6 +450,37 @@ SQL);
         }
         if (!isset($cols['archived_at'])) {
             $pdo->exec('ALTER TABLE pages ADD COLUMN archived_at TEXT');
+        }
+    }
+
+    /**
+     * Navigation settings column, plus an upgrade of the stock header and
+     * base template CSS so existing sites get the menu with subitems. Headers
+     * or CSS the user has edited are left alone.
+     */
+    private static function migrateToV9(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(site_chrome)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['nav_json'])) {
+            $pdo->exec("ALTER TABLE site_chrome ADD COLUMN nav_json TEXT NOT NULL DEFAULT ''");
+        }
+
+        $header = $pdo->query('SELECT header_html FROM site_chrome WHERE id = 1')->fetchColumn();
+        if (is_string($header) && trim($header) === trim(Seed::legacyHeaderV8())) {
+            $pdo->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute([Seed::defaultHeader()]);
+        }
+
+        $rows = $pdo->query("SELECT id, css FROM templates WHERE slug = 'base'")->fetchAll();
+        foreach ($rows as $row) {
+            $css = (string) $row['css'];
+            $legacy = Seed::legacyNavCssV8();
+            if (str_contains($css, $legacy) && !str_contains($css, '.site-nav__list')) {
+                $pdo->prepare('UPDATE templates SET css = ? WHERE id = ?')
+                    ->execute([str_replace($legacy, Seed::navCss(), $css), $row['id']]);
+            }
         }
     }
 
