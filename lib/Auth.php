@@ -5,6 +5,7 @@ declare(strict_types=1);
 class Auth
 {
     private const SESSION_KEY = 'sneeze_user_id';
+    private const PASSWORD_KEY = 'sneeze_pw_fingerprint';
     private const CSRF_KEY = 'sneeze_csrf';
     private const MAX_ATTEMPTS = 5;
     private const LOCK_MINUTES = 15;
@@ -61,10 +62,25 @@ class Auth
             return null;
         }
 
-        $stmt = Database::pdo()->prepare('SELECT id, username, role, created_at FROM users WHERE id = ?');
+        $stmt = Database::pdo()->prepare('SELECT id, username, role, created_at, password_hash FROM users WHERE id = ?');
         $stmt->execute([(int) $id]);
         $user = $stmt->fetch();
-        return $user ?: null;
+        if (!$user) {
+            return null;
+        }
+
+        // A password change or reset ends every other session for that account.
+        $fingerprint = self::passwordFingerprint((string) $user['password_hash']);
+        $known = $_SESSION[self::PASSWORD_KEY] ?? null;
+        if ($known === null) {
+            $_SESSION[self::PASSWORD_KEY] = $fingerprint;
+        } elseif (!is_string($known) || !hash_equals($fingerprint, $known)) {
+            self::logout();
+            return null;
+        }
+
+        unset($user['password_hash']);
+        return $user;
     }
 
     public static function requireAuth(): array
@@ -100,7 +116,11 @@ class Auth
         }
 
         self::clearAttempts($ip);
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
         $_SESSION[self::SESSION_KEY] = (int) $row['id'];
+        $_SESSION[self::PASSWORD_KEY] = self::passwordFingerprint((string) $row['password_hash']);
 
         return [
             'id' => (int) $row['id'],
@@ -111,14 +131,12 @@ class Auth
 
     public static function logout(): void
     {
-        unset($_SESSION[self::SESSION_KEY]);
+        unset($_SESSION[self::SESSION_KEY], $_SESSION[self::PASSWORD_KEY]);
     }
 
     public static function createUser(string $username, string $password, string $role = 'editor'): array
     {
-        if (strlen($password) < 8) {
-            Response::error('Password must be at least 8 characters');
-        }
+        self::assertPasswordPolicy($password);
         if (!in_array($role, ['admin', 'editor'], true)) {
             Response::error('Invalid role');
         }
@@ -138,6 +156,89 @@ class Auth
             'username' => trim($username),
             'role' => $role,
         ];
+    }
+
+    /**
+     * Change the signed-in user's own password. The current password is
+     * required, and wrong guesses count toward the same per-IP lockout as login.
+     */
+    public static function changePassword(int $userId, string $currentPassword, string $newPassword): array
+    {
+        $ip = self::clientIp();
+        self::checkLockout($ip);
+
+        $row = self::userRow($userId);
+        if (!$row) {
+            Response::error('Not found', 404);
+        }
+        if ($currentPassword === '' || !password_verify($currentPassword, $row['password_hash'])) {
+            self::recordFailedAttempt($ip);
+            Response::error('Current password is incorrect', 403);
+        }
+        self::clearAttempts($ip);
+        self::assertPasswordPolicy($newPassword);
+        if (password_verify($newPassword, $row['password_hash'])) {
+            Response::error('New password must be different from the current one');
+        }
+
+        $hash = self::storePassword($userId, $newPassword);
+        if (($_SESSION[self::SESSION_KEY] ?? null) === $userId) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_regenerate_id(true);
+            }
+            $_SESSION[self::PASSWORD_KEY] = self::passwordFingerprint($hash);
+        }
+
+        return ['id' => (int) $row['id'], 'username' => $row['username'], 'role' => $row['role']];
+    }
+
+    /**
+     * Admin reset of another user's password. Signs that user out everywhere.
+     * Admins change their own password with changePassword() instead.
+     */
+    public static function resetPassword(int $actorId, int $userId, string $newPassword): array
+    {
+        if ($actorId === $userId) {
+            Response::error('Use Change password to change your own password');
+        }
+        $row = self::userRow($userId);
+        if (!$row) {
+            Response::error('Not found', 404);
+        }
+        self::assertPasswordPolicy($newPassword);
+        self::storePassword($userId, $newPassword);
+
+        return ['id' => (int) $row['id'], 'username' => $row['username'], 'role' => $row['role']];
+    }
+
+    private static function assertPasswordPolicy(string $password): void
+    {
+        if (strlen($password) < 8) {
+            Response::error('Password must be at least 8 characters');
+        }
+        if (strlen($password) > 1024) {
+            Response::error('Password is too long');
+        }
+    }
+
+    private static function userRow(int $userId): ?array
+    {
+        $stmt = Database::pdo()->prepare('SELECT id, username, role, password_hash FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    private static function storePassword(int $userId, string $password): string
+    {
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        Database::pdo()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
+        return $hash;
+    }
+
+    private static function passwordFingerprint(string $hash): string
+    {
+        return hash('sha256', $hash);
     }
 
     public static function audit(int $userId, string $action, ?string $targetPath = null): void

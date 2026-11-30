@@ -1649,7 +1649,70 @@ async function fillMediaGrid(grid, picking, items) {
   });
 }
 
+let resetPasswordUserId = null;
+
+function bindPasswordForms() {
+  const changeModal = document.getElementById('modal-change-password');
+  const changeForm = document.getElementById('change-password-form');
+  document.getElementById('btn-change-password').addEventListener('click', () => {
+    changeForm.reset();
+    changeModal.showModal();
+  });
+  changeForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = document.getElementById('changed-password').value;
+    if (next !== document.getElementById('changed-password-confirm').value) {
+      showStatus(toast, 'New passwords do not match', true);
+      return;
+    }
+    try {
+      await api('api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: document.getElementById('current-password').value,
+          new_password: next,
+        }),
+      });
+      changeForm.reset();
+      changeModal.close();
+      showStatus(toast, 'Password changed');
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+
+  const resetModal = document.getElementById('modal-reset-password');
+  const resetForm = document.getElementById('reset-password-form');
+  resetForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = document.getElementById('reset-password').value;
+    if (next !== document.getElementById('reset-password-confirm').value) {
+      showStatus(toast, 'Passwords do not match', true);
+      return;
+    }
+    try {
+      await api(`api/users/${resetPasswordUserId}/password`, {
+        method: 'POST',
+        body: JSON.stringify({ password: next }),
+      });
+      resetForm.reset();
+      resetModal.close();
+      showStatus(toast, 'Password reset');
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+}
+
+function openResetPassword(user) {
+  resetPasswordUserId = user.id;
+  document.getElementById('reset-password-form').reset();
+  document.getElementById('reset-password-username').textContent = user.username;
+  document.getElementById('modal-reset-password').showModal();
+}
+
 function bindUsers() {
+  bindPasswordForms();
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1677,6 +1740,12 @@ async function loadUsers() {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'btn btn--ghost btn--sm';
+      reset.textContent = 'Reset password';
+      reset.addEventListener('click', () => openResetPassword(u));
+      tr.lastChild.appendChild(reset);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--ghost btn--sm';

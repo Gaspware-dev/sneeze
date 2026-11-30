@@ -591,6 +591,92 @@ expectRejected('archive home rejected', $installDir, 'PageRepository::archive(' 
 expectRejected('delete home rejected', $installDir, 'PageRepository::delete(' . (int) $home['id'] . ');', 'Cannot delete the home page');
 expect('home still present', PageRepository::get((int) $home['id'], false)['slug'], 'index');
 
+// Password change (self, current password required) and admin reset.
+$pwAdmin = Auth::createUser('pw-admin', 'admin-pass-1', 'admin');
+$pwEditor = Auth::createUser('pw-editor', 'editor-pass-1', 'editor');
+$_SESSION = [];
+Auth::login('pw-admin', 'admin-pass-1');
+$pwMe = Auth::user();
+expect('auth user is signed-in admin', $pwMe['username'] ?? null, 'pw-admin');
+expect('auth user hides password hash', array_key_exists('password_hash', $pwMe ?? []), false);
+$otherAdminSession = $_SESSION;
+expectRejected(
+    'change password needs current password',
+    $installDir,
+    'Auth::changePassword(' . $pwAdmin['id'] . ", 'wrong-pass', 'admin-pass-2');",
+    'Current password is incorrect'
+);
+expectRejected(
+    'change password enforces length',
+    $installDir,
+    'Auth::changePassword(' . $pwAdmin['id'] . ", 'admin-pass-1', 'short');",
+    'at least 8 characters'
+);
+expectRejected(
+    'change password rejects same password',
+    $installDir,
+    'Auth::changePassword(' . $pwAdmin['id'] . ", 'admin-pass-1', 'admin-pass-1');",
+    'must be different'
+);
+Database::pdo()->exec('DELETE FROM login_attempts');
+Auth::changePassword((int) $pwAdmin['id'], 'admin-pass-1', 'admin-pass-2');
+$pwHash = static function (int $id): string {
+    $stmt = Database::pdo()->prepare('SELECT password_hash FROM users WHERE id = ?');
+    $stmt->execute([$id]);
+    return (string) $stmt->fetchColumn();
+};
+expect('change password stores new hash', password_verify('admin-pass-2', $pwHash((int) $pwAdmin['id'])), true);
+expect('change password drops old hash', password_verify('admin-pass-1', $pwHash((int) $pwAdmin['id'])), false);
+expect('change password keeps own session', Auth::user()['username'] ?? null, 'pw-admin');
+$currentAdminSession = $_SESSION;
+$_SESSION = $otherAdminSession;
+expect('change password ends other sessions', Auth::user(), null);
+expect('ended session is cleared', isset($_SESSION['sneeze_user_id']), false);
+$_SESSION = $currentAdminSession;
+
+expectRejected(
+    'reset password refuses own account',
+    $installDir,
+    'Auth::resetPassword(' . $pwAdmin['id'] . ', ' . $pwAdmin['id'] . ", 'whatever-123');",
+    'Use Change password'
+);
+expectRejected(
+    'reset password unknown user',
+    $installDir,
+    'Auth::resetPassword(' . $pwAdmin['id'] . ", 999999, 'whatever-123');",
+    'Not found'
+);
+expectRejected(
+    'reset password enforces length',
+    $installDir,
+    'Auth::resetPassword(' . $pwAdmin['id'] . ', ' . $pwEditor['id'] . ", 'short');",
+    'at least 8 characters'
+);
+$_SESSION = [];
+Auth::login('pw-editor', 'editor-pass-1');
+$editorSession = $_SESSION;
+$_SESSION = $currentAdminSession;
+$resetTarget = Auth::resetPassword((int) $pwAdmin['id'], (int) $pwEditor['id'], 'editor-pass-2');
+expect('reset password returns target', $resetTarget['username'], 'pw-editor');
+expect('reset password stores new hash', password_verify('editor-pass-2', $pwHash((int) $pwEditor['id'])), true);
+expect('reset password keeps admin session', Auth::user()['username'] ?? null, 'pw-admin');
+$_SESSION = $editorSession;
+expect('reset password signs target out', Auth::user(), null);
+Auth::login('pw-editor', 'editor-pass-2');
+expect('reset password allows new login', Auth::user()['username'] ?? null, 'pw-editor');
+$_SESSION = [];
+Database::pdo()->exec('DELETE FROM login_attempts');
+
+$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset_password'] as $route => $action) {
+    $start = strpos($apiSource, $route);
+    $chunk = $start === false ? '' : substr($apiSource, $start, 700);
+    expectContains("password route {$action} checks csrf", $chunk, 'Auth::verifyCsrf();');
+    expectContains("password route {$action} is audited", $chunk, "'{$action}'");
+}
+$resetChunk = substr($apiSource, (int) strpos($apiSource, "/password\$#'"), 400);
+expectContains('reset password route requires admin', $resetChunk, 'Auth::requireAdmin();');
+
 $hidden = PageRepository::create([
     'title' => 'Hidden',
     'slug' => 'hidden',
