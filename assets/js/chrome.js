@@ -218,6 +218,7 @@ function renderHeaderPreset() {
   }
   toggles.appendChild(checkbox('Show a search box (searches published pages in the visitor\'s browser)', h.show_search, (v) => { h.show_search = v; }));
   toggles.appendChild(checkbox('Keep the header visible while scrolling', h.sticky, (v) => { h.sticky = v; }));
+  toggles.appendChild(checkbox('Show a language switcher (only when Settings → Languages has two or more)', h.language_switcher !== false, (v) => { h.language_switcher = v; }));
   box.appendChild(toggles);
   if (h.layout !== 'minimal') {
     box.appendChild(el('p', { class: 'muted chrome-editor__hint' },

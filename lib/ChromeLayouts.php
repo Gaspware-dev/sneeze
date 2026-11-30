@@ -45,6 +45,7 @@ class ChromeLayouts
                 'show_menu' => true,
                 'sticky' => false,
                 'show_search' => false,
+                'language_switcher' => true,
                 'cta' => ['label' => '', 'page_id' => 0, 'url' => ''],
             ],
             'footer' => [
@@ -82,6 +83,7 @@ class ChromeLayouts
             'show_menu' => self::flag($h['show_menu'] ?? true),
             'sticky' => self::flag($h['sticky'] ?? false),
             'show_search' => self::flag($h['show_search'] ?? false),
+            'language_switcher' => self::flag($h['language_switcher'] ?? true),
             'cta' => self::link($h['cta'] ?? []),
         ];
 
@@ -129,6 +131,9 @@ class ChromeLayouts
         }
         if ($h['show_search']) {
             $out .= '    ' . SiteSearch::markup('sz-hd__search') . "\n";
+        }
+        if ($h['language_switcher']) {
+            $out .= self::languageSwitcher('    ');
         }
         if ($withCta) {
             $out .= '    ' . self::anchor($h['cta'], 'sz-hd__cta') . "\n";
@@ -210,6 +215,9 @@ class ChromeLayouts
 .sz-nav__item:last-child > .sz-nav__sub { left: auto; right: -.75rem; }
 .sz-nav__item:hover > .sz-nav__sub, .sz-nav__item:focus-within > .sz-nav__sub { display: block; }
 .sz-nav__sub a { display: block; padding: .4rem .75rem; font-weight: 500; }
+.sz-lang__list { list-style: none; margin: 0; padding: 0; display: flex; gap: .25rem .6rem; }
+.sz-hd .sz-lang a { color: var(--sz-hd-muted); font-size: .85rem; font-weight: 600; text-decoration: none; text-transform: uppercase; }
+.sz-hd .sz-lang a:hover, .sz-hd .sz-lang a.is-current { color: var(--sz-hd-fg); }
 .sz-hd__cta { display: inline-flex; align-items: center; padding: .55rem 1.15rem; border-radius: 999px; background: var(--color-brand, #d04c4c); color: var(--color-white, #fff) !important; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .sz-hd--brand .sz-hd__cta { background: var(--color-white, #fff); color: var(--color-brand, #d04c4c) !important; }
 .sz-hd__cta:hover { filter: brightness(.94); }
@@ -328,6 +336,18 @@ JS;
         $out .= $pad . "  </ul>\n";
         $out .= $pad . "</nav>\n";
         return $out;
+    }
+
+    /**
+     * Language links from the {{#each languages}} list. Renders nothing unless the site has two
+     * or more languages, so it is safe to leave on.
+     */
+    private static function languageSwitcher(string $pad): string
+    {
+        $link = '<a href="{{url}}" hreflang="{{code}}" lang="{{code}}" title="{{label}}"'
+            . '{{#if current}} class="is-current" aria-current="true"{{/if}}>{{code}}</a>';
+        return $pad . '{{#if languages}}<nav class="sz-lang" aria-label="Language"><ul class="sz-lang__list">'
+            . '{{#each languages}}<li>' . $link . '</li>{{/each}}</ul></nav>{{/if}}' . "\n";
     }
 
     /** @param list<array{label: string, page_id: int, url: string}> $links */

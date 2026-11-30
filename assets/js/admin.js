@@ -8,6 +8,7 @@ import { bindBackups, loadBackups } from './backup.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
+import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
 import { loadDeploy } from './deploy.js';
 import {
@@ -139,9 +140,14 @@ async function init() {
     bindSettings();
     bindPlugins();
     bindImport();
+    bindLanguagesSettings(async () => {
+      await loadPages();
+      syncLanguageForm();
+    });
     await Promise.all([
       loadTypes(),
       loadTemplates(),
+      loadLanguages().catch(() => {}),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
@@ -290,7 +296,32 @@ function syncDraftForm() {
   syncChromeModeUi();
 }
 
+function syncLanguageForm() {
+  if (!state.page) return;
+  renderPageLanguage(state.page, state.pages, {
+    onChange: () => markDirty(),
+    onTranslate: (lang) => translateCurrentPage(lang),
+  });
+}
+
+async function translateCurrentPage(lang) {
+  if (!state.page) return;
+  try {
+    if (state.dirty) await saveDraft(true);
+    const copy = (await api(`api/pages/${state.page.id}/translate`, {
+      method: 'POST',
+      body: JSON.stringify({ lang }),
+    })).page;
+    await loadPages();
+    await openPage(copy.id);
+    showStatus(toast, 'Translation created as a draft copy. Translate its text, then publish.');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
 function syncSocialForm() {
+  syncLanguageForm();
   document.getElementById('page-og-title').value = state.page.og_title || '';
   document.getElementById('page-og-image').value = state.page.og_image || '';
   document.getElementById('page-canonical').value = state.page.canonical_url || '';
@@ -586,7 +617,7 @@ async function loadPages() {
     pages.forEach((page) => {
       const opt = document.createElement('option');
       opt.value = page.id;
-      opt.textContent = page.title;
+      opt.textContent = pageLabel(page);
       if (state.page && page.id === state.page.id) opt.selected = true;
       group.appendChild(opt);
     });
@@ -1094,6 +1125,7 @@ async function refreshPreview() {
         noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
+        lang: state.page.lang || '',
         template: state.templates.find((t) => t.id === state.page.template_id) || null,
         blocks: state.page.blocks,
       }),
@@ -1137,6 +1169,8 @@ async function saveDraft(silent) {
         unpublish_at: state.page.unpublish_at || '',
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
+        ...(state.page.lang !== undefined ? { lang: state.page.lang } : {}),
+        ...(state.page.translation_of !== undefined ? { translation_of: state.page.translation_of } : {}),
         blocks: state.page.blocks,
       }),
     });

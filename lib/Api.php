@@ -244,6 +244,14 @@ class Api
             Response::json(['page' => $page]);
         }
 
+        if (preg_match('#^/api/pages/(\d+)/translate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $page = Languages::translate((int) $m[1], (string) ($body['lang'] ?? ''));
+            Auth::audit((int) $user['id'], 'translate_page', $page['slug']);
+            Response::json(['page' => $page]);
+        }
+
         if (preg_match('#^/api/pages/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $id = (int) $m[1];
@@ -615,6 +623,18 @@ class Api
             Auth::requireAdmin();
             Scheduler::regenerateToken();
             Response::json(['schedule' => Scheduler::status() + ['token' => Scheduler::token()]]);
+        }
+
+        if ($uri === '/api/languages' && $method === 'GET') {
+            Response::json(['languages' => Languages::settings()]);
+        }
+
+        if ($uri === '/api/languages' && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $settings = Languages::save(self::jsonBody());
+            Auth::audit((int) $user['id'], 'languages', implode(',', array_column($settings['items'], 'code')));
+            Response::json(['languages' => $settings]);
         }
 
         if ($uri === '/api/site-files' && $method === 'GET') {

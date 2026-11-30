@@ -279,6 +279,7 @@ SQL);
         self::ensurePageSocialColumns($pdo);
         self::ensureMediaLibrary($pdo);
         self::ensurePageScheduleColumns($pdo);
+        self::ensurePageLanguageColumns($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
@@ -668,6 +669,25 @@ SQL);
         }
         $pdo->exec('CREATE INDEX IF NOT EXISTS media_folder ON media(folder_id)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS media_sha1 ON media(sha1)');
+    }
+
+    /**
+     * Multilingual sites: pages.lang is the page's language code ('' follows the default language)
+     * and pages.translation_group ties the versions of one page together. Added by column check
+     * so it does not compete with other schema versions.
+     */
+    private static function ensurePageLanguageColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['lang'])) {
+            $pdo->exec("ALTER TABLE pages ADD COLUMN lang TEXT NOT NULL DEFAULT ''");
+        }
+        if (!isset($cols['translation_group'])) {
+            $pdo->exec('ALTER TABLE pages ADD COLUMN translation_group INTEGER');
+        }
     }
 
     /**

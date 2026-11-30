@@ -3288,6 +3288,95 @@ expect('form captcha token required', Forms::submit(['name' => 'A', '_elapsed' =
 Config::set('forms_captcha_provider', 'none');
 Config::set('forms_captcha_secret', '');
 
+// Multilingual sites: languages, translation links, language paths, hreflang, sitemap, menu, switcher
+expect('languages off by default', Languages::enabled(), false);
+expect('languages off: no switcher', Languages::switcher($home), []);
+expect('language code cleaned', Languages::cleanCode(' PT-br '), 'pt-br');
+expect('language code rejects junk', Languages::cleanCode('../x'), '');
+$mlSettings = Languages::save(['items' => [
+    ['code' => 'EN', 'label' => 'English'],
+    ['code' => 'no', 'label' => 'Norsk'],
+    ['code' => 'no', 'label' => 'dup'],
+    ['code' => '!!', 'label' => 'bad'],
+]]);
+expect('languages saved', array_column($mlSettings['items'], 'code'), ['en', 'no']);
+expect('first language is default', $mlSettings['default'], 'en');
+expect('languages on', Languages::enabled(), true);
+expect('default slug unchanged', Languages::slugFor('about', 'en'), 'about');
+expect('language slug prefixed', Languages::slugFor('about', 'no'), 'no/about');
+expect('language slug not double prefixed', Languages::slugFor('no/about', 'no'), 'no/about');
+expect('language home slug', Languages::slugFor('index', 'no'), 'no/index');
+
+$mlAbout = PageRepository::create(['title' => 'About', 'slug' => 'ml-about', 'template_id' => $home['template_id']]);
+$mlOm = PageRepository::create([
+    'title' => 'Om oss', 'slug' => 'ml-om-oss', 'lang' => 'no', 'translation_of' => $mlAbout['id'],
+    'template_id' => $home['template_id'],
+]);
+expect('translation slug under language', $mlOm['slug'], 'no/ml-om-oss');
+expect('translation lang stored', $mlOm['lang'], 'no');
+expect('translations share a group', $mlOm['translation_group'], PageRepository::get((int) $mlAbout['id'], false)['translation_group']);
+expect('page without language follows default', Languages::pageLang($mlAbout), 'en');
+expect('versions keyed by language', array_keys(Languages::versions($mlAbout)), ['en', 'no']);
+$mlNoHome = PageRepository::create([
+    'title' => 'Hjem', 'slug' => 'index', 'lang' => 'no', 'translation_of' => $home['id'],
+    'template_id' => $home['template_id'],
+]);
+expect('language home slug stored', $mlNoHome['slug'], 'no/index');
+expect('switcher lists languages', array_column(Languages::switcher($mlAbout, '/'), 'code'), ['en', 'no']);
+expect('switcher links the translation', Languages::switcher($mlAbout, '/')[1]['url'], 'no/ml-om-oss.html');
+expect('switcher marks current', array_column(Languages::switcher($mlOm, '/'), 'current'), [false, true]);
+
+$mlEn = PageRepository::create(['title' => 'Only English', 'slug' => 'ml-only-en', 'template_id' => $home['template_id']]);
+expect('switcher falls back to language home', Languages::switcher($mlEn, '/')[1]['url'], 'no/index.html');
+expect('switcher marks untranslated', Languages::switcher($mlEn, '/')[1]['translated'], false);
+$mlCopy = Languages::translate((int) $mlEn['id'], 'no');
+expect('translate copies into language', [$mlCopy['lang'], $mlCopy['slug'], $mlCopy['title']], ['no', 'no/ml-only-en', 'Only English']);
+expect('translate links the copy', array_keys(Languages::versions($mlEn)), ['en', 'no']);
+Languages::unlink((int) $mlCopy['id']);
+expect('unlink leaves the page alone', Languages::versions($mlEn) === [Languages::pageLang($mlEn) => PageRepository::get((int) $mlEn['id'], false)], true);
+
+$mlPublisher = new Publisher();
+Config::set('site_url', 'https://example.test');
+$mlPublisher->publishPage((int) $mlAbout['id']);
+$mlPublisher->publishPage((int) $mlOm['id']);
+$mlPublisher->publishPage((int) $mlNoHome['id']);
+$mlPublisher->publishPage((int) $home['id']);
+expect('translation published under language path', is_file($siteRoot . '/no/ml-om-oss.html'), true);
+expect('language home published', is_file($siteRoot . '/no/index.html'), true);
+$mlHtmlEn = file_get_contents($siteRoot . '/ml-about.html') ?: '';
+$mlHtmlNo = file_get_contents($siteRoot . '/no/ml-om-oss.html') ?: '';
+expectContains('html lang default', $mlHtmlEn, '<html lang="en"');
+expectContains('html lang translation', $mlHtmlNo, '<html lang="no"');
+expectContains('hreflang en on default page', $mlHtmlEn, '<link rel="alternate" hreflang="en" href="https://example.test/ml-about.html">');
+expectContains('hreflang no on default page', $mlHtmlEn, '<link rel="alternate" hreflang="no" href="https://example.test/no/ml-om-oss.html">');
+expectContains('hreflang x-default', $mlHtmlNo, '<link rel="alternate" hreflang="x-default" href="https://example.test/ml-about.html">');
+$mlPublisher->publishPage((int) $mlEn['id']);
+expect('no hreflang without translations', str_contains((string) file_get_contents($siteRoot . '/ml-only-en.html'), '<link rel="alternate"'), false);
+$mlSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expectContains('sitemap declares xhtml', $mlSitemap, 'xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+expectContains('sitemap lists language page', $mlSitemap, '<loc>https://example.test/no/ml-om-oss.html</loc>');
+expectContains('sitemap alternates', $mlSitemap, '<xhtml:link rel="alternate" hreflang="no" href="https://example.test/no/ml-om-oss.html"/>');
+expectContains('header preset has language switcher', ChromeLayouts::renderHeader(ChromeLayouts::defaults()['header']), '{{#each languages}}');
+expect('header switcher can be off', str_contains(ChromeLayouts::renderHeader(['language_switcher' => false]), 'languages'), false);
+$mlCompiled = (new Compiler())->compilePage((int) $mlOm['id'], false);
+expectContains('switcher rendered in header', $mlCompiled, 'hreflang="en" lang="en"');
+expectContains('switcher marks current language', $mlCompiled, 'class="is-current" aria-current="true">no</a>');
+
+// Menus show each reader their own language
+$mlMenu = static fn (array $page): array => array_column(NavRepository::build($page, '/', ['mode' => 'auto', 'items' => []]), 'slug');
+expect('auto menu lists default language pages', in_array('ml-about', $mlMenu($mlAbout), true) && !in_array('no/ml-om-oss', $mlMenu($mlAbout), true), true);
+expect('auto menu lists translated pages', in_array('no/ml-om-oss', $mlMenu($mlOm), true) && !in_array('ml-about', $mlMenu($mlOm), true), true);
+$mlCustom = ['mode' => 'custom', 'items' => [['type' => 'page', 'page_id' => $mlAbout['id'], 'children' => []]]];
+expect('custom menu swaps in the translation', array_column(NavRepository::build($mlOm, '/', $mlCustom), 'slug'), ['no/ml-om-oss']);
+expect('custom menu skips untranslated pages', NavRepository::build($mlNoHome, '/', ['mode' => 'custom', 'items' => [['type' => 'page', 'page_id' => $mlEn['id'], 'children' => []]]]), []);
+
+// Two versions in one language are refused, and a language in use cannot be removed
+expectRejected('same language link refused', $installDir, 'Languages::link(' . (int) $mlAbout['id'] . ', ' . (int) $mlEn['id'] . ');', 'Both pages are written in English');
+expectRejected('language in use kept', $installDir, 'Languages::save(["items" => [["code" => "en"], ["code" => "de"]]]);', 'before removing it');
+Config::set('languages', []);
+Config::save();
+expect('languages off again', Languages::enabled(), false);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

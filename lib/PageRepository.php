@@ -64,6 +64,8 @@ class PageRepository
         foreach (['publish_at', 'unpublish_at'] as $key) {
             $row[$key] = ($row[$key] ?? '') === '' ? null : (string) $row[$key];
         }
+        $row['lang'] = (string) ($row['lang'] ?? '');
+        $row['translation_group'] = !empty($row['translation_group']) ? (int) $row['translation_group'] : null;
         $publishedSlug = $row['published_slug'] ?? null;
         $row['published_slug'] = ($publishedSlug === null || $publishedSlug === '') ? null : (string) $publishedSlug;
         $archived = $row['archived_at'] ?? null;
@@ -128,6 +130,10 @@ class PageRepository
         if ($title === '' || $slug === '') {
             Response::error('title required');
         }
+        $lang = self::requestedLang($body, '');
+        if ($lang !== '') {
+            $slug = Languages::slugFor($slug, $lang);
+        }
         $templateId = (int) ($body['template_id'] ?? 0);
         if ($templateId < 1) {
             $first = Database::pdo()->query('SELECT id FROM templates ORDER BY id LIMIT 1')->fetch();
@@ -168,9 +174,42 @@ class PageRepository
             Response::error('Page slug already exists', 409);
         }
 
-        $page = self::get((int) Database::pdo()->lastInsertId());
+        $newId = (int) Database::pdo()->lastInsertId();
+        self::applyLanguage($newId, $body, $lang);
+
+        $page = self::get($newId);
         self::notifySaved($page, true);
         return $page;
+    }
+
+    /**
+     * The language a request asks for, or $current when it does not mention one. Unknown codes
+     * are refused; the default language is stored as given so it keeps working if the default moves.
+     */
+    private static function requestedLang(array $body, string $current): string
+    {
+        if (!array_key_exists('lang', $body)) {
+            return $current;
+        }
+        $lang = Languages::cleanCode($body['lang']);
+        if ($lang !== '' && !in_array($lang, Languages::codes(), true)) {
+            Response::error('Unknown language "' . $lang . '"');
+        }
+        return $lang;
+    }
+
+    /** Store a page's language and translation link from a create or update request. */
+    private static function applyLanguage(int $id, array $body, string $lang): void
+    {
+        Database::pdo()->prepare('UPDATE pages SET lang = ? WHERE id = ?')->execute([$lang, $id]);
+        if (array_key_exists('translation_of', $body)) {
+            $other = (int) $body['translation_of'];
+            if ($other > 0) {
+                Languages::link($id, $other);
+            } else {
+                Languages::unlink($id);
+            }
+        }
     }
 
     public static function update(int $id, array $body): array
@@ -186,6 +225,10 @@ class PageRepository
         }
         if ($page['slug'] === 'index' && $slug !== 'index') {
             Response::error('The home page keeps the slug index');
+        }
+        $lang = self::requestedLang($body, (string) $page['lang']);
+        if ($lang !== '' && ($lang !== $page['lang'] || isset($body['slug']))) {
+            $slug = Languages::slugFor($slug, $lang);
         }
         $templateId = (int) ($body['template_id'] ?? $page['template_id']);
         if ($templateId !== (int) $page['template_id']) {
@@ -260,6 +303,7 @@ class PageRepository
             Response::error('Page slug already exists', 409);
         }
 
+        self::applyLanguage($id, $body, $lang);
         if (isset($body['blocks']) && is_array($body['blocks'])) {
             self::saveTree($id, $body['blocks']);
         }

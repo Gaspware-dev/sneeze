@@ -138,6 +138,13 @@ $user = Auth::user();
             <label for="page-slug">Slug</label>
             <input type="text" id="page-slug">
           </div>
+          <div class="contact-form__field hidden" id="page-language-field">
+            <label for="page-lang">Language</label>
+            <select id="page-lang"></select>
+            <label for="page-translation-of" style="margin-top:0.5rem">Translation of</label>
+            <select id="page-translation-of"></select>
+            <div id="page-translate-buttons" style="margin-top:0.5rem"></div>
+          </div>
           <div class="contact-form__field">
             <label for="page-seo">SEO description</label>
             <textarea id="page-seo" rows="2"></textarea>
@@ -625,6 +632,20 @@ $user = Auth::user();
         <p class="muted">Taken automatically before each restore. The last 5 are kept.</p>
         <ul class="backup-safety-list" id="backup-safety-list" style="padding-left:1.25rem"></ul>
       </div>
+    </section>
+    <section class="card card--flat" id="languages-settings" style="margin-top:1.5rem">
+      <h3>Languages</h3>
+      <p class="muted">One language per line: a code, then a name (<code>en English</code>). The first line is the default language and publishes at the top of the site; every other language publishes under its code (<code>/no/about.html</code>). Leave empty for a single-language site. Each page is then written in one language, and its translations are linked from the page editor. Search engines get hreflang links and sitemap alternates once the site address is set below.</p>
+      <form id="languages-form">
+        <div class="contact-form__field">
+          <label for="languages-list">Languages</label>
+          <textarea id="languages-list" rows="4" spellcheck="false" placeholder="en English&#10;no Norsk"></textarea>
+        </div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save languages</button>
+        </div>
+        <p class="contact-form__status hidden" id="languages-status" role="status"></p>
+      </form>
     </section>
     <section class="card card--flat site-files" id="site-files" style="margin-top:1.5rem">
       <h3>Search engines &amp; AI</h3>
