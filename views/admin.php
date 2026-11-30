@@ -422,7 +422,7 @@ $user = Auth::user();
     </section>
     <section class="card card--flat nav-settings" id="nav-settings" style="margin-top:1.5rem">
       <h3>Navigation</h3>
-      <p class="muted">Choose which pages the site menu links to, rename items, and nest pages as subitems.</p>
+      <p class="muted">Choose which pages the site menu links to, add custom links, rename items, and nest items as subitems.</p>
       <fieldset class="nav-settings__mode">
         <legend class="sr-only">Menu contents</legend>
         <label class="toolchain-check" for="nav-mode-auto">
@@ -431,19 +431,26 @@ $user = Auth::user();
         </label>
         <label class="toolchain-check" for="nav-mode-custom">
           <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
-          Choose pages, labels and subitems
+          Choose pages, custom links, labels and subitems
         </label>
       </fieldset>
       <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
       <div class="nav-editor hidden" id="nav-editor">
         <ul class="nav-editor__list" id="nav-items"></ul>
         <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
-        <p class="muted">Leave a label empty to use the page title. Use → to make an item a subitem of the one above it.</p>
+        <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
         <div class="nav-editor__add">
           <label class="sr-only" for="nav-add-page">Page to add</label>
           <select id="nav-add-page"></select>
           <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
         </div>
+        <form class="nav-editor__add" id="nav-add-link-form">
+          <label class="sr-only" for="nav-link-label">Custom link label</label>
+          <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
+          <label class="sr-only" for="nav-link-url">Custom link address</label>
+          <input type="text" id="nav-link-url" placeholder="https://… or #section" maxlength="2000" spellcheck="false">
+          <button type="submit" class="btn btn--ghost btn--sm">Add custom link</button>
+        </form>
       </div>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>

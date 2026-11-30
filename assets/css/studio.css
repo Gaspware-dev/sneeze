@@ -791,6 +791,24 @@ body.nav-collapsed .studio-sidebar {
   align-items: center;
 }
 
+.nav-editor__add + .nav-editor__add {
+  margin-top: 0.5rem;
+}
+
+.nav-editor__add input,
+.nav-editor__url {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.nav-editor__url.is-invalid {
+  border-color: var(--color-brand-red);
+}
+
 .nav-editor__add select {
   flex: 1 1 12rem;
   min-width: 0;
