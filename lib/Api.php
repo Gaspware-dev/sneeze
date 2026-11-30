@@ -492,6 +492,10 @@ class Api
             Response::json(['ok' => true]);
         }
 
+        if (str_starts_with($uri, '/api/server')) {
+            self::handleServer($method, $uri, $user);
+        }
+
         if ($uri === '/api/settings' && $method === 'GET') {
             Auth::requireAdmin();
             $settings = Config::all();
@@ -575,6 +579,49 @@ class Api
             $settings = Config::all();
             $settings['version'] = Version::current();
             Response::json(['settings' => $settings]);
+        }
+
+        Response::error('Not found', 404);
+    }
+
+    /** Settings → Server rules: the site's .htaccess and its nginx/Caddy/Traefik equivalents. */
+    private static function handleServer(string $method, string $uri, array $user): void
+    {
+        Auth::requireAdmin();
+
+        if ($uri === '/api/server' && $method === 'GET') {
+            Response::json([
+                'htaccess' => ServerConfig::read(),
+                'server' => ServerConfig::serverInfo(),
+                'rules' => ServerConfig::rules(),
+            ]);
+        }
+
+        if ($uri === '/api/server/check' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Response::json(['detection' => ServerConfig::detect()]);
+        }
+
+        if ($uri === '/api/server/rules' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            Response::json(['rules' => ServerConfig::rules((string) ($body['content'] ?? ''))]);
+        }
+
+        $isSave = $uri === '/api/server/htaccess' && $method === 'PUT';
+        $isRestore = $uri === '/api/server/htaccess/restore' && $method === 'POST';
+        if ($isSave || $isRestore) {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            try {
+                $htaccess = $isSave
+                    ? ServerConfig::save((string) ($body['content'] ?? ''))
+                    : ServerConfig::restore((string) ($body['backup'] ?? ''));
+            } catch (InvalidArgumentException | RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], $isSave ? 'save_htaccess' : 'restore_htaccess', $isSave ? '' : (string) ($body['backup'] ?? ''));
+            Response::json(['htaccess' => $htaccess, 'rules' => ServerConfig::rules()]);
         }
 
         Response::error('Not found', 404);

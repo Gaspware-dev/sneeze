@@ -824,3 +824,45 @@ body.nav-collapsed .studio-sidebar {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Server rules (.htaccess) */
+.server-rules__check {
+  margin: 0.75rem 0 1rem;
+}
+
+.server-rules__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.server-rules__row select {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.server-rules__warnings {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.75rem 0.75rem 2rem;
+  font-size: 0.875rem;
+  border-radius: var(--radius);
+  background: var(--color-brand-red-soft);
+}
+
+.server-rules__other {
+  margin-top: 1.25rem;
+}
+
+.server-rules__other summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+#server-rules-output,
+#htaccess-content {
+  width: 100%;
+  white-space: pre;
+  overflow-x: auto;
+}
