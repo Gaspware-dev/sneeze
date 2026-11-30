@@ -861,6 +861,33 @@ $repoPlugins = dirname(__DIR__) . '/plugins/example';
 $parsedExample = PluginManifest::parse($repoPlugins);
 expect('plugin asset uri kept', Plugins::normalizeUri('/plugin-assets/example/panel.js', '/plugin-assets/example/panel.js'), '/plugin-assets/example/panel.js');
 expect('subdir api uri stripped', Plugins::normalizeUri('/sneeze/api/plugins', '/sneeze/index.php'), '/api/plugins');
+
+// Admin URLs must never start with "//" (a protocol-relative URL to host "login").
+$savedScript = $_SERVER['SCRIPT_NAME'] ?? null;
+foreach ([
+    'root index' => ['/index.php', '', '/login', '/', '/assets'],
+    'root router' => ['/router.php', '', '/login', '/', '/assets'],
+    'relative script' => ['index.php', '', '/login', '/', '/assets'],
+    'windows root' => ['\\index.php', '', '/login', '/', '/assets'],
+    'windows subfolder' => ['\\sneeze\\index.php', '/sneeze', '/sneeze/login', '/sneeze/', '/sneeze/assets'],
+    'subfolder' => ['/sneeze/index.php', '/sneeze', '/sneeze/login', '/sneeze/', '/sneeze/assets'],
+    'nested subfolder' => ['/site/sneeze/index.php', '/site/sneeze', '/site/sneeze/login', '/site/sneeze/', '/site/sneeze/assets'],
+] as $auCase => [$auScript, $auBase, $auLogin, $auHome, $auAssets]) {
+    $_SERVER['SCRIPT_NAME'] = $auScript;
+    expect("admin base path {$auCase}", Config::sneezeBasePath(), $auBase);
+    expect("admin login url {$auCase}", Config::adminUrl('login'), $auLogin);
+    expect("admin login url leading slash {$auCase}", Config::adminUrl('/login'), $auLogin);
+    expect("admin home url {$auCase}", Config::adminUrl(), $auHome);
+    expect("admin asset base {$auCase}", Config::adminUrl('assets'), $auAssets);
+    expect("admin url not protocol-relative {$auCase}", str_starts_with(Config::adminUrl('login'), '//'), false);
+}
+unset($auScript, $auBase, $auLogin, $auHome, $auAssets, $auCase);
+if ($savedScript === null) {
+    unset($_SERVER['SCRIPT_NAME']);
+} else {
+    $_SERVER['SCRIPT_NAME'] = $savedScript;
+}
+expect('index.php has no hand-built base joins', str_contains((string) file_get_contents(dirname(__DIR__) . '/index.php'), "?: '/') . '/"), false);
 expect('example manifest id', $parsedExample['id'], 'example');
 expect('example manifest api', $parsedExample['api'], PluginApi::VERSION);
 $exampleTone = null;
