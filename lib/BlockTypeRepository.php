@@ -83,6 +83,22 @@ class BlockTypeRepository
         return self::get((int) Database::pdo()->lastInsertId());
     }
 
+    /** Copy a block type (system ones too) as an editable custom type with a free slug. */
+    public static function duplicate(int $id): array
+    {
+        $source = self::get($id);
+        return self::save([
+            'name' => $source['name'] . ' (copy)',
+            'slug' => TemplateRepository::uniqueSlug('block_types', $source['slug'] . '-copy'),
+            'category' => $source['category'],
+            'icon' => $source['icon'],
+            'schema' => $source['schema'],
+            'html' => $source['html'],
+            'css' => $source['css'],
+            'js' => $source['js'],
+        ]);
+    }
+
     public static function delete(int $id): void
     {
         $type = self::get($id);

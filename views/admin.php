@@ -64,6 +64,7 @@ $user = Auth::user();
       <select id="page-select"></select>
     </label>
     <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>

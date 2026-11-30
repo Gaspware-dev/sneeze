@@ -159,6 +159,13 @@ class Api
             Response::json(['page' => PageRepository::get($id, false)]);
         }
 
+        if (preg_match('#^/api/pages/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $page = PageRepository::duplicate((int) $m[1]);
+            Auth::audit((int) $user['id'], 'duplicate_page', $page['slug']);
+            Response::json(['page' => $page]);
+        }
+
         if (preg_match('#^/api/pages/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $id = (int) $m[1];
@@ -234,6 +241,12 @@ class Api
             Response::json(['template' => TemplateRepository::save(self::jsonBody())]);
         }
 
+        if (preg_match('#^/api/templates/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Response::json(['template' => TemplateRepository::duplicate((int) $m[1])]);
+        }
+
         if (preg_match('#^/api/templates/(\d+)$#', $uri, $m)) {
             Auth::requireAdmin();
             $id = (int) $m[1];
@@ -261,6 +274,12 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             Response::json(['block_type' => BlockTypeRepository::save(self::jsonBody())]);
+        }
+
+        if (preg_match('#^/api/block-types/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Response::json(['block_type' => BlockTypeRepository::duplicate((int) $m[1])]);
         }
 
         if (preg_match('#^/api/block-types/(\d+)$#', $uri, $m)) {

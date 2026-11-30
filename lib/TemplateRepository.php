@@ -46,6 +46,19 @@ class TemplateRepository
         return self::get((int) Database::pdo()->lastInsertId());
     }
 
+    /** Copy a template under "(copy)" with a free slug. */
+    public static function duplicate(int $id): array
+    {
+        $source = self::get($id);
+        return self::save([
+            'name' => $source['name'] . ' (copy)',
+            'slug' => self::uniqueSlug('templates', $source['slug'] . '-copy'),
+            'html' => $source['html'],
+            'css' => $source['css'],
+            'js' => $source['js'],
+        ]);
+    }
+
     public static function delete(int $id): void
     {
         $used = Database::pdo()->prepare('SELECT COUNT(*) FROM pages WHERE template_id = ?');
@@ -61,5 +74,26 @@ class TemplateRepository
         $value = strtolower(trim($value));
         $value = preg_replace('/[^a-z0-9]+/', '-', $value) ?? '';
         return trim($value, '-');
+    }
+
+    /**
+     * The first free slug in a table: $base, then $base-2, $base-3, ...
+     */
+    public static function uniqueSlug(string $table, string $base): string
+    {
+        if (!in_array($table, ['pages', 'templates', 'block_types'], true)) {
+            throw new InvalidArgumentException('Unknown slug table');
+        }
+        $stmt = Database::pdo()->prepare("SELECT 1 FROM $table WHERE slug = ?");
+        $candidate = $base;
+        for ($n = 2; ; $n++) {
+            $stmt->execute([$candidate]);
+            $taken = $stmt->fetchColumn() !== false;
+            $stmt->closeCursor();
+            if (!$taken) {
+                return $candidate;
+            }
+            $candidate = $base . '-' . $n;
+        }
     }
 }

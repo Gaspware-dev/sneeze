@@ -78,6 +78,7 @@ function syncPageActions() {
   archiveBtn.textContent = archived ? 'Restore' : 'Archive';
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
+  document.getElementById('btn-duplicate-page').disabled = !page;
   publishBtn.disabled = archived;
   const historyBtn = document.getElementById('btn-history');
   historyBtn.disabled = !page || archived;
@@ -190,6 +191,7 @@ function bindShell() {
   document.getElementById('btn-new-page').addEventListener('click', () => {
     document.getElementById('modal-new-page').showModal();
   });
+  document.getElementById('btn-duplicate-page').addEventListener('click', () => duplicateCurrentPage());
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
   document.getElementById('btn-history').addEventListener('click', () => openHistory());
   document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
@@ -798,13 +800,18 @@ function outlineItem(node) {
   const ops = document.createElement('div');
   ops.className = 'outline-item__ops';
   [
-    ['↑', () => moveBlock(node.id, -1)],
-    ['↓', () => moveBlock(node.id, 1)],
-    ['✕', () => removeBlock(node.id)],
-  ].forEach(([text, fn]) => {
+    ['↑', () => moveBlock(node.id, -1), 'Move up'],
+    ['↓', () => moveBlock(node.id, 1), 'Move down'],
+    ['⧉', () => duplicateBlock(node.id), 'Duplicate block'],
+    ['✕', () => removeBlock(node.id), 'Remove block'],
+  ].forEach(([text, fn, label]) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = text;
+    if (label) {
+      b.title = label;
+      b.setAttribute('aria-label', label);
+    }
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       fn();
@@ -861,6 +868,30 @@ function moveBlock(id, dir) {
   found.list.splice(next, 0, item);
   markDirty();
   renderOutline();
+}
+
+function cloneBlockNode(node, parentId) {
+  const copy = {
+    ...node,
+    id: state.tempId,
+    parent_id: parentId ?? null,
+    data: JSON.parse(JSON.stringify(node.data || {})),
+  };
+  state.tempId -= 1;
+  copy.children = (node.children || []).map((child) => cloneBlockNode(child, copy.id));
+  return copy;
+}
+
+function duplicateBlock(id) {
+  if (!state.page) return;
+  const found = locate(state.page.blocks || [], id);
+  if (!found) return;
+  const copy = cloneBlockNode(found.node, found.node.parent_id ?? found.parent?.id ?? null);
+  found.list.splice(found.index + 1, 0, copy);
+  state.selectedId = copy.id;
+  markDirty();
+  renderOutline();
+  renderWrite();
 }
 
 function removeBlock(id) {
@@ -1112,6 +1143,23 @@ async function archiveOrRestorePage() {
   }
 }
 
+async function duplicateCurrentPage() {
+  const page = state.page;
+  if (!page) return;
+  try {
+    if (state.dirty) {
+      await saveDraft(true);
+      if (state.dirty) return;
+    }
+    const copy = (await api(`api/pages/${page.id}/duplicate`, { method: 'POST' })).page;
+    await loadPages();
+    await openPage(copy.id);
+    showStatus(toast, `Duplicated as ${copy.title}`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
 async function deleteCurrentPage() {
   const page = state.page;
   if (!page || isHomePage(page) || !isAdmin()) return;
@@ -1357,6 +1405,23 @@ function renderLibrary(selected = null, kind = null) {
   title.textContent = selected.name;
   form.innerHTML = libraryForm(selected, kind);
   mountLibraryCode(form);
+  form.querySelector('[data-library-duplicate]')?.addEventListener('click', async () => {
+    try {
+      let copy;
+      if (kind === 'template') {
+        copy = (await api(`api/templates/${selected.id}/duplicate`, { method: 'POST' })).template;
+        await loadTemplates();
+      } else {
+        copy = (await api(`api/block-types/${selected.id}/duplicate`, { method: 'POST' })).block_type;
+        await loadTypes();
+      }
+      showStatus(toast, `Duplicated as ${copy.name}`);
+      const list = kind === 'template' ? state.templates : state.blockTypes;
+      renderLibrary(list.find((x) => x.id === copy.id) || copy, kind);
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
   form.querySelector('form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1398,7 +1463,10 @@ function libraryForm(item, kind) {
       <div class="contact-form__field"><label>HTML</label><textarea name="html" rows="10">${escapeHtml(item.html || '')}</textarea></div>
       <div class="contact-form__field"><label>CSS</label><textarea name="css" rows="8">${escapeHtml(item.css || '')}</textarea></div>
       <div class="contact-form__field"><label>JS</label><textarea name="js" rows="6">${escapeHtml(item.js || '')}</textarea></div>
-      <div class="contact-form__actions"><button class="btn btn--primary" type="submit">Save</button></div>
+      <div class="contact-form__actions">
+        <button class="btn btn--primary" type="submit">Save</button>
+        <button class="btn btn--ghost" type="button" data-library-duplicate>Duplicate</button>
+      </div>
     </form>
   `;
 }

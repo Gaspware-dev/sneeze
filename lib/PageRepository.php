@@ -198,6 +198,81 @@ class PageRepository
         return $page;
     }
 
+    /**
+     * Copy a page as a new draft: settings, chrome and the whole block tree. Revisions and the
+     * archive flag are not copied. The copy gets "(copy)" in its title and a free "-copy" slug.
+     */
+    public static function duplicate(int $id): array
+    {
+        $source = self::get($id, false);
+        $title = $source['title'] . ' (copy)';
+        $seoTitle = (string) ($source['seo_title'] ?? '');
+        $slug = TemplateRepository::uniqueSlug('pages', $source['slug'] . '-copy');
+        $pdo = Database::pdo();
+
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare(
+                'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
+                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
+            )->execute([
+                $title,
+                $slug,
+                $source['template_id'],
+                ($seoTitle === '' || $seoTitle === $source['title']) ? $title : $seoTitle,
+                (string) $source['seo_description'],
+                (string) $source['custom_css'],
+                (string) $source['custom_js'],
+                $source['header_mode'],
+                $source['footer_mode'],
+                $source['header_html'],
+                $source['footer_html'],
+                Json::encode($source['disabled_stylesheet_ids']),
+                Json::encode($source['disabled_script_ids']),
+            ]);
+            $newId = (int) $pdo->lastInsertId();
+
+            $rows = $pdo->prepare('SELECT * FROM page_blocks WHERE page_id = ? ORDER BY sort_order, id');
+            $rows->execute([$id]);
+            $byParent = [];
+            foreach ($rows->fetchAll() as $row) {
+                $byParent[(int) ($row['parent_id'] ?? 0)][] = $row;
+            }
+            $insert = $pdo->prepare(
+                'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json, cms_source_id, cms_entry_key)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            );
+            $copy = function (int $oldParent, ?int $newParent) use (&$copy, $byParent, $insert, $pdo, $newId): void {
+                foreach ($byParent[$oldParent] ?? [] as $row) {
+                    $insert->execute([
+                        $newId,
+                        (int) $row['block_type_id'],
+                        $newParent,
+                        $row['slot'],
+                        (int) $row['sort_order'],
+                        $row['data_json'],
+                        $row['cms_source_id'],
+                        $row['cms_entry_key'],
+                    ]);
+                    $copy((int) $row['id'], (int) $pdo->lastInsertId());
+                }
+            };
+            $copy(0, null);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            if ($e instanceof PDOException) {
+                Response::error('Could not duplicate the page', 409);
+            }
+            throw $e;
+        }
+
+        $page = self::get($newId);
+        self::notifySaved($page, true);
+        return $page;
+    }
+
     public static function delete(int $id): void
     {
         $page = self::get($id, false);
