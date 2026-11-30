@@ -43,7 +43,7 @@ class PluginManifest
         'api' => [
             'type' => 'integer',
             'required' => true,
-            'summary' => 'Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle.',
+            'summary' => 'Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle and 3 when the plugin uses the Media Manager methods.',
         ],
         'entry' => [
             'type' => 'string',

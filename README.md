@@ -132,7 +132,7 @@ return true;
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
 - **Backup on publish** — previous files copied to `sneeze/data/backups/`
 - **Site backup & restore** — Settings → Backup & restore downloads one zip with a consistent snapshot of `sneeze.db` plus studio uploads and thumbnails. Restoring validates the zip (allowed paths only, SQLite integrity check, schema not newer than this install, at least one admin), saves a safety backup of the current site to `sneeze/data/site-backups/` (last 5 kept), swaps the files in, runs migrations, and signs you out. Published HTML, plugin code and `config.json` are not included: run Publish all after restoring
-- **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder. Click a file to see which pages use it; deleting a file that live or draft pages use asks for confirmation first
+- **Media library** — studio uploads stay in `sneeze/data/uploads`. Upload several files at once by drag and drop, paste, or the file picker, with per-file progress, size and type checks, and duplicate detection (an identical file is not stored twice). Organise with folders (nested; deleting one moves its files up) and tags, search by name, title, alt text, caption, or tag, filter by type, and sort. Each file has a title, alt text, caption, dimensions, and a preview for images, video, audio, PDFs, and fonts. Select several files to move, tag, or delete them together, or replace a file's bytes while keeping its URL. Click a file to see which pages use it; deleting a file that live or draft pages use asks for confirmation first. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder. Folders and tags never change a file's URL
 - **Renamed pages** — after changing a published page's slug, the next publish asks whether to leave a small redirect page at the old address (the default, and what Publish all does) or remove the old file
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
@@ -143,7 +143,7 @@ return true;
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
-- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 2 (loads API 1 plugins)
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 3 (loads API 1 and 2 plugins)
 
 ## Plugins
 
@@ -151,7 +151,7 @@ Addons are PHP packages an admin enables. They survive **Update Sneeze** because
 
 Each plugin has a `plugin.json` and a class that implements `SneezePlugin`. The only host object it receives is `PluginApi`. Capabilities in the manifest (`site.read`, `site.write`, `studio`, `routes`, `compile`) are the contract for that object.
 
-The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
+The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, `media.updated`, `media.replaced`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
 
 Plugins with the `studio` capability can add a sidebar workspace (`section` is `content`, `site`, `system`, or `plugins`), a side tab, a Write panel, a Media panel, a Settings panel, and a top-bar item. Core catalog hooks require `compile`. A listener that throws is skipped.
 
@@ -161,7 +161,7 @@ Admins can disable a plugin, remove its data, or delete it from the Plugins work
 
 A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
 
-`insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMediaBytes` and `importMediaFromUrl` add files to the media library. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
+`insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMedia`, `importMediaBytes`, and `importMediaFromUrl` add files to the media library (optionally into a folder, with tags, title, and alt text). Plugin API 3 adds the rest of the Media Manager: `media($filter)` searches by folder, tag, type, and text; `mediaItem`, `mediaFolders`, `mediaTags`, and `mediaUsage` read; `updateMedia`, `updateMediaMany`, `replaceMedia`, `deleteMedia`, and the `*MediaFolder` methods write. In the studio, `sneeze.studio.pickMedia()` opens the library picker and `sneeze.studio.uploadMedia()` uploads with the studio queue. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
 
 ## Updating Sneeze
 
@@ -188,7 +188,7 @@ The product version lives in the root `VERSION` file (no leading `v`):
 
 `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
 
-Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 2; API 1 plugins still load).
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 3; API 1 and 2 plugins still load).
 
 ## Publish pipeline
 

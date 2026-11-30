@@ -1534,10 +1534,11 @@ foreach (array_keys($exampleJson) as $field) {
 }
 $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
-expect('plugin api version is 2', PluginApi::VERSION, 2);
+expect('plugin api version is 3', PluginApi::VERSION, 3);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 3 not supported', PluginApi::supports(3), false);
+expect('api 2 still supported', PluginApi::supports(2), true);
+expect('api 4 not supported', PluginApi::supports(4), false);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
 expect('reference has notes', count($referenceDoc['notes']) >= 1, true);
@@ -1991,6 +1992,33 @@ $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m
 $imported = $writer->importMediaBytes('pixel.png', $png);
 expect('media bytes mime', $imported['mime'] ?? '', 'image/png');
 expect('media bytes stored', is_file(Config::dataDir() . '/uploads/' . ($imported['storage_key'] ?? '')), true);
+$apiFolder = $writer->createMediaFolder('Plugin files');
+$apiItem = $writer->importMediaBytes('tagged.png', $png . "\0", ['folder_id' => $apiFolder['id'], 'tags' => ['Imported', 'api'], 'title' => 'Tagged', 'alt' => 'one pixel']);
+expect('import options set the folder', $apiItem['folder_id'] ?? null, $apiFolder['id']);
+expect('import options set tags', $apiItem['tags'] ?? [], ['api', 'imported']);
+expect('import options set alt', $apiItem['alt'] ?? '', 'one pixel');
+expect('import ignores unknown options', array_key_exists('uploaded_by', $writer->importMediaBytes('other.png', $png . "\1", ['uploaded_by' => 99])), true);
+$apiReader = PluginApi::forPlugin(['id' => 'mreader', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+expect('reader finds media by tag', array_column($apiReader->media(['tag' => 'api']), 'id'), [$apiItem['id']]);
+expect('reader gets one item', $apiReader->mediaItem($apiItem['id'])['title'], 'Tagged');
+expect('reader lists folders', array_column($apiReader->mediaFolders(), 'name'), ['Plugin files']);
+expect('reader lists tags', array_column($apiReader->mediaTags(), 'tag'), ['api', 'imported']);
+expect('reader sees no usage', $apiReader->mediaUsage($apiItem['id']), []);
+$apiUpdated = $writer->updateMedia($apiItem['id'], ['alt' => 'changed', 'add_tags' => ['x']]);
+expect('plugin updates media', [$apiUpdated['alt'], $apiUpdated['tags']], ['changed', ['api', 'imported', 'x']]);
+expect('plugin bulk update', $writer->updateMediaMany([$apiItem['id']], ['folder_id' => null])[0]['folder_id'], null);
+try {
+    $apiReader->updateMedia($apiItem['id'], ['alt' => 'nope']);
+    expect('reader cannot update media', false, true);
+} catch (PluginException $e) {
+    expectContains('reader cannot update media', $e->getMessage(), 'site.write');
+}
+$apiRenamed = $writer->updateMediaFolder($apiFolder['id'], ['name' => 'Renamed']);
+expect('plugin renames a folder', $apiRenamed['name'], 'Renamed');
+$writer->deleteMediaFolder($apiFolder['id']);
+expect('plugin deletes a folder', $apiReader->mediaFolders(), []);
+$writer->deleteMedia($apiItem['id']);
+expect('plugin deletes media', in_array($apiItem['id'], array_column($apiReader->media(), 'id'), true), false);
 try {
     $writer->importMediaFromUrl('file:///etc/passwd');
     expect('media url rejects file scheme', false, true);
@@ -2329,6 +2357,167 @@ expect('rejected restore keeps live data', $homeTitle(), 'Live');
 expect('rejected restore takes no safety backup', count(SiteBackup::safetyBackups()), $safetyCount);
 expect('rejected restore leaves no work dirs', glob(Config::dataDir() . '/site-restore-*'), []);
 @unlink($backupZip);
+
+// ---- Media Manager: metadata, folders, tags, search, replace, bulk, hooks ----
+$mm = new MediaStore();
+$mmEvents = [];
+foreach ([PluginHooks::MEDIA_SAVED, PluginHooks::MEDIA_UPDATED, PluginHooks::MEDIA_REPLACED, PluginHooks::MEDIA_DELETED] as $mmHook) {
+    PluginHooks::listen($mmHook, static function (array $context) use (&$mmEvents, $mmHook): void {
+        $mmEvents[] = [$mmHook, $context];
+    }, 10, 'media-manager-test', 'action');
+}
+$mmGd = function_exists('imagecreatetruecolor');
+$mmPng = static function (int $w, int $h, int $shade): string {
+    $img = imagecreatetruecolor($w, $h);
+    imagefill($img, 0, 0, imagecolorallocate($img, $shade, 40, 90));
+    ob_start();
+    imagepng($img);
+    return (string) ob_get_clean();
+};
+$mmDir = sys_get_temp_dir() . '/sneeze-mm-' . bin2hex(random_bytes(3));
+mkdir($mmDir, 0755, true);
+
+$mmFolder = MediaStore::createFolder('Photos');
+expect('folder created', $mmFolder['name'], 'Photos');
+$mmChild = MediaStore::createFolder('2026', $mmFolder['id']);
+expect('subfolder path', $mmChild['path'], 'Photos / 2026');
+expect('subfolder depth', $mmChild['depth'], 1);
+expect('folder list sorted by path', array_column(MediaStore::folders(), 'path'), ['Photos', 'Photos / 2026']);
+expect('folder name unique per parent', Database::pdo()->query("SELECT COUNT(*) FROM media_folders WHERE name = 'Photos'")->fetchColumn() == 1, true);
+if ($mmGd) {
+    $mmFile = $mmDir . '/team photo.png';
+    file_put_contents($mmFile, $mmPng(64, 32, 200));
+    $mmEvents = [];
+    $mmItem = $mm->ingest($mmFile, 'Team Photo.png', 0, true, ['folder_id' => $mmChild['id'], 'tags' => 'Team, Staff, team', 'title' => 'Our team', 'alt' => 'Six people', 'caption' => 'Spring offsite']);
+    expect('ingest keeps metadata title', $mmItem['title'], 'Our team');
+    expect('ingest alt', $mmItem['alt'], 'Six people');
+    expect('ingest folder', $mmItem['folder_id'], $mmChild['id']);
+    expect('tags are lower case and unique', $mmItem['tags'], ['staff', 'team']);
+    expect('image dimensions stored', [$mmItem['width'], $mmItem['height']], [64, 32]);
+    expect('item type', $mmItem['type'], 'image');
+    expect('thumbnail written', is_string($mmItem['thumb']) && str_starts_with($mmItem['thumb'], 'api/media/thumb/'), true);
+    expect('media.saved carries folder', $mmEvents[0][1]['folder_id'] ?? null, $mmChild['id']);
+    expect('media.saved carries tags', $mmEvents[0][1]['tags'] ?? null, ['staff', 'team']);
+    expect('duplicate flag false for new file', $mmItem['duplicate'], false);
+
+    $mmSame = $mm->ingest($mmFile, 'copy.png', 0, true, ['dedupe' => true]);
+    expect('identical bytes reuse the item', [$mmSame['id'], $mmSame['duplicate']], [$mmItem['id'], true]);
+    $mmCount = (int) Database::pdo()->query('SELECT COUNT(*) FROM media')->fetchColumn();
+    $mmAgain = $mm->ingest($mmFile, 'copy.png', 0);
+    expect('ingest does not dedupe by default', $mmAgain['id'] !== $mmItem['id'], true);
+    expect('second copy stored', (int) Database::pdo()->query('SELECT COUNT(*) FROM media')->fetchColumn(), $mmCount + 1);
+    $mm->delete((int) $mmAgain['id'], true);
+
+    expect('search by title', array_column($mm->list(['q' => 'our team']), 'id'), [$mmItem['id']]);
+    expect('search by tag text', in_array($mmItem['id'], array_column($mm->list(['q' => 'staf']), 'id'), true), true);
+    expect('search by caption', array_column($mm->list(['q' => 'offsite']), 'id'), [$mmItem['id']]);
+    expect('search treats % literally', $mm->list(['q' => '%']), []);
+    expect('filter by tag', array_column($mm->list(['tag' => 'team']), 'id'), [$mmItem['id']]);
+    expect('filter by two tags needs both', $mm->list(['tag' => ['team', 'nope']]), []);
+    expect('filter by folder', array_column($mm->list(['folder_id' => $mmChild['id']]), 'id'), [$mmItem['id']]);
+    expect('parent folder alone is empty', $mm->list(['folder_id' => $mmFolder['id']]), []);
+    expect('parent folder recursive finds child files', array_column($mm->list(['folder_id' => $mmFolder['id'], 'recursive' => true]), 'id'), [$mmItem['id']]);
+    expect('folder 0 means unfiled', in_array($mmItem['id'], array_column($mm->list(['folder_id' => 0]), 'id'), true), false);
+    expect('filter by type', in_array($mmItem['id'], array_column($mm->list(['type' => 'image']), 'id'), true), true);
+    expect('filter by other type', in_array($mmItem['id'], array_column($mm->list(['type' => 'document']), 'id'), true), false);
+    $mmPage = $mm->query(['limit' => 1]);
+    expect('query pages with a limit', [count($mmPage['items']), $mmPage['total'] >= 1], [1, true]);
+    expect('tag counts', array_values(array_filter(MediaStore::tags(), static fn(array $t): bool => $t['tag'] === 'team'))[0]['count'] ?? 0, 1);
+
+    $mmEvents = [];
+    $mmUpdated = $mm->update($mmItem['id'], ['title' => 'The team', 'add_tags' => ['2026'], 'remove_tags' => ['staff'], 'folder_id' => null]);
+    expect('update title', $mmUpdated['title'], 'The team');
+    expect('update tags add and remove', $mmUpdated['tags'], ['2026', 'team']);
+    expect('update clears folder', $mmUpdated['folder_id'], null);
+    expect('media.updated lists changes', $mmEvents[0][1]['changes'] ?? null, ['title', 'folder_id', 'tags']);
+    $mmEvents = [];
+    $mm->update($mmItem['id'], ['title' => 'The team']);
+    expect('no media.updated when nothing changed', $mmEvents, []);
+    $mmRenamed = $mm->update($mmItem['id'], ['filename' => '../../evil/name.png']);
+    expect('filename loses directories', $mmRenamed['filename'], 'name.png');
+    expect('rename keeps storage key', $mmRenamed['storage_key'], $mmItem['storage_key']);
+    $mmReplaced = $mm->update($mmItem['id'], ['tags' => 'a, b']);
+    expect('tags replace', $mmReplaced['tags'], ['a', 'b']);
+
+    $mmMany = $mm->updateMany([$mmItem['id']], ['folder_id' => $mmChild['id'], 'add_tags' => 'bulk']);
+    expect('bulk move and tag', [$mmMany[0]['folder_id'], in_array('bulk', $mmMany[0]['tags'], true)], [$mmChild['id'], true]);
+    expect('folder count follows items', MediaStore::folder($mmChild['id'])['count'], 1);
+
+    // Replace keeps id, key, and URL; only the bytes change.
+    $mmNew = $mmDir . '/new.png';
+    file_put_contents($mmNew, $mmPng(120, 60, 10));
+    $mmEvents = [];
+    $mmSwapped = $mm->replaceFromPath($mmItem['id'], $mmNew, 0);
+    expect('replace keeps the storage key', $mmSwapped['storage_key'], $mmItem['storage_key']);
+    expect('replace updates dimensions', [$mmSwapped['width'], $mmSwapped['height']], [120, 60]);
+    expect('replace updates size', $mmSwapped['size'], filesize($mmNew));
+    expect('replace fires media.replaced', $mmEvents[0][0] ?? '', PluginHooks::MEDIA_REPLACED);
+    expect('replaced bytes on disk', sha1_file(MediaStore::draftAbs($mmItem['storage_key'])), sha1_file($mmNew));
+
+    // Usage: ids that share a prefix are not confused (file/1 versus file/12).
+    $mmUsage = MediaStore::usageMap([$mmItem['id']]);
+    expect('usage map has the id', array_key_exists($mmItem['id'], $mmUsage), true);
+    $mmHtml = '<img src="api/media/file/' . $mmItem['id'] . '"><img src="api/media/file/' . $mmItem['id'] . '0">';
+    $mmRewritten = MediaStore::applyToDocument($mmHtml, true, 'index');
+    expectContains('preview rewrites the exact id', $mmRewritten, 'api/media/file/' . $mmItem['id'] . '"');
+    expectContains('preview leaves a longer id alone', $mmRewritten, 'api/media/file/' . $mmItem['id'] . '0"');
+
+    // Bulk delete: used files are refused unless forced.
+    $mmSecondFile = $mmDir . '/second.png';
+    file_put_contents($mmSecondFile, $mmPng(8, 8, 99));
+    $mmSecond = $mm->ingest($mmSecondFile, 'second.png', 0);
+    $mmEvents = [];
+    $mmDeleted = $mm->deleteMany([$mmItem['id'], $mmSecond['id'], 999999], true);
+    expect('bulk delete returns deleted ids', $mmDeleted, [$mmItem['id'], $mmSecond['id']]);
+    expect('bulk delete fires media.deleted per file', count(array_filter($mmEvents, static fn(array $e): bool => $e[0] === PluginHooks::MEDIA_DELETED)), 2);
+    expect('delete removes tags', (int) Database::pdo()->query('SELECT COUNT(*) FROM media_tags WHERE media_id = ' . (int) $mmItem['id'])->fetchColumn(), 0);
+    expect('delete removes the file', is_file(MediaStore::draftAbs($mmItem['storage_key'])), false);
+    expect('delete removes the thumbnail', is_file(Config::dataDir() . '/thumbs/' . $mmItem['id'] . '.jpg'), false);
+}
+
+// Folder delete moves children and files up.
+$mmGrand = MediaStore::createFolder('Grand', $mmChild['id']);
+$mmPdfBytes = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n";
+$mmPdf = addMediaFile($mmPdfBytes, 'folder.pdf', 'application/pdf');
+Database::pdo()->prepare('UPDATE media SET folder_id = ? WHERE id = ?')->execute([$mmChild['id'], $mmPdf['id']]);
+MediaStore::deleteFolder($mmChild['id']);
+expect('deleted folder is gone', in_array('Photos / 2026', array_column(MediaStore::folders(), 'path'), true), false);
+expect('subfolder moved up', MediaStore::folder($mmGrand['id'])['parent_id'], $mmFolder['id']);
+expect('files moved up', $mm->get($mmPdf['id'])['folder_id'], $mmFolder['id']);
+expect('pdf type', $mm->get($mmPdf['id'])['type'], 'document');
+expect('pdf has no dimensions', $mm->get($mmPdf['id'])['width'], null);
+expect('type filter document', in_array($mmPdf['id'], array_column($mm->list(['type' => 'document']), 'id'), true), true);
+
+// Replacement must keep the extension, or pages that link the file would break.
+$mmBad = $mmDir . '/bad.pdf';
+file_put_contents($mmBad, $mmPdfBytes);
+expect('mime to type', [MediaStore::typeOf('video/mp4'), MediaStore::typeOf('audio/mpeg'), MediaStore::typeOf('font/woff2'), MediaStore::typeOf('text/plain')], ['video', 'audio', 'font', 'other']);
+expect('tags normalise', MediaStore::normalizeTags(" Hello,  WORLD ,hello,,a,b\n"), ['hello', 'world', 'a', 'b']);
+expect('tags accept a list', MediaStore::normalizeTags(['X', 'x', ' y ']), ['x', 'y']);
+expect('tags cap length', mb_strlen(MediaStore::normalizeTags([str_repeat('z', 90)])[0]), 40);
+$mmLimits = MediaStore::limits();
+expect('limits cap at the library maximum', $mmLimits['max_bytes'] <= 10 * 1024 * 1024, true);
+expect('limits list extensions', in_array('pdf', $mmLimits['extensions'], true) && in_array('webm', $mmLimits['extensions'], true), true);
+
+$mm->deleteMany([$mmPdf['id']], true);
+MediaStore::deleteFolder($mmGrand['id']);
+MediaStore::deleteFolder($mmFolder['id']);
+expect('all test folders removed', MediaStore::folders(), []);
+PluginHooks::forget('media-manager-test');
+foreach (glob($mmDir . '/*') ?: [] as $mmTmp) {
+    @unlink($mmTmp);
+}
+@rmdir($mmDir);
+
+// Plugin API: media methods and the reference stay in step.
+$mmApiNames = array_column(PluginApi::reference(), 'method');
+foreach (['media', 'mediaItem', 'mediaFolders', 'mediaTags', 'mediaUsage', 'updateMedia', 'updateMediaMany', 'replaceMedia', 'deleteMedia', 'createMediaFolder', 'updateMediaFolder', 'deleteMediaFolder'] as $mmMethod) {
+    expect('reference lists ' . $mmMethod, in_array($mmMethod, $mmApiNames, true), true);
+    expect('PluginApi has ' . $mmMethod, method_exists(PluginApi::class, $mmMethod), true);
+}
+expect('media hooks are core hooks', [PluginHooks::isCore('media.updated'), PluginHooks::isCore('media.replaced')], [true, true]);
+$mmClient = array_column(PluginClient::reference(), 'name');
+expect('client documents pickMedia and uploadMedia', [in_array('sneeze.studio.pickMedia', $mmClient, true), in_array('sneeze.studio.uploadMedia', $mmClient, true)], [true, true]);
 
 // ---- Server rules (.htaccess editor, detection, translation) ----
 $serverRoot = $installDir . '/server-site';

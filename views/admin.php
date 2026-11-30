@@ -333,16 +333,65 @@ $user = Auth::user();
 
   <!-- Media -->
   <div class="workspace workspace--scroll" id="workspace-media">
-    <section class="card card--flat">
+    <section class="card card--flat media-manager" id="media-manager">
       <div class="panel-head">
         <h3>Media library</h3>
-        <label class="btn btn--primary btn--sm">
-          Upload
-          <input type="file" id="media-upload" accept="image/*,.pdf,.svg,.woff,.woff2" hidden>
-        </label>
+        <div class="media-manager__actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="media-new-folder">New folder</button>
+          <label class="btn btn--primary btn--sm">
+            Upload files
+            <input type="file" id="media-upload" multiple hidden>
+          </label>
+        </div>
       </div>
-      <p class="muted">Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
-      <div class="media-grid" id="media-grid"></div>
+      <p class="muted">Drop files anywhere on this page, paste an image, or use Upload files. Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
+      <div class="media-uploads hidden" id="media-uploads" aria-live="polite"></div>
+      <div class="media-layout">
+        <aside class="media-side" aria-label="Folders and tags">
+          <h4 class="media-side__heading">Folders</h4>
+          <nav class="media-folders" id="media-folders"></nav>
+          <h4 class="media-side__heading">Tags</h4>
+          <div class="media-tagcloud" id="media-tagcloud"></div>
+        </aside>
+        <div class="media-main">
+          <div class="media-toolbar">
+            <input type="search" id="media-search" placeholder="Search name, title, alt text, tags" aria-label="Search media">
+            <select id="media-type" aria-label="File type">
+              <option value="">All types</option>
+              <option value="image">Images</option>
+              <option value="video">Video</option>
+              <option value="audio">Audio</option>
+              <option value="document">Documents</option>
+              <option value="font">Fonts</option>
+            </select>
+            <select id="media-sort" aria-label="Sort">
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="name">Name</option>
+              <option value="size">Largest</option>
+            </select>
+            <div class="media-view" role="group" aria-label="View">
+              <button type="button" class="btn btn--ghost btn--sm is-active" data-media-view="grid">Grid</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-media-view="list">List</button>
+            </div>
+          </div>
+          <div class="media-bulk hidden" id="media-bulk">
+            <strong id="media-bulk-count"></strong>
+            <select id="media-bulk-folder" aria-label="Move to folder"></select>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-move">Move</button>
+            <input type="text" id="media-bulk-tags" placeholder="tags, comma separated" aria-label="Tags to add">
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-tag">Add tags</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-delete">Delete</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-clear">Clear</button>
+          </div>
+          <div class="media-grid" id="media-grid"></div>
+          <p class="muted media-empty hidden" id="media-empty"></p>
+          <div class="media-more hidden" id="media-more">
+            <button type="button" class="btn btn--ghost btn--sm" id="media-more-btn">Show more</button>
+          </div>
+        </div>
+      </div>
+      <div class="media-drop hidden" id="media-drop"><span>Drop files to upload</span></div>
     </section>
     <div id="media-plugin-slots" class="plugin-slots"></div>
   </div>
@@ -789,25 +838,96 @@ $user = Auth::user();
     </div>
   </dialog>
 
-  <dialog class="contact-modal" id="modal-media-detail">
+  <dialog class="contact-modal contact-modal--history" id="modal-media-detail">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
       <h2 class="contact-modal__title" id="media-detail-name"></h2>
-      <div class="media-detail__preview" id="media-detail-preview"></div>
-      <p class="muted" id="media-detail-meta"></p>
-      <h3 class="media-detail__heading">Used on</h3>
-      <ul class="media-detail__usage" id="media-detail-usage"></ul>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--ghost" id="btn-media-delete">Delete file</button>
+      <div class="media-detail">
+        <div class="media-detail__stage">
+          <div class="media-detail__preview" id="media-detail-preview"></div>
+          <div class="media-detail__nav">
+            <button type="button" class="btn btn--ghost btn--sm" id="media-detail-prev">Previous</button>
+            <span class="muted" id="media-detail-pos"></span>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-detail-next">Next</button>
+          </div>
+        </div>
+        <div class="media-detail__side">
+          <form id="media-detail-form" class="media-detail__form">
+            <div class="contact-form__field">
+              <label for="media-detail-filename">Name</label>
+              <input type="text" id="media-detail-filename" maxlength="200" required>
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-title">Title</label>
+              <input type="text" id="media-detail-title" maxlength="200">
+            </div>
+            <div class="contact-form__field" id="media-detail-alt-field">
+              <label for="media-detail-alt">Alt text</label>
+              <input type="text" id="media-detail-alt" maxlength="500" placeholder="Describe the image for screen readers">
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-caption">Caption</label>
+              <textarea id="media-detail-caption" rows="2" maxlength="2000"></textarea>
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-folder">Folder</label>
+              <select id="media-detail-folder"></select>
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-tags">Tags</label>
+              <input type="text" id="media-detail-tags" list="media-tag-options" placeholder="logo, team, 2026">
+              <datalist id="media-tag-options"></datalist>
+            </div>
+            <div class="contact-form__actions">
+              <button type="submit" class="btn btn--primary btn--sm" id="btn-media-save">Save details</button>
+            </div>
+          </form>
+          <p class="muted" id="media-detail-meta"></p>
+          <div class="media-detail__path">
+            <input type="text" id="media-detail-path" readonly aria-label="Path used in pages">
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-media-copy">Copy path</button>
+          </div>
+          <h3 class="media-detail__heading">Used on</h3>
+          <ul class="media-detail__usage" id="media-detail-usage"></ul>
+          <div class="contact-form__actions">
+            <a class="btn btn--ghost btn--sm" id="btn-media-download" download>Download</a>
+            <label class="btn btn--ghost btn--sm" title="Swap the file but keep every URL">
+              Replace file
+              <input type="file" id="media-replace" hidden>
+            </label>
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-media-delete">Delete file</button>
+          </div>
+        </div>
       </div>
     </div>
   </dialog>
 
-  <dialog class="contact-modal contact-modal--wide" id="modal-media-pick">
+  <dialog class="contact-modal contact-modal--history" id="modal-media-pick">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
-      <h2 class="contact-modal__title">Choose image</h2>
-      <div class="media-grid" id="media-pick-grid"></div>
+      <h2 class="contact-modal__title">Choose from the library</h2>
+      <div class="media-toolbar">
+        <input type="search" id="media-pick-search" placeholder="Search" aria-label="Search media">
+        <select id="media-pick-folder" aria-label="Folder"></select>
+        <select id="media-pick-type" aria-label="File type">
+          <option value="">All types</option>
+          <option value="image">Images</option>
+          <option value="video">Video</option>
+          <option value="audio">Audio</option>
+          <option value="document">Documents</option>
+          <option value="font">Fonts</option>
+        </select>
+        <label class="btn btn--primary btn--sm">
+          Upload
+          <input type="file" id="media-pick-upload" multiple hidden>
+        </label>
+      </div>
+      <div class="media-uploads hidden" id="media-pick-uploads" aria-live="polite"></div>
+      <div class="media-grid media-grid--pick" id="media-pick-grid"></div>
+      <p class="muted media-empty hidden" id="media-pick-empty"></p>
+      <div class="media-more hidden" id="media-pick-more">
+        <button type="button" class="btn btn--ghost btn--sm" id="media-pick-more-btn">Show more</button>
+      </div>
     </div>
   </dialog>
 

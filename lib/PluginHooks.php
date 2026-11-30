@@ -27,6 +27,8 @@ class PluginHooks
     public const SITEMAP_URLS = 'sitemap.urls';
     public const MEDIA_SAVED = 'media.saved';
     public const MEDIA_DELETED = 'media.deleted';
+    public const MEDIA_UPDATED = 'media.updated';
+    public const MEDIA_REPLACED = 'media.replaced';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -58,6 +60,8 @@ class PluginHooks
             self::SITEMAP_URLS,
             self::MEDIA_SAVED,
             self::MEDIA_DELETED,
+            self::MEDIA_UPDATED,
+            self::MEDIA_REPLACED,
         ];
     }
 
@@ -142,14 +146,26 @@ class PluginHooks
             [
                 'name' => self::MEDIA_SAVED,
                 'kind' => 'action',
-                'summary' => 'Runs after a file is stored in the media library. Fired from MediaStore::storeFromPath, which covers uploads and ingest (plugin imports).',
-                'arguments' => 'context: {id: int, path: string, filename: string, user_id: int|null}',
+                'summary' => 'Runs after a file is stored in the media library. Fired from MediaStore::storeFromPath, which covers uploads and ingest (plugin imports). Not fired when an upload matched a file already in the library (duplicate: true).',
+                'arguments' => 'context: {id: int, path: string, filename: string, mime: string, folder_id: int|null, tags: list<string>, user_id: int|null}',
             ],
             [
                 'name' => self::MEDIA_DELETED,
                 'kind' => 'action',
-                'summary' => 'Runs after a media row and its files are deleted. Fired from MediaStore::delete.',
+                'summary' => 'Runs after a media row and its files are deleted. Fired once per file from MediaStore::delete and MediaStore::deleteMany.',
                 'arguments' => 'context: {id: int, path: string, user_id: int|null}',
+            ],
+            [
+                'name' => self::MEDIA_UPDATED,
+                'kind' => 'action',
+                'summary' => 'Runs after media metadata changes: name, title, alt text, caption, folder, or tags. changes lists the keys that changed. Fired from MediaStore::update, which also covers bulk moves and tagging.',
+                'arguments' => 'context: {id: int, changes: list<"filename"|"title"|"alt"|"caption"|"folder_id"|"tags">, item: array, user_id: int|null}',
+            ],
+            [
+                'name' => self::MEDIA_REPLACED,
+                'kind' => 'action',
+                'summary' => 'Runs after the file behind a media item is replaced. The id and path stay the same; the live site gets the new file on the next publish. Fired from MediaStore::replaceFromPath.',
+                'arguments' => 'context: {id: int, path: string, item: array, user_id: int|null}',
             ],
         ];
     }

@@ -72,6 +72,12 @@ function studioBridge(host) {
     notify(message, isError = false) {
       host.notify(message, !!isError);
     },
+    pickMedia(options) {
+      return host.pickMedia(options);
+    },
+    uploadMedia(files, options) {
+      return host.uploadMedia(files, options);
+    },
     on(event, fn) {
       const set = studioListeners[event];
       if (!set || typeof fn !== 'function') return () => {};

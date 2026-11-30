@@ -261,6 +261,7 @@ SQL);
             $pdo->exec('PRAGMA user_version = 11');
         }
         self::ensurePageSocialColumns($pdo);
+        self::ensureMediaLibrary($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
 
@@ -563,6 +564,54 @@ SQL);
                 $pdo->exec($sql);
             }
         }
+    }
+
+    /**
+     * Media Manager: metadata columns on media, folders, and tags. Column and table checks
+     * rather than a user_version step, so it is safe on every connect. Width, height, and the
+     * content hash of older rows are filled later by MediaStore::backfillMeta(), which needs
+     * the configured upload folder.
+     */
+    private static function ensureMediaLibrary(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS media_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    parent_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS media_tags (
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (media_id, tag)
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_tags_tag ON media_tags(tag)');
+
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(media)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        $alters = [
+            'title' => "ALTER TABLE media ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+            'alt' => "ALTER TABLE media ADD COLUMN alt TEXT NOT NULL DEFAULT ''",
+            'caption' => "ALTER TABLE media ADD COLUMN caption TEXT NOT NULL DEFAULT ''",
+            'folder_id' => 'ALTER TABLE media ADD COLUMN folder_id INTEGER',
+            'width' => 'ALTER TABLE media ADD COLUMN width INTEGER',
+            'height' => 'ALTER TABLE media ADD COLUMN height INTEGER',
+            'sha1' => 'ALTER TABLE media ADD COLUMN sha1 TEXT',
+            'updated_at' => 'ALTER TABLE media ADD COLUMN updated_at TEXT',
+        ];
+        foreach ($alters as $name => $sql) {
+            if (!isset($cols[$name])) {
+                $pdo->exec($sql);
+            }
+        }
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_folder ON media(folder_id)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_sha1 ON media(sha1)');
     }
 
     /**

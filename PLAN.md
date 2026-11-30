@@ -44,7 +44,7 @@ Drop-in install is unchanged: copy the `sneeze/` folder next to the site, run se
   - **Code** — HTML / CSS / JS for the selected block type, or the page template / page CSS.
 - **Library** — create and edit templates and block types (stored in DB); **import an existing HTML file** into a template + HTML block.
 - **Design** — tokens (compiled to `:root` CSS variables), TypeScript/Tailwind toolchain (`tailwind.config.ts`), global stylesheets, global scripts.
-- **Media** — studio library; files stay in Sneeze until publish.
+- **Media** — studio library with multi-file upload, folders, tags, search, metadata, and preview; files stay in Sneeze until publish.
 - **CMS** — headless sources fetched **in the admin**, cached in SQLite, never at visitor request time.
 
 ---
