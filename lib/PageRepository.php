@@ -643,6 +643,13 @@ class PageRepository
                 $allowed[$name] = is_scalar($value) ? (string) $value : '';
             }
         }
+        $choices = Compiler::variantChoices($type, $data);
+        if ($choices !== []) {
+            $allowed['_variants'] = [];
+            foreach ($choices as $group) {
+                $allowed['_variants'][$group['name']] = $group['value'];
+            }
+        }
         if (isset($data['_cms']) && is_array($data['_cms'])) {
             $entryKey = $data['_cms']['entry_key'] ?? null;
             $allowed['_cms'] = [
