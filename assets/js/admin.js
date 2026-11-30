@@ -6,6 +6,7 @@ import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { loadSiteFiles } from './site-files.js';
+import { createMediaManager } from './media.js';
 import { loadServerRules } from './server.js';
 import { loadDeploy } from './deploy.js';
 import {
@@ -30,11 +31,11 @@ const state = {
   tempId: -1,
   checkpoints: [],
   codeEditor: null,
-  mediaPicker: null,
   design: { tokens: {}, stylesheets: [], scripts: [], chrome: { header_html: '', footer_html: '' } },
 };
 
 const toast = document.getElementById('global-status');
+const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
 
 function isAdmin() {
   return state.user?.role === 'admin';
@@ -132,7 +133,7 @@ async function init() {
     bindStudio();
     bindLibrary();
     bindDesign();
-    bindMedia();
+    media.bind();
     bindUsers();
     bindSettings();
     bindPlugins();
@@ -239,7 +240,7 @@ function switchWorkspace(name) {
   });
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
-  if (name === 'media') loadMedia();
+  if (name === 'media') media.load();
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
@@ -267,6 +268,8 @@ function pluginHost() {
     pushCheckpoint: () => pushCheckpoint(),
     undoCheckpoint: () => undoCheckpoint(),
     notify: (message, isError) => showStatus(toast, message, !!isError),
+    pickMedia: (options) => media.pick(options || {}),
+    uploadMedia: (files, options) => media.upload(files, options || {}),
   };
 }
 
@@ -1419,10 +1422,11 @@ async function rollBackToSelected() {
   }
 }
 
-function pickMedia(cb) {
-  state.mediaPicker = cb;
-  document.getElementById('modal-media-pick').showModal();
-  fillMediaGrid(document.getElementById('media-pick-grid'), true);
+function pickMedia(cb, options = {}) {
+  return media.pick(options).then((item) => {
+    if (item && typeof cb === 'function') cb(item.path || item.url);
+    return item;
+  });
 }
 
 function bindLibrary() {
@@ -1758,52 +1762,6 @@ function bindDesign() {
   });
 }
 
-function bindMedia() {
-  document.getElementById('btn-media-delete').addEventListener('click', deleteMediaItem);
-  document.getElementById('media-upload').addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const body = new FormData();
-    body.append('file', file);
-    try {
-      await api('api/media', { method: 'POST', body });
-      await loadMedia();
-    } catch (err) {
-      showStatus(toast, err.message, true);
-    }
-    e.target.value = '';
-  });
-}
-
-async function loadMedia() {
-  const data = await api('api/media');
-  fillMediaGrid(document.getElementById('media-grid'), false, data.items);
-}
-
-async function fillMediaGrid(grid, picking, items) {
-  if (!items) items = (await api('api/media')).items;
-  grid.innerHTML = '';
-  items.forEach((item) => {
-    const div = document.createElement('button');
-    div.type = 'button';
-    div.className = 'media-item';
-    const img = item.mime?.startsWith('image/')
-      ? `<img src="${escapeAttr(item.thumb ? apiUrl(item.thumb) : item.url)}" alt="">`
-      : '<div class="media-item__name">File</div>';
-    const draft = item.published ? '' : ' <span class="muted">draft</span>';
-    div.innerHTML = `${img}<div class="media-item__name">${escapeHtml(item.filename)}${draft}</div>`;
-    div.addEventListener('click', () => {
-      if (picking && state.mediaPicker) {
-        state.mediaPicker(item.path || item.url);
-        document.getElementById('modal-media-pick').close();
-      } else if (!picking) {
-        openMediaDetail(item);
-      }
-    });
-    grid.appendChild(div);
-  });
-}
-
 let resetPasswordUserId = null;
 
 function bindPasswordForms() {
@@ -1864,68 +1822,6 @@ function openResetPassword(user) {
   document.getElementById('reset-password-form').reset();
   document.getElementById('reset-password-username').textContent = user.username;
   document.getElementById('modal-reset-password').showModal();
-}
-
-const mediaDetail = { item: null, usedOn: null, token: 0 };
-
-async function openMediaDetail(item) {
-  const token = ++mediaDetail.token;
-  mediaDetail.item = item;
-  mediaDetail.usedOn = null;
-  document.getElementById('media-detail-name').textContent = item.filename;
-  document.getElementById('media-detail-preview').innerHTML = item.mime?.startsWith('image/')
-    ? `<img src="${escapeAttr(item.url)}" alt="">`
-    : '';
-  document.getElementById('media-detail-meta').textContent =
-    `${item.mime} · ${formatBytes(item.size)} · ${item.published ? 'on the site' : 'not published yet'}`;
-  const usage = document.getElementById('media-detail-usage');
-  usage.innerHTML = '<li class="muted">Checking pages…</li>';
-  const deleteBtn = document.getElementById('btn-media-delete');
-  deleteBtn.disabled = true;
-  document.getElementById('modal-media-detail').showModal();
-  try {
-    const data = await api(`api/media/${item.id}/usage`);
-    if (token !== mediaDetail.token) return;
-    mediaDetail.usedOn = data.used_on || [];
-    renderMediaUsage(usage, mediaDetail.usedOn);
-  } catch (e) {
-    if (token !== mediaDetail.token) return;
-    usage.innerHTML = `<li class="muted">${escapeHtml(e.message)}</li>`;
-  }
-  deleteBtn.disabled = false;
-}
-
-function renderMediaUsage(list, usedOn) {
-  if (!usedOn.length) {
-    list.innerHTML = '<li class="muted">No pages use this file.</li>';
-    return;
-  }
-  list.innerHTML = usedOn.map((page) => {
-    const where = page.live && page.draft ? 'live and in the draft' : page.live ? 'live page only' : 'draft only';
-    return `<li>${escapeHtml(page.title)} <span class="muted">(${escapeHtml(pageFile(page.slug))}, ${where})</span></li>`;
-  }).join('');
-}
-
-async function deleteMediaItem() {
-  const item = mediaDetail.item;
-  if (!item) return;
-  const usedOn = mediaDetail.usedOn;
-  let message = `Delete ${item.filename}? This cannot be undone.`;
-  if (usedOn === null) {
-    message = `Delete ${item.filename}? Sneeze could not check which pages use it. This cannot be undone.`;
-  } else if (usedOn.length) {
-    const titles = usedOn.map((page) => page.title).join(', ');
-    message = `${item.filename} is used on: ${titles}. Deleting it breaks the image or link on those pages, including the live site. Delete it anyway?`;
-  }
-  if (!window.confirm(message)) return;
-  try {
-    await api(`api/media/${item.id}`, { method: 'DELETE', body: JSON.stringify({ force: usedOn === null || usedOn.length > 0 }) });
-    document.getElementById('modal-media-detail').close();
-    showStatus(toast, `Deleted ${item.filename}`);
-    await loadMedia();
-  } catch (e) {
-    showStatus(toast, e.message, true);
-  }
 }
 
 function bindUsers() {

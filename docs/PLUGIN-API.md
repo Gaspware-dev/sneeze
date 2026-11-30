@@ -25,7 +25,8 @@ A plugin declares the API it was written for in `plugin.json` (`"api": 4`). Snee
 - Plugin routes are /api/plugin/{id}/{path}. They require a signed-in user. Requests that are not GET require the studio CSRF header. The handler receives the JSON body, the query, and $_FILES.
 - A JSON plugin route ends when PHP max_execution_time does, often 30 seconds. sneeze.api has no client timeout. A route with stream: true answers text/event-stream, lifts that limit for the request, and holds one PHP worker until the generator finishes. A reverse proxy can still close the connection. Read it with sneeze.stream.
 - GET /api/plugins/reference returns this document. Render it for Plugin API documentation.
-- Sneeze loads plugins written for API 1 through 4. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; every API 1, 2 and 3 plugin keeps working unchanged.
+- Sneeze loads plugins written for API 1 through 4. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; every API 1, 2 and 3 plugin keeps working unchanged.
+- Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags.
 - Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.
 - Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.
 
@@ -61,7 +62,7 @@ Each plugin directory has `plugin.json`. `parse()` accepts only these fields.
 
 - Type: `integer`
 - required
-- Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle. Use 3 for readSiteFile, removeSiteFile, audit, studioUrl, publish() with oldSlugAction, or sneeze.url. Use 4 for deployTarget().
+- Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle. Use 3 for the Media Manager methods, readSiteFile, removeSiteFile, audit, studioUrl, publish() with oldSlugAction, or sneeze.url. Use 4 for deployTarget().
 
 ### `entry`
 
@@ -399,8 +400,39 @@ Public URL for a page slug. The index slug is index.html.
 
 #### `media`
 
-Studio media library.
+Studio media library, newest first. With a filter, only matching items: folder_id (omit for all, 0 for no folder, or an id), recursive, tag (string or list, all must match), type (image, video, audio, document, font), q (text search over name, title, alt text, caption, and tags), ids, sort (newest, oldest, name, size), limit (1 to 500), offset. Each item has id, filename, path, storage_key, mime, type, ext, size, width, height, title, alt, caption, folder_id, tags, url, published, thumb, created_at, and updated_at.
 
+- Params: `filter?: array`
+- Returns: `list`
+- Capability: `site.read`
+
+#### `mediaItem`
+
+One media item. Same shape as an item in media(). Throws when the id does not exist.
+
+- Params: `id: int`
+- Returns: `array`
+- Capability: `site.read`
+
+#### `mediaFolders`
+
+Every media folder with id, name, parent_id, path ("Photos / 2026"), depth, and its direct item count, sorted by path.
+
+- Returns: `list`
+- Capability: `site.read`
+
+#### `mediaTags`
+
+Every media tag in use with how many items carry it, most used first.
+
+- Returns: `list<{tag: string, count: int}>`
+- Capability: `site.read`
+
+#### `mediaUsage`
+
+Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it).
+
+- Params: `id: int`
 - Returns: `list`
 - Capability: `site.read`
 
@@ -559,26 +591,82 @@ Delete a global script.
 
 #### `importMedia`
 
-Copy a file from this plugin directory into the studio media library.
+Copy a file from this plugin directory into the studio media library. options may set folder_id, tags, title, alt, caption, and dedupe (reuse an identical file already in the library).
 
-- Params: `relativePath: string`
+- Params: `relativePath: string, options?: array`
 - Returns: `array`
 - Capability: `site.write`
 
 #### `importMediaBytes`
 
-Store file bytes in the media library. Same 10 MB and file-type limits as an upload.
+Store file bytes in the media library. Same 10 MB and file-type limits as an upload. options as for importMedia().
 
-- Params: `filename: string, contents: string`
+- Params: `filename: string, contents: string, options?: array`
 - Returns: `array`
 - Capability: `site.write`
 
 #### `importMediaFromUrl`
 
-Download an http or https URL into the media library. Same 10 MB and file-type limits as an upload.
+Download an http or https URL into the media library. Same 10 MB and file-type limits as an upload. options as for importMedia().
 
-- Params: `url: string, filename?: string`
+- Params: `url: string, filename?: string, options?: array`
 - Returns: `array`
+- Capability: `site.write`
+
+#### `updateMedia`
+
+Change media metadata. data accepts filename (display name only; the stored file and its URL stay), title, alt, caption, folder_id (null for no folder), tags (replaces all), add_tags, and remove_tags. Keys left out keep their value. Fires media.updated.
+
+- Params: `id: int, data: array`
+- Returns: `array`
+- Capability: `site.write`
+
+#### `updateMediaMany`
+
+Move several media items to a folder and/or change their tags in one call. data accepts folder_id, tags, add_tags, and remove_tags.
+
+- Params: `ids: list<int>, data: array`
+- Returns: `list`
+- Capability: `site.write`
+
+#### `replaceMedia`
+
+Swap the file behind a media item with a file from this plugin directory. The id, storage key, and URL stay, so every page that uses it shows the new file after the next publish. The new file must have the same extension. Fires media.replaced.
+
+- Params: `id: int, relativePath: string`
+- Returns: `array`
+- Capability: `site.write`
+
+#### `deleteMedia`
+
+Delete a media item, its published copy, and its thumbnail. Without force, an item that pages still use is refused (the request ends with 409 and used_on). Fires media.deleted.
+
+- Params: `id: int, force?: bool`
+- Returns: `void`
+- Capability: `site.write`
+
+#### `createMediaFolder`
+
+Create a media folder. parentId is null for the top level. Names are unique within their parent and cannot contain slashes.
+
+- Params: `name: string, parentId?: int|null`
+- Returns: `array`
+- Capability: `site.write`
+
+#### `updateMediaFolder`
+
+Rename a media folder (name) and/or move it under another folder (parent_id, null for the top level).
+
+- Params: `id: int, data: array`
+- Returns: `array`
+- Capability: `site.write`
+
+#### `deleteMediaFolder`
+
+Delete a media folder. Its files and subfolders move up to its parent; no file is deleted.
+
+- Params: `id: int`
+- Returns: `void`
 - Capability: `site.write`
 
 #### `saveToolchain`
@@ -739,14 +827,26 @@ Register with `filter()` or `on()`. Lower priority runs first. Plugins may also 
 ### `media.saved`
 
 - Kind: `action`
-- Runs after a file is stored in the media library. Fired from MediaStore::storeFromPath, which covers uploads and ingest (plugin imports).
-- Arguments: `context: {id: int, path: string, filename: string, user_id: int|null}`
+- Runs after a file is stored in the media library. Fired from MediaStore::storeFromPath, which covers uploads and ingest (plugin imports). Not fired when an upload matched a file already in the library (duplicate: true).
+- Arguments: `context: {id: int, path: string, filename: string, mime: string, folder_id: int|null, tags: list<string>, user_id: int|null}`
 
 ### `media.deleted`
 
 - Kind: `action`
-- Runs after a media row and its files are deleted. Fired from MediaStore::delete.
+- Runs after a media row and its files are deleted. Fired once per file from MediaStore::delete and MediaStore::deleteMany.
 - Arguments: `context: {id: int, path: string, user_id: int|null}`
+
+### `media.updated`
+
+- Kind: `action`
+- Runs after media metadata changes: name, title, alt text, caption, folder, or tags. changes lists the keys that changed. Fired from MediaStore::update, which also covers bulk moves and tagging.
+- Arguments: `context: {id: int, changes: list<"filename"|"title"|"alt"|"caption"|"folder_id"|"tags">, item: array, user_id: int|null}`
+
+### `media.replaced`
+
+- Kind: `action`
+- Runs after the file behind a media item is replaced. The id and path stay the same; the live site gets the new file on the next publish. Fired from MediaStore::replaceFromPath.
+- Arguments: `context: {id: int, path: string, item: array, user_id: int|null}`
 
 ### `deploy.files`
 
@@ -955,6 +1055,22 @@ Show a toast in the studio.
 
 ```
 (message: string, isError?: boolean): void
+```
+
+### `sneeze.studio.pickMedia`
+
+Open the media library picker (search, folders, upload) and resolve with the chosen item, the same shape as PluginApi::media() items, or null when the person closes it. options.type limits the files shown to image, video, audio, document, or font. Plugin API 3.
+
+```
+(options?: { type?: "image" | "video" | "audio" | "document" | "font" }): Promise<object | null>
+```
+
+### `sneeze.studio.uploadMedia`
+
+Upload files into the media library with the studio upload queue (progress, size and type checks, duplicate detection). Resolves with the stored items; an item that matched a file already in the library has duplicate: true. options.folderId files them in a folder and options.tags adds tags. Plugin API 3.
+
+```
+(files: File[] | FileList, options?: { folderId?: number, tags?: string[] }): Promise<object[]>
 ```
 
 ### `sneeze.studio.on`

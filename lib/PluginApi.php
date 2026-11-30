@@ -22,7 +22,7 @@ declare(strict_types=1);
 class PluginApi
 {
     /**
-     * Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. API 3 added
+     * Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. API 3 added the Media Manager methods,
      * readSiteFile, removeSiteFile, audit, studioUrl and the oldSlugAction argument of publish().
      * API 4 added deployTarget() and the deploy capability.
      */
@@ -126,7 +126,11 @@ class PluginApi
             self::method('site.read', 'site', 'Site title, web base, and home URL. home_url uses the same shape as a compiled page.', '', '{title: string, web_base: string, home_url: string}', 'site.read'),
             self::method('site.read', 'publicPath', 'Public URL for a path relative to the site root.', 'relative: string', 'string', 'site.read'),
             self::method('site.read', 'pagePath', 'Public URL for a page slug. The index slug is index.html.', 'slug: string', 'string', 'site.read'),
-            self::method('site.read', 'media', 'Studio media library.', '', 'list', 'site.read'),
+            self::method('site.read', 'media', 'Studio media library, newest first. With a filter, only matching items: folder_id (omit for all, 0 for no folder, or an id), recursive, tag (string or list, all must match), type (image, video, audio, document, font), q (text search over name, title, alt text, caption, and tags), ids, sort (newest, oldest, name, size), limit (1 to 500), offset. Each item has id, filename, path, storage_key, mime, type, ext, size, width, height, title, alt, caption, folder_id, tags, url, published, thumb, created_at, and updated_at.', 'filter?: array', 'list', 'site.read'),
+            self::method('site.read', 'mediaItem', 'One media item. Same shape as an item in media(). Throws when the id does not exist.', 'id: int', 'array', 'site.read'),
+            self::method('site.read', 'mediaFolders', 'Every media folder with id, name, parent_id, path ("Photos / 2026"), depth, and its direct item count, sorted by path.', '', 'list', 'site.read'),
+            self::method('site.read', 'mediaTags', 'Every media tag in use with how many items carry it, most used first.', '', 'list<{tag: string, count: int}>', 'site.read'),
+            self::method('site.read', 'mediaUsage', 'Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it).', 'id: int', 'list', 'site.read'),
             self::method('site.read', 'user', 'The signed-in user (id, username, role), or null.', '', 'array|null', 'site.read'),
             self::method('site.read', 'preview', 'Preview HTML for a page. draft uses the same keys as POST /api/pages/{id}/preview, including blocks and template. Includes preview chrome and is not minified.', 'pageId: int, draft?: array|null', 'string', 'site.read'),
             self::method('site.write', 'createPage', 'Create a page. Same fields as POST /api/pages.', 'data: array', 'array', 'site.write'),
@@ -145,9 +149,16 @@ class PluginApi
             self::method('site.write', 'deleteStylesheet', 'Delete a global stylesheet.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'saveScript', 'Create or update a global script. placement is head or footer.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteScript', 'Delete a global script.', 'id: int', 'void', 'site.write'),
-            self::method('site.write', 'importMedia', 'Copy a file from this plugin directory into the studio media library.', 'relativePath: string', 'array', 'site.write'),
-            self::method('site.write', 'importMediaBytes', 'Store file bytes in the media library. Same 10 MB and file-type limits as an upload.', 'filename: string, contents: string', 'array', 'site.write'),
-            self::method('site.write', 'importMediaFromUrl', 'Download an http or https URL into the media library. Same 10 MB and file-type limits as an upload.', 'url: string, filename?: string', 'array', 'site.write'),
+            self::method('site.write', 'importMedia', 'Copy a file from this plugin directory into the studio media library. options may set folder_id, tags, title, alt, caption, and dedupe (reuse an identical file already in the library).', 'relativePath: string, options?: array', 'array', 'site.write'),
+            self::method('site.write', 'importMediaBytes', 'Store file bytes in the media library. Same 10 MB and file-type limits as an upload. options as for importMedia().', 'filename: string, contents: string, options?: array', 'array', 'site.write'),
+            self::method('site.write', 'importMediaFromUrl', 'Download an http or https URL into the media library. Same 10 MB and file-type limits as an upload. options as for importMedia().', 'url: string, filename?: string, options?: array', 'array', 'site.write'),
+            self::method('site.write', 'updateMedia', 'Change media metadata. data accepts filename (display name only; the stored file and its URL stay), title, alt, caption, folder_id (null for no folder), tags (replaces all), add_tags, and remove_tags. Keys left out keep their value. Fires media.updated.', 'id: int, data: array', 'array', 'site.write'),
+            self::method('site.write', 'updateMediaMany', 'Move several media items to a folder and/or change their tags in one call. data accepts folder_id, tags, add_tags, and remove_tags.', 'ids: list<int>, data: array', 'list', 'site.write'),
+            self::method('site.write', 'replaceMedia', 'Swap the file behind a media item with a file from this plugin directory. The id, storage key, and URL stay, so every page that uses it shows the new file after the next publish. The new file must have the same extension. Fires media.replaced.', 'id: int, relativePath: string', 'array', 'site.write'),
+            self::method('site.write', 'deleteMedia', 'Delete a media item, its published copy, and its thumbnail. Without force, an item that pages still use is refused (the request ends with 409 and used_on). Fires media.deleted.', 'id: int, force?: bool', 'void', 'site.write'),
+            self::method('site.write', 'createMediaFolder', 'Create a media folder. parentId is null for the top level. Names are unique within their parent and cannot contain slashes.', 'name: string, parentId?: int|null', 'array', 'site.write'),
+            self::method('site.write', 'updateMediaFolder', 'Rename a media folder (name) and/or move it under another folder (parent_id, null for the top level).', 'id: int, data: array', 'array', 'site.write'),
+            self::method('site.write', 'deleteMediaFolder', 'Delete a media folder. Its files and subfolders move up to its parent; no file is deleted.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'saveToolchain', 'Save toolchain settings: typescript, tailwind, and tailwind_config_ts.', 'data: array', 'array', 'site.write'),
             self::method('compile', 'compileDocument', 'Compile one HTML document from a template and the HTML placed in {{slot:content}}. Runs compile.context, site chrome, design tokens, global CSS and JS, template CSS and JS, extra_css, TypeScript, Tailwind, media URL rewrite for page.slug, and minify when preview is false, then compile.html. No block tree and no preview selection chrome. template_id is an optional int. template ({html, css?, js?}) is required when template_id is omitted. page accepts title, slug, seo_title, seo_description, robots, canonical, og_image, json_ld, header_mode, footer_mode, header_html, and footer_html. preview defaults to false. Throws if called while compiling.', 'spec: array', 'string', 'compile'),
             self::method('site.write', 'writeSiteFile', 'Write a file under the site root. Backs up an existing file, then renames the new file into place. Rejects ".." and paths outside the site root. Throws if called while compiling.', 'relativePath: string, content: string', 'void', 'site.write'),
@@ -586,11 +597,42 @@ class PluginApi
         return Compiler::pageUrl($slug);
     }
 
-    /** @return list<array<string, mixed>> */
-    public function media(): array
+    /**
+     * @param array<string, mixed> $filter
+     * @return list<array<string, mixed>>
+     */
+    public function media(array $filter = []): array
     {
         $this->requireCapability('site.read');
-        return (new MediaStore())->list();
+        return (new MediaStore())->list($filter);
+    }
+
+    /** @return array<string, mixed> */
+    public function mediaItem(int $id): array
+    {
+        $this->requireCapability('site.read');
+        return (new MediaStore())->get($id);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function mediaFolders(): array
+    {
+        $this->requireCapability('site.read');
+        return MediaStore::folders();
+    }
+
+    /** @return list<array{tag: string, count: int}> */
+    public function mediaTags(): array
+    {
+        $this->requireCapability('site.read');
+        return MediaStore::tags();
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function mediaUsage(int $id): array
+    {
+        $this->requireCapability('site.read');
+        return MediaStore::usage($id);
     }
 
     /**
@@ -743,14 +785,14 @@ class PluginApi
     }
 
     /** @return array<string, mixed> */
-    public function importMedia(string $relativePath): array
+    public function importMedia(string $relativePath, array $options = []): array
     {
         $this->requireCapability('site.write');
         $abs = $this->path($relativePath);
         if (!is_file($abs)) {
             throw new PluginException('File not found');
         }
-        return $this->ingestFile($abs, basename($abs));
+        return $this->ingestFile($abs, basename($abs), $options);
     }
 
     /**
@@ -758,7 +800,7 @@ class PluginApi
      *
      * @return array<string, mixed>
      */
-    public function importMediaBytes(string $filename, string $contents): array
+    public function importMediaBytes(string $filename, string $contents, array $options = []): array
     {
         $this->requireCapability('site.write');
         if ($contents === '') {
@@ -779,7 +821,7 @@ class PluginApi
             if (file_put_contents($tmp, $contents) === false) {
                 throw new PluginException('Could not store media');
             }
-            return $this->ingestFile($tmp, $filename);
+            return $this->ingestFile($tmp, $filename, $options);
         } finally {
             if (is_file($tmp)) {
                 @unlink($tmp);
@@ -792,7 +834,7 @@ class PluginApi
      *
      * @return array<string, mixed>
      */
-    public function importMediaFromUrl(string $url, ?string $filename = null): array
+    public function importMediaFromUrl(string $url, ?string $filename = null, array $options = []): array
     {
         $this->requireCapability('site.write');
         $filename = $this->mediaNameFromUrl($url, $filename);
@@ -846,7 +888,7 @@ class PluginApi
             if ($size < 1) {
                 throw new PluginException('File is empty');
             }
-            return $this->ingestFile($tmp, $filename);
+            return $this->ingestFile($tmp, $filename, $options);
         } finally {
             if (is_resource($in)) {
                 fclose($in);
@@ -864,6 +906,68 @@ class PluginApi
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
+    public function updateMedia(int $id, array $data): array
+    {
+        $this->requireCapability('site.write');
+        return (new MediaStore())->update($id, $data);
+    }
+
+    /**
+     * @param list<int> $ids
+     * @param array<string, mixed> $data
+     * @return list<array<string, mixed>>
+     */
+    public function updateMediaMany(array $ids, array $data): array
+    {
+        $this->requireCapability('site.write');
+        return (new MediaStore())->updateMany($ids, $data);
+    }
+
+    /** @return array<string, mixed> */
+    public function replaceMedia(int $id, string $relativePath): array
+    {
+        $this->requireCapability('site.write');
+        $abs = $this->path($relativePath);
+        if (!is_file($abs)) {
+            throw new PluginException('File not found');
+        }
+        $user = Auth::user();
+        return (new MediaStore())->replaceFromPath($id, $abs, $user ? (int) $user['id'] : 0);
+    }
+
+    public function deleteMedia(int $id, bool $force = false): void
+    {
+        $this->requireCapability('site.write');
+        (new MediaStore())->delete($id, $force);
+    }
+
+    /** @return array<string, mixed> */
+    public function createMediaFolder(string $name, ?int $parentId = null): array
+    {
+        $this->requireCapability('site.write');
+        return MediaStore::createFolder($name, $parentId);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public function updateMediaFolder(int $id, array $data): array
+    {
+        $this->requireCapability('site.write');
+        return MediaStore::updateFolder($id, $data);
+    }
+
+    public function deleteMediaFolder(int $id): void
+    {
+        $this->requireCapability('site.write');
+        MediaStore::deleteFolder($id);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
     public function saveToolchain(array $data): array
     {
         $this->requireCapability('site.write');
@@ -873,10 +977,11 @@ class PluginApi
     /**
      * @return array<string, mixed>
      */
-    private function ingestFile(string $path, string $filename): array
+    private function ingestFile(string $path, string $filename, array $options = []): array
     {
         $user = Auth::user();
-        $item = (new MediaStore())->ingest($path, $filename, $user ? (int) $user['id'] : 0);
+        $meta = array_intersect_key($options, array_flip(['folder_id', 'tags', 'title', 'alt', 'caption', 'dedupe']));
+        $item = (new MediaStore())->ingest($path, $filename, $user ? (int) $user['id'] : 0, true, $meta);
         if ($item === null) {
             throw new PluginException('Could not import media');
         }

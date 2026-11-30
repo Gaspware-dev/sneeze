@@ -43,7 +43,7 @@ class PluginManifest
         'api' => [
             'type' => 'integer',
             'required' => true,
-            'summary' => 'Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle. Use 3 for readSiteFile, removeSiteFile, audit, studioUrl, publish() with oldSlugAction, or sneeze.url. Use 4 for deployTarget().',
+            'summary' => 'Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle. Use 3 for the Media Manager methods, readSiteFile, removeSiteFile, audit, studioUrl, publish() with oldSlugAction, or sneeze.url. Use 4 for deployTarget().',
         ],
         'entry' => [
             'type' => 'string',

@@ -119,3 +119,47 @@ export function showStatus(el, message, isError = false) {
 export function hideStatus(el) {
   el?.classList.add('hidden');
 }
+
+/**
+ * POST a FormData body and report upload progress. fetch cannot do the second part.
+ * Resolves with the parsed JSON, rejects with an Error that carries status and data.
+ * onProgress receives a fraction from 0 to 1. Abort with the signal.
+ */
+export function upload(path, body, { onProgress, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', apiUrl(path));
+    if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data) {
+        onProgress?.(1);
+        resolve(data);
+        return;
+      }
+      const error = new Error(data?.error || `Upload failed (${xhr.status})`);
+      error.status = xhr.status;
+      error.data = data;
+      reject(error);
+    };
+    xhr.onerror = () => reject(new Error('Upload failed. Check the connection.'));
+    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+    if (signal) {
+      if (signal.aborted) {
+        reject(new DOMException('Upload cancelled', 'AbortError'));
+        return;
+      }
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    }
+    xhr.send(body);
+  });
+}
