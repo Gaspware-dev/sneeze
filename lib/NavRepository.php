@@ -131,7 +131,11 @@ class NavRepository
 
         if ($settings['mode'] !== 'custom') {
             $out = [];
+            $notFound = SiteFiles::notFoundPageId();
             foreach ($active as $page) {
+                if ((int) $page['id'] === $notFound) {
+                    continue;
+                }
                 $out[] = self::item($page, '', [], $currentPage, $webBase);
             }
             return $out;

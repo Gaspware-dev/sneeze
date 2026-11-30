@@ -50,6 +50,9 @@ class Publisher
         }
         $relative = Compiler::outputPath((string) $page['slug']);
         $this->writeSiteFile($relative, $revision['html']);
+        if (SiteFiles::notFoundPageId() === $pageId) {
+            SiteFiles::writeNotFound($this, (string) $page['slug'], $revision['html']);
+        }
         PageRepository::addRevision($pageId, $revision['html'], $userId, $snapshot);
         PageRepository::markPublished($pageId);
         $this->writeSitemap('rollback');
@@ -75,12 +78,9 @@ class Publisher
     public function unpublishPage(array $page): void
     {
         $relative = Compiler::outputPath((string) ($page['slug'] ?? ''));
-        $full = $this->siteFile($relative);
-        if ($full !== null && is_file($full)) {
-            $this->backup($relative, $full);
-            if (!unlink($full)) {
-                Response::error('Failed to remove published file', 500);
-            }
+        $this->removeSiteFile($relative);
+        if (SiteFiles::isNotFoundPage((int) ($page['id'] ?? 0))) {
+            SiteFiles::removeNotFound($this);
         }
         $this->writeSitemap('unpublish');
         $user = Auth::user();
@@ -107,9 +107,13 @@ class Publisher
     private function writeSitemap(string $scope): void
     {
         $entries = [];
+        $notFound = SiteFiles::notFoundPageId();
         foreach (PageRepository::active() as $page) {
+            if ((int) $page['id'] === $notFound) {
+                continue;
+            }
             $entries[] = [
-                'loc' => Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? ''))),
+                'loc' => SiteFiles::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? '')))),
                 'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
             ];
         }
@@ -118,6 +122,7 @@ class Publisher
             $filtered = $entries;
         }
         $this->writeSiteFile('sitemap.xml', (new Compiler())->compileSitemap($filtered));
+        SiteFiles::writeTextFiles($this);
     }
 
     private function publishPageWithoutFeeds(int $pageId, ?int $userId = null): array
@@ -130,6 +135,9 @@ class Publisher
         $html = (new Compiler())->compilePage($pageId, false);
         $relative = Compiler::outputPath((string) $page['slug']);
         $this->writeSiteFile($relative, $html);
+        if (SiteFiles::notFoundPageId() === $pageId) {
+            SiteFiles::writeNotFound($this, (string) $page['slug'], $html);
+        }
         PageRepository::addRevision($pageId, $html, $userId, PageRepository::draftSnapshot($pageId));
         PageRepository::markPublished($pageId);
         Auth::audit($userId ?? 0, 'publish', $relative);
@@ -166,6 +174,21 @@ class Publisher
         if (!rename($tmp, $full)) {
             @unlink($tmp);
             Response::error('Failed to save file', 500);
+        }
+    }
+
+    /**
+     * Delete a published file, keeping a backup. Does nothing when the file does not exist.
+     */
+    public function removeSiteFile(string $relativePath): void
+    {
+        $full = $this->siteFile($relativePath);
+        if ($full === null || !is_file($full)) {
+            return;
+        }
+        $this->backup($relativePath, $full);
+        if (!unlink($full)) {
+            Response::error('Failed to remove published file', 500);
         }
     }
 

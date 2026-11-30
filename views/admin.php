@@ -425,6 +425,74 @@ $user = Auth::user();
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
     </section>
+    <section class="card card--flat site-files" id="site-files" style="margin-top:1.5rem">
+      <h3>Search engines &amp; AI</h3>
+      <p class="muted">Sneeze writes <code>robots.txt</code>, an optional <code>llms.txt</code> and your 404 page to the publish folder when you save here and every time you publish.</p>
+      <form id="site-files-form">
+        <div class="contact-form__field">
+          <label for="site-url">Site address</label>
+          <input type="url" id="site-url" placeholder="https://example.com" spellcheck="false">
+          <p class="muted" style="margin-top:0.5rem" id="site-url-hint">Used for full links in the sitemap, robots.txt and llms.txt. Leave empty to use the address you open the studio on.</p>
+        </div>
+        <div class="contact-form__field">
+          <label for="site-404">404 page</label>
+          <select id="site-404"></select>
+          <p class="muted" style="margin-top:0.5rem">Published as <code>404.html</code> at the top of the site, left out of the menu and sitemap, and marked noindex. Your web server must still be set to show <code>404.html</code> for missing addresses.</p>
+        </div>
+        <h4>robots.txt</h4>
+        <fieldset class="nav-settings__mode">
+          <legend class="sr-only">robots.txt</legend>
+          <label class="toolchain-check" for="robots-mode-generated">
+            <input type="radio" name="robots-mode" id="robots-mode-generated" value="generated" checked>
+            Generate it (allow search engines, link the sitemap, apply AI choices below)
+          </label>
+          <label class="toolchain-check" for="robots-mode-custom">
+            <input type="radio" name="robots-mode" id="robots-mode-custom" value="custom">
+            Write my own
+          </label>
+          <label class="toolchain-check" for="robots-mode-off">
+            <input type="radio" name="robots-mode" id="robots-mode-off" value="off">
+            Leave robots.txt alone
+          </label>
+        </fieldset>
+        <div class="contact-form__field hidden" id="robots-custom-field">
+          <label for="robots-custom">robots.txt contents</label>
+          <textarea id="robots-custom" class="code-textarea" rows="10" spellcheck="false"></textarea>
+        </div>
+        <p class="contact-form__status contact-form__status--error hidden" id="robots-warning"></p>
+        <div id="ai-bots-field">
+          <h4>AI crawlers and agents</h4>
+          <p class="muted">Ticked bots are told not to visit the site. Training bots collect pages to train models, search bots index pages for AI answers, and assistant agents fetch a page when someone asks about it. Well-behaved bots follow robots.txt; it does not stop the rest.</p>
+          <div class="site-files__presets">
+            <button type="button" class="btn btn--ghost btn--sm" data-ai-preset="none">Allow all</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-ai-preset="training">Block training only</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-ai-preset="all">Block all AI</button>
+          </div>
+          <div id="ai-bot-list" class="site-files__bots"></div>
+        </div>
+        <h4>llms.txt</h4>
+        <label class="toolchain-check" for="llms-enabled">
+          <input type="checkbox" id="llms-enabled">
+          Publish llms.txt, a plain list of your published pages for AI assistants
+        </label>
+        <div class="contact-form__field">
+          <label for="llms-summary">Short site summary</label>
+          <textarea id="llms-summary" rows="3" maxlength="2000"></textarea>
+        </div>
+        <details class="site-files__preview">
+          <summary>Preview robots.txt</summary>
+          <pre id="robots-preview"></pre>
+        </details>
+        <details class="site-files__preview">
+          <summary>Preview llms.txt</summary>
+          <pre id="llms-preview"></pre>
+        </details>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save and write files</button>
+        </div>
+        <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
+      </form>
+    </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>

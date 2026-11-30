@@ -135,6 +135,8 @@ return true;
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
 - **SEO** — each published page includes its title and meta description
+- **Search engines & AI** — Settings → Search engines & AI generates `robots.txt` (sitemap link, studio folder hidden) or takes your own, blocks chosen AI crawlers and agents (GPTBot, ClaudeBot, Google-Extended, CCBot, PerplexityBot and more), optionally publishes `llms.txt`, and sets a site address for absolute sitemap URLs
+- **Custom 404 page** — mark any page as the 404 page and it is also published as `404.html` (noindex, left out of the menu and sitemap). Point your web server's error page at `/404.html`
 - **CMS plugin** — posts and remote sources are a separate plugin with id `cms`. It publishes static files. Visitors never call a CMS
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
@@ -194,6 +196,7 @@ On **Publish**, Sneeze concatenates design tokens, global CSS/JS, template CSS/J
 - Larger images, and files that are not images (PDF, video, fonts), are copied into the published asset folder and referenced by a relative path such as `uploads/2026/ab12.png`.
 - Markup normalized so the file can pass [validator.w3.org](https://validator.w3.org/)
 - TypeScript compiled to JS; Tailwind utilities generated from the page’s classes
+- `sitemap.xml`, `robots.txt` and (when turned on) `llms.txt` are rewritten after every publish. A generated `robots.txt` or `llms.txt` never replaces a file Sneeze did not write
 
 Preview uses the same compiler without minifying, plus selection chrome, and keeps media on authenticated studio URLs so drafts are not written to the public folder. Optional: install `esbuild` and `tailwindcss` on the server PATH (or in `sneeze/node_modules`) for the official compilers.
 
