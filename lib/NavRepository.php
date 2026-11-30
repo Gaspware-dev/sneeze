@@ -6,17 +6,23 @@ declare(strict_types=1);
  * Site navigation settings.
  *
  * Stored as JSON in site_chrome.nav_json:
- *   {"mode": "auto"|"custom", "items": [{"page_id": 1, "label": "", "children": [...]}]}
+ *   {"mode": "auto"|"custom", "items": [
+ *     {"type": "page", "page_id": 1, "label": "", "children": [...]},
+ *     {"type": "link", "url": "https://example.com", "label": "Shop", "children": [...]}
+ *   ]}
  *
  * In auto mode the menu lists every page that is not archived, as before.
- * In custom mode only the listed pages appear, in the stored order, with an
- * optional label override and one level of subitems.
+ * In custom mode only the listed items appear, in the stored order, with one
+ * level of subitems. Page items take an optional label override; link items
+ * point at any URL (external, mailto:, tel:, an anchor or a site path) and
+ * need a label.
  */
 class NavRepository
 {
     public const MAX_DEPTH = 2;
     public const MAX_ITEMS = 200;
     public const MAX_LABEL = 200;
+    public const MAX_URL = 2000;
 
     public static function settings(): array
     {
@@ -51,33 +57,62 @@ class NavRepository
             if (!is_array($item) || $count >= self::MAX_ITEMS) {
                 continue;
             }
-            $pageId = (int) ($item['page_id'] ?? 0);
-            if ($pageId <= 0) {
-                continue;
+            $label = self::cleanLabel($item['label'] ?? '');
+            if (($item['type'] ?? 'page') === 'link') {
+                $url = self::cleanUrl($item['url'] ?? '');
+                if ($url === '' || $label === '') {
+                    continue;
+                }
+                $entry = ['type' => 'link', 'url' => $url, 'label' => $label];
+            } else {
+                $pageId = (int) ($item['page_id'] ?? 0);
+                if ($pageId <= 0) {
+                    continue;
+                }
+                $entry = ['type' => 'page', 'page_id' => $pageId, 'label' => $label];
             }
             $count++;
-            $label = trim((string) ($item['label'] ?? ''));
-            if (function_exists('mb_substr')) {
-                $label = mb_substr($label, 0, self::MAX_LABEL);
-            } else {
-                $label = substr($label, 0, self::MAX_LABEL);
-            }
             $children = [];
             if (is_array($item['children'] ?? null)) {
                 if ($depth < self::MAX_DEPTH) {
                     $children = self::normalizeItems($item['children'], $depth + 1, $count);
                 } else {
                     // Too deep: lift grandchildren up to this level instead of dropping them.
-                    $out[] = ['page_id' => $pageId, 'label' => $label, 'children' => []];
+                    $out[] = $entry + ['children' => []];
                     foreach (self::normalizeItems($item['children'], $depth, $count) as $lifted) {
                         $out[] = $lifted;
                     }
                     continue;
                 }
             }
-            $out[] = ['page_id' => $pageId, 'label' => $label, 'children' => $children];
+            $out[] = $entry + ['children' => $children];
         }
         return $out;
+    }
+
+    private static function cleanLabel(mixed $value): string
+    {
+        $label = trim(is_scalar($value) ? (string) $value : '');
+        return function_exists('mb_substr') ? mb_substr($label, 0, self::MAX_LABEL) : substr($label, 0, self::MAX_LABEL);
+    }
+
+    /**
+     * Allow http(s), mailto:, tel:, anchors and relative or site paths.
+     * Anything else with a scheme (javascript:, data:, ...) is refused.
+     */
+    public static function cleanUrl(mixed $value): string
+    {
+        $url = trim(is_scalar($value) ? (string) $value : '');
+        if ($url === '' || strlen($url) > self::MAX_URL || preg_match('/[\x00-\x20\x7f]/', $url)) {
+            return '';
+        }
+        if (str_starts_with($url, '//')) {
+            return '';
+        }
+        if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $url, $m)) {
+            return in_array(strtolower($m[1]), ['http', 'https', 'mailto', 'tel'], true) ? $url : '';
+        }
+        return $url;
     }
 
     /**
@@ -110,6 +145,10 @@ class NavRepository
         $out = [];
         foreach ($items as $item) {
             $children = self::buildItems($item['children'] ?? [], $active, $currentPage, $webBase);
+            if (($item['type'] ?? 'page') === 'link') {
+                $out[] = self::linkItem($item, $children);
+                continue;
+            }
             $page = $active[(int) $item['page_id']] ?? null;
             if ($page === null) {
                 // Archived or deleted page: keep its subitems visible one level up.
@@ -121,6 +160,32 @@ class NavRepository
             $out[] = self::item($page, (string) ($item['label'] ?? ''), $children, $currentPage, $webBase);
         }
         return $out;
+    }
+
+    private static function linkItem(array $item, array $children): array
+    {
+        $childActive = false;
+        foreach ($children as $child) {
+            if ($child['active']) {
+                $childActive = true;
+            }
+        }
+        $url = (string) $item['url'];
+        return [
+            'id' => null,
+            'type' => 'link',
+            'page_id' => null,
+            'title' => (string) $item['label'],
+            'label' => (string) $item['label'],
+            'page_title' => '',
+            'slug' => '',
+            'url' => $url,
+            'external' => preg_match('#^https?://#i', $url) === 1,
+            'current' => false,
+            'active' => $childActive,
+            'has_children' => $children !== [],
+            'children' => $children,
+        ];
     }
 
     private static function item(array $page, string $label, array $children, array $currentPage, string $webBase): array
@@ -136,12 +201,14 @@ class NavRepository
         $pageTitle = (string) $page['title'];
         return [
             'id' => $page['id'],
+            'type' => 'page',
             'page_id' => $page['id'],
             'title' => $label !== '' ? $label : $pageTitle,
             'label' => $label,
             'page_title' => $pageTitle,
             'slug' => $page['slug'],
             'url' => Compiler::pageUrl((string) $page['slug'], $webBase),
+            'external' => false,
             'current' => $current,
             'active' => $current || $childActive,
             'has_children' => $children !== [],

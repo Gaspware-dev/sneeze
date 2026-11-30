@@ -1,7 +1,8 @@
 import { api, showStatus } from './api.js';
 
 // Site navigation editor (Settings workspace).
-// The menu is a tree of { page_id, label, children } with one level of subitems.
+// The menu is a tree of items with one level of subitems:
+//   { type: 'page', page_id, label, children } or { type: 'link', url, label, children }
 
 const nav = {
   mode: 'auto',
@@ -35,18 +36,32 @@ function activePages() {
 
 function usedIds(items = nav.items, out = new Set()) {
   items.forEach((item) => {
-    out.add(Number(item.page_id));
+    if (item.type !== 'link') out.add(Number(item.page_id));
     usedIds(item.children || [], out);
   });
   return out;
 }
 
 function clone(items) {
-  return items.map((item) => ({
-    page_id: Number(item.page_id),
-    label: item.label || '',
-    children: clone(item.children || []),
-  }));
+  return items.map((item) => (item.type === 'link'
+    ? { type: 'link', url: item.url || '', label: item.label || '', children: clone(item.children || []) }
+    : { type: 'page', page_id: Number(item.page_id), label: item.label || '', children: clone(item.children || []) }));
+}
+
+// Same rules as NavRepository::cleanUrl on the server.
+function validUrl(url) {
+  const value = url.trim();
+  if (!value || /[\u0000-\u0020\u007f]/.test(value) || value.startsWith('//')) return false;
+  const scheme = value.match(/^([a-z][a-z0-9+.-]*):/i);
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme[1].toLowerCase());
+}
+
+function invalidLinks(items = nav.items, out = []) {
+  items.forEach((item) => {
+    if (item.type === 'link' && (!item.label.trim() || !validUrl(item.url))) out.push(item);
+    invalidLinks(item.children || [], out);
+  });
+  return out;
 }
 
 function listAt(parentIndex) {
@@ -88,16 +103,18 @@ function remove(parentIndex, index) {
 }
 
 function itemRow(item, parentIndex, index, siblings) {
-  const page = pageById(item.page_id);
+  const isLink = item.type === 'link';
+  const page = isLink ? null : pageById(item.page_id);
   const isChild = parentIndex !== null;
   const row = el('li', { class: `nav-editor__item${isChild ? ' nav-editor__item--child' : ''}` });
 
   const main = el('div', { class: 'nav-editor__row' });
+  const name = isLink ? (item.label || 'custom link') : (page ? page.title : 'missing page');
   const label = el('input', {
     type: 'text',
     class: 'nav-editor__label',
-    placeholder: page ? page.title : 'Missing page',
-    'aria-label': `Menu label for ${page ? page.title : 'missing page'}`,
+    placeholder: isLink ? 'Label (required)' : (page ? page.title : 'Missing page'),
+    'aria-label': `Menu label for ${name}`,
     maxlength: '200',
   });
   label.value = item.label || '';
@@ -106,11 +123,30 @@ function itemRow(item, parentIndex, index, siblings) {
   });
   main.appendChild(label);
 
-  const meta = el('span', { class: 'nav-editor__meta muted' });
-  if (!page) meta.textContent = 'Page deleted, hidden';
-  else if (page.archived_at) meta.textContent = `${page.slug}.html · archived, hidden`;
-  else meta.textContent = page.slug === 'index' ? 'index.html' : `${page.slug}.html`;
-  main.appendChild(meta);
+  if (isLink) {
+    const url = el('input', {
+      type: 'text',
+      class: 'nav-editor__url',
+      placeholder: 'https://… or #section',
+      'aria-label': `Link address for ${name}`,
+      maxlength: '2000',
+      spellcheck: 'false',
+    });
+    url.value = item.url || '';
+    const mark = () => url.classList.toggle('is-invalid', !validUrl(url.value));
+    url.addEventListener('input', () => {
+      item.url = url.value;
+      mark();
+    });
+    mark();
+    main.appendChild(url);
+  } else {
+    const meta = el('span', { class: 'nav-editor__meta muted' });
+    if (!page) meta.textContent = 'Page deleted, hidden';
+    else if (page.archived_at) meta.textContent = `${page.slug}.html · archived, hidden`;
+    else meta.textContent = page.slug === 'index' ? 'index.html' : `${page.slug}.html`;
+    main.appendChild(meta);
+  }
 
   const ops = el('span', { class: 'nav-editor__ops' });
   const button = (text, title, onClick, disabled = false) => {
@@ -173,7 +209,7 @@ function bind() {
       nav.mode = radio.value === 'custom' ? 'custom' : 'auto';
       if (nav.mode === 'custom' && !nav.items.length) {
         // Start from what the site shows today.
-        nav.items = activePages().map((p) => ({ page_id: Number(p.id), label: '', children: [] }));
+        nav.items = activePages().map((p) => ({ type: 'page', page_id: Number(p.id), label: '', children: [] }));
       }
       render();
     });
@@ -182,11 +218,36 @@ function bind() {
   box.querySelector('#nav-add-btn').addEventListener('click', () => {
     const id = Number(box.querySelector('#nav-add-page').value);
     if (!id) return;
-    nav.items.push({ page_id: id, label: '', children: [] });
+    nav.items.push({ type: 'page', page_id: id, label: '', children: [] });
+    render();
+  });
+
+  box.querySelector('#nav-add-link-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const labelInput = box.querySelector('#nav-link-label');
+    const urlInput = box.querySelector('#nav-link-url');
+    if (!labelInput.value.trim()) {
+      showStatus(status, 'Give the custom link a label.', true);
+      labelInput.focus();
+      return;
+    }
+    if (!validUrl(urlInput.value)) {
+      showStatus(status, 'Use an http(s), mailto: or tel: address, a #anchor, or a site path.', true);
+      urlInput.focus();
+      return;
+    }
+    nav.items.push({ type: 'link', url: urlInput.value.trim(), label: labelInput.value.trim(), children: [] });
+    labelInput.value = '';
+    urlInput.value = '';
+    status.classList.add('hidden');
     render();
   });
 
   box.querySelector('#nav-save').addEventListener('click', async () => {
+    if (nav.mode === 'custom' && invalidLinks().length) {
+      showStatus(status, 'Every custom link needs a label and a valid address before saving.', true);
+      return;
+    }
     try {
       const data = await api('api/navigation', {
         method: 'PUT',

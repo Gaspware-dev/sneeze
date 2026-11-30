@@ -249,12 +249,48 @@ expectContains('nav lifts children of archived parent', $liftedNav, '>Our &lt;te
 expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="site-nav__sub">'), false);
 PageRepository::restore($navAboutId);
 
-NavRepository::save(['mode' => 'auto', 'items' => NavRepository::settings()['items']]);
-expect('nav auto keeps stored items', count(NavRepository::settings()['items']), 2);
-$backToAuto = (new Compiler())->compilePage((int) $home['id'], false);
-expectContains('nav auto ignores labels', $backToAuto, '>Home</a>');
+// Custom link items
+expect('nav url keeps https', NavRepository::cleanUrl(' https://example.com/shop?a=1 '), 'https://example.com/shop?a=1');
+expect('nav url keeps anchor', NavRepository::cleanUrl('#contact'), '#contact');
+expect('nav url keeps path', NavRepository::cleanUrl('/blog/'), '/blog/');
+expect('nav url keeps mailto', NavRepository::cleanUrl('mailto:hi@example.com'), 'mailto:hi@example.com');
+expect('nav url refuses javascript', NavRepository::cleanUrl('JavaScript:alert(1)'), '');
+expect('nav url refuses data', NavRepository::cleanUrl('data:text/html,x'), '');
+expect('nav url refuses protocol-relative', NavRepository::cleanUrl('//evil.test'), '');
+expect('nav url refuses whitespace', NavRepository::cleanUrl("java\tscript:x"), '');
+$linkNav = NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => (int) $home['id']],
+    ['type' => 'link', 'label' => 'Shop & more', 'url' => 'https://shop.example.com', 'children' => [
+        ['page_id' => $navAboutId, 'label' => 'About us'],
+        ['type' => 'link', 'label' => 'Contact', 'url' => '#contact'],
+    ]],
+    ['type' => 'link', 'label' => 'No url', 'url' => ''],
+    ['type' => 'link', 'label' => '', 'url' => 'https://x.test'],
+    ['type' => 'link', 'label' => 'Bad', 'url' => 'javascript:alert(1)'],
+]]);
+expect('nav link items kept', count($linkNav['items']), 2);
+expect('nav link stored', $linkNav['items'][1], ['type' => 'link', 'url' => 'https://shop.example.com', 'label' => 'Shop & more', 'children' => [
+    ['type' => 'page', 'page_id' => $navAboutId, 'label' => 'About us', 'children' => []],
+    ['type' => 'link', 'url' => '#contact', 'label' => 'Contact', 'children' => []],
+]]);
+expect('nav legacy item becomes page', $linkNav['items'][0]['type'], 'page');
+$linkHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('nav link rendered', $linkHtml, '<a href="https://shop.example.com">Shop &amp; more</a>');
+expectContains('nav link subitem rendered', $linkHtml, '<a href="#contact">Contact</a>');
+expectContains('nav page under link', $linkHtml, '>About us</a>');
+$aboutUnderLink = (new Compiler())->compilePage($navAboutId, false);
+expectContains('nav link parent active for subpage', $aboutUnderLink, 'class="is-active">Shop &amp; more</a>');
+$linkCtx = NavRepository::build(['id' => 0, 'slug' => 'nope']);
+expect('nav link external flag', $linkCtx[1]['external'], true);
+expect('nav anchor not external', $linkCtx[1]['children'][1]['external'], false);
+expect('nav link not current', $linkCtx[1]['current'], false);
 PageRepository::delete((int) $navTeam['id']);
 PageRepository::delete((int) $navSecret['id']);
+NavRepository::save(['mode' => 'auto', 'items' => NavRepository::settings()['items']]);
+expect('nav auto keeps stored items', count(NavRepository::settings()['items']), 2);
+expect('nav auto keeps stored link', NavRepository::settings()['items'][1]['type'], 'link');
+$backToAuto = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('nav auto ignores labels', $backToAuto, '>Home</a>');
 
 // Untouched stock header and CSS upgrade to the nav menu; edited ones stay.
 Database::pdo()->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute([Seed::legacyHeaderV8()]);
