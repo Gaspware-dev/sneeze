@@ -6,7 +6,8 @@ declare(strict_types=1);
  * Scheduled publish / unpublish. pages.publish_at and pages.unpublish_at hold UTC
  * 'Y-m-d H:i:s' times. run() applies everything that is due; it is called by
  * cron.php (CLI), the token-protected /cron/run endpoint, and, as a fallback when
- * no cron exists, by studio requests (maybeRun, at most once a minute).
+ * no cron exists, by studio requests (maybeRun, at most once a minute). Every run ends with the
+ * scheduler.run plugin hook.
  */
 class Scheduler
 {
@@ -142,6 +143,13 @@ class Scheduler
                 ],
             ];
             file_put_contents(self::statePath(), json_encode($state));
+            PluginHooks::action(PluginHooks::SCHEDULER_RUN, [
+                'source' => $source,
+                'now' => $utc,
+                'published' => $result['published'],
+                'unpublished' => $result['unpublished'],
+                'errors' => $result['errors'],
+            ]);
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);

@@ -222,23 +222,50 @@ class SiteFiles
         if ($summary !== '') {
             $out .= "\n> " . str_replace("\n", "\n> ", $summary) . "\n";
         }
-        $items = '';
+        $entries = [];
         $notFound = $s['not_found_page_id'];
+        $multilingual = Languages::enabled();
         foreach (PageRepository::active() as $page) {
             if ((int) $page['id'] === $notFound || ($page['status'] ?? '') !== 'published' || !empty($page['noindex'])) {
                 continue;
             }
-            $label = trim((string) ($page['seo_title'] ?? '')) ?: (string) $page['title'];
-            $url = self::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) $page['slug'])));
+            $entry = [
+                'title' => trim((string) ($page['seo_title'] ?? '')) ?: (string) $page['title'],
+                'url' => self::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) $page['slug']))),
+                'description' => (string) ($page['seo_description'] ?? ''),
+                'section' => 'Pages',
+            ];
+            if ($multilingual) {
+                $entry['lang'] = Languages::pageLang($page);
+            }
+            $entries[] = $entry;
+        }
+        $filtered = PluginHooks::filter(PluginHooks::LLMS_ENTRIES, $entries);
+        if (!is_array($filtered)) {
+            $filtered = $entries;
+        }
+        // Sections keep the order they first appear in.
+        $sections = [];
+        foreach ($filtered as $entry) {
+            if (!is_array($entry) || !empty($entry['noindex'])) {
+                continue;
+            }
+            $label = trim((string) ($entry['title'] ?? ''));
+            $url = trim((string) ($entry['url'] ?? ''));
+            if ($label === '' || $url === '') {
+                continue;
+            }
+            $url = self::absolute($url);
             $line = '- [' . self::oneLine(str_replace(['[', ']'], ['(', ')'], $label)) . '](' . str_replace(' ', '%20', $url) . ')';
-            $desc = self::oneLine((string) ($page['seo_description'] ?? ''));
+            $desc = self::oneLine((string) ($entry['description'] ?? ''));
             if ($desc !== '') {
                 $line .= ': ' . $desc;
             }
-            $items .= $line . "\n";
+            $section = self::oneLine((string) ($entry['section'] ?? '')) ?: 'Pages';
+            $sections[$section] = ($sections[$section] ?? '') . $line . "\n";
         }
-        if ($items !== '') {
-            $out .= "\n## Pages\n\n" . $items;
+        foreach ($sections as $section => $items) {
+            $out .= "\n## " . $section . "\n\n" . $items;
         }
         return $out;
     }

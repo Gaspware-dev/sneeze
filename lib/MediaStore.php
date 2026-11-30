@@ -1462,18 +1462,25 @@ class MediaStore
             $needles[] = $web . '/' . $upload . '/' . $key;
         }
         usort($needles, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        $parts = [];
         foreach (array_unique($needles) as $needle) {
-            if ($needle === '' || !str_contains($html, $needle)) {
+            if ($needle === '') {
                 continue;
             }
-            if (str_ends_with($needle, 'api/media/file/' . $id)) {
-                // Stop at the end of the number so file/1 does not also rewrite file/12.
-                $html = (string) preg_replace('#' . preg_quote($needle, '#') . '(?!\d)#', addcslashes($target, '\\$'), $html);
-            } else {
-                $html = str_replace($needle, $target, $html);
-            }
+            // Stop at the end of the number so file/1 does not also rewrite file/12.
+            $parts[] = preg_quote($needle, '#') . (str_ends_with($needle, 'api/media/file/' . $id) ? '(?!\d)' : '');
         }
-        return $html;
+        if ($parts === []) {
+            return $html;
+        }
+        // One pass over the document, longest needle first. Replacing needle by needle would let a
+        // shorter needle match inside the target just written (the studio address in a preview URL
+        // would be repeated, which broke preview images).
+        return (string) preg_replace_callback(
+            '#' . implode('|', $parts) . '#',
+            static fn(array $m): string => $target,
+            $html
+        );
     }
 
     private static function iniBytes(string $value): int

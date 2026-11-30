@@ -25,8 +25,9 @@ class PluginApi
      * Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. API 3 added the Media Manager methods,
      * readSiteFile, removeSiteFile, audit, studioUrl and the oldSlugAction argument of publish().
      * API 4 added deployTarget() and the deploy capability.
+     * API 5 added listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks.
      */
-    public const VERSION = 4;
+    public const VERSION = 5;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
@@ -167,6 +168,8 @@ class PluginApi
             self::method('site.write', 'removeSiteFile', 'Delete a file under the site root and keep a backup of it. Does nothing when the file does not exist. Rejects ".." and paths outside the site root. Throws if called while compiling. API 3.', 'relativePath: string', 'void', 'site.write'),
             self::method('site.write', 'audit', 'Add a line to the studio audit log, attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. API 3.', 'action: string, target?: string', 'void', 'site.write'),
             self::method('deploy', 'deployTarget', 'Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.', 'class: string', 'void', 'deploy'),
+            self::method('site.read', 'listSiteFiles', 'List the files and folders under a folder of the site root, for example "posts". An empty path lists the site root. Each item is {path, name, type: "file"|"dir", size (null for a folder), modified (unix time)}, sorted by path. recursive: true lists everything below the folder. Skips dotfiles and symbolic links. A folder that does not exist gives an empty list. Rejects ".." and paths outside the site root. More than 20000 items throw; list a narrower folder. API 5.', 'path?: string, recursive?: bool', 'list<array>', 'site.read'),
+            self::method('site.write', 'refreshSiteFiles', 'Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json from the current site, running the sitemap.urls, llms.entries and search.entries hooks. Publishing does this by itself. Call it after a plugin writes content with writeSiteFile() or removeSiteFile() that those files should list. Throws if called while compiling. API 5.', '', 'void', 'site.write'),
             self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
         ];
     }
@@ -1095,6 +1098,27 @@ class PluginApi
             throw new PluginException('removeSiteFile() cannot be called from a compile hook');
         }
         (new Publisher())->removeSiteFile($relativePath);
+    }
+
+    /**
+     * Files and folders under a folder of the site root.
+     *
+     * @return list<array{path: string, name: string, type: string, size: int|null, modified: int}>
+     */
+    public function listSiteFiles(string $path = '', bool $recursive = false): array
+    {
+        $this->requireCapability('site.read');
+        return (new Publisher())->listSiteFiles($path, $recursive);
+    }
+
+    /** Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json, running their hooks. */
+    public function refreshSiteFiles(): void
+    {
+        $this->requireCapability('site.write');
+        if (Compiler::isCompiling()) {
+            throw new PluginException('refreshSiteFiles() cannot be called from a compile hook');
+        }
+        (new Publisher())->refreshSiteFiles();
     }
 
     /** Add a line to the audit log under this plugin's name. */
