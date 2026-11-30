@@ -120,7 +120,7 @@ return true;
 ## Features
 
 - **Drop-in subfolder** — does not take over site serving
-- **Versioned updates** — Settings → Update Sneeze accepts a GitHub **Code → Download ZIP**; `data/` is preserved
+- **Versioned updates** — Settings → Update Sneeze installs a GitHub release (stable, prerelease, or a pinned tag) with one button, or accepts a **Code → Download ZIP**; `data/` is preserved
 - **Studio** — live preview on the left; blocks, writing, and code on the right
 - **Preview DnD & inline edit** — drag blocks in the iframe; edit text fields in place
 - **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
@@ -158,6 +158,16 @@ A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). 
 `insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMediaBytes` and `importMediaFromUrl` add files to the media library. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
 
 ## Updating Sneeze
+
+### From GitHub (one button)
+
+1. Open **Settings → Update Sneeze → From GitHub**.
+2. Pick what to get: **Latest stable release** (default), **Latest release, prereleases included**, or **A specific tag** (any git tag, with or without a GitHub release).
+3. Press **Check for updates**. If the target is newer than the installed version, **Install vX** becomes active. Nothing installs until you press it.
+
+Sneeze downloads the tag's source zip from `api.github.com` and applies it the same way as an uploaded zip. It needs the PHP `zip` extension plus `curl` (or `allow_url_fopen`), and outbound HTTPS to GitHub. Checks are unauthenticated, so GitHub allows about 60 per hour per server IP. The source repo defaults to `Gaspware-dev/sneeze`; set `update_repo` in `data/config.json` to use a fork. The last channel and tag you used are remembered (`update_channel`, `update_tag`).
+
+### From a zip
 
 1. On GitHub, open the repo → **Code** → **Download ZIP** (or use a release zip with the same layout).
 2. In the studio, open **Settings → Update Sneeze** and upload that zip.

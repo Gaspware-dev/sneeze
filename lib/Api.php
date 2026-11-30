@@ -503,6 +503,39 @@ class Api
             Response::json($result);
         }
 
+        if ($uri === '/api/settings/update/github' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['settings' => GitHubUpdater::settings(), 'current' => Version::current()]);
+        }
+
+        if (in_array($uri, ['/api/settings/update/github/check', '/api/settings/update/github/install'], true) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $channel = (string) ($body['channel'] ?? 'stable');
+            $tag = trim((string) ($body['tag'] ?? ''));
+            if (!in_array($channel, GitHubUpdater::CHANNELS, true)) {
+                Response::error('Unknown update channel');
+            }
+            if ($channel === 'tag' && !GitHubUpdater::validTag($tag)) {
+                Response::error('Enter a tag, for example v2.0.0');
+            }
+            // Remember the choice so the picker opens on it next time.
+            Config::set('update_channel', $channel);
+            Config::set('update_tag', $channel === 'tag' ? $tag : '');
+            Config::save();
+            try {
+                if ($uri === '/api/settings/update/github/check') {
+                    Response::json(GitHubUpdater::check($channel, $tag));
+                }
+                $result = GitHubUpdater::install($channel, $tag);
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'update_sneeze', $result['version'] . ' (GitHub ' . $result['tag'] . ')');
+            Response::json($result);
+        }
+
         if ($uri === '/api/settings' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();

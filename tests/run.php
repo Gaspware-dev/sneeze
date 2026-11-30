@@ -669,6 +669,71 @@ if (class_exists('ZipArchive')) {
     expectContains('update wrote index', (string) file_get_contents($installDir . '/index.php'), 'updated');
     expect('update preserved data', is_file($installDir . '/data/keep-me.txt'), true);
     expect('update preserved db', is_file($installDir . '/data/sneeze.db'), true);
+
+    // GitHub channel selection
+    $ghReleases = [
+        ['tag' => 'v2.1.0-beta.1', 'version' => '2.1.0-beta.1', 'name' => 'b', 'prerelease' => true, 'published_at' => '', 'url' => ''],
+        ['tag' => 'v2.0.0', 'version' => '2.0.0', 'name' => 's', 'prerelease' => false, 'published_at' => '', 'url' => ''],
+        ['tag' => 'v1.9.0', 'version' => '1.9.0', 'name' => 'o', 'prerelease' => false, 'published_at' => '', 'url' => ''],
+    ];
+    expect('github stable skips prerelease', GitHubUpdater::select($ghReleases, [], 'stable')['tag'] ?? null, 'v2.0.0');
+    expect('github prerelease channel', GitHubUpdater::select($ghReleases, [], 'prerelease')['tag'] ?? null, 'v2.1.0-beta.1');
+    expect('github tag from releases', GitHubUpdater::select($ghReleases, [], 'tag', 'v1.9.0')['tag'] ?? null, 'v1.9.0');
+    expect('github tag without release', GitHubUpdater::select([], ['v2.0.0-rc.1'], 'tag', 'v2.0.0-rc.1')['version'] ?? null, '2.0.0-rc.1');
+    expect('github tag missing', GitHubUpdater::select($ghReleases, [], 'tag', 'v9.9.9'), null);
+    expect('github stable none', GitHubUpdater::select([$ghReleases[0]], [], 'stable'), null);
+    expect('github tag validation', GitHubUpdater::validTag('../evil'), false);
+    expect('github tag validation ok', GitHubUpdater::validTag('v2.0.0-rc.1'), true);
+
+    // GitHub check + install through a fake fetcher
+    $ghZip = $installDir . '/gh-update.zip';
+    $zip = new ZipArchive();
+    $zip->open($ghZip, ZipArchive::CREATE);
+    $zip->addFromString('Gaspware-dev-sneeze-abc/index.php', "<?php\necho 'from github';\n");
+    $zip->addFromString('Gaspware-dev-sneeze-abc/VERSION', "2.0.0\n");
+    $zip->addFromString('Gaspware-dev-sneeze-abc/lib/Hello.php', "<?php\nclass Hello {}\n");
+    $zip->close();
+    $ghRequests = [];
+    GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use (&$ghRequests, $ghZip): string {
+        $ghRequests[] = $url;
+        if (str_contains($url, '/releases')) {
+            return json_encode([
+                ['tag_name' => 'v2.1.0-beta.1', 'prerelease' => true, 'draft' => false, 'name' => 'Beta'],
+                ['tag_name' => 'v2.0.0', 'prerelease' => false, 'draft' => false, 'name' => 'Stable', 'published_at' => '2026-12-01T00:00:00Z'],
+                ['tag_name' => 'v3.0.0', 'prerelease' => false, 'draft' => true, 'name' => 'Draft'],
+            ]);
+        }
+        if (str_contains($url, '/tags')) {
+            return json_encode([['name' => 'v2.0.0'], ['name' => 'v2.0.0-rc.1']]);
+        }
+        if (str_contains($url, '/zipball/') && $saveTo !== null) {
+            copy($ghZip, $saveTo);
+            return '';
+        }
+        throw new RuntimeException('unexpected url ' . $url);
+    };
+    $ghCheck = GitHubUpdater::check('stable');
+    expect('github check ignores drafts', $ghCheck['target']['tag'] ?? null, 'v2.0.0');
+    expect('github check available', $ghCheck['update_available'], true);
+    expect('github check lists tags', in_array('v2.0.0-rc.1', $ghCheck['tags'], true), true);
+    $ghOld = GitHubUpdater::check('tag', 'v2.0.0-rc.1');
+    expect('github older tag not offered', $ghOld['update_available'], false);
+    $ghThrew = false;
+    try {
+        GitHubUpdater::install('tag', 'v2.0.0-rc.1');
+    } catch (RuntimeException $e) {
+        $ghThrew = true;
+    }
+    expect('github install refuses downgrade', $ghThrew, true);
+    $ghResult = GitHubUpdater::install('stable');
+    expect('github install version', $ghResult['version'], '2.0.0');
+    expect('github install tag', $ghResult['tag'], 'v2.0.0');
+    expect('github zipball url', in_array('https://api.github.com/repos/Gaspware-dev/sneeze/zipball/v2.0.0', $ghRequests, true), true);
+    expectContains('github install wrote index', (string) file_get_contents($installDir . '/index.php'), 'from github');
+    expect('github install preserved data', is_file($installDir . '/data/keep-me.txt'), true);
+    expect('github temp zip removed', glob($installDir . '/data/github-update-*.zip'), []);
+    expect('github stable now current', GitHubUpdater::check('stable')['update_available'], false);
+    GitHubUpdater::$fetcher = null;
 } else {
     echo "skip updater (ZipArchive missing)\n";
 }
