@@ -119,6 +119,8 @@ class PluginApi
             self::method('html', 'cleanHtml', 'Strip disallowed tags and attributes. Same cleaner the studio uses for rich text.', 'html: string', 'string', null),
             self::method('site.read', 'pages', 'Pages without block trees, including archived pages. Same rows as GET /api/pages. archived_at is null unless the page is archived.', '', 'list', 'site.read'),
             self::method('site.read', 'page', 'One page, including its block tree. Same shape as GET /api/pages/{id}.', 'id: int', 'array', 'site.read'),
+            self::method('site.read', 'globalSections', 'Global sections (reusable block trees placed on pages by a Global section block) with id, name, updated_at, uses, and the pages that use each. Same rows as GET /api/globals. They are not in pages().', '', 'list', 'site.read'),
+            self::method('site.read', 'globalSection', 'One global section with its block tree in blocks.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'templates', 'Every template.', '', 'list', 'site.read'),
             self::method('site.read', 'template', 'One template, including html, css, and js.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'blockTypes', 'Every block type, including schema, html, css, and js.', '', 'list', 'site.read'),
@@ -520,6 +522,20 @@ class PluginApi
     {
         $this->requireCapability('site.read');
         return PageRepository::get($id);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function globalSections(): array
+    {
+        $this->requireCapability('site.read');
+        return GlobalSections::all();
+    }
+
+    /** @return array<string, mixed> */
+    public function globalSection(int $id): array
+    {
+        $this->requireCapability('site.read');
+        return GlobalSections::get($id) + ['blocks' => GlobalSections::tree($id)];
     }
 
     /** @return list<array<string, mixed>> */

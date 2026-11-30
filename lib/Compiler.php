@@ -73,7 +73,7 @@ class Compiler
         if (is_array($draft) && is_array($draft['template'] ?? null)) {
             $template = array_merge($template, $draft['template']);
         }
-        $blocks = $this->filterBlocks($page['blocks'] ?? [], $page, $preview);
+        $blocks = $this->filterBlocks($this->expandGlobals($page['blocks'] ?? [], $preview), $page, $preview);
 
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $slotHtml = [
@@ -98,7 +98,7 @@ class Compiler
     {
         $page['blocks'] = $blocks;
         $page = $this->normalizePageAssetFields($page);
-        $blocks = $this->filterBlocks($blocks, $page, $preview);
+        $blocks = $this->filterBlocks($this->expandGlobals($blocks, $preview), $page, $preview);
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $context['_slots'] = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
@@ -266,6 +266,38 @@ class Compiler
             'custom' => $custom,
             default => $sitewide,
         };
+    }
+
+    /**
+     * Fill each Global section block with the blocks of the section it points at. A section
+     * that no longer exists is left out of the published page and shown as a notice in the
+     * preview. The blocks stay under the reference block, so asset collection sees them, and
+     * the reference is the only thing the Studio selects. Sections do not nest.
+     *
+     * @param list<array<string, mixed>> $nodes
+     * @return list<array<string, mixed>>
+     */
+    private function expandGlobals(array $nodes, bool $preview): array
+    {
+        $out = [];
+        foreach ($nodes as $node) {
+            if (!is_array($node)) {
+                continue;
+            }
+            if (($node['block_type']['slug'] ?? '') === GlobalSections::TYPE_SLUG) {
+                $sectionId = (int) (is_array($node['data'] ?? null) ? ($node['data']['section_id'] ?? 0) : 0);
+                $section = $sectionId > 0 ? GlobalSections::lookup($sectionId) : null;
+                if ($section === null && !$preview) {
+                    continue;
+                }
+                $node['_global'] = $section;
+                $node['children'] = $section === null ? [] : GlobalSections::tree($sectionId);
+            } elseif (!empty($node['children']) && is_array($node['children'])) {
+                $node['children'] = $this->expandGlobals($node['children'], $preview);
+            }
+            $out[] = $node;
+        }
+        return $out;
     }
 
     private function hydrateDraftTree(array $tree): array
@@ -481,6 +513,9 @@ class Compiler
         }
         $blockId = $block['id'] ?? 0;
         $children = $block['children'] ?? [];
+        if (($type['slug'] ?? '') === GlobalSections::TYPE_SLUG) {
+            return $this->renderGlobalReference($block, $type, $preview, $parentId, $slot, $index);
+        }
         $schemaSlots = $type['schema']['slots'] ?? [];
         $slots = [];
         if (is_array($schemaSlots)) {
@@ -546,6 +581,43 @@ class Compiler
             . '" data-sneeze-parent="' . $parentAttr
             . '" data-sneeze-slot="' . $slotAttr
             . '" data-sneeze-index="' . $index . '">' . $inner . '</div>';
+    }
+
+    /**
+     * A Global section block: the section's blocks rendered plainly in place. The preview
+     * wraps them in one selectable block (so the page's own block can be moved or removed)
+     * with a label; the section itself is edited by opening it from the inspector.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $type
+     */
+    private function renderGlobalReference(array $block, array $type, bool $preview, int|string $parentId, string $slot, int $index): string
+    {
+        $blockId = $block['id'] ?? 0;
+        $section = $block['_global'] ?? null;
+        $inner = '';
+        foreach ($block['children'] ?? [] as $i => $child) {
+            $inner .= $this->renderBlock($child, false, 0, 'content', $i);
+        }
+        $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+        $wrap = BlockOptions::wrapper($blockId, $data);
+        if ($wrap !== null) {
+            $inner = $wrap['open'] . $inner . '</div>';
+        }
+        if (!$preview) {
+            return $inner;
+        }
+
+        $e = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        $label = $section === null ? 'Global section not found' : 'Global section: ' . $section['name'];
+        $tools = $e((string) json_encode(['variants' => [], 'image' => false, 'global' => $section['id'] ?? 0], JSON_UNESCAPED_UNICODE));
+        return '<div class="sneeze-block sneeze-global" draggable="true" data-sneeze-block="' . $e((string) $blockId)
+            . '" data-sneeze-tools="' . $tools
+            . '" data-sneeze-type="' . $e((string) $type['slug'])
+            . '" data-sneeze-parent="' . $e((string) $parentId)
+            . '" data-sneeze-slot="' . $e($slot)
+            . '" data-sneeze-index="' . $index . '">'
+            . '<span class="sneeze-global__tag">' . $e($label) . '</span>' . $inner . '</div>';
     }
 
     /**
@@ -1015,6 +1087,8 @@ class Compiler
 .sneeze-block:hover { outline: 1px dashed #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-selected { outline: 2px solid #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-dragging { opacity: .45; }
+.sneeze-global { min-height: 2rem; }
+.sneeze-global__tag { position: absolute; z-index: 5; top: 0; left: 0; padding: 2px 8px; font: 600 11px/1.4 system-ui, sans-serif; color: #fff; background: #5b3fd0; border-radius: 0 0 6px 0; opacity: .9; pointer-events: none; }
 .sneeze-dropzone {
   border: 1px dashed rgba(208,76,76,.45);
   color: #8f3333;
@@ -1148,6 +1222,7 @@ class Compiler
       bar.appendChild(sel);
     });
     [
+      tools.global ? ["Edit", "edit-global", "Edit global section"] : null,
       tools.image ? ["Image", "image", "Change image"] : null,
       ["\u2191", "up", "Move up"],
       ["\u2193", "down", "Move down"],

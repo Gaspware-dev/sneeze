@@ -217,6 +217,46 @@ class Api
             Plugins::dispatch($method, $uri);
         }
 
+        if ($uri === '/api/globals' && $method === 'GET') {
+            Response::json(['sections' => GlobalSections::all()]);
+        }
+
+        if ($uri === '/api/globals' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $section = GlobalSections::create((string) ($body['name'] ?? ''), is_array($body['blocks'] ?? null) ? $body['blocks'] : []);
+            Auth::audit((int) $user['id'], 'create_global_section', $section['name']);
+            Response::json(['section' => $section]);
+        }
+
+        if (preg_match('#^/api/globals/(\d+)$#', $uri, $m)) {
+            $id = (int) $m[1];
+            if ($method === 'GET') {
+                Response::json(['section' => GlobalSections::get($id)]);
+            }
+            if ($method === 'PUT' || $method === 'POST') {
+                Auth::verifyCsrf();
+                $section = GlobalSections::rename($id, (string) (self::jsonBody()['name'] ?? ''));
+                Auth::audit((int) $user['id'], 'rename_global_section', $section['name']);
+                Response::json(['section' => $section]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                Auth::requireAdmin();
+                $section = GlobalSections::get($id);
+                GlobalSections::delete($id);
+                Auth::audit((int) $user['id'], 'delete_global_section', $section['name']);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if (preg_match('#^/api/globals/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $result = GlobalSections::publish((int) $m[1], (int) $user['id']);
+            Auth::audit((int) $user['id'], 'publish_global_section', $result['section']['name']);
+            Response::json($result);
+        }
+
         if ($uri === '/api/pages' && $method === 'GET') {
             Response::json(['pages' => PageRepository::all()]);
         }

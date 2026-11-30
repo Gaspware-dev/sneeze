@@ -12,6 +12,19 @@ The switch in the top bar changes how much the Studio shows. The layout is the s
 
 Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
 
+## Global sections
+
+A global section is a block (with anything inside it) that you edit once and show on many pages.
+
+- **Make one:** select a block, open Content, expand **Make global**, name it. The block on the page becomes a reference to the new section.
+- **Place it elsewhere:** the left drawer's Sections tab lists them under **Global sections**. Click a name to add it after the selected section.
+- **Edit it:** choose **Edit global section** in the inspector (or **Edit** in the drawer or on the canvas toolbar). The canvas then shows the section on its own, inside the template, with a banner that says how many pages use it. Rename it in the banner.
+- **Go live:** pages pick up the new version the next time they are published. **Update N pages** (also the Publish button while editing a section) saves it and republishes every published page that uses it in one go.
+- **Detach:** a reference's inspector has **Detach**, which swaps it for a normal editable copy on that page only.
+- **Delete:** admins can delete a section from its banner, but only when no page uses it.
+
+On a page, a global section previews as one block with a purple label; its contents are edited in the section, not in place. Sections cannot contain other sections. Plugins read them with `globalSections()` and `globalSection($id)` (`site.read`) or `GET /api/globals`. A section is stored as a hidden page with `kind = 'global'`, so it is left out of `pages()`, the sitemap and Publish all.
+
 ## Variants
 
 A block type can offer layout or style variants in its schema:
