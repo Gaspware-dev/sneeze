@@ -237,6 +237,15 @@ class Api
             Response::html($html);
         }
 
+        if (preg_match('#^/api/pages/(\d+)/link-check$#', $uri, $m) && $method === 'GET') {
+            Response::json(['pages' => [(new LinkChecker())->checkPage((int) $m[1])]]);
+        }
+
+        if ($uri === '/api/link-check' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['pages' => (new LinkChecker())->checkAll()]);
+        }
+
         if (preg_match('#^/api/pages/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);

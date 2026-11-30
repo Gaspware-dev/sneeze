@@ -1251,6 +1251,49 @@ function askOldSlugAction(page) {
   });
 }
 
+/**
+ * Warn about broken links before publishing. Resolves true to go ahead. A failed check never
+ * blocks publishing.
+ */
+async function confirmLinks(url) {
+  let pages;
+  try {
+    pages = (await api(url)).pages.filter((p) => p.issues.length);
+  } catch {
+    return true;
+  }
+  if (!pages.length) return true;
+  const labels = {
+    missing_page: 'No such page',
+    archived_page: 'Archived page',
+    unpublished_page: 'Not published yet',
+    missing_media: 'Missing media',
+    missing_file: 'Missing file',
+  };
+  const list = document.getElementById('link-check-list');
+  list.innerHTML = pages.map((p) => `
+    <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
+    <ul class="media-detail__usage">${p.issues.map((i) =>
+      `<li><strong>${labels[i.type] ?? 'Broken'}</strong> <code>${escapeHtml(i.url)}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
+    ).join('')}</ul>`).join('');
+  const dialog = document.getElementById('modal-link-check');
+  return new Promise((resolve) => {
+    let go = false;
+    const publish = document.getElementById('btn-link-check-publish');
+    const cancel = document.getElementById('btn-link-check-cancel');
+    const onPublish = () => { go = true; dialog.close(); };
+    const onCancel = () => dialog.close();
+    publish.addEventListener('click', onPublish);
+    cancel.addEventListener('click', onCancel);
+    dialog.addEventListener('close', () => {
+      publish.removeEventListener('click', onPublish);
+      cancel.removeEventListener('click', onCancel);
+      resolve(go);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 function movedMessage(moved) {
   if (!moved) return '';
   if (moved.action === 'redirect') return ` ${moved.from} now redirects here.`;
@@ -1261,6 +1304,7 @@ function movedMessage(moved) {
 async function publishPage() {
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
+  if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
   const oldSlugAction = await askOldSlugAction(state.page);
   if (!oldSlugAction) return;
   try {
@@ -2290,6 +2334,7 @@ function bindSettings() {
     }
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
+    if (!(await confirmLinks('api/link-check'))) return;
     try {
       const data = await api('api/publish-all', { method: 'POST' });
       showStatus(toast, `Published ${data.pages.length} pages`);
