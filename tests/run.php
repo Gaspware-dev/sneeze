@@ -1069,6 +1069,82 @@ expect('no stylesheet link', preg_match('/<link\b[^>]*stylesheet/i', $mediaPubli
 expect('no external script', preg_match('/<script\b[^>]*\bsrc=/i', $mediaPublish) === 1, false);
 expect('publish has no studio url', str_contains($mediaPublish, 'api/media/file/'), false);
 
+// Publish-time image optimization: resize, srcset variants, WebP.
+$imgSupport = ImageOptimizer::support();
+expect('gd detected', $imgSupport['gd'], function_exists('imagecreatetruecolor'));
+if ($imgSupport['gd']) {
+    $bigImg = imagecreatetruecolor(2400, 1200);
+    for ($x = 0; $x < 2400; $x += 40) {
+        imagefilledrectangle($bigImg, $x, 0, $x + 39, 1199, imagecolorallocate($bigImg, ($x * 7) % 256, ($x * 3) % 256, 120));
+    }
+    ob_start();
+    imagejpeg($bigImg, null, 90);
+    $bigBytes = (string) ob_get_clean();
+    imagedestroy($bigImg);
+    $bigMedia = addMediaFile($bigBytes, 'wide.jpg', 'image/jpeg');
+    $optTpl = TemplateRepository::get((int) $home['template_id']);
+    $optTpl['html'] = str_replace(
+        '{{slot:content}}',
+        '<img src="' . $bigMedia['path'] . '" alt="wide">'
+        . '<picture><img src="' . $bigMedia['path'] . '" alt="in picture"></picture>'
+        . '<img src="' . $bigMedia['path'] . '" srcset="custom.jpg 1x" alt="own srcset">{{slot:content}}',
+        $optTpl['html']
+    );
+    Config::set('image_optimize', true);
+    Config::set('image_max_width', 2000);
+    $optHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    $bigKey = $bigMedia['storage_key'];
+    $bigStem = substr($bigKey, 0, -4);
+    expect('draft original untouched', getimagesize(MediaStore::draftAbs($bigKey))[0], 2400);
+    expect('published image capped at max width', getimagesize(MediaStore::publishedAbs($bigKey))[0], 2000);
+    expect('published image keeps aspect', getimagesize(MediaStore::publishedAbs($bigKey))[1], 1000);
+    foreach ([480, 960, 1440] as $w) {
+        expect("variant {$w}w written", @getimagesize(MediaStore::publishedAbs($bigStem . '-' . $w . 'w.jpg'))[0] ?? null, $w);
+    }
+    expectContains('img gets srcset', $optHtml, '-480w.jpg 480w, ');
+    expectContains('srcset ends with full size', $optHtml, '.jpg 2000w"');
+    expectContains('img gets sizes', $optHtml, 'sizes="(max-width: 2000px) 100vw, 2000px"');
+    expectContains('own srcset left alone', $optHtml, 'srcset="custom.jpg 1x" alt="own srcset">');
+    if ($imgSupport['webp']) {
+        expect('webp copy written', is_file(MediaStore::publishedAbs($bigStem . '.webp')), true);
+        expect('webp variant written', is_file(MediaStore::publishedAbs($bigStem . '-480w.webp')), true);
+        expectContains('img wrapped in picture', $optHtml, '<picture><source type="image/webp" srcset="');
+        expect('existing picture not double wrapped', substr_count($optHtml, '<picture>'), 2);
+    }
+    $before = filemtime(MediaStore::publishedAbs($bigStem . '-480w.jpg'));
+    clearstatcache();
+    (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    clearstatcache();
+    expect('variants reused when fresh', filemtime(MediaStore::publishedAbs($bigStem . '-480w.jpg')), $before);
+
+    Config::set('image_max_width', 1200);
+    (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    expect('max width change regenerates', getimagesize(MediaStore::publishedAbs($bigKey))[0], 1200);
+
+    Config::set('image_optimize', false);
+    $plainHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    clearstatcache();
+    expect('disabled copies original', getimagesize(MediaStore::publishedAbs($bigKey))[0], 2400);
+    expect('disabled adds no srcset', str_contains($plainHtml, '-480w.jpg'), false);
+    Config::set('image_optimize', true);
+
+    $smallImg = imagecreatetruecolor(300, 200);
+    ob_start();
+    imagepng($smallImg);
+    $smallMedia = addMediaFile((string) ob_get_clean() . str_repeat("\0", 9000), 'small.png', 'image/png');
+    imagedestroy($smallImg);
+    $smallTpl = TemplateRepository::get((int) $home['template_id']);
+    $smallTpl['html'] = str_replace('{{slot:content}}', '<img src="' . $smallMedia['path'] . '" alt="s">{{slot:content}}', $smallTpl['html']);
+    $smallHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $smallTpl]);
+    expect('small image has no srcset variants', str_contains($smallHtml, '-480w'), false);
+    expect('small image still published', is_file(MediaStore::publishedAbs($smallMedia['storage_key'])), true);
+
+    (new MediaStore())->delete((int) $bigMedia['id']);
+    expect('delete removes variants', ImageOptimizer::derivedFiles($bigKey), []);
+}
+expect('max width clamped low', Config::normalizeImageMaxWidth(10), 320);
+expect('max width clamped high', Config::normalizeImageMaxWidth(99999), 8000);
+
 if (class_exists('ZipArchive')) {
     $pkgRoot = $installDir . '/pkg-src';
     mkdir($pkgRoot . '/lib', 0755, true);

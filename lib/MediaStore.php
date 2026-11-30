@@ -98,6 +98,9 @@ class MediaStore
         if (is_file($published)) {
             @unlink($published);
         }
+        foreach (ImageOptimizer::derivedFiles($key) as $derived) {
+            @unlink($derived);
+        }
         $thumb = Config::dataDir() . '/thumbs/' . $id . '.jpg';
         if (is_file($thumb)) {
             @unlink($thumb);
@@ -181,6 +184,7 @@ class MediaStore
             if (!$used) {
                 continue;
             }
+            $optimized = null;
             if ($preview) {
                 $target = self::fileUrl($id);
             } else {
@@ -188,11 +192,17 @@ class MediaStore
                 if ($inline !== null) {
                     $target = $inline;
                 } else {
-                    self::copyToSite($row);
+                    $optimized = ImageOptimizer::publish($row);
+                    if ($optimized === null) {
+                        self::copyToSite($row);
+                    }
                     $target = Publisher::relativeUrlTo(Compiler::outputPath($slug), self::publicPath($key));
                 }
             }
             $html = self::replaceRefs($html, $id, $key, $target);
+            if ($optimized !== null) {
+                $html = ImageOptimizer::rewriteImgTags($html, $target, $optimized, Compiler::outputPath($slug));
+            }
         }
 
         return $html;
