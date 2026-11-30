@@ -55,11 +55,21 @@ class Auth
         }
     }
 
+    /** The signed-in user for this request, so repeated checks cost one query. */
+    private static ?array $current = null;
+
+    private static ?string $currentFingerprint = null;
+
     public static function user(): ?array
     {
         $id = $_SESSION[self::SESSION_KEY] ?? null;
         if (!$id) {
+            self::$current = null;
             return null;
+        }
+        $known = $_SESSION[self::PASSWORD_KEY] ?? null;
+        if (self::$current !== null && self::$current['id'] === (int) $id && is_string($known) && self::$currentFingerprint === $known) {
+            return self::$current;
         }
 
         $stmt = Database::pdo()->prepare('SELECT id, username, role, created_at, password_hash FROM users WHERE id = ?');
@@ -80,6 +90,10 @@ class Auth
         }
 
         unset($user['password_hash']);
+        $user['id'] = (int) $user['id'];
+        self::$current = $user;
+        $stored = $_SESSION[self::PASSWORD_KEY] ?? null;
+        self::$currentFingerprint = is_string($stored) ? $stored : null;
         return $user;
     }
 
@@ -121,6 +135,7 @@ class Auth
         }
         $_SESSION[self::SESSION_KEY] = (int) $row['id'];
         $_SESSION[self::PASSWORD_KEY] = self::passwordFingerprint((string) $row['password_hash']);
+        self::$current = null;
 
         return [
             'id' => (int) $row['id'],
@@ -132,11 +147,22 @@ class Auth
     public static function logout(): void
     {
         unset($_SESSION[self::SESSION_KEY], $_SESSION[self::PASSWORD_KEY]);
+        self::$current = null;
+    }
+
+    /**
+     * Reject a username or password createUser() would refuse, without writing anything.
+     */
+    public static function assertNewAccount(string $username, string $password): void
+    {
+        self::assertUsername($username);
+        self::assertPasswordPolicy($password);
     }
 
     public static function createUser(string $username, string $password, string $role = 'editor'): array
     {
-        self::assertPasswordPolicy($password);
+        $username = trim($username);
+        self::assertNewAccount($username, $password);
         if (!in_array($role, ['admin', 'editor'], true)) {
             Response::error('Invalid role');
         }
@@ -146,16 +172,28 @@ class Auth
             'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)'
         );
         try {
-            $stmt->execute([trim($username), $hash, $role]);
+            $stmt->execute([$username, $hash, $role]);
         } catch (PDOException $e) {
             Response::error('Username already exists', 409);
         }
 
         return [
             'id' => (int) Database::pdo()->lastInsertId(),
-            'username' => trim($username),
+            'username' => $username,
             'role' => $role,
         ];
+    }
+
+    /** 1 to 64 characters, no control characters. Surrounding spaces are trimmed. */
+    private static function assertUsername(string $username): void
+    {
+        $username = trim($username);
+        if ($username === '') {
+            Response::error('Username is required');
+        }
+        if (mb_strlen($username) > 64 || preg_match('/[\x00-\x1F\x7F]/', $username) === 1) {
+            Response::error('Username must be at most 64 characters, without control characters');
+        }
     }
 
     /**
@@ -182,6 +220,7 @@ class Auth
         }
 
         $hash = self::storePassword($userId, $newPassword);
+        self::$current = null;
         if (($_SESSION[self::SESSION_KEY] ?? null) === $userId) {
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_regenerate_id(true);
@@ -233,6 +272,7 @@ class Auth
     {
         $hash = password_hash($password, PASSWORD_DEFAULT);
         Database::pdo()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
+        self::$current = null;
         return $hash;
     }
 

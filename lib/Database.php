@@ -15,6 +15,7 @@ class Database
         if (!is_dir($dataDir)) {
             mkdir($dataDir, 0750, true);
         }
+        self::protectDataDir($dataDir);
 
         if (!extension_loaded('pdo_sqlite')) {
             throw new RuntimeException(
@@ -26,9 +27,24 @@ class Database
         self::$pdo = new PDO('sqlite:' . $path, null, null, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            // Wait for another request's write instead of failing with "database is locked".
+            PDO::ATTR_TIMEOUT => 5,
         ]);
         self::migrate(self::$pdo);
         return self::$pdo;
+    }
+
+    /** Apache: keep data/ (database, config, backups) private even when mod_rewrite is off. */
+    public const DATA_HTACCESS = "# Written by Sneeze. Runtime data is never served over the web.\n"
+        . "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n"
+        . "<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n";
+
+    private static function protectDataDir(string $dataDir): void
+    {
+        $file = $dataDir . '/.htaccess';
+        if (!is_file($file) && is_writable($dataDir)) {
+            @file_put_contents($file, self::DATA_HTACCESS);
+        }
     }
 
     private static function migrate(PDO $pdo): void

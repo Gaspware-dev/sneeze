@@ -123,9 +123,12 @@ class PathBrowser
 
     private function isWithinAllowed(string $path): bool
     {
-        $allowed = realpath($this->allowedRoot) ?: $this->allowedRoot;
+        $allowed = rtrim(realpath($this->allowedRoot) ?: $this->allowedRoot, DIRECTORY_SEPARATOR);
         $check = realpath($path) ?: $path;
-        return str_starts_with($check, $allowed);
+        // "/var/www2" is not inside "/var/www": compare whole path segments.
+        return $check === $allowed
+            || str_starts_with($check, $allowed . DIRECTORY_SEPARATOR)
+            || $allowed === '';
     }
 
     private function isBlocked(string $path): bool
@@ -139,48 +142,27 @@ class PathBrowser
             return true;
         }
         $name = basename($real);
-        return $name[0] === '.' || in_array($name, ['node_modules', 'vendor', 'data'], true);
-    }
-
-    private function hasHtmlRecursive(string $dir, int $depth = 0): bool
-    {
-        if ($depth > 5) {
-            return false;
-        }
-        foreach (scandir($dir) ?: [] as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $full = $dir . DIRECTORY_SEPARATOR . $entry;
-            if ($this->isBlocked($full)) {
-                continue;
-            }
-            if (is_file($full) && str_ends_with(strtolower($entry), '.html')) {
-                return true;
-            }
-            if (is_dir($full) && $this->hasHtmlRecursive($full, $depth + 1)) {
-                return true;
-            }
-        }
-        return false;
+        return str_starts_with($name, '.') || in_array($name, ['node_modules', 'vendor', 'data'], true);
     }
 
     private function countHtmlFiles(string $dir): int
     {
         $count = 0;
-        $iterator = new RecursiveIteratorIterator(
+        // Skip blocked folders (the studio itself, node_modules, vendor, data, dot folders)
+        // instead of walking every file inside them. Stop after a few thousand entries:
+        // the number is only a hint shown in setup.
+        $filter = new RecursiveCallbackFilterIterator(
             new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
+            fn (SplFileInfo $file): bool => !$this->isBlocked($file->getPathname())
         );
+        $iterator = new RecursiveIteratorIterator($filter, RecursiveIteratorIterator::SELF_FIRST);
+        $iterator->setMaxDepth(8);
+        $seen = 0;
         foreach ($iterator as $file) {
-            if (!$file->isFile()) {
-                continue;
+            if (++$seen > 20000) {
+                break;
             }
-            $path = $file->getPathname();
-            if ($this->isBlocked($path)) {
-                continue;
-            }
-            if (str_ends_with(strtolower($file->getFilename()), '.html')) {
+            if ($file->isFile() && str_ends_with(strtolower($file->getFilename()), '.html')) {
                 $count++;
             }
         }

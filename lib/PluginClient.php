@@ -32,6 +32,11 @@ class PluginClient
                 'signature' => 'stream(path: string, options?: { method?: string, body?: string, headers?: object }, onEvent?: (event: object) => void): Promise<object[]>',
             ],
             [
+                'name' => 'sneeze.url',
+                'summary' => 'URL of a studio route, correct under a sub-folder install and when the server has no URL rewriting. Use it for links and for fetch() calls that bypass sneeze.api, for example sneeze.url("api/plugin/my-plugin/export"). API 3.',
+                'signature' => '(path: string): string',
+            ],
+            [
                 'name' => 'sneeze.plugin',
                 'summary' => 'The plugin that registered the script.',
                 'signature' => '{ id: string, name: string }',

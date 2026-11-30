@@ -9,7 +9,7 @@ See [PLAN.md](PLAN.md) for the redesign architecture.
 
 - PHP 8.2+ with **PDO SQLite** (`php-sqlite3` / `pdo_sqlite`), DOM, JSON, fileinfo
 - Optional for self-update: **zip** (`php-zip` / `ZipArchive`) — required only when using **Update Sneeze**
-- Apache with `mod_rewrite` (or nginx equivalent), or PHP built-in server for local dev
+- Apache (`mod_rewrite` recommended; without it the studio still works at `/sneeze/index.php/...` addresses), nginx equivalent, or PHP built-in server for local dev
 - PHP write access to the folder where published HTML should land (and the published asset folder)
 
 ## Installation
@@ -143,7 +143,7 @@ return true;
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
-- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 2 (loads API 1 plugins)
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 3 (loads API 1 and 2 plugins)
 
 ## Plugins
 
@@ -157,7 +157,7 @@ Plugins with the `studio` capability can add a sidebar workspace (`section` is `
 
 Admins can disable a plugin, remove its data, or delete it from the Plugins workspace. A plugin class can also implement `SneezePluginLifecycle` (Plugin API 2) to take part: `onEnable` runs after it is enabled, `onDisable` runs before it is disabled, and `onUninstall` runs before its data is removed or it is deleted, enabled or not, so it can drop its tables and remove files it wrote. Core then deletes the plugin's options. `POST /api/plugins/{id}/uninstall` removes the data and keeps the files; `DELETE /api/plugins/{id}` also deletes `data/plugins/{id}`. If cleanup throws, nothing is removed and the request answers 409; the studio then offers to force it. Plugins written for API 1 still load unchanged.
 
-`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
+`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is [docs/PLUGIN-API.md](docs/PLUGIN-API.md), generated from that payload with `php tools/plugin-api-docs.php > docs/PLUGIN-API.md` (the test suite fails when it is stale) and mirrored on the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
 
 A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
 
@@ -188,7 +188,7 @@ The product version lives in the root `VERSION` file (no leading `v`):
 
 `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
 
-Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 2; API 1 plugins still load).
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 3; API 1 and 2 plugins still load).
 
 ## Publish pipeline
 
@@ -232,7 +232,7 @@ Delete the `sneeze/` folder. Your last published HTML files and the published as
 
 ## Apache configuration
 
-If rewrite rules do not work, ensure `AllowOverride All` is set for the directory. The included `.htaccess` routes all requests through `index.php`.
+If rewrite rules do not work, ensure `AllowOverride All` is set for the directory. The included `.htaccess` routes all requests through `index.php`. If Apache has no `mod_rewrite`, the `.htaccess` no longer fails: the studio switches to `/sneeze/index.php/...` addresses on its own. `lib/`, `views/`, `plugins/`, `tests/` and `data/` carry their own deny rules, so they stay private either way.
 
 **Settings → Server rules** edits the published site's `.htaccess` (redirects, the `404.html` page, clean URLs). Saving checks the file for mistakes that would take the site down and keeps earlier versions under `data/backups/htaccess/`. **Check server** asks the live server whether it reads `.htaccess` and whether the studio's `data/` folder is publicly downloadable. On nginx, Caddy, or behind Traefik, the same screen shows equivalent rules generated from the `.htaccess`.
 

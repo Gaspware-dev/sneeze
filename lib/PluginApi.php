@@ -15,14 +15,17 @@ declare(strict_types=1);
  * the same JSON shape the studio API returns.
  *
  * Do not call preview(), publish(), archivePage(), deletePage(), compileDocument(),
- * or writeSiteFile() from a compile hook. preview() and compileDocument() re-enter
- * the compiler. publish(), archivePage(), deletePage(), and writeSiteFile() write
- * the site while a compile is still on the stack.
+ * writeSiteFile(), or removeSiteFile() from a compile hook. preview() and compileDocument()
+ * re-enter the compiler. publish(), archivePage(), deletePage(), writeSiteFile(), and
+ * removeSiteFile() write the site while a compile is still on the stack.
  */
 class PluginApi
 {
-    /** Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. */
-    public const VERSION = 2;
+    /**
+     * Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. API 3 added
+     * readSiteFile, removeSiteFile, audit, studioUrl and the oldSlugAction argument of publish().
+     */
+    public const VERSION = 3;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
@@ -147,7 +150,11 @@ class PluginApi
             self::method('site.write', 'saveToolchain', 'Save toolchain settings: typescript, tailwind, and tailwind_config_ts.', 'data: array', 'array', 'site.write'),
             self::method('compile', 'compileDocument', 'Compile one HTML document from a template and the HTML placed in {{slot:content}}. Runs compile.context, site chrome, design tokens, global CSS and JS, template CSS and JS, extra_css, TypeScript, Tailwind, media URL rewrite for page.slug, and minify when preview is false, then compile.html. No block tree and no preview selection chrome. template_id is an optional int. template ({html, css?, js?}) is required when template_id is omitted. page accepts title, slug, seo_title, seo_description, robots, canonical, og_image, json_ld, header_mode, footer_mode, header_html, and footer_html. preview defaults to false. Throws if called while compiling.', 'spec: array', 'string', 'compile'),
             self::method('site.write', 'writeSiteFile', 'Write a file under the site root. Backs up an existing file, then renames the new file into place. Rejects ".." and paths outside the site root. Throws if called while compiling.', 'relativePath: string, content: string', 'void', 'site.write'),
-            self::method('site.write', 'publish', 'Publish one page. Same result as POST /api/pages/{id}/publish.', 'pageId: int', 'array', 'site.write'),
+            self::method('site.write', 'publish', 'Publish one page. Same result as POST /api/pages/{id}/publish. oldSlugAction says what happens to the file at the page\'s previous address after a rename: "redirect" (default, leaves a redirect page) or "delete". API 3 added oldSlugAction.', 'pageId: int, oldSlugAction?: string', 'array', 'site.write'),
+            self::method('site.read', 'readSiteFile', 'Contents of a file under the site root, or null when it does not exist. Rejects ".." and paths outside the site root. Files over 5 MB throw. API 3.', 'relativePath: string', 'string|null', 'site.read'),
+            self::method('site.write', 'removeSiteFile', 'Delete a file under the site root and keep a backup of it. Does nothing when the file does not exist. Rejects ".." and paths outside the site root. Throws if called while compiling. API 3.', 'relativePath: string', 'void', 'site.write'),
+            self::method('site.write', 'audit', 'Add a line to the studio audit log, attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. API 3.', 'action: string, target?: string', 'void', 'site.write'),
+            self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
         ];
     }
 
@@ -930,14 +937,63 @@ class PluginApi
     }
 
     /** @return array<string, mixed> */
-    public function publish(int $pageId): array
+    public function publish(int $pageId, string $oldSlugAction = Publisher::OLD_SLUG_REDIRECT): array
     {
         $this->requireCapability('site.write');
         if (Compiler::isCompiling()) {
             throw new PluginException('publish() cannot be called from a compile hook');
         }
         $user = Auth::user();
-        return (new Publisher())->publishPage($pageId, $user ? (int) $user['id'] : null);
+        return (new Publisher())->publishPage(
+            $pageId,
+            $user ? (int) $user['id'] : null,
+            Publisher::oldSlugAction($oldSlugAction)
+        );
+    }
+
+    /** Contents of a file under the site root, or null when it is not there. */
+    public function readSiteFile(string $relativePath): ?string
+    {
+        $this->requireCapability('site.read');
+        $full = (new Publisher())->siteFile($relativePath);
+        if ($full === null || !is_file($full)) {
+            return null;
+        }
+        if (filesize($full) > 5 * 1024 * 1024) {
+            throw new PluginException('File is too large to read (max 5 MB)');
+        }
+        $content = file_get_contents($full);
+        if ($content === false) {
+            throw new PluginException('Could not read file');
+        }
+        return $content;
+    }
+
+    /** Delete a file under the site root, keeping a backup. */
+    public function removeSiteFile(string $relativePath): void
+    {
+        $this->requireCapability('site.write');
+        if (Compiler::isCompiling()) {
+            throw new PluginException('removeSiteFile() cannot be called from a compile hook');
+        }
+        (new Publisher())->removeSiteFile($relativePath);
+    }
+
+    /** Add a line to the audit log under this plugin's name. */
+    public function audit(string $action, string $target = ''): void
+    {
+        $this->requireCapability('site.write');
+        if (!preg_match('/^[a-z][a-z0-9_]{0,40}$/', $action)) {
+            throw new PluginException('Audit action is invalid');
+        }
+        $user = Auth::user();
+        Auth::audit($user ? (int) $user['id'] : 0, $this->pluginId . '.' . $action, substr($target, 0, 500));
+    }
+
+    /** URL path of a studio route. */
+    public function studioUrl(string $path = ''): string
+    {
+        return Config::routeUrl($path);
     }
 
     private function requireCapability(string $capability): void

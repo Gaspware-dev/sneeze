@@ -129,9 +129,11 @@ class PageRepository
         if ($templateId < 1) {
             $first = Database::pdo()->query('SELECT id FROM templates ORDER BY id LIMIT 1')->fetch();
             $templateId = $first ? (int) $first['id'] : 0;
-        }
-        if ($templateId < 1) {
-            Response::error('Create a template first');
+            if ($templateId < 1) {
+                Response::error('Create a template first');
+            }
+        } else {
+            self::assertTemplate($templateId);
         }
 
         try {
@@ -172,8 +174,20 @@ class PageRepository
     {
         $page = self::get($id, false);
         $title = trim((string) ($body['title'] ?? $page['title']));
+        if ($title === '') {
+            Response::error('title required');
+        }
         $slug = isset($body['slug']) ? self::slug((string) $body['slug'], $title) : $page['slug'];
+        if ($slug === '') {
+            Response::error('Slug must contain letters or numbers');
+        }
+        if ($page['slug'] === 'index' && $slug !== 'index') {
+            Response::error('The home page keeps the slug index');
+        }
         $templateId = (int) ($body['template_id'] ?? $page['template_id']);
+        if ($templateId !== (int) $page['template_id']) {
+            self::assertTemplate($templateId);
+        }
         $seoTitle = array_key_exists('seo_title', $body) ? trim((string) $body['seo_title']) : ($page['seo_title'] ?: $title);
         if ($seoTitle === '') {
             $seoTitle = $title;
@@ -340,6 +354,15 @@ class PageRepository
         ]);
     }
 
+    private static function assertTemplate(int $templateId): void
+    {
+        $stmt = Database::pdo()->prepare('SELECT 1 FROM templates WHERE id = ?');
+        $stmt->execute([$templateId]);
+        if ($stmt->fetchColumn() === false) {
+            Response::error('Template not found', 404);
+        }
+    }
+
     /**
      * @param array<string, mixed> $page
      */
@@ -441,8 +464,23 @@ class PageRepository
     {
         $pdo = Database::pdo();
         $keep = [];
+        // One query for the ids this page owns and one statement per kind of write,
+        // instead of a lookup and a fresh prepare for every block.
+        $owned = $pdo->prepare('SELECT id FROM page_blocks WHERE page_id = ?');
+        $owned->execute([$pageId]);
+        $existing = array_flip(array_map('intval', $owned->fetchAll(PDO::FETCH_COLUMN)));
+        $update = $pdo->prepare(
+            'UPDATE page_blocks SET block_type_id = ?, parent_id = ?, slot = ?, sort_order = ?, data_json = ?,
+                updated_at = datetime(\'now\')
+             WHERE id = ?'
+        );
+        $insert = $pdo->prepare(
+            'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $types = [];
 
-        $walk = function (array $nodes, ?int $parentId) use (&$walk, &$keep, $pageId, $pdo): void {
+        $walk = function (array $nodes, ?int $parentId) use (&$walk, &$keep, &$types, &$existing, $pageId, $pdo, $update, $insert): void {
             foreach (array_values($nodes) as $index => $node) {
                 if (!is_array($node)) {
                     continue;
@@ -456,27 +494,16 @@ class PageRepository
                 if (!is_array($data)) {
                     $data = [];
                 }
-                $data = self::sanitizeData($typeId, $data);
+                $types[$typeId] ??= BlockTypeRepository::get($typeId);
+                $data = self::sanitizeData($types[$typeId], $data);
 
                 $id = (int) ($node['id'] ?? 0);
-                $exists = false;
-                if ($id > 0) {
-                    $check = $pdo->prepare('SELECT id FROM page_blocks WHERE id = ? AND page_id = ?');
-                    $check->execute([$id, $pageId]);
-                    $exists = (bool) $check->fetch();
-                }
-
-                if ($exists) {
-                    $pdo->prepare(
-                        'UPDATE page_blocks SET block_type_id = ?, parent_id = ?, slot = ?, sort_order = ?, data_json = ?,
-                            updated_at = datetime(\'now\')
-                         WHERE id = ?'
-                    )->execute([$typeId, $parentId, $slot, $index, Json::encode($data), $id]);
+                // An id is reused once: a tree that repeats an id gets a new row for the copy.
+                if ($id > 0 && isset($existing[$id])) {
+                    unset($existing[$id]);
+                    $update->execute([$typeId, $parentId, $slot, $index, Json::encode($data), $id]);
                 } else {
-                    $pdo->prepare(
-                        'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json)
-                         VALUES (?, ?, ?, ?, ?, ?)'
-                    )->execute([$pageId, $typeId, $parentId, $slot, $index, Json::encode($data)]);
+                    $insert->execute([$pageId, $typeId, $parentId, $slot, $index, Json::encode($data)]);
                     $id = (int) $pdo->lastInsertId();
                 }
 
@@ -530,10 +557,13 @@ class PageRepository
         return self::get($pageId);
     }
 
-    private static function sanitizeData(int $typeId, array $data): array
+    /**
+     * @param array<string, mixed> $type a block type from BlockTypeRepository::get()
+     */
+    private static function sanitizeData(array $type, array $data): array
     {
-        $type = BlockTypeRepository::get($typeId);
         $fields = $type['schema']['fields'] ?? [];
+        $sanitizer = null;
         $allowed = [];
         foreach ($fields as $field) {
             $name = $field['name'] ?? '';
@@ -544,8 +574,8 @@ class PageRepository
             $kind = $field['type'] ?? 'text';
             if ($kind === 'richtext' || $kind === 'textarea' || $kind === 'code') {
                 $allowed[$name] = ($kind === 'richtext' || $kind === 'textarea')
-                    ? (new Sanitizer())->clean((string) $value)
-                    : (string) $value;
+                    ? ($sanitizer ??= new Sanitizer())->clean(is_scalar($value) ? (string) $value : '')
+                    : (is_scalar($value) ? (string) $value : '');
             } elseif ($kind === 'number') {
                 $allowed[$name] = is_numeric($value) ? (0 + $value) : 0;
             } else {
@@ -562,11 +592,22 @@ class PageRepository
         return $allowed;
     }
 
+    /**
+     * URL slug: lowercase letters, digits and hyphens, with "/" between folder segments.
+     * "home" and "index" both mean the home page. Empty or dot-only segments are dropped,
+     * so "a//b" and "a/-/b" become "a/b".
+     */
     public static function slug(string $value, string $fallback = ''): string
     {
         $value = strtolower(trim($value !== '' ? $value : $fallback));
-        $value = preg_replace('/[^a-z0-9\/-]+/', '-', $value) ?? '';
-        $value = trim($value, '/-');
+        $segments = [];
+        foreach (explode('/', $value) as $segment) {
+            $segment = trim((string) preg_replace('/[^a-z0-9-]+/', '-', $segment), '-');
+            if ($segment !== '') {
+                $segments[] = $segment;
+            }
+        }
+        $value = implode('/', $segments);
         if ($value === 'index' || $value === 'home') {
             return 'index';
         }

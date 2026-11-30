@@ -2,7 +2,17 @@ const moduleUrl = new URL(import.meta.url);
 const assetBase = moduleUrl.pathname.replace(/\/js\/[^/]+$/, '');
 const appRoot = assetBase.replace(/\/assets$/, '');
 
+// "index.php/" when the server cannot rewrite URLs (no mod_rewrite), else "".
+const routePrefix = document.querySelector('meta[name="sneeze-route"]')?.content || '';
+
+/** URL of a route index.php answers: api/..., login, plugin-assets/... */
 export function apiUrl(path) {
+  const clean = path.replace(/^\//, '');
+  return clean === '' ? `${appRoot}/` : `${appRoot}/${routePrefix}${clean}`;
+}
+
+/** URL of a plain file relative to the studio folder, e.g. "../index.html" for the live site. */
+export function appUrl(path) {
   return `${appRoot}/${path.replace(/^\//, '')}`;
 }
 

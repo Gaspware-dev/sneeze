@@ -31,24 +31,37 @@ class Api
                 Response::error('Setup already complete', 403);
             }
             $body = self::jsonBody();
-            $siteRoot = $body['site_root'] ?? '';
+            $username = self::stringField($body, 'username');
+            $password = self::stringField($body, 'password');
+            // Check the account before anything is saved: a rejected password must not
+            // leave setup marked complete with no user to sign in as.
+            Auth::assertNewAccount($username, $password);
+            $siteRoot = self::stringField($body, 'site_root');
             $pathBrowser->validateSiteRoot($siteRoot);
 
+            $uploadDir = Config::sanitizeUploadDir(self::stringField($body, 'upload_dir', 'uploads'));
+            $user = Auth::createUser($username, $password, 'admin');
             Config::set('site_root', realpath($siteRoot));
-            Config::set('site_web_base', $body['site_web_base'] ?? Config::detectWebBase());
-            Config::set('upload_dir', Config::sanitizeUploadDir((string) ($body['upload_dir'] ?? 'uploads')));
-            Config::set('site_title', $body['site_title'] ?? 'Sneeze Admin');
+            Config::set('site_web_base', Config::normalizeWebBase(self::stringField($body, 'site_web_base', Config::detectWebBase())));
+            Config::set('upload_dir', $uploadDir);
+            Config::set('site_title', Config::normalizeTitle(self::stringField($body, 'site_title', 'Sneeze Admin')));
             Config::set('setup_complete', true);
-            Config::save();
+            try {
+                Config::save();
+            } catch (RuntimeException $e) {
+                // Leave setup re-runnable: no half-created admin without a saved config.
+                Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([(int) $user['id']]);
+                Config::set('setup_complete', false);
+                Response::error($e->getMessage(), 500);
+            }
 
-            $user = Auth::createUser($body['username'] ?? '', $body['password'] ?? '', 'admin');
-            Auth::login($body['username'] ?? '', $body['password'] ?? '');
+            Auth::login($username, $password);
             Response::json(['ok' => true, 'user' => $user]);
         }
 
         if ($uri === '/api/auth/login' && $method === 'POST') {
             $body = self::jsonBody();
-            $user = Auth::login($body['username'] ?? '', $body['password'] ?? '');
+            $user = Auth::login(self::stringField($body, 'username'), self::stringField($body, 'password'));
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
         }
 
@@ -128,6 +141,7 @@ class Api
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
+            Auth::audit((int) $user['id'], 'plugin_settings', $m[1]);
             Response::json(['settings' => $settings]);
         }
 
@@ -533,7 +547,12 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             $body = self::jsonBody();
-            $newUser = Auth::createUser($body['username'] ?? '', $body['password'] ?? '', $body['role'] ?? 'editor');
+            $newUser = Auth::createUser(
+                self::stringField($body, 'username'),
+                self::stringField($body, 'password'),
+                self::stringField($body, 'role', 'editor')
+            );
+            Auth::audit((int) $user['id'], 'create_user', $newUser['username'] . ' (' . $newUser['role'] . ')');
             Response::json(['user' => $newUser]);
         }
 
@@ -554,7 +573,7 @@ class Api
                 Response::error('Cannot delete yourself');
             }
             $admins = (int) Database::pdo()->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn();
-            $stmt = Database::pdo()->prepare('SELECT role FROM users WHERE id = ?');
+            $stmt = Database::pdo()->prepare('SELECT username, role FROM users WHERE id = ?');
             $stmt->execute([$id]);
             $target = $stmt->fetch();
             if (!$target) {
@@ -564,6 +583,7 @@ class Api
                 Response::error('Cannot delete last admin');
             }
             Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
+            Auth::audit((int) $user['id'], 'delete_user', (string) $target['username']);
             Response::json(['ok' => true]);
         }
 
@@ -573,10 +593,7 @@ class Api
 
         if ($uri === '/api/settings' && $method === 'GET') {
             Auth::requireAdmin();
-            $settings = Config::all();
-            $settings['version'] = Version::current();
-            $settings['image_support'] = ImageOptimizer::support();
-            Response::json(['settings' => $settings]);
+            Response::json(['settings' => self::settingsPayload()]);
         }
 
         if ($uri === '/api/site-files' && $method === 'GET') {
@@ -699,20 +716,21 @@ class Api
             Auth::requireAdmin();
             $body = self::jsonBody();
             if (isset($body['site_root'])) {
-                $pathBrowser->validateSiteRoot($body['site_root']);
-                Config::set('site_root', realpath($body['site_root']));
+                $siteRoot = self::stringField($body, 'site_root');
+                $pathBrowser->validateSiteRoot($siteRoot);
+                Config::set('site_root', realpath($siteRoot));
             }
             if (isset($body['site_web_base'])) {
-                Config::set('site_web_base', $body['site_web_base']);
+                Config::set('site_web_base', Config::normalizeWebBase(self::stringField($body, 'site_web_base')));
             }
             if (isset($body['upload_dir'])) {
-                Config::set('upload_dir', Config::sanitizeUploadDir((string) $body['upload_dir']));
+                Config::set('upload_dir', Config::sanitizeUploadDir(self::stringField($body, 'upload_dir')));
             }
             if (isset($body['backup_retention'])) {
-                Config::set('backup_retention', max(1, (int) $body['backup_retention']));
+                Config::set('backup_retention', max(1, min(500, (int) $body['backup_retention'])));
             }
             if (isset($body['site_title'])) {
-                Config::set('site_title', $body['site_title']);
+                Config::set('site_title', Config::normalizeTitle(self::stringField($body, 'site_title')));
             }
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
@@ -727,13 +745,64 @@ class Api
                 Config::set('image_max_width', Config::normalizeImageMaxWidth($body['image_max_width']));
             }
             Config::save();
-            $settings = Config::all();
-            $settings['version'] = Version::current();
-            $settings['image_support'] = ImageOptimizer::support();
-            Response::json(['settings' => $settings]);
+            Auth::audit((int) $user['id'], 'save_settings', implode(', ', array_keys($body)));
+            Response::json(['settings' => self::settingsPayload()]);
         }
 
         Response::error('Not found', 404);
+    }
+
+    /**
+     * Last resort for an exception no route caught: answer JSON instead of a PHP
+     * error page. Validation errors keep their message; anything unexpected is
+     * logged and reported without internals (no SQL or stack traces).
+     */
+    public static function failed(Throwable $e): void
+    {
+        if ($e instanceof PluginException || $e instanceof InvalidArgumentException) {
+            $status = 400;
+            $message = $e->getMessage();
+        } elseif ($e instanceof RuntimeException && !$e instanceof PDOException) {
+            $status = 500;
+            $message = $e->getMessage();
+        } else {
+            $status = 500;
+            $message = 'Internal error. See the PHP error log.';
+        }
+        error_log('Sneeze API: ' . get_class($e) . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        if (headers_sent()) {
+            return;
+        }
+        Response::error($message !== '' ? $message : 'Request failed', $status);
+    }
+
+    /** Settings as the Settings workspace reads them. */
+    private static function settingsPayload(): array
+    {
+        $settings = Config::all();
+        $settings['version'] = Version::current();
+        $settings['image_support'] = ImageOptimizer::support();
+        return $settings;
+    }
+
+    /**
+     * A string from the JSON body. Numbers are accepted as text; arrays, objects
+     * and other types are rejected instead of being cast to "Array".
+     */
+    private static function stringField(array $body, string $key, string $default = ''): string
+    {
+        if (!array_key_exists($key, $body) || $body[$key] === null) {
+            return $default;
+        }
+        $value = $body[$key];
+        if (is_string($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+        Response::error($key . ' must be text');
+        return $default;
     }
 
     /** Settings → Server rules: the site's .htaccess and its nginx/Caddy/Traefik equivalents. */

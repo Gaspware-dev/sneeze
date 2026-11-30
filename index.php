@@ -12,9 +12,6 @@ spl_autoload_register(function (string $class) use ($installDir): void {
 });
 
 Config::init($installDir);
-Requirements::check();
-Database::connect(Config::dataDir());
-Auth::startSession($installDir);
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $uri = Plugins::normalizeUri(
@@ -23,24 +20,39 @@ $uri = Plugins::normalizeUri(
 );
 
 if (str_starts_with($uri, '/assets/')) {
-    $assetPath = $installDir . $uri;
-    if (is_file($assetPath)) {
-        $ext = strtolower(pathinfo($assetPath, PATHINFO_EXTENSION));
-        $types = [
-            'css' => 'text/css',
-            'js' => 'application/javascript',
-            'woff2' => 'font/woff2',
-            'png' => 'image/png',
-            'jpg' => 'image/jpeg',
-            'svg' => 'image/svg+xml',
-        ];
-        header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
+    // Normally the web server sends these files itself; this covers servers that route everything here.
+    $assetsRoot = realpath($installDir . '/assets');
+    $assetPath = realpath($installDir . rawurldecode($uri));
+    $types = [
+        'css' => 'text/css; charset=utf-8',
+        'js' => 'text/javascript; charset=utf-8',
+        'woff2' => 'font/woff2',
+        'png' => 'image/png',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'gif' => 'image/gif',
+        'webp' => 'image/webp',
+        'ico' => 'image/x-icon',
+        'svg' => 'image/svg+xml',
+    ];
+    $ext = $assetPath === false ? '' : strtolower(pathinfo($assetPath, PATHINFO_EXTENSION));
+    if ($assetsRoot !== false && $assetPath !== false && is_file($assetPath)
+        && str_starts_with($assetPath, $assetsRoot . DIRECTORY_SEPARATOR) && isset($types[$ext])) {
+        header('Content-Type: ' . $types[$ext]);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: public, max-age=3600');
+        header('Content-Length: ' . filesize($assetPath));
         readfile($assetPath);
         exit;
     }
     http_response_code(404);
     exit;
 }
+
+// Static files above need no database or session.
+Requirements::check();
+Database::connect(Config::dataDir());
+Auth::startSession($installDir);
 
 if (Config::isSetupComplete()) {
     Plugins::boot();
@@ -56,11 +68,13 @@ if (str_starts_with($uri, '/plugin-assets/')) {
 }
 
 if (str_starts_with($uri, '/api/')) {
+    set_exception_handler([Api::class, 'failed']);
     Api::handle($method, $uri);
     exit;
 }
 
 $assetBase = Config::adminUrl('assets');
+$routePrefix = Config::routePrefix();
 $title = Config::get('site_title', 'Sneeze Admin');
 
 if (!Config::isSetupComplete()) {
@@ -78,7 +92,7 @@ if ($uri === '/login') {
 }
 
 if (!Auth::user()) {
-    header('Location: ' . Config::adminUrl('login'));
+    header('Location: ' . Config::routeUrl('login'));
     exit;
 }
 

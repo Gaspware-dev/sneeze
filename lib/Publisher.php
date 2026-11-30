@@ -252,10 +252,6 @@ class Publisher
             . "</head>\n<body>\n"
             . '<p>This page has moved to <a href="' . $e($href) . '">' . $e($label) . "</a>.</p>\n"
             . "</body>\n</html>\n";
-        $full = $this->siteFile($fromPath);
-        if ($full !== null && is_file($full) && file_get_contents($full) === $html) {
-            return;
-        }
         $this->writeSiteFile($fromPath, $html);
     }
 
@@ -294,15 +290,19 @@ class Publisher
         return $result;
     }
 
+    /**
+     * Write a file under the site root: back up the old one, then rename the new one into place.
+     * A file that already holds exactly this content is left alone, so republishing an unchanged
+     * page neither touches it nor pushes older backups out of the retention window.
+     */
     public function writeSiteFile(string $relativePath, string $content): void
     {
         $full = $this->resolvePath($relativePath);
-        $dir = dirname($full);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
 
         if (is_file($full)) {
+            if (filesize($full) === strlen($content) && file_get_contents($full) === $content) {
+                return;
+            }
             $this->backup($relativePath, $full);
         }
 
@@ -331,36 +331,31 @@ class Publisher
         }
     }
 
+    /**
+     * Absolute path for a file under the site root, creating its folder when needed.
+     * Rejects "..", empty paths and anything that resolves outside the site root.
+     */
     public function resolvePath(string $relativePath): string
     {
-        $relativePath = str_replace('\\', '/', $relativePath);
-        $relativePath = ltrim($relativePath, '/');
-        if ($relativePath === '' || str_contains($relativePath, '..')) {
+        $full = $this->siteFile($relativePath);
+        if ($full === null) {
+            $relative = ltrim(str_replace('\\', '/', $relativePath), '/');
+            $dir = dirname(Config::siteRoot() . '/' . $relative);
+            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new PluginException('Could not create folder for ' . $relative);
+            }
+            $full = $this->siteFile($relativePath);
+        }
+        if ($full === null) {
             throw new PluginException('Invalid path');
         }
-
-        $siteRoot = Config::siteRoot();
-        $full = $siteRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
-        $dir = dirname($full);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
-        $realDir = realpath($dir);
-        $root = realpath($siteRoot);
-        if ($realDir === false || $root === false) {
-            throw new PluginException('Invalid path');
-        }
-        $resolved = $realDir . DIRECTORY_SEPARATOR . basename($full);
-        if (!str_starts_with($resolved, $root)) {
-            throw new PluginException('Path traversal denied');
-        }
-        return $resolved;
+        return $full;
     }
 
     /**
      * Absolute path of a published file. Null when its directory does not exist yet.
      */
-    private function siteFile(string $relativePath): ?string
+    public function siteFile(string $relativePath): ?string
     {
         $relativePath = str_replace('\\', '/', $relativePath);
         $relativePath = ltrim($relativePath, '/');

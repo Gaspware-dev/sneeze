@@ -1,4 +1,4 @@
-import { api, setCsrf, showStatus, hideStatus, apiUrl } from './api.js';
+import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
@@ -627,7 +627,7 @@ async function openPage(id) {
   renderPageAssetExcludes();
   const live = document.getElementById('btn-live');
   if (state.page.status === 'published' && !isArchivedPage(state.page)) {
-    live.href = apiUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
+    live.href = appUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
     live.classList.remove('hidden');
   } else {
     live.classList.add('hidden');
@@ -1314,7 +1314,7 @@ function renderHistoryList() {
 }
 
 function siteBaseHref() {
-  return new URL(apiUrl('../'), window.location.href).href;
+  return new URL(appUrl('../'), window.location.href).href;
 }
 
 function withBaseHref(html) {
