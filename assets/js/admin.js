@@ -1854,7 +1854,8 @@ async function loadPlugins() {
     toggle.textContent = plugin.enabled ? 'Disable' : 'Enable';
     toggle.addEventListener('click', async () => {
       try {
-        await api(`api/plugins/${plugin.id}/${plugin.enabled ? 'disable' : 'enable'}`, { method: 'POST' });
+        const result = await api(`api/plugins/${plugin.id}/${plugin.enabled ? 'disable' : 'enable'}`, { method: 'POST' });
+        if (result?.plugin?.warning) showStatus(toast, result.plugin.warning, true);
         await loadPlugins();
         await mountPlugins(pluginHost());
       } catch (error) {
@@ -1862,24 +1863,43 @@ async function loadPlugins() {
       }
     });
     actions.appendChild(toggle);
-    if (plugin.origin === 'user') {
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn btn--ghost btn--sm';
-      remove.textContent = 'Delete';
-      remove.style.marginLeft = '0.4rem';
-      remove.addEventListener('click', async () => {
-        if (!window.confirm(`Delete ${plugin.name || plugin.id}?`)) return;
+    const label = plugin.name || plugin.id;
+    const isUser = plugin.origin === 'user';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn btn--ghost btn--sm';
+    remove.textContent = isUser ? 'Delete' : 'Remove data';
+    remove.style.marginLeft = '0.4rem';
+    remove.title = isUser
+      ? 'Run the plugin cleanup, remove its settings, and delete its files'
+      : 'Run the plugin cleanup and remove its settings. Bundled files stay.';
+    remove.addEventListener('click', async () => {
+      const question = isUser
+        ? `Delete ${label}? Its cleanup runs first and removes the data and settings it owns. This cannot be undone.`
+        : `Remove all data for ${label}? Its cleanup runs, its settings are cleared, and it is disabled. This cannot be undone.`;
+      if (!window.confirm(question)) return;
+      const run = (force) => (isUser
+        ? api(`api/plugins/${plugin.id}${force ? '?force=1' : ''}`, { method: 'DELETE' })
+        : api(`api/plugins/${plugin.id}/uninstall`, { method: 'POST', body: JSON.stringify({ force }) }));
+      try {
+        let result;
         try {
-          await api(`api/plugins/${plugin.id}`, { method: 'DELETE' });
-          await loadPlugins();
-          await mountPlugins(pluginHost());
+          result = await run(false);
         } catch (error) {
-          showStatus(toast, error.message, true);
+          if (!error.data?.cleanup_failed) throw error;
+          const again = `${error.message}\n\n${isUser ? 'Delete' : 'Remove settings'} anyway? Data the plugin created outside its settings may be left behind.`;
+          if (!window.confirm(again)) return;
+          result = await run(true);
         }
-      });
-      actions.appendChild(remove);
-    }
+        if (result?.warning) showStatus(toast, result.warning, true);
+        else showStatus(toast, isUser ? `${label} deleted` : `${label} data removed`);
+        await loadPlugins();
+        await mountPlugins(pluginHost());
+      } catch (error) {
+        showStatus(toast, error.message, true);
+      }
+    });
+    actions.appendChild(remove);
     head.appendChild(actions);
     card.appendChild(head);
     if (plugin.error) {

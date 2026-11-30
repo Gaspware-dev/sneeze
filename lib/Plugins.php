@@ -156,21 +156,73 @@ class Plugins
         if ($record['manifest'] === null) {
             throw new PluginException($record['error'] ?: 'Plugin cannot be enabled');
         }
+        $wasEnabled = !empty($record['enabled']);
         self::remember($id, true);
         self::reboot();
+        $record = self::record($id);
+        if (!$wasEnabled && !empty($record['booted'])) {
+            try {
+                self::runLifecycle($record, 'onEnable');
+            } catch (Throwable $e) {
+                self::remember($id, false);
+                self::reboot();
+                throw new PluginException('Enable failed: ' . $e->getMessage());
+            }
+        }
         return self::onePayload($id, true);
     }
 
+    /**
+     * Turn a plugin off. Its onDisable hook runs first. A hook that throws
+     * does not stop the disable: its message comes back as warning.
+     *
+     * @return array<string, mixed>
+     */
     public static function disable(string $id): array
     {
         self::boot();
-        self::record($id);
+        $record = self::record($id);
+        $warning = self::runDisableHook($record);
         self::remember($id, false);
         self::reboot();
-        return self::onePayload($id, true);
+        $payload = self::onePayload($id, true);
+        if ($warning !== null) {
+            $payload['warning'] = $warning;
+        }
+        return $payload;
     }
 
-    public static function delete(string $id): void
+    /**
+     * Remove a plugin's data and keep its files. Runs onDisable (when enabled)
+     * and onUninstall, then deletes the plugin's options and its enabled flag,
+     * so the plugin is disabled and back to a fresh install.
+     *
+     * Without $force, a cleanup that cannot run or throws changes nothing and
+     * throws PluginCleanupException. With $force, the data core owns is still
+     * removed and the reason comes back as warning.
+     *
+     * @return array{plugin: array<string, mixed>, cleanup: string, warning: string|null}
+     */
+    public static function uninstall(string $id, bool $force = false): array
+    {
+        self::boot();
+        $record = self::record($id);
+        $result = self::cleanup($record, $force);
+        self::reboot();
+        return [
+            'plugin' => self::onePayload($id, true),
+            'cleanup' => $result['cleanup'],
+            'warning' => $result['warning'],
+        ];
+    }
+
+    /**
+     * Run the uninstall procedure, then delete the plugin directory.
+     * Bundled plugins cannot be deleted; use uninstall() to clear their data.
+     *
+     * @return array{cleanup: string, warning: string|null}
+     */
+    public static function delete(string $id, bool $force = false): array
     {
         self::boot();
         $record = self::record($id);
@@ -183,10 +235,10 @@ class Plugins
         if ($root === false || $real === false || !str_starts_with($real, $root . DIRECTORY_SEPARATOR)) {
             throw new PluginException('Plugin directory is missing');
         }
+        $result = self::cleanup($record, $force);
         self::rmTree($real);
-        Database::pdo()->prepare('DELETE FROM plugins WHERE id = ?')->execute([$id]);
-        Database::pdo()->prepare('DELETE FROM plugin_options WHERE plugin_id = ?')->execute([$id]);
         self::reboot();
+        return $result;
     }
 
     /**
@@ -240,7 +292,9 @@ class Plugins
             'api_version' => PluginApi::VERSION,
             'manifest' => PluginManifest::describe(),
             'hooks' => PluginHooks::catalog(),
+            'min_api_version' => PluginApi::MIN_VERSION,
             'methods' => PluginApi::reference(),
+            'lifecycle' => self::lifecycleReference(),
             'client' => PluginClient::reference(),
             'notes' => [
                 'An enabled plugin is trusted PHP running inside Sneeze. Capabilities guard PluginApi. They are not a sandbox.',
@@ -249,7 +303,35 @@ class Plugins
                 'Plugin routes are /api/plugin/{id}/{path}. They require a signed-in user. Requests that are not GET require the studio CSRF header. The handler receives the JSON body, the query, and $_FILES.',
                 'A JSON plugin route ends when PHP max_execution_time does, often 30 seconds. sneeze.api has no client timeout. A route with stream: true answers text/event-stream, lifts that limit for the request, and holds one PHP worker until the generator finishes. A reverse proxy can still close the connection. Read it with sneeze.stream.',
                 'GET /api/plugins/reference returns this document. Render it for Plugin API documentation.',
+                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2.',
+                'Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.',
                 'Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.',
+            ],
+        ];
+    }
+
+    /**
+     * Catalog of SneezePluginLifecycle methods for the reference document.
+     *
+     * @return list<array{method: string, when: string, on_error: string}>
+     */
+    public static function lifecycleReference(): array
+    {
+        return [
+            [
+                'method' => 'onEnable',
+                'when' => 'After an admin enables the plugin and it boots. Create tables or seed options.',
+                'on_error' => 'The plugin is disabled again and the enable request fails with the message.',
+            ],
+            [
+                'method' => 'onDisable',
+                'when' => 'Before an admin disables an enabled plugin, and before uninstalling an enabled plugin. Keep data.',
+                'on_error' => 'The plugin is still disabled. The message comes back as warning.',
+            ],
+            [
+                'method' => 'onUninstall',
+                'when' => 'When an admin removes the plugin data or deletes the plugin, enabled or not. boot() has not run on that instance. Drop tables, remove files the plugin wrote, and delete what it owns. Core then deletes the plugin options and its enabled flag.',
+                'on_error' => 'Nothing is removed and the request answers 409 cleanup_failed, unless the admin forces it.',
             ],
         ];
     }
@@ -472,6 +554,9 @@ class Plugins
             'origin' => (string) ($record['origin'] ?? 'user'),
             'error' => $error,
             'capabilities' => $manifest['capabilities'] ?? [],
+            'lifecycle' => ($record['instance'] ?? null) === null
+                ? null
+                : $record['instance'] instanceof SneezePluginLifecycle,
             'contributions' => $contributions,
         ];
         if ($includeSettings) {
@@ -588,12 +673,14 @@ class Plugins
             'booted' => false,
             'error' => null,
             'contributions' => self::emptyContributions(),
+            'instance' => null,
         ];
         try {
             $manifest = PluginManifest::parse($directory);
             $record['manifest'] = $manifest;
-            if ((int) $manifest['api'] !== PluginApi::VERSION) {
-                $record['error'] = 'Plugin API ' . $manifest['api'] . ' is not supported (this Sneeze speaks API ' . PluginApi::VERSION . ')';
+            if (!PluginApi::supports((int) $manifest['api'])) {
+                $record['error'] = 'Plugin API ' . $manifest['api'] . ' is not supported (this Sneeze loads API '
+                    . PluginApi::MIN_VERSION . ' to ' . PluginApi::VERSION . ')';
                 self::$records[$id] = $record;
                 return;
             }
@@ -601,33 +688,138 @@ class Plugins
                 self::$records[$id] = $record;
                 return;
             }
-            $entry = $directory . '/' . $manifest['entry'];
-            $class = $manifest['class'];
-            $existed = class_exists($class, false);
-            require_once $entry;
-            if (!class_exists($class, false)) {
-                throw new PluginException('Plugin class ' . $class . ' was not defined');
-            }
-            $defined = (new ReflectionClass($class))->getFileName();
-            if ($existed && $defined !== realpath($entry)) {
-                throw new PluginException('Plugin class ' . $class . ' is already defined');
-            }
-            $instance = new $class();
-            if (!$instance instanceof SneezePlugin) {
-                throw new PluginException('Plugin class must implement SneezePlugin');
-            }
+            $instance = self::loadInstance($manifest, $directory);
             $api = PluginApi::forPlugin($manifest, $directory);
             $instance->boot($api);
+            $record['instance'] = $instance;
             $record['contributions'] = $api->contributions();
             $record['booted'] = true;
         } catch (Throwable $e) {
             PluginHooks::forget($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
+            $record['instance'] = null;
             $record['error'] = $e->getMessage();
             $record['contributions'] = self::emptyContributions();
         }
         self::$records[$id] = $record;
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @return array{cleanup: string, warning: string|null}
+     */
+    private static function cleanup(array $record, bool $force): array
+    {
+        $id = (string) $record['id'];
+        $warnings = [];
+        $disableWarning = self::runDisableHook($record);
+        if ($disableWarning !== null) {
+            $warnings[] = $disableWarning;
+        }
+        $cleanup = 'none';
+        $instance = null;
+        try {
+            $instance = self::instanceFor($record);
+        } catch (Throwable $e) {
+            if (!$force) {
+                throw new PluginCleanupException('Cleanup could not run: ' . $e->getMessage());
+            }
+            $warnings[] = 'Cleanup could not run: ' . $e->getMessage();
+            $cleanup = 'skipped';
+        }
+        if ($instance instanceof SneezePluginLifecycle) {
+            try {
+                $instance->onUninstall(PluginApi::forPlugin($record['manifest'], (string) $record['directory']));
+                $cleanup = 'ran';
+            } catch (Throwable $e) {
+                if (!$force) {
+                    throw new PluginCleanupException('Cleanup failed: ' . $e->getMessage());
+                }
+                $warnings[] = 'Cleanup failed: ' . $e->getMessage();
+                $cleanup = 'failed';
+            }
+        }
+        PluginHooks::forget($id);
+        self::forgetRoutes($id);
+        Database::pdo()->prepare('DELETE FROM plugin_options WHERE plugin_id = ?')->execute([$id]);
+        Database::pdo()->prepare('DELETE FROM plugins WHERE id = ?')->execute([$id]);
+        return [
+            'cleanup' => $cleanup,
+            'warning' => $warnings ? implode(' ', $warnings) : null,
+        ];
+    }
+
+    /**
+     * onDisable for an enabled, booted plugin. Returns the error message instead of throwing.
+     *
+     * @param array<string, mixed> $record
+     */
+    private static function runDisableHook(array $record): ?string
+    {
+        if (empty($record['enabled']) || empty($record['booted'])) {
+            return null;
+        }
+        try {
+            self::runLifecycle($record, 'onDisable');
+        } catch (Throwable $e) {
+            return 'onDisable failed: ' . $e->getMessage();
+        }
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     */
+    private static function runLifecycle(array $record, string $method): void
+    {
+        $instance = $record['instance'] ?? null;
+        if (!$instance instanceof SneezePluginLifecycle) {
+            return;
+        }
+        $instance->{$method}(PluginApi::forPlugin($record['manifest'], (string) $record['directory']));
+    }
+
+    /**
+     * The plugin object, loading its class when the plugin is disabled.
+     * boot() is not called on a freshly loaded instance.
+     *
+     * @param array<string, mixed> $record
+     */
+    private static function instanceFor(array $record): SneezePlugin
+    {
+        if (($record['instance'] ?? null) instanceof SneezePlugin) {
+            return $record['instance'];
+        }
+        $manifest = $record['manifest'] ?? null;
+        if (!is_array($manifest)) {
+            throw new PluginException((string) ($record['error'] ?: 'Plugin has no valid manifest'));
+        }
+        if (!PluginApi::supports((int) $manifest['api'])) {
+            throw new PluginException('Plugin API ' . $manifest['api'] . ' is not supported');
+        }
+        return self::loadInstance($manifest, (string) $record['directory']);
+    }
+
+    /**
+     * @param array<string, mixed> $manifest
+     */
+    private static function loadInstance(array $manifest, string $directory): SneezePlugin
+    {
+        $entry = $directory . '/' . $manifest['entry'];
+        $class = $manifest['class'];
+        if (class_exists($class, false) && (new ReflectionClass($class))->getFileName() !== realpath($entry)) {
+            throw new PluginException('Plugin class ' . $class . ' is already defined');
+        }
+        require_once $entry;
+        if (!class_exists($class, false)) {
+            throw new PluginException('Plugin class ' . $class . ' was not defined');
+        }
+        $instance = new $class();
+        if (!$instance instanceof SneezePlugin) {
+            throw new PluginException('Plugin class must implement SneezePlugin');
+        }
+        return $instance;
     }
 
     private static function forgetRoutes(string $pluginId): void
