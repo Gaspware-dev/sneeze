@@ -577,6 +577,48 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
     </section>
+    <section class="card card--flat server-rules" id="server-rules" style="margin-top:1.5rem">
+      <h3>Server rules</h3>
+      <p class="muted">The site's <code>.htaccess</code>: redirects, the 404 page and clean URLs. Apache and LiteSpeed read it. Other servers need the equivalent rules in their own config.</p>
+      <div class="server-rules__check">
+        <p id="server-check-summary" aria-live="polite">Not checked yet.</p>
+        <p class="contact-form__status contact-form__status--error hidden" id="server-data-warning">The studio's <code>data/</code> folder can be downloaded from the web. It holds the database and settings. Block it with the server rules below.</p>
+        <button type="button" class="btn btn--ghost btn--sm" id="btn-server-check">Check server</button>
+      </div>
+      <div class="contact-form__field">
+        <label for="htaccess-content">.htaccess in the publish folder</label>
+        <textarea id="htaccess-content" class="code-textarea" rows="14" spellcheck="false" autocomplete="off"></textarea>
+        <p class="muted" id="htaccess-path" style="margin-top:0.5rem"></p>
+      </div>
+      <ul class="server-rules__warnings hidden" id="htaccess-warnings"></ul>
+      <p class="contact-form__status hidden" id="htaccess-status" role="status"></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-htaccess-save">Save .htaccess</button>
+        <button type="button" class="btn btn--ghost" id="btn-htaccess-starter">Insert starter rules</button>
+      </div>
+      <div class="contact-form__field server-rules__backups">
+        <label for="htaccess-backups">Earlier versions</label>
+        <div class="server-rules__row">
+          <select id="htaccess-backups"></select>
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-htaccess-restore" disabled>Restore</button>
+        </div>
+      </div>
+      <details class="server-rules__other" id="server-other">
+        <summary>Rules for nginx, Caddy and Traefik</summary>
+        <p class="muted" id="server-other-note">Generated from the saved .htaccess: redirects, the 404 page (<code>404.html</code>), clean URLs, and blocking the studio's private folders.</p>
+        <div class="server-rules__row" role="tablist" aria-label="Server type">
+          <button type="button" class="btn btn--ghost btn--sm" role="tab" data-server-tab="nginx" aria-selected="true">nginx</button>
+          <button type="button" class="btn btn--ghost btn--sm" role="tab" data-server-tab="caddy" aria-selected="false">Caddy</button>
+          <button type="button" class="btn btn--ghost btn--sm" role="tab" data-server-tab="traefik" aria-selected="false">Traefik</button>
+        </div>
+        <ul class="server-rules__warnings hidden" id="server-skipped"></ul>
+        <label class="sr-only" for="server-rules-output">Generated rules</label>
+        <textarea id="server-rules-output" class="code-textarea" rows="18" readonly spellcheck="false"></textarea>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-server-copy">Copy</button>
+        </div>
+      </details>
+    </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>

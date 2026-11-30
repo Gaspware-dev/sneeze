@@ -234,6 +234,8 @@ Delete the `sneeze/` folder. Your last published HTML files and the published as
 
 If rewrite rules do not work, ensure `AllowOverride All` is set for the directory. The included `.htaccess` routes all requests through `index.php`.
 
+**Settings → Server rules** edits the published site's `.htaccess` (redirects, the `404.html` page, clean URLs). Saving checks the file for mistakes that would take the site down and keeps earlier versions under `data/backups/htaccess/`. **Check server** asks the live server whether it reads `.htaccess` and whether the studio's `data/` folder is publicly downloadable. On nginx, Caddy, or behind Traefik, the same screen shows equivalent rules generated from the `.htaccess`.
+
 ## nginx snippet
 
 ```nginx

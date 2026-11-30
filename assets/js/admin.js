@@ -6,6 +6,7 @@ import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { loadSiteFiles } from './site-files.js';
+import { loadServerRules } from './server.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -2389,6 +2390,7 @@ async function loadSettings() {
   loadBackups();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
+  loadServerRules().catch((err) => showStatus(toast, err.message, true));
 }
 
 function bindPageCodeEditors() {
