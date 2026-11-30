@@ -72,6 +72,18 @@ class Api
 
         $user = Auth::requireAuth();
 
+        if ($uri === '/api/auth/password' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $changed = Auth::changePassword(
+                (int) $user['id'],
+                (string) ($body['current_password'] ?? ''),
+                (string) ($body['new_password'] ?? '')
+            );
+            Auth::audit((int) $user['id'], 'change_password', $changed['username']);
+            Response::json(['ok' => true]);
+        }
+
         if ($uri === '/api/plugins' && $method === 'GET') {
             Response::json(Plugins::listPayload($user['role'] === 'admin'));
         }
@@ -480,6 +492,15 @@ class Api
             $body = self::jsonBody();
             $newUser = Auth::createUser($body['username'] ?? '', $body['password'] ?? '', $body['role'] ?? 'editor');
             Response::json(['user' => $newUser]);
+        }
+
+        if (preg_match('#^/api/users/(\d+)/password$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $target = Auth::resetPassword((int) $user['id'], (int) $m[1], (string) ($body['password'] ?? ''));
+            Auth::audit((int) $user['id'], 'reset_password', $target['username']);
+            Response::json(['ok' => true]);
         }
 
         if (preg_match('#^/api/users/(\d+)$#', $uri, $m) && $method === 'DELETE') {

@@ -81,6 +81,7 @@ $user = Auth::user();
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
+      <button type="button" class="btn btn--header btn--sm" id="btn-change-password">Change password</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-logout">Logout</button>
     </div>
   </header>
@@ -501,6 +502,52 @@ $user = Auth::user();
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="modal-select-dir" disabled>Select folder</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-change-password">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Change password</h2>
+      <form id="change-password-form">
+        <div class="contact-form__field">
+          <label for="current-password">Current password</label>
+          <input type="password" id="current-password" autocomplete="current-password" required>
+        </div>
+        <div class="contact-form__field">
+          <label for="changed-password">New password</label>
+          <input type="password" id="changed-password" autocomplete="new-password" required minlength="8">
+        </div>
+        <div class="contact-form__field">
+          <label for="changed-password-confirm">Confirm new password</label>
+          <input type="password" id="changed-password-confirm" autocomplete="new-password" required minlength="8">
+        </div>
+        <p class="muted">Other signed-in sessions for your account will be signed out.</p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Change password</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-reset-password">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Reset password for <span id="reset-password-username"></span></h2>
+      <form id="reset-password-form">
+        <div class="contact-form__field">
+          <label for="reset-password">New password</label>
+          <input type="password" id="reset-password" autocomplete="new-password" required minlength="8">
+        </div>
+        <div class="contact-form__field">
+          <label for="reset-password-confirm">Confirm new password</label>
+          <input type="password" id="reset-password-confirm" autocomplete="new-password" required minlength="8">
+        </div>
+        <p class="muted">This signs the user out everywhere. Share the new password with them securely.</p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Reset password</button>
+        </div>
+      </form>
     </div>
   </dialog>
 
