@@ -57,9 +57,36 @@ class PageRepository
         $row['footer_html'] = (string) ($row['footer_html'] ?? '');
         $row['disabled_stylesheet_ids'] = self::idList($row['disabled_stylesheet_ids'] ?? '[]');
         $row['disabled_script_ids'] = self::idList($row['disabled_script_ids'] ?? '[]');
+        $row['og_title'] = (string) ($row['og_title'] ?? '');
+        $row['og_image'] = (string) ($row['og_image'] ?? '');
+        $row['canonical_url'] = (string) ($row['canonical_url'] ?? '');
+        $row['noindex'] = !empty($row['noindex']);
         $archived = $row['archived_at'] ?? null;
         $row['archived_at'] = ($archived === null || $archived === '') ? null : (string) $archived;
         return $row;
+    }
+
+    public static function flag(mixed $value): bool
+    {
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'on'], true);
+        }
+        return (bool) $value;
+    }
+
+    /**
+     * The canonical URL to output: absolute http(s) or root-relative, no whitespace. Anything else
+     * (including a half-typed value) yields an empty string so no tag is written.
+     */
+    public static function canonicalUrl(mixed $value): string
+    {
+        $url = trim((string) $value);
+        if ($url === '' || preg_match('/\s/', $url) === 1) {
+            return '';
+        }
+        $absolute = preg_match('#^https?://[^/?\#]+#i', $url) === 1;
+        $rooted = str_starts_with($url, '/') && !str_starts_with($url, '//');
+        return ($absolute || $rooted) ? $url : '';
     }
 
     public static function normalizeMode(mixed $mode): string
@@ -108,8 +135,9 @@ class PageRepository
         try {
             Database::pdo()->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
-                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
+                    og_title, og_image, canonical_url, noindex)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
                 $title,
                 $slug,
@@ -124,6 +152,10 @@ class PageRepository
                 (string) ($body['footer_html'] ?? ''),
                 Json::encode(self::idList($body['disabled_stylesheet_ids'] ?? [])),
                 Json::encode(self::idList($body['disabled_script_ids'] ?? [])),
+                trim((string) ($body['og_title'] ?? '')),
+                trim((string) ($body['og_image'] ?? '')),
+                trim((string) ($body['canonical_url'] ?? '')),
+                self::flag($body['noindex'] ?? false) ? 1 : 0,
             ]);
         } catch (PDOException $e) {
             Response::error('Page slug already exists', 409);
@@ -162,12 +194,19 @@ class PageRepository
         $disabledScripts = array_key_exists('disabled_script_ids', $body)
             ? self::idList($body['disabled_script_ids'])
             : $page['disabled_script_ids'];
+        $ogTitle = array_key_exists('og_title', $body) ? trim((string) $body['og_title']) : $page['og_title'];
+        $ogImage = array_key_exists('og_image', $body) ? trim((string) $body['og_image']) : $page['og_image'];
+        $canonical = array_key_exists('canonical_url', $body)
+            ? trim((string) $body['canonical_url'])
+            : $page['canonical_url'];
+        $noindex = array_key_exists('noindex', $body) ? self::flag($body['noindex']) : $page['noindex'];
 
         try {
             Database::pdo()->prepare(
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
                     custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
-                    disabled_stylesheet_ids = ?, disabled_script_ids = ?, updated_at = datetime(\'now\')
+                    disabled_stylesheet_ids = ?, disabled_script_ids = ?,
+                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
                 $title,
@@ -183,6 +222,10 @@ class PageRepository
                 $footerHtml,
                 Json::encode($disabledSheets),
                 Json::encode($disabledScripts),
+                $ogTitle,
+                $ogImage,
+                $canonical,
+                $noindex ? 1 : 0,
                 $id,
             ]);
         } catch (PDOException $e) {
@@ -535,6 +578,7 @@ class PageRepository
         'title', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
         'header_mode', 'footer_mode', 'header_html', 'footer_html',
         'disabled_stylesheet_ids', 'disabled_script_ids',
+        'og_title', 'og_image', 'canonical_url', 'noindex',
     ];
 
     /**

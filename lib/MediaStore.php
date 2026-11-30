@@ -209,6 +209,39 @@ class MediaStore
     }
 
     /**
+     * URL for a share image (og:image). Library media is never inlined: on publish the file is copied
+     * into the site and the site path is returned, prefixed with $origin when one is known. Absolute
+     * URLs and anything that is not in the library pass through unchanged.
+     */
+    public static function shareUrl(string $ref, bool $preview, string $origin = ''): string
+    {
+        $ref = trim($ref);
+        if ($ref === '' || preg_match('#^(https?:)?//#i', $ref) || str_starts_with($ref, 'data:')) {
+            return $ref;
+        }
+        $path = ltrim(str_replace('\\', '/', $ref), '/');
+        $web = trim(Config::siteWebBase(), '/');
+        if ($web !== '' && str_starts_with($path, $web . '/')) {
+            $path = substr($path, strlen($web) + 1);
+        }
+        $fileId = preg_match('#api/media/file/(\d+)$#', $path, $m) ? (int) $m[1] : 0;
+        $key = self::storageKey($path);
+        foreach (self::allRows() as $row) {
+            $rowKey = self::storageKey((string) $row['path']);
+            if ($rowKey === '' || ((int) $row['id'] !== $fileId && $rowKey !== $key)) {
+                continue;
+            }
+            if ($preview) {
+                return self::fileUrl((int) $row['id']);
+            }
+            self::copyToSite($row);
+            return rtrim($origin, '/') . Compiler::absoluteUrl(self::publicPath($rowKey));
+        }
+        $url = str_starts_with($ref, '/') ? $ref : Compiler::absoluteUrl($path);
+        return rtrim($origin, '/') . $url;
+    }
+
+    /**
      * Small images become a data URI. Non-images and anything over the
      * configured threshold stay as files in the published asset folder.
      * Returns null when the file should be copied instead of inlined.

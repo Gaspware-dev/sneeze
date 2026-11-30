@@ -1957,6 +1957,76 @@ expect('legacy copy skipped', pluginOption('cms', 'posts')[0]['title'] ?? '', 'L
 expect('legacy table not dropped', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
 expect('user version 11', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 11);
 
+$socialCols = [];
+foreach (Database::pdo()->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+    $socialCols[] = $col['name'];
+}
+expect('social columns after remigrate', array_values(array_intersect(['og_title', 'og_image', 'canonical_url', 'noindex'], $socialCols)), ['og_title', 'og_image', 'canonical_url', 'noindex']);
+
+expectContains('default og title', $written, '<meta property="og:title"');
+expectContains('default twitter card', $written, '<meta name="twitter:card" content="summary">');
+expect('default no robots tag', str_contains($written, 'name="robots"'), false);
+expect('default no canonical', str_contains($written, 'rel="canonical"'), false);
+
+$social = PageRepository::create([
+    'title' => 'Social Page',
+    'slug' => 'social-page',
+    'template_id' => (int) $home['template_id'],
+    'seo_description' => 'Share "me" & more',
+    'og_title' => 'Shared <title>',
+    'og_image' => $large['path'],
+    'canonical_url' => 'https://example.com/social-page.html',
+    'noindex' => true,
+]);
+expect('social og_title stored', $social['og_title'], 'Shared <title>');
+expect('social og_image stored', $social['og_image'], $large['path']);
+expect('social canonical stored', $social['canonical_url'], 'https://example.com/social-page.html');
+expect('social noindex stored', $social['noindex'], true);
+
+$socialResult = (new Publisher())->publishPage((int) $social['id']);
+$socialHtml = file_get_contents($siteRoot . '/' . $socialResult['path']) ?: '';
+expectContains('robots noindex tag', $socialHtml, '<meta name="robots" content="noindex">');
+expectContains('canonical tag', $socialHtml, '<link rel="canonical" href="https://example.com/social-page.html">');
+expectContains('og:title escaped', $socialHtml, '<meta property="og:title" content="Shared &lt;title&gt;">');
+expectContains('og:description escaped', $socialHtml, 'content="Share &quot;me&quot; &amp; more"');
+expectContains('og:url from canonical', $socialHtml, '<meta property="og:url" content="https://example.com/social-page.html">');
+expectContains('og:image absolute site file', $socialHtml, '<meta property="og:image" content="https://example.com/' . MediaStore::publicPath($large['storage_key']) . '">');
+expectContains('twitter large card', $socialHtml, '<meta name="twitter:card" content="summary_large_image">');
+expect('og:image not inlined', str_contains($socialHtml, 'content="data:'), false);
+expect('og:image copied to site', is_file(MediaStore::publishedAbs($large['storage_key'])), true);
+expect('meta tags before style', strpos($socialHtml, 'og:title') < strpos($socialHtml, '<style'), true);
+$socialSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+$socialRev = PageRepository::revisions((int) $social['id'])[0] ?? [];
+$socialSnap = PageRepository::revision((int) $social['id'], (int) ($socialRev['id'] ?? 0))['snapshot']['page'] ?? [];
+expect('snapshot keeps noindex', $socialSnap['noindex'] ?? null, true);
+expect('snapshot keeps canonical', $socialSnap['canonical_url'] ?? null, 'https://example.com/social-page.html');
+expect('noindex page left out of sitemap', str_contains($socialSitemap, 'social-page'), false);
+expectContains('sitemap keeps home', $socialSitemap, 'index.html');
+
+$socialPreview = (new Compiler())->compilePage((int) $social['id'], true);
+expectContains('preview og:image uses studio url', $socialPreview, 'api/media/file/' . $large['id'] . '">');
+
+$socialDraft = (new Compiler())->compilePage((int) $social['id'], true, ['noindex' => false, 'canonical_url' => 'not a url', 'og_image' => 'https://cdn.example.com/x.png']);
+expect('draft noindex off', str_contains($socialDraft, 'name="robots"'), false);
+expect('invalid canonical skipped', str_contains($socialDraft, 'rel="canonical"'), false);
+expectContains('external og:image kept', $socialDraft, '<meta property="og:image" content="https://cdn.example.com/x.png">');
+
+$socialKept = PageRepository::update((int) $social['id'], ['title' => 'Social Page 2']);
+expect('update keeps og_title', $socialKept['og_title'], 'Shared <title>');
+expect('update keeps noindex', $socialKept['noindex'], true);
+$socialOff = PageRepository::update((int) $social['id'], ['noindex' => 'false', 'og_title' => '']);
+expect('update clears noindex', $socialOff['noindex'], false);
+expect('update clears og_title', $socialOff['og_title'], '');
+(new Publisher())->publishPage((int) $social['id']);
+expectContains('indexed page back in sitemap', file_get_contents($siteRoot . '/sitemap.xml') ?: '', 'social-page');
+
+$ownTpl = TemplateRepository::get((int) $home['template_id']);
+$ownTpl['html'] = str_replace('</head>', '<meta property="og:title" content="{{page.og_title}} | custom"><link rel="canonical" href="{{page.canonical}}"></head>', $ownTpl['html']);
+$ownHtml = (new Compiler())->compilePage((int) $social['id'], false, ['template' => $ownTpl]);
+expect('template og:title not duplicated', substr_count($ownHtml, 'property="og:title"'), 1);
+expectContains('template uses og_title context', $ownHtml, 'content="Social Page | custom"');
+expect('template canonical not duplicated', substr_count($ownHtml, 'rel="canonical"'), 1);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

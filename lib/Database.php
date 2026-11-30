@@ -260,6 +260,7 @@ SQL);
             self::migrateToV11($pdo);
             $pdo->exec('PRAGMA user_version = 11');
         }
+        self::ensurePageSocialColumns($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
@@ -536,6 +537,30 @@ SQL);
         $layout['header']['source'] = in_array($header, $stockHeaders, true) ? 'preset' : 'html';
         $layout['footer']['source'] = $footer === trim(Seed::defaultFooter()) ? 'preset' : 'html';
         $pdo->prepare('UPDATE site_chrome SET layout_json = ? WHERE id = 1')->execute([Json::encode($layout)]);
+    }
+
+    /**
+     * Per-page social and indexing fields. Added by column check rather than a
+     * user_version step, so it is safe to run on every connect and does not
+     * compete with other schema versions.
+     */
+    private static function ensurePageSocialColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        $alters = [
+            'og_title' => "ALTER TABLE pages ADD COLUMN og_title TEXT NOT NULL DEFAULT ''",
+            'og_image' => "ALTER TABLE pages ADD COLUMN og_image TEXT NOT NULL DEFAULT ''",
+            'canonical_url' => "ALTER TABLE pages ADD COLUMN canonical_url TEXT NOT NULL DEFAULT ''",
+            'noindex' => 'ALTER TABLE pages ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
+        ];
+        foreach ($alters as $name => $sql) {
+            if (!isset($cols[$name])) {
+                $pdo->exec($sql);
+            }
+        }
     }
 
     private static function tableExists(PDO $pdo, string $table): bool

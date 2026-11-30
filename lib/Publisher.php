@@ -68,7 +68,7 @@ class Publisher
 
     /**
      * Remove a page's published HTML, keep a backup when a file exists, and rewrite the sitemap
-     * from pages that are not archived.
+     * from pages that are not archived and not hidden from search.
      *
      * @param array<string, mixed> $page
      */
@@ -108,6 +108,9 @@ class Publisher
     {
         $entries = [];
         foreach (PageRepository::active() as $page) {
+            if (!empty($page['noindex'])) {
+                continue;
+            }
             $entries[] = [
                 'loc' => Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? ''))),
                 'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
