@@ -822,7 +822,7 @@ Database::pdo()->exec('PRAGMA user_version = 9');
 remigrate();
 $revCols = array_column(Database::pdo()->query('PRAGMA table_info(page_revisions)')->fetchAll(), 'name');
 expect('upgrade adds snapshot column', in_array('snapshot_json', $revCols, true), true);
-expect('upgrade sets schema version 10', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 10);
+expect('upgrade sets schema version 11', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 11);
 $upgradedRevs = PageRepository::revisions($rollId);
 expect('upgrade keeps revisions', count($upgradedRevs), $revCount);
 expect('upgraded revisions are html only', $upgradedRevs[0]['has_draft'], false);
@@ -1600,7 +1600,7 @@ Database::pdo()->exec('PRAGMA user_version = 6');
 remigrate();
 expect('legacy copy skipped', pluginOption('cms', 'posts')[0]['title'] ?? '', 'Legacy post');
 expect('legacy table not dropped', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
-expect('user version 10', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 10);
+expect('user version 11', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 11);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
