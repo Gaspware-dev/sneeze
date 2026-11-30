@@ -301,10 +301,10 @@ JS;
     /** The site menu from Navigation settings, as an {{#each nav}} loop. */
     private static function menu(string $pad, string $id, string $label, bool $flat = false): string
     {
-        $link = '<a href="{{url}}"{{#if new_tab}} target="_blank" rel="noopener"{{/if}}'
+        $link = '<a href="{{url}}"'
             . '{{#if current}} class="is-current" aria-current="page"{{/if}}'
             . '{{#unless current}}{{#if active}} class="is-active"{{/if}}{{/unless}}>{{title}}</a>';
-        $childLink = '<a href="{{url}}"{{#if new_tab}} target="_blank" rel="noopener"{{/if}}'
+        $childLink = '<a href="{{url}}"'
             . '{{#if current}} class="is-current" aria-current="page"{{/if}}>{{title}}</a>';
 
         $out = $pad . '<nav class="sz-nav"' . ($id !== '' ? ' id="' . $id . '"' : '') . ' aria-label="' . $label . '">' . "\n";
