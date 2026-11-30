@@ -2505,6 +2505,31 @@ ServerConfig::$fetcher = null;
 unset($_SERVER['SERVER_SOFTWARE'], $_SERVER['HTTP_HOST'], $_SERVER['SERVER_PORT']);
 Config::set('site_root', $savedSiteRoot);
 
+// Scheduled publish / unpublish
+$schedPage = PageRepository::create(['title' => 'Sched', 'slug' => 'sched-test', 'template_id' => (int) $home['template_id']]);
+$schedId = (int) $schedPage['id'];
+$schedSite = Config::siteRoot() . '/sched-test.html';
+expect('schedule normalizes offsets', Scheduler::normalize('2030-01-01T12:00:00+02:00'), '2030-01-01 10:00:00');
+expect('schedule empty clears', Scheduler::normalize(' '), null);
+$sched = PageRepository::update($schedId, ['publish_at' => '2030-01-01T10:00:00Z', 'unpublish_at' => '2030-02-01T10:00:00Z']);
+expect('schedule saved', [$sched['publish_at'], $sched['unpublish_at']], ['2030-01-01 10:00:00', '2030-02-01 10:00:00']);
+$utc = new DateTimeZone('UTC');
+$r = Scheduler::run('test', new DateTimeImmutable('2029-12-31 00:00:00', $utc));
+expect('schedule not due', [$r['published'], $r['unpublished'], is_file($schedSite)], [[], [], false]);
+$r = Scheduler::run('test', new DateTimeImmutable('2030-01-01 10:00:01', $utc));
+expect('schedule publishes when due', [$r['published'], is_file($schedSite)], [[$schedId], true]);
+$sched = PageRepository::get($schedId, false);
+expect('publish_at cleared, unpublish_at kept', [$sched['publish_at'], $sched['unpublish_at'], $sched['status']], [null, '2030-02-01 10:00:00', 'published']);
+$r = Scheduler::run('test', new DateTimeImmutable('2030-02-01 10:00:00', $utc));
+$sched = PageRepository::get($schedId, false);
+expect('schedule unpublishes when due', [$r['unpublished'], is_file($schedSite), $sched['status'], $sched['unpublish_at']], [[$schedId], false, 'draft', null]);
+$r = Scheduler::run('test', new DateTimeImmutable('2031-01-01 00:00:00', $utc));
+expect('schedule idle once cleared', [$r['published'], $r['unpublished'], $r['errors']], [[], [], []]);
+expectRejected('schedule rejects unpublish before publish', $installDir, "PageRepository::update({$schedId}, ['publish_at' => '2030-03-01T00:00:00Z', 'unpublish_at' => '2030-02-01T00:00:00Z']);", 'after the publish');
+Config::set('cron_token', '');
+$tok = Scheduler::token();
+expect('cron token generated', [strlen($tok), Scheduler::checkToken($tok), Scheduler::checkToken('nope'), Scheduler::checkToken('')], [48, true, false, false]);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

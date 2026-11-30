@@ -163,6 +163,18 @@ A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). 
 
 `insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMediaBytes` and `importMediaFromUrl` add files to the media library. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
 
+## Scheduled publishing
+
+Each page has **Publish at** and **Unpublish at** fields (page settings, your local time). The saved draft goes live, or the live file is removed, once the time has passed. Publishing manually clears a pending publish time.
+
+Something has to trigger the check. Use any of:
+
+- **cron (CLI):** `* * * * * php /path/to/sneeze/cron.php` — prints a JSON summary, exits 1 on errors.
+- **URL:** `GET /sneeze/cron/run?token=…` (or `Authorization: Bearer <token>`). The token is in Settings → Scheduled publishing, where it can be regenerated. Use this from a web cron service or a Coolify scheduled task.
+- **Fallback:** with no cron at all, scheduled pages are processed (at most once a minute) while anyone is using the studio. Visitors to the published site do not trigger it, so use cron for anything time-critical.
+
+Docker / Coolify: in Coolify add a **Scheduled Task** on the app, frequency `* * * * *`, command `php /var/www/html/sneeze/cron.php` (the container runs as root there; add `su www-data -s /bin/sh -c '…'` if file ownership matters, since published files should stay writable by `www-data`). With plain Docker, use the host crontab: `* * * * * docker exec -u www-data <container> php /var/www/html/sneeze/cron.php`.
+
 ## Updating Sneeze
 
 ### From GitHub (one button)

@@ -61,6 +61,9 @@ class PageRepository
         $row['og_image'] = (string) ($row['og_image'] ?? '');
         $row['canonical_url'] = (string) ($row['canonical_url'] ?? '');
         $row['noindex'] = !empty($row['noindex']);
+        foreach (['publish_at', 'unpublish_at'] as $key) {
+            $row[$key] = ($row[$key] ?? '') === '' ? null : (string) $row[$key];
+        }
         $publishedSlug = $row['published_slug'] ?? null;
         $row['published_slug'] = ($publishedSlug === null || $publishedSlug === '') ? null : (string) $publishedSlug;
         $archived = $row['archived_at'] ?? null;
@@ -203,12 +206,19 @@ class PageRepository
             : $page['canonical_url'];
         $noindex = array_key_exists('noindex', $body) ? self::flag($body['noindex']) : $page['noindex'];
 
+        $publishAt = array_key_exists('publish_at', $body) ? Scheduler::normalize($body['publish_at']) : $page['publish_at'];
+        $unpublishAt = array_key_exists('unpublish_at', $body) ? Scheduler::normalize($body['unpublish_at']) : $page['unpublish_at'];
+        if ($publishAt !== null && $unpublishAt !== null && $unpublishAt <= $publishAt) {
+            Response::error('Unpublish time must be after the publish time', 422);
+        }
+
         try {
             Database::pdo()->prepare(
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
                     custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
                     disabled_stylesheet_ids = ?, disabled_script_ids = ?,
-                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, updated_at = datetime(\'now\')
+                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, publish_at = ?, unpublish_at = ?,
+                    updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
                 $title,
@@ -228,6 +238,8 @@ class PageRepository
                 $ogImage,
                 $canonical,
                 $noindex ? 1 : 0,
+                $publishAt,
+                $unpublishAt,
                 $id,
             ]);
         } catch (PDOException $e) {
@@ -576,7 +588,7 @@ class PageRepository
     public static function markPublished(int $id): void
     {
         Database::pdo()->prepare(
-            'UPDATE pages SET status = \'published\', published_at = datetime(\'now\'), updated_at = datetime(\'now\') WHERE id = ?'
+            'UPDATE pages SET status = \'published\', published_at = datetime(\'now\'), publish_at = NULL, updated_at = datetime(\'now\') WHERE id = ?'
         )->execute([$id]);
     }
 

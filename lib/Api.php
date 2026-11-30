@@ -71,6 +71,7 @@ class Api
         }
 
         $user = Auth::requireAuth();
+        Scheduler::maybeRun();
 
         if ($uri === '/api/auth/password' && $method === 'POST') {
             Auth::verifyCsrf();
@@ -577,6 +578,18 @@ class Api
             $settings['version'] = Version::current();
             $settings['image_support'] = ImageOptimizer::support();
             Response::json(['settings' => $settings]);
+        }
+
+        if ($uri === '/api/schedule' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['schedule' => Scheduler::status() + ['token' => Scheduler::token()]]);
+        }
+
+        if ($uri === '/api/schedule/token' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Scheduler::regenerateToken();
+            Response::json(['schedule' => Scheduler::status() + ['token' => Scheduler::token()]]);
         }
 
         if ($uri === '/api/site-files' && $method === 'GET') {

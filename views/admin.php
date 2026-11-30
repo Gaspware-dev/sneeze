@@ -160,6 +160,15 @@ $user = Auth::user();
             Hide from search engines
           </label>
           <div class="contact-form__field">
+            <label for="page-publish-at">Publish at</label>
+            <input type="datetime-local" id="page-publish-at">
+          </div>
+          <div class="contact-form__field">
+            <label for="page-unpublish-at">Unpublish at</label>
+            <input type="datetime-local" id="page-unpublish-at">
+            <p class="muted" style="margin:0.25rem 0 0">Your local time. The saved draft goes live at that time; a cron job (Settings → Scheduled publishing) or a studio visit triggers it.</p>
+          </div>
+          <div class="contact-form__field">
             <label for="page-header-mode">Header</label>
             <select id="page-header-mode">
               <option value="inherit">Sitewide</option>
@@ -486,6 +495,20 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
+    </section>
+    <section class="card card--flat" id="schedule-settings" style="margin-top:1.5rem">
+      <h3>Scheduled publishing</h3>
+      <p class="muted">Pages with a publish or unpublish time are handled by <code>cron.php</code>. Without a cron job they still run, but only while someone is using the studio.</p>
+      <p class="muted" id="schedule-status"></p>
+      <div class="contact-form__field">
+        <label for="schedule-cli">Command line (cron)</label>
+        <input type="text" id="schedule-cli" readonly>
+      </div>
+      <div class="contact-form__field">
+        <label for="schedule-url">URL (for a web cron or Coolify scheduled task)</label>
+        <input type="text" id="schedule-url" readonly>
+      </div>
+      <button type="button" class="btn btn--ghost" id="schedule-regenerate">Regenerate token</button>
     </section>
     <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
