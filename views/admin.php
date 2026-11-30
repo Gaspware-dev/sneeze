@@ -27,7 +27,7 @@ $user = Auth::user();
           <p class="studio-nav-section__label">Content</p>
           <div class="studio-nav-section__links">
             <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
+            <button type="button" class="studio-workspaces__btn pro-only admin-only hidden" data-workspace="library">Library</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="forms">Forms</button>
           </div>
@@ -70,9 +70,14 @@ $user = Auth::user();
     <button type="button" class="btn btn--header btn--sm" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
-    <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-import-html">Import HTML</button>
+    <button type="button" class="btn btn--header btn--sm pro-only admin-only hidden" id="btn-import-html">Import HTML</button>
 
     <div class="studio-top__spacer"></div>
+
+    <div class="mode-switch" id="mode-switch" role="group" aria-label="Interface mode">
+      <button type="button" data-mode="simple" aria-pressed="true" title="Guided editing with safe presets">Simple</button>
+      <button type="button" data-mode="pro" aria-pressed="false" title="Raw values, code and layer tools">Pro</button>
+    </div>
 
     <div class="studio-top__status">
       <span id="save-state" class="save-state">Ready</span>
@@ -93,6 +98,18 @@ $user = Auth::user();
 
   <!-- Studio -->
   <div class="workspace is-active" id="workspace-studio">
+    <aside class="drawer" id="studio-drawer" aria-label="Page structure">
+      <div class="drawer__body" id="tab-blocks">
+        <p class="muted palette-hint">Drag a block onto the outline or the live preview. Click a block to append it. Undo and redo cover structure and text.</p>
+        <div class="palette" id="block-palette"></div>
+        <div class="outline-head">
+          <strong>Outline</strong>
+          <span class="muted" id="selected-label"></span>
+        </div>
+        <div class="outline" id="block-outline"></div>
+      </div>
+    </aside>
+
     <section class="preview-pane">
       <div class="preview-toolbar">
         <div class="history-controls">
@@ -113,22 +130,11 @@ $user = Auth::user();
 
     <aside class="side-pane">
       <div class="side-tabs" id="side-tabs">
-        <button type="button" class="is-active" data-tab="blocks">Blocks</button>
-        <button type="button" data-tab="write">Write</button>
-        <button type="button" data-tab="code">Code</button>
+        <button type="button" class="is-active" data-tab="write">Write</button>
+        <button type="button" class="pro-only" data-tab="code">Code</button>
       </div>
 
-      <div class="side-tab is-active" id="tab-blocks">
-        <p class="muted palette-hint">Drag a block onto the outline or the live preview. Click a block to append it. Undo and redo cover structure and text.</p>
-        <div class="palette" id="block-palette"></div>
-        <div class="outline-head">
-          <strong>Outline</strong>
-          <span class="muted" id="selected-label"></span>
-        </div>
-        <div class="outline" id="block-outline"></div>
-      </div>
-
-      <div class="side-tab" id="tab-write">
+      <div class="side-tab is-active" id="tab-write">
         <form id="page-meta" class="meta-form">
           <div class="contact-form__field">
             <label for="page-title">Page title</label>
@@ -549,6 +555,11 @@ $user = Auth::user();
           <label for="settings-title">Admin / site title</label>
           <input type="text" id="settings-title">
         </div>
+        <label class="toolchain-check" for="settings-pro-editors">
+          <input type="checkbox" id="settings-pro-editors" checked>
+          Allow editors to use Pro mode
+        </label>
+        <p class="muted">Editors start in Simple mode. Turn this off to hide the Simple | Pro switch from them completely. Admins start in Pro mode.</p>
         <label class="toolchain-check" for="settings-visual-editors">
           <input type="checkbox" id="settings-visual-editors" checked>
           Visual editors
