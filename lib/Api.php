@@ -293,6 +293,18 @@ class Api
             ]);
         }
 
+        if ($uri === '/api/navigation' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(self::navigationPayload());
+        }
+
+        if ($uri === '/api/navigation' && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            NavRepository::save(self::jsonBody());
+            Response::json(self::navigationPayload());
+        }
+
         if ($uri === '/api/design/chrome' && $method === 'GET') {
             Auth::requireAdmin();
             Response::json(['chrome' => DesignRepository::chrome()]);
@@ -540,6 +552,16 @@ class Api
         $raw = file_get_contents('php://input') ?: '';
         $data = json_decode($raw, true);
         return is_array($data) ? $data : [];
+    }
+
+    private static function navigationPayload(): array
+    {
+        $header = DesignRepository::chrome()['header_html'];
+        return [
+            'navigation' => NavRepository::settings(),
+            // The header must loop over {{#each nav}} for these settings to show on the site.
+            'header_uses_nav' => preg_match('/\{\{\s*#each\s+nav\s*\}\}/', $header) === 1,
+        ];
     }
 
     private static function publicConfig(): array

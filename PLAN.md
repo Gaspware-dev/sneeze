@@ -95,6 +95,8 @@ Template language (intentionally small, no Composer):
 - `{{#if key}}…{{/if}}` / `{{#unless key}}` / `{{#each key}}`
 - `{{slot:name}}` child blocks
 
+Header and footer context also has `pages` (every page that is not archived) and `nav` (the site menu from **Settings → Navigation**). Each `nav` item has `title` (the label override, or the page title), `url`, `current`, `active` (current page or one of its subitems), `has_children`, and `children` (one level of subitems with the same keys). With navigation set to "Show all pages automatically", `nav` lists the same pages as `pages`. Navigation changes reach the live site on the next publish.
+
 ---
 
 ## Headless CMS (cached)

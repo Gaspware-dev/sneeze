@@ -188,6 +188,89 @@ foreach (BlockTypeRepository::all() as $type) {
     }
 }
 expect('quote type seeded', $quoteType !== null, true);
+
+// Navigation settings
+$navAboutId = 0;
+foreach (PageRepository::all() as $candidate) {
+    if (($candidate['slug'] ?? '') === 'about') {
+        $navAboutId = (int) $candidate['id'];
+    }
+}
+$navTeam = PageRepository::create(['title' => 'Team', 'slug' => 'team', 'template_id' => (int) $home['template_id']]);
+$navSecret = PageRepository::create(['title' => 'Secret', 'slug' => 'secret', 'template_id' => (int) $home['template_id']]);
+expect('nav default auto', NavRepository::settings()['mode'], 'auto');
+expectContains('seeded header loops nav', $chrome['header_html'], '{{#each nav}}');
+$autoNav = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('auto nav lists new page', $autoNav, '>Secret</a>');
+expect('auto nav has no submenu', str_contains($autoNav, '<ul class="site-nav__sub">'), false);
+
+$savedNav = NavRepository::save([
+    'mode' => 'custom',
+    'items' => [
+        ['page_id' => (int) $home['id'], 'label' => '  Start  '],
+        ['page_id' => $navAboutId, 'label' => '', 'children' => [
+            ['page_id' => (int) $navTeam['id'], 'label' => 'Our <team>', 'children' => [
+                ['page_id' => (int) $navSecret['id'], 'label' => 'Too deep'],
+            ]],
+        ]],
+        ['page_id' => 0, 'label' => 'bad'],
+        'junk',
+    ],
+]);
+expect('nav saved mode', $savedNav['mode'], 'custom');
+expect('nav label trimmed', $savedNav['items'][0]['label'], 'Start');
+expect('nav drops invalid items', count($savedNav['items']), 2);
+expect('nav keeps subitem', $savedNav['items'][1]['children'][0]['page_id'], (int) $navTeam['id']);
+expect('nav lifts too-deep items', $savedNav['items'][1]['children'][1]['page_id'] ?? null, (int) $navSecret['id']);
+expect('nav subitem has no children', $savedNav['items'][1]['children'][0]['children'], []);
+
+NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => (int) $home['id'], 'label' => 'Start'],
+    ['page_id' => $navAboutId, 'children' => [['page_id' => (int) $navTeam['id'], 'label' => 'Our <team>']]],
+]]);
+$customNav = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('nav label override', $customNav, '>Start</a>');
+expect('nav override replaces title', str_contains($customNav, '>Home</a>'), false);
+expectContains('nav keeps page title without label', $customNav, '>About</a>');
+expectContains('nav submenu rendered', $customNav, '<ul class="site-nav__sub">');
+expectContains('nav subitem escaped', $customNav, '>Our &lt;team&gt;</a>');
+expectContains('nav subitem url', $customNav, 'team.html');
+expect('nav hides unlisted page', str_contains($customNav, 'secret.html'), false);
+expectContains('nav current on home', $customNav, 'class="is-current" aria-current="page">Start</a>');
+$teamNav = (new Compiler())->compilePage((int) $navTeam['id'], false);
+expectContains('nav parent active for subpage', $teamNav, 'class="is-active">About</a>');
+expectContains('nav subitem current', $teamNav, 'aria-current="page">Our &lt;team&gt;</a>');
+expect('nav subitem only one level', substr_count($teamNav, '<ul class="site-nav__sub">'), 1);
+
+PageRepository::archive($navAboutId);
+$liftedNav = (new Compiler())->compilePage((int) $home['id'], false);
+expect('nav hides archived parent', str_contains($liftedNav, '>About</a>'), false);
+expectContains('nav lifts children of archived parent', $liftedNav, '>Our &lt;team&gt;</a>');
+expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="site-nav__sub">'), false);
+PageRepository::restore($navAboutId);
+
+NavRepository::save(['mode' => 'auto', 'items' => NavRepository::settings()['items']]);
+expect('nav auto keeps stored items', count(NavRepository::settings()['items']), 2);
+$backToAuto = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('nav auto ignores labels', $backToAuto, '>Home</a>');
+PageRepository::delete((int) $navTeam['id']);
+PageRepository::delete((int) $navSecret['id']);
+
+// Untouched stock header and CSS upgrade to the nav menu; edited ones stay.
+Database::pdo()->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute([Seed::legacyHeaderV8()]);
+$legacyBaseCss = str_replace(Seed::navCss(), Seed::legacyNavCssV8(), Seed::templateCss());
+Database::pdo()->prepare("UPDATE templates SET css = ? WHERE slug = 'base'")->execute([$legacyBaseCss]);
+Database::pdo()->exec('PRAGMA user_version = 8');
+remigrate();
+expectContains('legacy header upgraded', DesignRepository::chrome()['header_html'], '{{#each nav}}');
+$upgradedCss = (string) Database::pdo()->query("SELECT css FROM templates WHERE slug = 'base'")->fetchColumn();
+expectContains('legacy nav css upgraded', $upgradedCss, '.site-nav__sub');
+expect('legacy nav css not duplicated', substr_count($upgradedCss, '.site-nav__list {'), 1);
+Database::pdo()->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute(['<header>{{#each pages}}{{title}}{{/each}}</header>']);
+Database::pdo()->exec('PRAGMA user_version = 8');
+remigrate();
+expect('edited header kept', DesignRepository::chrome()['header_html'], '<header>{{#each pages}}{{title}}{{/each}}</header>');
+Database::pdo()->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute([Seed::defaultHeader()]);
 $quoted = (new Compiler())->compilePage((int) $home['id'], false, [
     'blocks' => [[
         'block_type_id' => (int) $quoteType['id'],
@@ -1216,7 +1299,7 @@ Database::pdo()->exec('PRAGMA user_version = 6');
 remigrate();
 expect('legacy copy skipped', pluginOption('cms', 'posts')[0]['title'] ?? '', 'Legacy post');
 expect('legacy table not dropped', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
-expect('user version 8', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 8);
+expect('user version 9', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 9);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

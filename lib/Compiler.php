@@ -319,6 +319,7 @@ class Compiler
                 'url' => self::pageUrl((string) ($page['slug'] ?? 'index'), $webBase),
             ],
             'pages' => $pages,
+            'nav' => NavRepository::build($page, $webBase),
         ];
     }
 
