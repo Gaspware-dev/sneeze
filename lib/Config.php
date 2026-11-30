@@ -49,6 +49,9 @@ class Config
             'backup_retention' => 20,
             'site_title' => 'Sneeze Admin',
             'visual_editors' => true,
+            // Images at or under this size are embedded as data URIs on publish.
+            // 0 disables inlining. Capped at 512 KiB.
+            'inline_image_max_bytes' => 8192,
         ];
     }
 
@@ -151,11 +154,32 @@ class Config
         return max(1, (int) self::get('backup_retention', 20));
     }
 
+    /**
+     * Bytes at or under which published images are inlined as base64 data URIs.
+     * 0 disables inlining. Values above 512 KiB are capped.
+     */
+    public static function inlineImageMaxBytes(): int
+    {
+        return self::normalizeInlineImageMaxBytes(self::get('inline_image_max_bytes', 8192));
+    }
+
+    public static function normalizeInlineImageMaxBytes(mixed $bytes): int
+    {
+        $n = (int) $bytes;
+        if ($n < 0) {
+            $n = 0;
+        }
+        return min($n, 524288);
+    }
+
     public static function save(): void
     {
         $dir = dirname(self::$configPath);
         if (!is_dir($dir)) {
             mkdir($dir, 0750, true);
+        }
+        if (isset(self::$data['inline_image_max_bytes'])) {
+            self::$data['inline_image_max_bytes'] = self::normalizeInlineImageMaxBytes(self::$data['inline_image_max_bytes']);
         }
         file_put_contents(
             self::$configPath,
