@@ -888,6 +888,27 @@ $llmsHidden = PageRepository::create(['title' => 'Hidden from llms', 'slug' => '
 PageRepository::update((int) $llmsHidden['id'], ['noindex' => true]);
 (new Publisher())->publishPage((int) $llmsHidden['id']);
 expect('llms skips page hidden from search', str_contains(SiteFiles::llmsTxt(), 'llms-hidden'), false);
+$searchIndex = json_decode(file_get_contents($siteRoot . '/search-index.json') ?: '', true);
+expect('search index written', is_array($searchIndex['pages'] ?? null), true);
+$searchUrls = array_column($searchIndex['pages'], 'u');
+expect('search index has home', in_array('index.html', $searchUrls, true), true);
+expect('search index skips hidden page', in_array('llms-hidden.html', $searchUrls, true), false);
+$searchHome = $searchIndex['pages'][array_search('index.html', $searchUrls, true)];
+expectContains('search index has page text', $searchHome['x'], 'How it works');
+expect('search text drops scripts and css', str_contains($searchHome['x'], ':root') || str_contains($searchHome['x'], 'function'), false);
+expectContains('header search markup', ChromeLayouts::renderHeader(['show_search' => true]), 'data-sz-search');
+expect('header search off by default', str_contains(ChromeLayouts::renderHeader([]), 'data-sz-search'), false);
+$searchPage = PageRepository::create(['title' => 'Find things', 'slug' => 'find', 'template_id' => (int) $home['template_id']]);
+PageRepository::update((int) $searchPage['id'], ['blocks' => [['block_type_id' => (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = 'search'")->fetchColumn(), 'data' => []]]]);
+(new Publisher())->publishPage((int) $searchPage['id']);
+$searchHtml = file_get_contents($siteRoot . '/find.html') ?: '';
+expectContains('search block form', $searchHtml, 'search-index.json');
+expectContains('search block script', $searchHtml, 'querySelectorAll("[data-sz-search]")');
+expectContains('search block styles', $searchHtml, 'sz-search__results');
+expect('search page indexed', in_array('find.html', array_column(json_decode(file_get_contents($siteRoot . '/search-index.json') ?: '', true)['pages'], 'u'), true), true);
+$searchType = Database::pdo()->query("SELECT is_system, html FROM block_types WHERE slug = 'search'")->fetch();
+expect('search block exists', (int) ($searchType['is_system'] ?? 0), 1);
+expectContains('search block markup', (string) $searchType['html'], 'data-sz-search');
 $hostApi->deletePage((int) $llmsHidden['id']);
 (new Publisher())->publishPage((int) $home['id']);
 expectContains('sitemap absolute with site url', file_get_contents($siteRoot . '/sitemap.xml') ?: '', '<loc>https://example.test/index.html</loc>');
@@ -1173,6 +1194,129 @@ expectRejected(
 expectRejected('revisions missing page', $installDir, 'PageRepository::revisions(999999);', 'Page not found');
 $hostApi->deletePage($rollId);
 expect('delete drops revisions', (int) Database::pdo()->query('SELECT COUNT(*) FROM page_revisions WHERE page_id = ' . $rollId)->fetchColumn(), 0);
+
+// Version history: names and pins, compare, draft checkpoints and site-wide rollback
+$diff = TextDiff::hunks(TextDiff::diff(['a', 'b', 'c', 'd'], ['a', 'x', 'c', 'd', 'e']));
+expect('text diff counts', [$diff['added'], $diff['removed']], [2, 1]);
+expect('text diff keeps context', array_column($diff['hunks'][0], 't'), ['=', '-', '+', '=', '=', '+']);
+expect('text diff of equal input has no hunks', TextDiff::hunks(TextDiff::diff(['a'], ['a']))['hunks'], []);
+expect('html lines split on tags', TextDiff::htmlLines("<p>Hi <b>there</b></p>\n"), ['<p>', 'Hi', '<b>', 'there', '</b>', '</p>']);
+
+$histPage = PageRepository::create(['title' => 'History v1', 'slug' => 'history-test', 'template_id' => $home['template_id']]);
+$histId = (int) $histPage['id'];
+(new Publisher())->publishPage($histId);
+PageRepository::update($histId, ['title' => 'History v2', 'blocks' => [$quoteNode('<p>Compare me</p>')]]);
+(new Publisher())->publishPage($histId);
+$histRevs = PageRepository::revisions($histId);
+expect('revision defaults unnamed', [$histRevs[1]['label'], $histRevs[1]['pinned']], ['', false]);
+$named = PageHistory::setRevisionMeta($histId, (int) $histRevs[1]['id'], '  Launch   day ', true);
+expect('revision name trimmed', $named['label'], 'Launch day');
+expect('revision pinned', $named['pinned'], true);
+expect('restore points list the named version', array_column(PageHistory::restorePoints(), 'id'), [(int) $histRevs[1]['id']]);
+expectRejected('overlong revision name rejected', $installDir, 'PageHistory::setRevisionMeta(' . $histId . ', ' . (int) $histRevs[0]['id'] . ', ' . var_export(str_repeat('x', 121), true) . ', null);', 'Name is too long');
+expectRejected('meta of another page revision rejected', $installDir, 'PageHistory::setRevisionMeta(' . (int) $home['id'] . ', ' . (int) $histRevs[1]['id'] . ', "x", null);', 'Revision not found');
+
+$pinnedId = (int) $histRevs[1]['id'];
+for ($i = 0; $i < PageHistory::KEEP_REVISIONS + 5; $i++) {
+    PageRepository::addRevision($histId, '<p>filler ' . $i . '</p>', null, null);
+}
+$afterLimit = PageRepository::revisions($histId);
+expect('pinned version survives the limit', in_array($pinnedId, array_column($afterLimit, 'id'), true), true);
+expect('limit keeps 30 unpinned plus the pin', count($afterLimit), PageHistory::KEEP_REVISIONS + 1);
+expect('unpinned oldest dropped', in_array((int) $histRevs[0]['id'], array_column($afterLimit, 'id'), true), false);
+PageHistory::setRevisionMeta($histId, $pinnedId, null, false);
+PageRepository::addRevision($histId, '<p>one more</p>', null, null);
+expect('unpinned version is pruned again', in_array($pinnedId, array_column(PageRepository::revisions($histId), 'id'), true), false);
+
+// Compare two published versions.
+Database::pdo()->exec("DELETE FROM page_revisions WHERE page_id = $histId");
+$c1 = PageRepository::draftSnapshot($histId);
+PageRepository::addRevision($histId, "<html><body><p>Hello</p><p>Same</p></body></html>", null, $c1);
+$c2 = $c1;
+$c2['page']['title'] = 'History v3';
+$c2['blocks'][0]['data']['quote'] = '<p>Changed</p>';
+PageRepository::addRevision($histId, "<html><body><p>Goodbye</p><p>Same</p></body></html>", null, $c2);
+[$newer, $older] = PageRepository::revisions($histId);
+$cmp = PageHistory::compare($histId, (int) $older['id'], (int) $newer['id']);
+expect('compare html counts', [$cmp['html']['added'], $cmp['html']['removed']], [1, 1]);
+expect('compare not identical', $cmp['identical'], false);
+expect('compare reports the changed setting', array_column($cmp['draft']['settings'], 'field'), ['title']);
+expect('compare reports the changed block', $cmp['draft']['blocks']['added'], 1);
+expect('compare with itself is identical', PageHistory::compare($histId, (int) $older['id'], (int) $older['id'])['identical'], true);
+expectRejected('compare with another page revision rejected', $installDir, 'PageHistory::compare(' . (int) $home['id'] . ', ' . (int) $older['id'] . ', ' . (int) $newer['id'] . ');', 'Revision not found');
+
+// Draft checkpoints: the draft before a save is kept, throttled and deduplicated.
+Database::pdo()->exec("DELETE FROM page_revisions WHERE page_id = $histId");
+Database::pdo()->exec("DELETE FROM draft_checkpoints WHERE page_id = $histId");
+PageRepository::update($histId, ['title' => 'Draft A']);
+$cps = PageHistory::checkpoints($histId);
+expect('first save checkpoints the previous draft', count($cps), 1);
+expect('checkpoint kind', $cps[0]['kind'], 'auto');
+PageRepository::update($histId, ['title' => 'Draft B']);
+expect('saves within a minute share one checkpoint', count(PageHistory::checkpoints($histId)), 1);
+Database::pdo()->exec("UPDATE draft_checkpoints SET created_at = datetime('now', '-120 seconds') WHERE page_id = $histId");
+PageRepository::update($histId, ['title' => 'Draft C']);
+$cps = PageHistory::checkpoints($histId);
+expect('later save adds a checkpoint', count($cps), 2);
+$cpB = PageHistory::checkpointRow($histId, (int) $cps[0]['id']);
+expect('checkpoint holds the draft before the save', $cpB['snapshot']['page']['title'], 'Draft B');
+expect('checkpoint compares with the current draft', array_column($cpB['changes']['settings'], 'field'), ['title']);
+$manual = PageHistory::checkpoint($histId, PageHistory::KIND_MANUAL, null, 'Before big edit', true);
+expect('manual checkpoint stored', $manual['label'] ?? null, 'Before big edit');
+expect('identical draft is not checkpointed twice', PageHistory::checkpoint($histId, PageHistory::KIND_MANUAL, null, '', true), null);
+PageRepository::update($histId, ['title' => 'Draft D']);
+$restored = PageHistory::restoreCheckpoint($histId, (int) $cpB['id'], null);
+expect('checkpoint restore sets the draft', $restored['page']['title'], 'Draft B');
+expect('restore keeps the replaced draft', in_array('before-restore', array_column($restored['checkpoints'], 'kind'), true), true);
+expectRejected('checkpoint of another page rejected', $installDir, 'PageHistory::checkpointRow(' . (int) $home['id'] . ', ' . (int) $cpB['id'] . ');', 'Checkpoint not found');
+for ($i = 0; $i < PageHistory::KEEP_AUTO_CHECKPOINTS + 5; $i++) {
+    Database::pdo()->exec("UPDATE draft_checkpoints SET created_at = datetime('now', '-120 seconds') WHERE page_id = $histId");
+    PageRepository::update($histId, ['title' => 'Churn ' . $i]);
+}
+$autoCount = count(array_filter(PageHistory::checkpoints($histId), static fn (array $c): bool => $c['kind'] === 'auto'));
+expect('automatic checkpoints are capped', $autoCount, PageHistory::KEEP_AUTO_CHECKPOINTS);
+expect('manual checkpoints survive the cap', in_array('manual', array_column(PageHistory::checkpoints($histId), 'kind'), true), true);
+
+// A draft that matches the live version is not checkpointed.
+PageRepository::update($histId, ['title' => 'History live']);
+(new Publisher())->publishPage($histId);
+Database::pdo()->exec("DELETE FROM draft_checkpoints WHERE page_id = $histId");
+PageRepository::update($histId, ['title' => 'History live']);
+expect('draft equal to live is not checkpointed', PageHistory::checkpoints($histId), []);
+
+// Rolling back keeps the replaced draft as a checkpoint.
+PageRepository::update($histId, ['title' => 'Unpublished work']);
+$liveRevId = (int) PageRepository::revisions($histId)[0]['id'];
+(new Publisher())->restoreRevision($histId, $liveRevId, null);
+$beforeRollback = array_values(array_filter(PageHistory::checkpoints($histId), static fn (array $c): bool => $c['kind'] === 'before-restore'));
+expect('rollback checkpoints the replaced draft', count($beforeRollback), 1);
+expect('rollback checkpoint has the unpublished work', PageHistory::checkpointRow($histId, (int) $beforeRollback[0]['id'])['snapshot']['page']['title'], 'Unpublished work');
+
+// Site-wide rollback to a point in time.
+$siteA = PageRepository::create(['title' => 'Site A v1', 'slug' => 'site-a', 'template_id' => $home['template_id']]);
+$siteB = PageRepository::create(['title' => 'Site B', 'slug' => 'site-b', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $siteA['id']);
+$siteAv1 = file_get_contents($siteRoot . '/site-a.html') ?: '';
+PageRepository::update((int) $siteA['id'], ['title' => 'Site A v2']);
+(new Publisher())->publishPage((int) $siteA['id']);
+(new Publisher())->publishPage((int) $siteB['id']);
+Database::pdo()->exec("UPDATE page_revisions SET created_at = '2020-01-01 10:00:00' WHERE page_id = " . (int) $siteA['id'] . ' AND id = (SELECT MIN(id) FROM page_revisions WHERE page_id = ' . (int) $siteA['id'] . ')');
+$plan = Publisher::planSiteRestore('2020-06-01T12:00');
+expect('plan normalizes the time', $plan['at'], '2020-06-01 12:00:59');
+expect('plan restores the page with an earlier version', array_column($plan['restore'], 'slug'), ['site-a']);
+expect('plan skips pages first published later', in_array('site-b', array_column($plan['skipped'], 'slug'), true), true);
+expectContains('page is still on v2 before the rollback', file_get_contents($siteRoot . '/site-a.html') ?: '', 'Site A v2');
+$siteResult = (new Publisher())->restoreSiteAt('2020-06-01 12:00', null);
+expect('site rollback ok', $siteResult['ok'], true);
+expect('site rollback restored one page', array_column($siteResult['restored'], 'slug'), ['site-a']);
+expect('site rollback wrote the old html', file_get_contents($siteRoot . '/site-a.html') ?: '', $siteAv1);
+expect('site rollback restored the draft', PageRepository::get((int) $siteA['id'], false)['title'], 'Site A v1');
+expectContains('pages without an earlier version stay live', file_get_contents($siteRoot . '/site-b.html') ?: '', 'Site B');
+expect('second site rollback finds nothing to do', Publisher::planSiteRestore('2020-06-01 12:00')['restore'], []);
+expectRejected('site rollback needs a time', $installDir, 'Publisher::planSiteRestore("yesterday");', 'Choose a date and time');
+foreach ([$histId, (int) $siteA['id'], (int) $siteB['id']] as $histCleanup) {
+    $hostApi->deletePage($histCleanup);
+}
 
 $withJs = (new Compiler())->compilePage((int) $home['id'], false, [
     'custom_js' => "const greet = (name: string): string => `ok`;\nconsole.log(greet('a'));\n",
@@ -1534,10 +1678,10 @@ foreach (array_keys($exampleJson) as $field) {
 }
 $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
-expect('plugin api version is 2', PluginApi::VERSION, 2);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 3 not supported', PluginApi::supports(3), false);
+expect('api 5 not supported', PluginApi::supports(5), false);
+expect('api 2 still supported', PluginApi::supports(2), true);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
 expect('reference has notes', count($referenceDoc['notes']) >= 1, true);
@@ -1991,6 +2135,33 @@ $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m
 $imported = $writer->importMediaBytes('pixel.png', $png);
 expect('media bytes mime', $imported['mime'] ?? '', 'image/png');
 expect('media bytes stored', is_file(Config::dataDir() . '/uploads/' . ($imported['storage_key'] ?? '')), true);
+$apiFolder = $writer->createMediaFolder('Plugin files');
+$apiItem = $writer->importMediaBytes('tagged.png', $png . "\0", ['folder_id' => $apiFolder['id'], 'tags' => ['Imported', 'api'], 'title' => 'Tagged', 'alt' => 'one pixel']);
+expect('import options set the folder', $apiItem['folder_id'] ?? null, $apiFolder['id']);
+expect('import options set tags', $apiItem['tags'] ?? [], ['api', 'imported']);
+expect('import options set alt', $apiItem['alt'] ?? '', 'one pixel');
+expect('import ignores unknown options', array_key_exists('uploaded_by', $writer->importMediaBytes('other.png', $png . "\1", ['uploaded_by' => 99])), true);
+$apiReader = PluginApi::forPlugin(['id' => 'mreader', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+expect('reader finds media by tag', array_column($apiReader->media(['tag' => 'api']), 'id'), [$apiItem['id']]);
+expect('reader gets one item', $apiReader->mediaItem($apiItem['id'])['title'], 'Tagged');
+expect('reader lists folders', array_column($apiReader->mediaFolders(), 'name'), ['Plugin files']);
+expect('reader lists tags', array_column($apiReader->mediaTags(), 'tag'), ['api', 'imported']);
+expect('reader sees no usage', $apiReader->mediaUsage($apiItem['id']), []);
+$apiUpdated = $writer->updateMedia($apiItem['id'], ['alt' => 'changed', 'add_tags' => ['x']]);
+expect('plugin updates media', [$apiUpdated['alt'], $apiUpdated['tags']], ['changed', ['api', 'imported', 'x']]);
+expect('plugin bulk update', $writer->updateMediaMany([$apiItem['id']], ['folder_id' => null])[0]['folder_id'], null);
+try {
+    $apiReader->updateMedia($apiItem['id'], ['alt' => 'nope']);
+    expect('reader cannot update media', false, true);
+} catch (PluginException $e) {
+    expectContains('reader cannot update media', $e->getMessage(), 'site.write');
+}
+$apiRenamed = $writer->updateMediaFolder($apiFolder['id'], ['name' => 'Renamed']);
+expect('plugin renames a folder', $apiRenamed['name'], 'Renamed');
+$writer->deleteMediaFolder($apiFolder['id']);
+expect('plugin deletes a folder', $apiReader->mediaFolders(), []);
+$writer->deleteMedia($apiItem['id']);
+expect('plugin deletes media', in_array($apiItem['id'], array_column($apiReader->media(), 'id'), true), false);
 try {
     $writer->importMediaFromUrl('file:///etc/passwd');
     expect('media url rejects file scheme', false, true);
@@ -2330,6 +2501,167 @@ expect('rejected restore takes no safety backup', count(SiteBackup::safetyBackup
 expect('rejected restore leaves no work dirs', glob(Config::dataDir() . '/site-restore-*'), []);
 @unlink($backupZip);
 
+// ---- Media Manager: metadata, folders, tags, search, replace, bulk, hooks ----
+$mm = new MediaStore();
+$mmEvents = [];
+foreach ([PluginHooks::MEDIA_SAVED, PluginHooks::MEDIA_UPDATED, PluginHooks::MEDIA_REPLACED, PluginHooks::MEDIA_DELETED] as $mmHook) {
+    PluginHooks::listen($mmHook, static function (array $context) use (&$mmEvents, $mmHook): void {
+        $mmEvents[] = [$mmHook, $context];
+    }, 10, 'media-manager-test', 'action');
+}
+$mmGd = function_exists('imagecreatetruecolor');
+$mmPng = static function (int $w, int $h, int $shade): string {
+    $img = imagecreatetruecolor($w, $h);
+    imagefill($img, 0, 0, imagecolorallocate($img, $shade, 40, 90));
+    ob_start();
+    imagepng($img);
+    return (string) ob_get_clean();
+};
+$mmDir = sys_get_temp_dir() . '/sneeze-mm-' . bin2hex(random_bytes(3));
+mkdir($mmDir, 0755, true);
+
+$mmFolder = MediaStore::createFolder('Photos');
+expect('folder created', $mmFolder['name'], 'Photos');
+$mmChild = MediaStore::createFolder('2026', $mmFolder['id']);
+expect('subfolder path', $mmChild['path'], 'Photos / 2026');
+expect('subfolder depth', $mmChild['depth'], 1);
+expect('folder list sorted by path', array_column(MediaStore::folders(), 'path'), ['Photos', 'Photos / 2026']);
+expect('folder name unique per parent', Database::pdo()->query("SELECT COUNT(*) FROM media_folders WHERE name = 'Photos'")->fetchColumn() == 1, true);
+if ($mmGd) {
+    $mmFile = $mmDir . '/team photo.png';
+    file_put_contents($mmFile, $mmPng(64, 32, 200));
+    $mmEvents = [];
+    $mmItem = $mm->ingest($mmFile, 'Team Photo.png', 0, true, ['folder_id' => $mmChild['id'], 'tags' => 'Team, Staff, team', 'title' => 'Our team', 'alt' => 'Six people', 'caption' => 'Spring offsite']);
+    expect('ingest keeps metadata title', $mmItem['title'], 'Our team');
+    expect('ingest alt', $mmItem['alt'], 'Six people');
+    expect('ingest folder', $mmItem['folder_id'], $mmChild['id']);
+    expect('tags are lower case and unique', $mmItem['tags'], ['staff', 'team']);
+    expect('image dimensions stored', [$mmItem['width'], $mmItem['height']], [64, 32]);
+    expect('item type', $mmItem['type'], 'image');
+    expect('thumbnail written', is_string($mmItem['thumb']) && str_starts_with($mmItem['thumb'], 'api/media/thumb/'), true);
+    expect('media.saved carries folder', $mmEvents[0][1]['folder_id'] ?? null, $mmChild['id']);
+    expect('media.saved carries tags', $mmEvents[0][1]['tags'] ?? null, ['staff', 'team']);
+    expect('duplicate flag false for new file', $mmItem['duplicate'], false);
+
+    $mmSame = $mm->ingest($mmFile, 'copy.png', 0, true, ['dedupe' => true]);
+    expect('identical bytes reuse the item', [$mmSame['id'], $mmSame['duplicate']], [$mmItem['id'], true]);
+    $mmCount = (int) Database::pdo()->query('SELECT COUNT(*) FROM media')->fetchColumn();
+    $mmAgain = $mm->ingest($mmFile, 'copy.png', 0);
+    expect('ingest does not dedupe by default', $mmAgain['id'] !== $mmItem['id'], true);
+    expect('second copy stored', (int) Database::pdo()->query('SELECT COUNT(*) FROM media')->fetchColumn(), $mmCount + 1);
+    $mm->delete((int) $mmAgain['id'], true);
+
+    expect('search by title', array_column($mm->list(['q' => 'our team']), 'id'), [$mmItem['id']]);
+    expect('search by tag text', in_array($mmItem['id'], array_column($mm->list(['q' => 'staf']), 'id'), true), true);
+    expect('search by caption', array_column($mm->list(['q' => 'offsite']), 'id'), [$mmItem['id']]);
+    expect('search treats % literally', $mm->list(['q' => '%']), []);
+    expect('filter by tag', array_column($mm->list(['tag' => 'team']), 'id'), [$mmItem['id']]);
+    expect('filter by two tags needs both', $mm->list(['tag' => ['team', 'nope']]), []);
+    expect('filter by folder', array_column($mm->list(['folder_id' => $mmChild['id']]), 'id'), [$mmItem['id']]);
+    expect('parent folder alone is empty', $mm->list(['folder_id' => $mmFolder['id']]), []);
+    expect('parent folder recursive finds child files', array_column($mm->list(['folder_id' => $mmFolder['id'], 'recursive' => true]), 'id'), [$mmItem['id']]);
+    expect('folder 0 means unfiled', in_array($mmItem['id'], array_column($mm->list(['folder_id' => 0]), 'id'), true), false);
+    expect('filter by type', in_array($mmItem['id'], array_column($mm->list(['type' => 'image']), 'id'), true), true);
+    expect('filter by other type', in_array($mmItem['id'], array_column($mm->list(['type' => 'document']), 'id'), true), false);
+    $mmPage = $mm->query(['limit' => 1]);
+    expect('query pages with a limit', [count($mmPage['items']), $mmPage['total'] >= 1], [1, true]);
+    expect('tag counts', array_values(array_filter(MediaStore::tags(), static fn(array $t): bool => $t['tag'] === 'team'))[0]['count'] ?? 0, 1);
+
+    $mmEvents = [];
+    $mmUpdated = $mm->update($mmItem['id'], ['title' => 'The team', 'add_tags' => ['2026'], 'remove_tags' => ['staff'], 'folder_id' => null]);
+    expect('update title', $mmUpdated['title'], 'The team');
+    expect('update tags add and remove', $mmUpdated['tags'], ['2026', 'team']);
+    expect('update clears folder', $mmUpdated['folder_id'], null);
+    expect('media.updated lists changes', $mmEvents[0][1]['changes'] ?? null, ['title', 'folder_id', 'tags']);
+    $mmEvents = [];
+    $mm->update($mmItem['id'], ['title' => 'The team']);
+    expect('no media.updated when nothing changed', $mmEvents, []);
+    $mmRenamed = $mm->update($mmItem['id'], ['filename' => '../../evil/name.png']);
+    expect('filename loses directories', $mmRenamed['filename'], 'name.png');
+    expect('rename keeps storage key', $mmRenamed['storage_key'], $mmItem['storage_key']);
+    $mmReplaced = $mm->update($mmItem['id'], ['tags' => 'a, b']);
+    expect('tags replace', $mmReplaced['tags'], ['a', 'b']);
+
+    $mmMany = $mm->updateMany([$mmItem['id']], ['folder_id' => $mmChild['id'], 'add_tags' => 'bulk']);
+    expect('bulk move and tag', [$mmMany[0]['folder_id'], in_array('bulk', $mmMany[0]['tags'], true)], [$mmChild['id'], true]);
+    expect('folder count follows items', MediaStore::folder($mmChild['id'])['count'], 1);
+
+    // Replace keeps id, key, and URL; only the bytes change.
+    $mmNew = $mmDir . '/new.png';
+    file_put_contents($mmNew, $mmPng(120, 60, 10));
+    $mmEvents = [];
+    $mmSwapped = $mm->replaceFromPath($mmItem['id'], $mmNew, 0);
+    expect('replace keeps the storage key', $mmSwapped['storage_key'], $mmItem['storage_key']);
+    expect('replace updates dimensions', [$mmSwapped['width'], $mmSwapped['height']], [120, 60]);
+    expect('replace updates size', $mmSwapped['size'], filesize($mmNew));
+    expect('replace fires media.replaced', $mmEvents[0][0] ?? '', PluginHooks::MEDIA_REPLACED);
+    expect('replaced bytes on disk', sha1_file(MediaStore::draftAbs($mmItem['storage_key'])), sha1_file($mmNew));
+
+    // Usage: ids that share a prefix are not confused (file/1 versus file/12).
+    $mmUsage = MediaStore::usageMap([$mmItem['id']]);
+    expect('usage map has the id', array_key_exists($mmItem['id'], $mmUsage), true);
+    $mmHtml = '<img src="api/media/file/' . $mmItem['id'] . '"><img src="api/media/file/' . $mmItem['id'] . '0">';
+    $mmRewritten = MediaStore::applyToDocument($mmHtml, true, 'index');
+    expectContains('preview rewrites the exact id', $mmRewritten, 'api/media/file/' . $mmItem['id'] . '"');
+    expectContains('preview leaves a longer id alone', $mmRewritten, 'api/media/file/' . $mmItem['id'] . '0"');
+
+    // Bulk delete: used files are refused unless forced.
+    $mmSecondFile = $mmDir . '/second.png';
+    file_put_contents($mmSecondFile, $mmPng(8, 8, 99));
+    $mmSecond = $mm->ingest($mmSecondFile, 'second.png', 0);
+    $mmEvents = [];
+    $mmDeleted = $mm->deleteMany([$mmItem['id'], $mmSecond['id'], 999999], true);
+    expect('bulk delete returns deleted ids', $mmDeleted, [$mmItem['id'], $mmSecond['id']]);
+    expect('bulk delete fires media.deleted per file', count(array_filter($mmEvents, static fn(array $e): bool => $e[0] === PluginHooks::MEDIA_DELETED)), 2);
+    expect('delete removes tags', (int) Database::pdo()->query('SELECT COUNT(*) FROM media_tags WHERE media_id = ' . (int) $mmItem['id'])->fetchColumn(), 0);
+    expect('delete removes the file', is_file(MediaStore::draftAbs($mmItem['storage_key'])), false);
+    expect('delete removes the thumbnail', is_file(Config::dataDir() . '/thumbs/' . $mmItem['id'] . '.jpg'), false);
+}
+
+// Folder delete moves children and files up.
+$mmGrand = MediaStore::createFolder('Grand', $mmChild['id']);
+$mmPdfBytes = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n";
+$mmPdf = addMediaFile($mmPdfBytes, 'folder.pdf', 'application/pdf');
+Database::pdo()->prepare('UPDATE media SET folder_id = ? WHERE id = ?')->execute([$mmChild['id'], $mmPdf['id']]);
+MediaStore::deleteFolder($mmChild['id']);
+expect('deleted folder is gone', in_array('Photos / 2026', array_column(MediaStore::folders(), 'path'), true), false);
+expect('subfolder moved up', MediaStore::folder($mmGrand['id'])['parent_id'], $mmFolder['id']);
+expect('files moved up', $mm->get($mmPdf['id'])['folder_id'], $mmFolder['id']);
+expect('pdf type', $mm->get($mmPdf['id'])['type'], 'document');
+expect('pdf has no dimensions', $mm->get($mmPdf['id'])['width'], null);
+expect('type filter document', in_array($mmPdf['id'], array_column($mm->list(['type' => 'document']), 'id'), true), true);
+
+// Replacement must keep the extension, or pages that link the file would break.
+$mmBad = $mmDir . '/bad.pdf';
+file_put_contents($mmBad, $mmPdfBytes);
+expect('mime to type', [MediaStore::typeOf('video/mp4'), MediaStore::typeOf('audio/mpeg'), MediaStore::typeOf('font/woff2'), MediaStore::typeOf('text/plain')], ['video', 'audio', 'font', 'other']);
+expect('tags normalise', MediaStore::normalizeTags(" Hello,  WORLD ,hello,,a,b\n"), ['hello', 'world', 'a', 'b']);
+expect('tags accept a list', MediaStore::normalizeTags(['X', 'x', ' y ']), ['x', 'y']);
+expect('tags cap length', mb_strlen(MediaStore::normalizeTags([str_repeat('z', 90)])[0]), 40);
+$mmLimits = MediaStore::limits();
+expect('limits cap at the library maximum', $mmLimits['max_bytes'] <= 10 * 1024 * 1024, true);
+expect('limits list extensions', in_array('pdf', $mmLimits['extensions'], true) && in_array('webm', $mmLimits['extensions'], true), true);
+
+$mm->deleteMany([$mmPdf['id']], true);
+MediaStore::deleteFolder($mmGrand['id']);
+MediaStore::deleteFolder($mmFolder['id']);
+expect('all test folders removed', MediaStore::folders(), []);
+PluginHooks::forget('media-manager-test');
+foreach (glob($mmDir . '/*') ?: [] as $mmTmp) {
+    @unlink($mmTmp);
+}
+@rmdir($mmDir);
+
+// Plugin API: media methods and the reference stay in step.
+$mmApiNames = array_column(PluginApi::reference(), 'method');
+foreach (['media', 'mediaItem', 'mediaFolders', 'mediaTags', 'mediaUsage', 'updateMedia', 'updateMediaMany', 'replaceMedia', 'deleteMedia', 'createMediaFolder', 'updateMediaFolder', 'deleteMediaFolder'] as $mmMethod) {
+    expect('reference lists ' . $mmMethod, in_array($mmMethod, $mmApiNames, true), true);
+    expect('PluginApi has ' . $mmMethod, method_exists(PluginApi::class, $mmMethod), true);
+}
+expect('media hooks are core hooks', [PluginHooks::isCore('media.updated'), PluginHooks::isCore('media.replaced')], [true, true]);
+$mmClient = array_column(PluginClient::reference(), 'name');
+expect('client documents pickMedia and uploadMedia', [in_array('sneeze.studio.pickMedia', $mmClient, true), in_array('sneeze.studio.uploadMedia', $mmClient, true)], [true, true]);
+
 // ---- Server rules (.htaccess editor, detection, translation) ----
 $serverRoot = $installDir . '/server-site';
 mkdir($serverRoot, 0755, true);
@@ -2504,6 +2836,733 @@ expect('detect data not exposed', $detected['data_exposed'], false);
 ServerConfig::$fetcher = null;
 unset($_SERVER['SERVER_SOFTWARE'], $_SERVER['HTTP_HOST'], $_SERVER['SERVER_PORT']);
 Config::set('site_root', $savedSiteRoot);
+
+// ---- Review pass: routing without rewrite, slugs, auth cache, plugin API 3, docs ----
+$_SESSION = [];
+foreach ([['SNEEZE_NO_REWRITE', '1'], ['REDIRECT_SNEEZE_NO_REWRITE', '1']] as [$flagKey, $flagVal]) {
+    $_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';
+    $_SERVER['REQUEST_URI'] = '/sneeze/';
+    $_SERVER[$flagKey] = $flagVal;
+    expect("route prefix when {$flagKey} set", Config::routePrefix(), 'index.php/');
+    expect("route url when {$flagKey} set", Config::routeUrl('login'), '/sneeze/index.php/login');
+    expect("route url home when {$flagKey} set", Config::routeUrl(), '/sneeze/');
+    unset($_SERVER[$flagKey]);
+}
+$_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';
+$_SERVER['REQUEST_URI'] = '/sneeze/login';
+expect('route prefix empty when rewriting works', Config::routePrefix(), '');
+expect('route url plain when rewriting works', Config::routeUrl('api/auth/me'), '/sneeze/api/auth/me');
+$_SERVER['REQUEST_URI'] = '/sneeze/index.php/login';
+expect('route prefix when request came as index.php/', Config::routePrefix(), 'index.php/');
+unset($_SERVER['REQUEST_URI']);
+expect('index.php/ address routes like rewritten', Plugins::normalizeUri('/sneeze/index.php/api/pages', '/sneeze/index.php'), '/api/pages');
+expect('index.php/ at root routes', Plugins::normalizeUri('/index.php/login', '/index.php'), '/login');
+expect('bare index.php is home', Plugins::normalizeUri('/sneeze/index.php', '/sneeze/index.php'), '/');
+expect('plugin asset via index.php/', Plugins::normalizeUri('/sneeze/index.php/plugin-assets/x/a.js', '/sneeze/index.php'), '/plugin-assets/x/a.js');
+expect('studio htaccess guards rewrite', str_contains((string) file_get_contents(dirname(__DIR__) . '/.htaccess'), '<IfModule mod_rewrite.c>'), true);
+expect('studio htaccess flags missing rewrite', str_contains((string) file_get_contents(dirname(__DIR__) . '/.htaccess'), 'SNEEZE_NO_REWRITE'), true);
+foreach (['lib', 'views', 'plugins', 'tests', 'docker'] as $guarded) {
+    expect("{$guarded}/.htaccess denies web access", str_contains((string) file_get_contents(dirname(__DIR__) . "/{$guarded}/.htaccess"), 'Require all denied'), true);
+}
+expect('data/.htaccess written', is_file(Config::dataDir() . '/.htaccess'), true);
+
+expect('web base normal', Config::normalizeWebBase('/shop/'), '/shop/');
+expect('web base adds slashes', Config::normalizeWebBase('shop'), '/shop/');
+expect('web base empty', Config::normalizeWebBase(''), '/');
+expect('web base drops dot segments', Config::normalizeWebBase('/a/../b//./c'), '/a/b/c/');
+expect('web base backslashes', Config::normalizeWebBase('\\a\\b'), '/a/b/');
+expect('title collapses whitespace', Config::normalizeTitle("  My \n  site "), 'My site');
+expect('title empty falls back', Config::normalizeTitle('   '), 'Sneeze');
+expect('title capped', mb_strlen(Config::normalizeTitle(str_repeat('é', 500))), 200);
+
+expect('slug folders kept', PageRepository::slug('Blog/My Post'), 'blog/my-post');
+expect('slug empty folder segments dropped', PageRepository::slug('a//b'), 'a/b');
+expect('slug dash-only segment dropped', PageRepository::slug('a/-/b'), 'a/b');
+expect('slug dots dropped', PageRepository::slug('../etc/passwd'), 'etc/passwd');
+expect('slug home alias', PageRepository::slug('Home'), 'index');
+
+$reviewTemplate = (int) Database::pdo()->query('SELECT id FROM templates ORDER BY id LIMIT 1')->fetchColumn();
+$reviewPage = PageRepository::create(['title' => 'Review page', 'template_id' => $reviewTemplate]);
+expect('review page slug', $reviewPage['slug'], 'review-page');
+expectRejected('page update rejects empty title', $installDir, 'PageRepository::update(' . $reviewPage['id'] . ', ["title" => "   "]);', 'title required');
+expectRejected('page update rejects unknown template', $installDir, 'PageRepository::update(' . $reviewPage['id'] . ', ["template_id" => 99999]);', 'Template not found');
+expectRejected('page create rejects unknown template', $installDir, 'PageRepository::create(["title" => "X", "template_id" => 99999]);', 'Template not found');
+expectRejected('page update rejects punctuation-only slug', $installDir, 'PageRepository::update(' . $reviewPage['id'] . ', ["slug" => "!!!"]);', 'Slug must contain');
+$homeRow = Database::pdo()->query("SELECT id FROM pages WHERE slug = 'index'")->fetchColumn();
+expectRejected('home page keeps its slug', $installDir, 'PageRepository::update(' . (int) $homeRow . ', ["slug" => "start"]);', 'home page keeps');
+
+// saveTree reuses ids once and still removes dropped blocks
+$typeId = (int) Database::pdo()->query("SELECT id FROM block_types ORDER BY id LIMIT 1")->fetchColumn();
+$first = PageRepository::saveTree((int) $reviewPage['id'], [
+    ['block_type_id' => $typeId, 'data' => [], 'children' => []],
+    ['block_type_id' => $typeId, 'data' => [], 'children' => []],
+]);
+expect('tree saved two blocks', count($first), 2);
+$kept = PageRepository::saveTree((int) $reviewPage['id'], [
+    ['id' => $first[0]['id'], 'block_type_id' => $typeId, 'data' => [], 'children' => []],
+    ['id' => $first[0]['id'], 'block_type_id' => $typeId, 'data' => [], 'children' => []],
+]);
+expect('repeated id gets its own row', count($kept), 2);
+expect('first id kept', $kept[0]['id'], $first[0]['id']);
+expect('repeated id is a new block', $kept[1]['id'] !== $kept[0]['id'], true);
+$stolen = PageRepository::saveTree((int) $homeRow, [
+    ['id' => $kept[0]['id'], 'block_type_id' => $typeId, 'data' => [], 'children' => []],
+]);
+expect('block id of another page is not taken over', $stolen[0]['id'] !== $kept[0]['id'], true);
+expect('other page keeps its block', count(PageRepository::tree((int) $reviewPage['id'])), 2);
+
+// Setup validation happens before anything is written
+$usersBefore = Auth::userCount();
+expectRejected('account needs username', $installDir, 'Auth::assertNewAccount("", "long-enough-1");', 'Username is required');
+expectRejected('account username length', $installDir, 'Auth::assertNewAccount(str_repeat("x", 65), "long-enough-1");', 'at most 64');
+expectRejected('account password length', $installDir, 'Auth::assertNewAccount("someone", "short");', 'at least 8');
+expect('assertNewAccount writes nothing', Auth::userCount(), $usersBefore);
+
+// Auth::user() is cached per request and follows password changes
+$_SESSION = [];
+Auth::createUser('cache-user', 'cache-pass-1', 'editor');
+Auth::login('cache-user', 'cache-pass-1');
+$u1 = Auth::user();
+expect('auth user id is int', is_int($u1['id']), true);
+expect('auth user cached', Auth::user() === $u1, true);
+Auth::logout();
+expect('auth user gone after logout', Auth::user(), null);
+$_SESSION = [];
+
+// Unchanged republish keeps backups and the file
+$publisherCheck = new Publisher();
+$publisherCheck->writeSiteFile('review-same.html', '<p>one</p>');
+$publisherCheck->writeSiteFile('review-same.html', '<p>one</p>');
+expect('unchanged write makes no backup', glob(Config::dataDir() . '/backups/review-same.html/*') ?: [], []);
+$publisherCheck->writeSiteFile('review-same.html', '<p>two</p>');
+expect('changed write backs up the old file', count(glob(Config::dataDir() . '/backups/review-same.html/*') ?: []), 1);
+expect('changed write replaced content', file_get_contents(Config::siteRoot() . '/review-same.html'), '<p>two</p>');
+$publisherCheck->removeSiteFile('review-same.html');
+$publisherCheck->removeSiteFile('review-same.html');
+expect('removeSiteFile removes the file', is_file(Config::siteRoot() . '/review-same.html'), false);
+
+// PathBrowser compares whole path segments
+$pbBase = sys_get_temp_dir() . '/sneeze-pb-' . bin2hex(random_bytes(3));
+mkdir($pbBase . '/parent/studio', 0755, true);
+mkdir($pbBase . '/parent-evil', 0755, true);
+$pb = new PathBrowser($pbBase . '/parent/studio');
+$pbRef = new ReflectionMethod(PathBrowser::class, 'isWithinAllowed');
+expect('sibling with same prefix is outside', $pbRef->invoke($pb, $pbBase . '/parent-evil'), false);
+expect('child is inside', $pbRef->invoke($pb, $pbBase . '/parent/studio'), true);
+expect('root itself is inside', $pbRef->invoke($pb, $pbBase . '/parent'), true);
+
+// Plugin API 3
+expect('plugin api version', PluginApi::VERSION, 4);
+expect('api 4 plugins load', PluginApi::supports(4), true);
+expect('api 3 plugins load', PluginApi::supports(3), true);
+$api3 = PluginApi::forPlugin(['id' => 'apithree', 'version' => '1', 'capabilities' => ['site.read', 'site.write']], $installDir);
+$api3->writeSiteFile('api3/note.txt', 'hello');
+expect('readSiteFile reads', $api3->readSiteFile('api3/note.txt'), 'hello');
+expect('readSiteFile missing is null', $api3->readSiteFile('api3/none.txt'), null);
+expect('readSiteFile missing folder is null', $api3->readSiteFile('nofolder/none.txt'), null);
+$api3->removeSiteFile('api3/note.txt');
+expect('removeSiteFile via api', $api3->readSiteFile('api3/note.txt'), null);
+$api3->removeSiteFile('api3/note.txt');
+$threwPath = false;
+try {
+    $api3->readSiteFile('../outside.txt');
+} catch (PluginException $e) {
+    $threwPath = true;
+}
+expect('readSiteFile rejects ..', $threwPath, true);
+$readOnly = PluginApi::forPlugin(['id' => 'readonly', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+$threwCap = false;
+try {
+    $readOnly->removeSiteFile('x.txt');
+} catch (PluginException $e) {
+    $threwCap = true;
+}
+expect('removeSiteFile needs site.write', $threwCap, true);
+$api3->audit('exported', 'file.csv');
+$auditRow = Database::pdo()->query("SELECT action, target_path FROM audit_log WHERE action = 'apithree.exported'")->fetch();
+expect('plugin audit action prefixed', $auditRow['action'] ?? null, 'apithree.exported');
+expect('plugin audit target kept', $auditRow['target_path'] ?? null, 'file.csv');
+$threwAction = false;
+try {
+    $api3->audit('Bad Action');
+} catch (PluginException $e) {
+    $threwAction = true;
+}
+expect('plugin audit rejects odd action', $threwAction, true);
+$_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';
+unset($_SERVER['REQUEST_URI']);
+expect('studioUrl', $api3->studioUrl('api/plugin/apithree/export'), '/sneeze/api/plugin/apithree/export');
+$apiMethods = array_column(PluginApi::reference(), 'method');
+foreach (['readSiteFile', 'removeSiteFile', 'audit', 'studioUrl'] as $newMethod) {
+    expect("reference lists {$newMethod}", in_array($newMethod, $apiMethods, true), true);
+}
+$publicMethods = array_map(static fn (ReflectionMethod $m): string => $m->getName(), (new ReflectionClass(PluginApi::class))->getMethods(ReflectionMethod::IS_PUBLIC));
+$undocumented = array_values(array_diff(array_filter($publicMethods, static fn (string $m): bool => $m !== '__construct'), $apiMethods));
+expect('every public PluginApi method is in the reference', $undocumented, []);
+expect('hook names are unique', count(PluginHooks::names()), count(array_unique(PluginHooks::names())));
+expect('hook catalog matches names', array_column(PluginHooks::catalog(), 'name'), PluginHooks::names());
+
+// docs/PLUGIN-API.md is generated from the code
+require_once dirname(__DIR__) . '/tools/plugin-api-docs.php';
+expect(
+    'docs/PLUGIN-API.md is up to date (php tools/plugin-api-docs.php > docs/PLUGIN-API.md)',
+    (string) file_get_contents(dirname(__DIR__) . '/docs/PLUGIN-API.md'),
+    pluginApiMarkdown()
+);
+
+// API error handler hides internals
+foreach ([
+    ['PDO', 'new PDOException("SQLSTATE[HY000]: secret table")'],
+    ['validation', 'new InvalidArgumentException("Bad value")'],
+] as [$failedLabel, $failedExpr]) {
+    expectRejected("api failure handler ({$failedLabel})", $installDir, 'Api::failed(' . $failedExpr . ');', $failedLabel === 'PDO' ? 'Internal error' : 'Bad value');
+}
+
+// ---- Deploy targets ----
+// AWS documents this exact request (GET object with a Range header) and its signature.
+$awsSig = S3DeployTarget::sign(
+    'GET',
+    '/test.txt',
+    '',
+    ['host' => 'examplebucket.s3.amazonaws.com', 'range' => 'bytes=0-9', 'x-amz-content-sha256' => 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'x-amz-date' => '20130524T000000Z'],
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    'AKIAIOSFODNN7EXAMPLE',
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    'us-east-1',
+    '20130524T000000Z'
+);
+expect('sigv4 matches the AWS documentation example', $awsSig['signature'], 'f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
+
+expect('secrets round trip', DeploySecrets::open(DeploySecrets::seal(['password' => 'pässword', 'token' => 'abc'])), ['password' => 'pässword', 'token' => 'abc']);
+expect('secrets key file is private', substr(sprintf('%o', fileperms(Config::dataDir() . '/deploy.key')), -3), '600');
+expect('tampered secrets open as empty', DeploySecrets::open(substr(DeploySecrets::seal(['a' => 'b']), 0, -3) . 'AAA'), []);
+
+/** @var list<array<string, mixed>> $deployCalls */
+$deployCalls = [];
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+DeployHttp::$handler = static function (array $req) use (&$deployCalls, &$deployReply): array {
+    $deployCalls[] = $req;
+    return $deployReply($req);
+};
+
+// Saved targets keep secrets out of what the studio sees.
+$s3 = Deploy::save([
+    'type' => 's3', 'name' => 'Bucket', 'auto' => true,
+    'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'secret_key' => 'super-secret-key', 'prefix' => '/www/'],
+], null);
+expect('s3 target saved', $s3['name'], 'Bucket');
+expect('secret is not returned', array_key_exists('secret_key', $s3['config']), false);
+expect('secret is reported as set', $s3['secrets_set']['secret_key'], true);
+$rawRow = Database::pdo()->query('SELECT config_json, secrets_enc FROM deploy_targets WHERE id = ' . $s3['id'])->fetch();
+expect('database holds no plaintext secret', str_contains($rawRow['config_json'] . $rawRow['secrets_enc'], 'super-secret-key'), false);
+$kept = Deploy::save(['name' => 'Bucket renamed', 'auto' => true, 'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'secret_key' => '', 'prefix' => 'www']], $s3['id']);
+expect('blank secret keeps the stored one', Deploy::config(Deploy::row($kept['id']))['secret_key'], 'super-secret-key');
+$badType = false;
+try {
+    Deploy::save(['type' => 'carrier-pigeon', 'config' => []], null);
+} catch (InvalidArgumentException $e) {
+    $badType = true;
+}
+expect('unknown type rejected', $badType, true);
+$missing = '';
+try {
+    Deploy::save(['type' => 's3', 'config' => ['bucket' => '']], null);
+} catch (InvalidArgumentException $e) {
+    $missing = $e->getMessage();
+}
+expectContains('required field enforced', $missing, 'required');
+
+// Publish everything, then deploy to S3: every file goes up once.
+$deployPublisher = new Publisher();
+$deployCalls = [];
+$published = $deployPublisher->publishAll(1);
+expect('auto target deploys after publish', $published['deploy'][0]['status'] ?? null, 'ok');
+$puts = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
+expect('every published file was uploaded', count($puts), $published['deploy'][0]['uploaded']);
+$indexPut = array_values(array_filter($puts, static fn (array $r): bool => str_ends_with(strtok($r['url'], '?'), '/www/index.html')))[0] ?? null;
+expect('upload goes to the bucket and folder', $indexPut['url'] ?? '', 'https://my-site.s3.eu-north-1.amazonaws.com/www/index.html');
+expectContains('upload is signed', implode("\n", $indexPut['headers'] ?? []), 'AWS4-HMAC-SHA256 Credential=AKIATEST/');
+expectContains('upload has a content type', implode("\n", $indexPut['headers'] ?? []), 'Content-Type: text/html; charset=utf-8');
+expect('secret key never goes over the wire', str_contains(json_encode($deployCalls), 'super-secret-key'), false);
+
+// Nothing changed: nothing is sent.
+$deployCalls = [];
+$again = Deployer::run($s3['id'], 'manual', 1);
+expect('unchanged site sends nothing', $deployCalls, []);
+expect('unchanged site is reported up to date', $again[0]['message'], 'Already up to date.');
+
+// One page changes: only that file is sent.
+$aboutPage = PageRepository::create(['title' => 'Deploy about', 'slug' => 'deploy-about', 'template_id' => (int) $home['template_id']]);
+$deployPublisher->publishPage((int) $aboutPage['id'], 1);
+$deployCalls = [];
+$deployPublisher->publishPage((int) $aboutPage['id'], 1);
+expect('republishing identical HTML sends nothing', array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT')), []);
+PageRepository::update((int) $aboutPage['id'], ['title' => 'Deploy about changed']);
+$deployCalls = [];
+$deployPublisher->publishPage((int) $aboutPage['id'], 1);
+$changed = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
+$changedNames = array_map(static fn (array $r): string => basename(strtok($r['url'], '?')), $changed);
+sort($changedNames);
+expect('only the changed page and the search index are uploaded', $changedNames, ['deploy-about.html', SiteSearch::FILE]);
+
+// Unpublishing removes the file remotely.
+$deployCalls = [];
+$deployPublisher->unpublishPage(PageRepository::get((int) $aboutPage['id'], false));
+$deletes = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'DELETE'));
+expect('unpublish deletes the remote file', array_map(static fn (array $r): string => strtok($r['url'], '?'), $deletes), ['https://my-site.s3.eu-north-1.amazonaws.com/www/deploy-about.html']);
+expect('deleted file leaves the state', array_key_exists('deploy-about.html', Deployer::state($s3['id'])), false);
+
+// A failing file is retried, others still go up.
+file_put_contents($siteRoot . '/robots.txt', "User-agent: *\nDisallow:\n");
+$deployReply = static fn (array $req): array => str_ends_with(strtok($req['url'], '?'), 'robots.txt')
+    ? ['status' => 500, 'headers' => [], 'body' => '<Error><Code>InternalError</Code><Message>try later super-secret-key</Message></Error>', 'error' => '', 'errno' => 0]
+    : ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+$partial = Deployer::run($s3['id'], 'manual', 1);
+expect('one failed file makes the run partial', $partial[0]['status'], 'partial');
+$partialLog = Deployer::logEntry($partial[0]['log_id']);
+expect('failure is in the log with its path', $partialLog['details']['files'][0]['path'] ?? '', 'robots.txt');
+expect('secrets are redacted from the log', str_contains(json_encode($partialLog), 'super-secret-key'), false);
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+$deployCalls = [];
+$retry = Deployer::run($s3['id'], 'manual', 1);
+expect('failed file is retried next run', array_map(static fn (array $r): string => basename(strtok($r['url'], '?')), $deployCalls), ['robots.txt']);
+expect('retry succeeds', $retry[0]['status'], 'ok');
+
+// Redeploy all ignores the saved state.
+$deployCalls = [];
+$fullRun = Deployer::run($s3['id'], 'manual', 1, true);
+expect('full run sends every file', $fullRun[0]['uploaded'], count(Deployer::fileSet()));
+
+// A broken target must not break publishing, and bad credentials stop the run early.
+$deployReply = static fn (array $req): array => ['status' => 403, 'headers' => [], 'body' => '<Error><Code>SignatureDoesNotMatch</Code><Message>nope</Message></Error>', 'error' => '', 'errno' => 0];
+PageRepository::update((int) $aboutPage['id'], ['title' => 'Deploy about again']);
+$deployCalls = [];
+$broken = $deployPublisher->publishPage((int) $aboutPage['id'], 1);
+expect('publish still succeeds when deploy fails', $broken['ok'], true);
+expect('deploy failure is reported', $broken['deploy'][0]['status'], 'failed');
+expect('bad credentials stop after one request', count($deployCalls), 1);
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+Deploy::save(['name' => 'Bucket renamed', 'auto' => false, 'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'prefix' => 'www']], $s3['id']);
+expect('auto off means publish does not deploy', array_key_exists('deploy', $deployPublisher->publishPage((int) $aboutPage['id'], 1)), false);
+
+// Moving to another bucket folder forgets what the old one had.
+Deploy::save(['name' => 'Bucket renamed', 'auto' => false, 'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'prefix' => 'other']], $s3['id']);
+expect('changing the destination clears the state', Deployer::state($s3['id']), []);
+
+// Test connection.
+$deployCalls = [];
+expect('s3 test ok', Deploy::instance($s3['id'])->test(), 'Connected to bucket my-site.');
+expectContains('s3 test lists with the folder prefix', $deployCalls[0]['url'], 'list-type=2');
+$deployReply = static fn (array $req): array => ['status' => 403, 'headers' => [], 'body' => '<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>', 'error' => '', 'errno' => 0];
+$denied = '';
+try {
+    Deploy::instance($s3['id'])->test();
+} catch (DeployException $e) {
+    $denied = $e->getMessage();
+}
+expectContains('s3 test explains the failure', $denied, 'AccessDenied');
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+Deploy::remove($s3['id']);
+expect('removing a target removes its state', (int) Database::pdo()->query('SELECT COUNT(*) FROM deploy_files')->fetchColumn(), 0);
+
+// Netlify: Netlify names the digests it is missing, and only those are uploaded.
+$netlify = Deploy::save(['type' => 'netlify', 'name' => 'Netlify', 'auto' => false, 'config' => ['site_id' => 'abc-123', 'token' => 'nfp_secret_token']], null);
+$allFiles = Deployer::fileSet();
+$firstPath = array_key_first($allFiles);
+$needed = $allFiles[$firstPath]['sha1'];
+$deployCalls = [];
+$deployReply = static function (array $req) use ($needed): array {
+    if ($req['method'] === 'POST') {
+        return ['status' => 200, 'headers' => [], 'body' => json_encode(['id' => 'dep1', 'required' => [$needed], 'deploy_ssl_url' => 'https://dep1--abc.netlify.app']), 'error' => '', 'errno' => 0];
+    }
+    return ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+};
+$nRun = Deployer::run($netlify['id'], 'manual', 1)[0];
+expect('netlify run ok', $nRun['status'], 'ok');
+$digestBody = json_decode($deployCalls[0]['body'], true);
+expect('netlify gets a digest for every file', array_keys($digestBody['files']), array_map(static fn (string $p): string => '/' . $p, array_keys($allFiles)));
+expect('netlify header carries the token', in_array('Authorization: Bearer nfp_secret_token', $deployCalls[0]['headers'], true), true);
+$nPuts = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
+expect('netlify uploads only the file it asked for', count($nPuts) >= 1 && count($nPuts) <= count(array_filter($allFiles, static fn (array $f): bool => $f['sha1'] === $needed)), true);
+expect('netlify unchanged files count as skipped', $nRun['uploaded'] + $nRun['skipped'] >= count($allFiles), true);
+expect('netlify state holds every file', count(Deployer::state($netlify['id'])), count($allFiles));
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => json_encode(['name' => 'my-site']), 'error' => '', 'errno' => 0];
+expect('netlify test ok', Deploy::instance($netlify['id'])->test(), 'Connected to Netlify site my-site.');
+Deploy::remove($netlify['id']);
+
+// FTP / SFTP URLs, authentication and deletes.
+$ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
+$deployCalls = [];
+$deployReply = static fn (array $req): array => ['status' => 0, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+Deployer::run($ftp['id'], 'manual', 1);
+$ftpUp = array_values(array_filter($deployCalls, static fn (array $r): bool => isset($r['file'])));
+expect('ftp uploads use an absolute path', str_starts_with($ftpUp[0]['url'], 'ftp://ftp.example.com:21//public_html/'), true);
+expect('ftp sends the login', $ftpUp[0]['userpwd'], 'bob:p@ss:word');
+expect('ftp asks for TLS', array_key_exists('CURLOPT_USE_SSL', $ftpUp[0]['curl']), true);
+expect('ftp creates missing folders', $ftpUp[0]['curl']['CURLOPT_FTP_CREATE_MISSING_DIRS'], 1);
+unlink($siteRoot . '/robots.txt');
+$deployCalls = [];
+Deployer::run($ftp['id'], 'manual', 1);
+$ftpDel = array_values(array_filter($deployCalls, static fn (array $r): bool => !empty($r['quote'])));
+expect('ftp deletes removed files', $ftpDel[0]['quote'] ?? null, ['DELE /public_html/robots.txt']);
+Deploy::remove($ftp['id']);
+
+$sftp = Deploy::save(['type' => 'sftp', 'name' => 'SSH', 'config' => ['host' => 'example.com', 'port' => 2222, 'username' => 'bob', 'password' => '', 'private_key' => "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", 'remote_path' => 'www']], null);
+$deployCalls = [];
+$sftpTarget = Deploy::instance($sftp['id']);
+$sftpTarget->test();
+expect('sftp lists the home-relative folder', $deployCalls[0]['url'], 'sftp://example.com:2222/~/www/');
+$keyFile = $deployCalls[0]['curl']['CURLOPT_SSH_PRIVATE_KEYFILE'];
+expect('sftp key goes to a private temp file', [is_file($keyFile), substr(sprintf('%o', fileperms($keyFile)), -3)], [true, '600']);
+unset($sftpTarget);
+expect('sftp key file is removed afterwards', is_file($keyFile), false);
+Deploy::remove($sftp['id']);
+
+// Plugins add target types.
+final class FakeDeployTarget implements DeployTarget
+{
+    public static array $sent = [];
+
+    public static function describe(): array
+    {
+        return ['type' => 'fake-host', 'label' => 'Fake host', 'summary' => 'Test double.', 'incremental' => true, 'fields' => [
+            ['key' => 'url', 'label' => 'URL', 'type' => 'text', 'required' => true],
+            ['key' => 'key', 'label' => 'Key', 'type' => 'secret', 'required' => true],
+        ]];
+    }
+
+    public function __construct(private array $config)
+    {
+    }
+
+    public function test(): string
+    {
+        return 'Fake ok ' . $this->config['url'];
+    }
+
+    public function deploy(DeployPlan $plan, DeployReport $report): void
+    {
+        foreach ($plan->upload as $path) {
+            self::$sent[] = $path;
+            $report->uploaded($path, $plan->files[$path]['size']);
+        }
+        foreach ($plan->delete as $path) {
+            $report->deleted($path);
+        }
+    }
+}
+$deployApi = PluginApi::forPlugin(['id' => 'deployer', 'version' => '1', 'capabilities' => ['deploy']], $installDir);
+$deployApi->deployTarget(FakeDeployTarget::class);
+expect('plugin type is listed', in_array('fake-host', array_column(Deploy::typeCatalog(), 'type'), true), true);
+$taken = false;
+try {
+    $deployApi->deployTarget(FakeDeployTarget::class);
+} catch (PluginException $e) {
+    $taken = true;
+}
+expect('plugin type id cannot be registered twice', $taken, true);
+$noCap = PluginApi::forPlugin(['id' => 'nocap', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+$threwDeploy = false;
+try {
+    $noCap->deployTarget(FakeDeployTarget::class);
+} catch (PluginException $e) {
+    $threwDeploy = true;
+}
+expect('deployTarget needs the deploy capability', $threwDeploy, true);
+$notTarget = false;
+try {
+    $deployApi->deployTarget(stdClass::class);
+} catch (PluginException $e) {
+    $notTarget = true;
+}
+expect('deployTarget rejects other classes', $notTarget, true);
+PluginHooks::listen(PluginHooks::DEPLOY_FILES, static fn (array $paths): array => array_merge($paths, ['api3/extra.txt', '../escape.txt', '.hidden']), 10, 'deployer', 'filter');
+$siteApi = PluginApi::forPlugin(['id' => 'extra', 'version' => '1', 'capabilities' => ['site.write']], $installDir);
+$siteApi->writeSiteFile('api3/extra.txt', 'extra');
+$withExtra = Deployer::fileSet();
+expect('deploy.files adds a plugin file', isset($withExtra['api3/extra.txt']), true);
+expect('deploy.files cannot escape the site root', array_key_exists('../escape.txt', $withExtra) || array_key_exists('.hidden', $withExtra), false);
+$fake = Deploy::save(['type' => 'fake-host', 'name' => 'Fake', 'auto' => false, 'config' => ['url' => 'https://x.test', 'key' => 'k']], null);
+$fakeRun = Deployer::run($fake['id'], 'manual', 1)[0];
+expect('plugin target runs', [$fakeRun['status'], $fakeRun['uploaded'] > 0], ['ok', true]);
+expect('plugin target test', Deploy::instance($fake['id'])->test(), 'Fake ok https://x.test');
+Deploy::forgetPlugin('deployer');
+expect('plugin type is gone with its plugin', in_array('fake-host', array_column(Deploy::typeCatalog(), 'type'), true), false);
+$orphan = Deployer::run($fake['id'], 'manual', 1)[0];
+expect('target of a missing plugin fails cleanly', $orphan['status'], 'failed');
+Deploy::remove($fake['id']);
+$siteApi->removeSiteFile('api3/extra.txt');
+DeployHttp::$handler = null;
+expect('deploy log is capped and readable', count(Deployer::log(null, 5)) <= 5, true);
+PluginHooks::reset();
+
+// Broken link check
+$linkCheck = new LinkChecker();
+$linkPage = PageRepository::get((int) PageRepository::active()[0]['id'], false);
+$linkMedia = addMediaFile('x', 'ok.txt', 'text/plain');
+$linkHtml = '<a href="index.html">ok</a><a href="#top">anchor</a><a href="https://example.com/x">ext</a>'
+    . '<a href="mailto:a@b.c">mail</a><a href="no-such-page.html">missing</a>'
+    . '<a href="no-such-page.html#again">dup</a><img src="/api/media/file/' . $linkMedia['id'] . '">'
+    . '<img src="/api/media/file/999999"><a href="files/gone.pdf">pdf</a>';
+$linkIssues = $linkCheck->checkHtml($linkHtml, 'index');
+expect('link check issue types', array_column($linkIssues, 'type'), [
+    LinkChecker::MISSING_PAGE, LinkChecker::MISSING_MEDIA, LinkChecker::MISSING_FILE,
+]);
+$archivedLink = PageRepository::create(['title' => 'Linkcheck archived', 'slug' => 'linkcheck-archived']);
+PageRepository::archive((int) $archivedLink['id']);
+$archivedIssues = (new LinkChecker())->checkHtml('<a href="/linkcheck-archived.html">x</a>', 'index');
+expect('link check archived page', array_column($archivedIssues, 'type'), [LinkChecker::ARCHIVED_PAGE]);
+expect('link check page result', $linkCheck->checkPage((int) $linkPage['id'])['slug'], $linkPage['slug']);
+
+// Scheduled publish / unpublish
+$schedPage = PageRepository::create(['title' => 'Sched', 'slug' => 'sched-test', 'template_id' => (int) $home['template_id']]);
+$schedId = (int) $schedPage['id'];
+$schedSite = Config::siteRoot() . '/sched-test.html';
+expect('schedule normalizes offsets', Scheduler::normalize('2030-01-01T12:00:00+02:00'), '2030-01-01 10:00:00');
+expect('schedule empty clears', Scheduler::normalize(' '), null);
+$sched = PageRepository::update($schedId, ['publish_at' => '2030-01-01T10:00:00Z', 'unpublish_at' => '2030-02-01T10:00:00Z']);
+expect('schedule saved', [$sched['publish_at'], $sched['unpublish_at']], ['2030-01-01 10:00:00', '2030-02-01 10:00:00']);
+$utc = new DateTimeZone('UTC');
+$r = Scheduler::run('test', new DateTimeImmutable('2029-12-31 00:00:00', $utc));
+expect('schedule not due', [$r['published'], $r['unpublished'], is_file($schedSite)], [[], [], false]);
+$r = Scheduler::run('test', new DateTimeImmutable('2030-01-01 10:00:01', $utc));
+expect('schedule publishes when due', [$r['published'], is_file($schedSite)], [[$schedId], true]);
+$sched = PageRepository::get($schedId, false);
+expect('publish_at cleared, unpublish_at kept', [$sched['publish_at'], $sched['unpublish_at'], $sched['status']], [null, '2030-02-01 10:00:00', 'published']);
+$r = Scheduler::run('test', new DateTimeImmutable('2030-02-01 10:00:00', $utc));
+$sched = PageRepository::get($schedId, false);
+expect('schedule unpublishes when due', [$r['unpublished'], is_file($schedSite), $sched['status'], $sched['unpublish_at']], [[$schedId], false, 'draft', null]);
+$r = Scheduler::run('test', new DateTimeImmutable('2031-01-01 00:00:00', $utc));
+expect('schedule idle once cleared', [$r['published'], $r['unpublished'], $r['errors']], [[], [], []]);
+expectRejected('schedule rejects unpublish before publish', $installDir, "PageRepository::update({$schedId}, ['publish_at' => '2030-03-01T00:00:00Z', 'unpublish_at' => '2030-02-01T00:00:00Z']);", 'after the publish');
+Config::set('cron_token', '');
+$tok = Scheduler::token();
+expect('cron token generated', [strlen($tok), Scheduler::checkToken($tok), Scheduler::checkToken('nope'), Scheduler::checkToken('')], [48, true, false, false]);
+
+// Form block
+$formType = null;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'form') {
+        $formType = $bt;
+    }
+}
+expect('form block seeded', $formType !== null, true);
+Database::pdo()->exec("DELETE FROM block_types WHERE slug = 'form'");
+remigrate();
+expect('form block added on existing install', Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'form'")->fetchColumn() > 0, true);
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'form') {
+        $formType = $bt;
+    }
+}
+
+$parsed = FormBlock::parseFields("Your name | text | required\nEmail | email | required\nTopic | select:Sales/Support\nAgree | checkbox | required\n | text\nName | text");
+expect('form field count', count($parsed), 5);
+expect('form field name slug', $parsed[0]['name'], 'your_name');
+expect('form select options', $parsed[2]['options'], ['Sales', 'Support']);
+expect('form duplicate label renamed', $parsed[4]['name'], 'name');
+expect('form default fields', count(FormBlock::parseFields('')), 3);
+
+$ctx = FormBlock::context(['destination' => 'External URL', 'endpoint' => 'https://formspree.io/f/abc', 'captcha' => 'turnstile', 'captcha_site_key' => 'KEY']);
+expect('form external action', $ctx['f_action'], 'https://formspree.io/f/abc');
+expect('form external trap', $ctx['f_trap'], '_gotcha');
+expectContains('form captcha widget', $ctx['f_captcha_html'], 'cf-turnstile');
+expect('form bad external url flagged', FormBlock::context(['destination' => 'External URL', 'endpoint' => 'javascript:alert(1)'])['f_action'], '');
+expectContains('form sneeze action', FormBlock::context([])['f_action'], 'api/forms/submit');
+
+$formHtml = (new Compiler())->compilePage((int) $home['id'], false, [
+    'blocks' => [[
+        'block_type_id' => (int) $formType['id'],
+        'block_type' => $formType,
+        'slot' => 'content',
+        'data' => ['heading' => 'Contact us', 'form_id' => 'Contact Page'],
+        'children' => [],
+    ]],
+]);
+expectContains('form renders heading', $formHtml, '<h2>Contact us</h2>');
+expectContains('form renders email field', $formHtml, 'type="email"');
+expectContains('form renders honeypot', $formHtml, 'name="website"');
+expectContains('form carries form id', $formHtml, 'name="form_id" value="contact-page"');
+
+Config::set('forms_notify_email', '');
+Config::set('forms_captcha_provider', 'none');
+Config::set('forms_min_seconds', 3);
+$ok = Forms::submit(['form_id' => 'contact', 'name' => 'Ann', 'message' => 'Hi', '_elapsed' => '5000'], '10.0.0.1', 'https://example.com/contact');
+expect('form submit accepted', $ok['status'], 200);
+$fast = Forms::submit(['name' => 'Bot', '_elapsed' => '200'], '10.0.0.2');
+expect('form too fast rejected', $fast['status'], 422);
+$trapped = Forms::submit(['name' => 'Bot', 'website' => 'x', '_elapsed' => '9000'], '10.0.0.3');
+expect('form honeypot looks ok', $trapped['status'], 200);
+expect('form honeypot not stored', count(Forms::list()['submissions']), 1);
+expect('form empty rejected', Forms::submit(['form_id' => 'contact', '_elapsed' => '9000'], '10.0.0.4')['status'], 422);
+for ($n = 0; $n < 5; $n++) {
+    Forms::submit(['name' => "N{$n}", '_elapsed' => '9000'], '10.0.0.9');
+}
+expect('form rate limited', Forms::submit(['name' => 'X', '_elapsed' => '9000'], '10.0.0.9')['status'], 429);
+$stored = Forms::list('contact')['submissions'];
+expect('form stored fields', $stored[count($stored) - 1]['data'], ['name' => 'Ann', 'message' => 'Hi']);
+expect('form stored page url', $stored[count($stored) - 1]['page_url'], 'https://example.com/contact');
+Forms::markRead($stored[0]['id']);
+expect('form marked read', Forms::list('contact')['submissions'][0]['read'], true);
+Forms::delete($stored[0]['id']);
+expect('form deleted', count(Forms::list('contact')['submissions']), count($stored) - 1);
+
+Config::set('forms_captcha_provider', 'turnstile');
+Config::set('forms_captcha_secret', 's');
+expect('form captcha token required', Forms::submit(['name' => 'A', '_elapsed' => '9000'], '10.0.0.5')['status'], 422);
+Config::set('forms_captcha_provider', 'none');
+Config::set('forms_captcha_secret', '');
+
+// Multilingual sites: languages, translation links, language paths, hreflang, sitemap, menu, switcher
+expect('languages off by default', Languages::enabled(), false);
+expect('languages off: no switcher', Languages::switcher($home), []);
+expect('language code cleaned', Languages::cleanCode(' PT-br '), 'pt-br');
+expect('language code rejects junk', Languages::cleanCode('../x'), '');
+$mlSettings = Languages::save(['items' => [
+    ['code' => 'EN', 'label' => 'English'],
+    ['code' => 'no', 'label' => 'Norsk'],
+    ['code' => 'no', 'label' => 'dup'],
+    ['code' => '!!', 'label' => 'bad'],
+]]);
+expect('languages saved', array_column($mlSettings['items'], 'code'), ['en', 'no']);
+expect('first language is default', $mlSettings['default'], 'en');
+expect('languages on', Languages::enabled(), true);
+expect('default slug unchanged', Languages::slugFor('about', 'en'), 'about');
+expect('language slug prefixed', Languages::slugFor('about', 'no'), 'no/about');
+expect('language slug not double prefixed', Languages::slugFor('no/about', 'no'), 'no/about');
+expect('language home slug', Languages::slugFor('index', 'no'), 'no/index');
+
+$mlAbout = PageRepository::create(['title' => 'About', 'slug' => 'ml-about', 'template_id' => $home['template_id']]);
+$mlOm = PageRepository::create([
+    'title' => 'Om oss', 'slug' => 'ml-om-oss', 'lang' => 'no', 'translation_of' => $mlAbout['id'],
+    'template_id' => $home['template_id'],
+]);
+expect('translation slug under language', $mlOm['slug'], 'no/ml-om-oss');
+expect('translation lang stored', $mlOm['lang'], 'no');
+expect('translations share a group', $mlOm['translation_group'], PageRepository::get((int) $mlAbout['id'], false)['translation_group']);
+expect('page without language follows default', Languages::pageLang($mlAbout), 'en');
+expect('versions keyed by language', array_keys(Languages::versions($mlAbout)), ['en', 'no']);
+$mlNoHome = PageRepository::create([
+    'title' => 'Hjem', 'slug' => 'index', 'lang' => 'no', 'translation_of' => $home['id'],
+    'template_id' => $home['template_id'],
+]);
+expect('language home slug stored', $mlNoHome['slug'], 'no/index');
+expect('switcher lists languages', array_column(Languages::switcher($mlAbout, '/'), 'code'), ['en', 'no']);
+expect('switcher links the translation', Languages::switcher($mlAbout, '/')[1]['url'], 'no/ml-om-oss.html');
+expect('switcher marks current', array_column(Languages::switcher($mlOm, '/'), 'current'), [false, true]);
+
+$mlEn = PageRepository::create(['title' => 'Only English', 'slug' => 'ml-only-en', 'template_id' => $home['template_id']]);
+expect('switcher falls back to language home', Languages::switcher($mlEn, '/')[1]['url'], 'no/index.html');
+expect('switcher marks untranslated', Languages::switcher($mlEn, '/')[1]['translated'], false);
+$mlCopy = Languages::translate((int) $mlEn['id'], 'no');
+expect('translate copies into language', [$mlCopy['lang'], $mlCopy['slug'], $mlCopy['title']], ['no', 'no/ml-only-en', 'Only English']);
+expect('translate links the copy', array_keys(Languages::versions($mlEn)), ['en', 'no']);
+Languages::unlink((int) $mlCopy['id']);
+expect('unlink leaves the page alone', Languages::versions($mlEn) === [Languages::pageLang($mlEn) => PageRepository::get((int) $mlEn['id'], false)], true);
+
+$mlPublisher = new Publisher();
+Config::set('site_url', 'https://example.test');
+$mlPublisher->publishPage((int) $mlAbout['id']);
+$mlPublisher->publishPage((int) $mlOm['id']);
+$mlPublisher->publishPage((int) $mlNoHome['id']);
+$mlPublisher->publishPage((int) $home['id']);
+expect('translation published under language path', is_file($siteRoot . '/no/ml-om-oss.html'), true);
+expect('language home published', is_file($siteRoot . '/no/index.html'), true);
+$mlHtmlEn = file_get_contents($siteRoot . '/ml-about.html') ?: '';
+$mlHtmlNo = file_get_contents($siteRoot . '/no/ml-om-oss.html') ?: '';
+expectContains('html lang default', $mlHtmlEn, '<html lang="en"');
+expectContains('html lang translation', $mlHtmlNo, '<html lang="no"');
+expectContains('hreflang en on default page', $mlHtmlEn, '<link rel="alternate" hreflang="en" href="https://example.test/ml-about.html">');
+expectContains('hreflang no on default page', $mlHtmlEn, '<link rel="alternate" hreflang="no" href="https://example.test/no/ml-om-oss.html">');
+expectContains('hreflang x-default', $mlHtmlNo, '<link rel="alternate" hreflang="x-default" href="https://example.test/ml-about.html">');
+$mlPublisher->publishPage((int) $mlEn['id']);
+expect('no hreflang without translations', str_contains((string) file_get_contents($siteRoot . '/ml-only-en.html'), '<link rel="alternate"'), false);
+$mlSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expectContains('sitemap declares xhtml', $mlSitemap, 'xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+expectContains('sitemap lists language page', $mlSitemap, '<loc>https://example.test/no/ml-om-oss.html</loc>');
+expectContains('sitemap alternates', $mlSitemap, '<xhtml:link rel="alternate" hreflang="no" href="https://example.test/no/ml-om-oss.html"/>');
+expectContains('header preset has language switcher', ChromeLayouts::renderHeader(ChromeLayouts::defaults()['header']), '{{#each languages}}');
+expect('header switcher can be off', str_contains(ChromeLayouts::renderHeader(['language_switcher' => false]), 'languages'), false);
+$mlCompiled = (new Compiler())->compilePage((int) $mlOm['id'], false);
+expectContains('switcher rendered in header', $mlCompiled, 'hreflang="en" lang="en"');
+expectContains('switcher marks current language', $mlCompiled, 'class="is-current" aria-current="true">no</a>');
+
+// Menus show each reader their own language
+$mlMenu = static fn (array $page): array => array_column(NavRepository::build($page, '/', ['mode' => 'auto', 'items' => []]), 'slug');
+expect('auto menu lists default language pages', in_array('ml-about', $mlMenu($mlAbout), true) && !in_array('no/ml-om-oss', $mlMenu($mlAbout), true), true);
+expect('auto menu lists translated pages', in_array('no/ml-om-oss', $mlMenu($mlOm), true) && !in_array('ml-about', $mlMenu($mlOm), true), true);
+$mlCustom = ['mode' => 'custom', 'items' => [['type' => 'page', 'page_id' => $mlAbout['id'], 'children' => []]]];
+expect('custom menu swaps in the translation', array_column(NavRepository::build($mlOm, '/', $mlCustom), 'slug'), ['no/ml-om-oss']);
+expect('custom menu skips untranslated pages', NavRepository::build($mlNoHome, '/', ['mode' => 'custom', 'items' => [['type' => 'page', 'page_id' => $mlEn['id'], 'children' => []]]]), []);
+
+// Cross-feature seams: search, duplicate, link check, scheduling and deploy on a multilingual site
+$seamPublisher = new Publisher();
+$seamPublisher->publishPage((int) $mlAbout['id'], 1);
+$seamPublisher->publishPage((int) $mlOm['id'], 1);
+$seamLangs = [];
+foreach (SiteSearch::entries() as $entry) {
+    $seamLangs[$entry['u']] = $entry['l'] ?? null;
+}
+expect('search entry knows its language', $seamLangs[Compiler::pageUrl('no/ml-om-oss')] ?? null, 'no');
+expect('search entry follows the default language', $seamLangs[Compiler::pageUrl('ml-about')] ?? null, 'en');
+expectContains('search box filters by page language', SiteSearch::js(), 'document.documentElement.lang');
+Config::set('languages', []);
+Config::save();
+expect('search entries have no language when off', array_filter(SiteSearch::entries(), static fn (array $e): bool => isset($e['l'])), []);
+Config::set('languages', $mlSettings);
+Config::save();
+
+$mlCopy = PageRepository::duplicate((int) $mlOm['id']);
+expect('duplicate stays in the page language', [$mlCopy['lang'], $mlCopy['slug']], ['no', 'no/ml-om-oss-copy']);
+expect('duplicate starts without a translation group', $mlCopy['translation_group'], null);
+expect('duplicate sits under the language folder when published', Languages::pageLang($mlCopy), 'no');
+PageRepository::update((int) $mlOm['id'], ['publish_at' => '2031-01-01T00:00:00Z']);
+expect('duplicate never copies a schedule', PageRepository::duplicate((int) $mlOm['id'])['publish_at'], null);
+PageRepository::update((int) $mlOm['id'], ['publish_at' => '']);
+
+$mlLinks = new LinkChecker();
+expect('link check finds a language page', $mlLinks->checkHtml('<a href="/no/ml-om-oss.html">x</a><a href="no/ml-om-oss.html">y</a>', 'index'), []);
+expect('link check resolves up from a language page', $mlLinks->checkHtml('<a href="../ml-about.html">x</a><a href="ml-om-oss.html">y</a>', 'no/ml-om-oss'), []);
+expect('link check finds a missing language page', array_column($mlLinks->checkHtml('<a href="/no/ml-finnes-ikke.html">x</a>', 'ml-about'), 'type'), [LinkChecker::MISSING_PAGE]);
+
+$seamCalls = [];
+DeployHttp::$handler = static function (array $req) use (&$seamCalls): array {
+    $seamCalls[] = $req;
+    return ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+};
+$seamTarget = Deploy::save([
+    'type' => 's3', 'name' => 'Seam bucket', 'auto' => true,
+    'config' => ['bucket' => 'seam-site', 'region' => 'eu-north-1', 'access_key' => 'AKIASEAM', 'secret_key' => 'seam-secret', 'prefix' => 'www'],
+], null);
+$mlSched = PageRepository::create(['title' => 'Planlagt', 'slug' => 'ml-planlagt', 'lang' => 'no', 'template_id' => (int) $home['template_id']]);
+PageRepository::update((int) $mlSched['id'], ['publish_at' => '2032-01-01T10:00:00Z']);
+$seamRun = Scheduler::run('test', new DateTimeImmutable('2032-01-01 10:00:01', new DateTimeZone('UTC')));
+expect('scheduled language page publishes', $seamRun['published'], [(int) $mlSched['id']]);
+$seamPuts = array_map(static fn (array $r): string => strtok($r['url'], '?'), array_values(array_filter($seamCalls, static fn (array $r): bool => $r['method'] === 'PUT')));
+expect('scheduled publish deploys the page', in_array('https://seam-site.s3.eu-north-1.amazonaws.com/www/no/ml-planlagt.html', $seamPuts, true), true);
+expect('scheduled publish deploys the search index', in_array('https://seam-site.s3.eu-north-1.amazonaws.com/www/' . SiteSearch::FILE, $seamPuts, true), true);
+$seamCalls = [];
+Scheduler::run('test', new DateTimeImmutable('2032-01-02 00:00:00', new DateTimeZone('UTC')));
+PageRepository::update((int) $mlSched['id'], ['unpublish_at' => '2032-01-03T00:00:00Z']);
+Scheduler::run('test', new DateTimeImmutable('2032-01-03 00:00:01', new DateTimeZone('UTC')));
+$seamDeletes = array_map(static fn (array $r): string => strtok($r['url'], '?'), array_values(array_filter($seamCalls, static fn (array $r): bool => $r['method'] === 'DELETE')));
+expect('scheduled unpublish removes the remote file', in_array('https://seam-site.s3.eu-north-1.amazonaws.com/www/no/ml-planlagt.html', $seamDeletes, true), true);
+Deploy::remove($seamTarget['id']);
+DeployHttp::$handler = null;
+
+// A backup carries every table the features added
+$seamTables = Database::pdo()->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
+foreach (['media_folders', 'media_tags', 'form_submissions', 'deploy_targets', 'page_redirects'] as $seamTable) {
+    expect("schema has {$seamTable}", in_array($seamTable, $seamTables, true), true);
+}
+expect('schedule columns live in pages', count(array_intersect(['publish_at', 'unpublish_at', 'lang', 'translation_group'], array_column(Database::pdo()->query('PRAGMA table_info(pages)')->fetchAll(), 'name'))), 4);
+
+// Two versions in one language are refused, and a language in use cannot be removed
+expectRejected('same language link refused', $installDir, 'Languages::link(' . (int) $mlAbout['id'] . ', ' . (int) $mlEn['id'] . ');', 'Both pages are written in English');
+expectRejected('language in use kept', $installDir, 'Languages::save(["items" => [["code" => "en"], ["code" => "de"]]]);', 'before removing it');
+Config::set('languages', []);
+Config::save();
+expect('languages off again', Languages::enabled(), false);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

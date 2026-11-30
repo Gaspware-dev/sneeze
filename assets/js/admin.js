@@ -1,12 +1,17 @@
-import { api, setCsrf, showStatus, hideStatus, apiUrl } from './api.js';
+import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
+import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
+import { createMediaManager } from './media.js';
+import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
+import { loadDeploy } from './deploy.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -29,11 +34,11 @@ const state = {
   tempId: -1,
   checkpoints: [],
   codeEditor: null,
-  mediaPicker: null,
   design: { tokens: {}, stylesheets: [], scripts: [], chrome: { header_html: '', footer_html: '' } },
 };
 
 const toast = document.getElementById('global-status');
+const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
 
 function isAdmin() {
   return state.user?.role === 'admin';
@@ -131,14 +136,19 @@ async function init() {
     bindStudio();
     bindLibrary();
     bindDesign();
-    bindMedia();
+    media.bind();
     bindUsers();
     bindSettings();
     bindPlugins();
     bindImport();
+    bindLanguagesSettings(async () => {
+      await loadPages();
+      syncLanguageForm();
+    });
     await Promise.all([
       loadTypes(),
       loadTemplates(),
+      loadLanguages().catch(() => {}),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
@@ -199,6 +209,7 @@ function bindShell() {
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
   document.getElementById('btn-history').addEventListener('click', () => openHistory());
   document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
+  bindHistoryExtras();
   document.getElementById('history-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-revision-id]');
     if (btn) selectRevision(Number(btn.dataset.revisionId));
@@ -223,6 +234,8 @@ function bindShell() {
 
   document.getElementById('btn-save-draft').addEventListener('click', () => saveDraft(false));
   document.getElementById('btn-publish').addEventListener('click', publishPage);
+  document.getElementById('forms-filter').addEventListener('change', loadForms);
+  document.getElementById('forms-settings-form').addEventListener('submit', saveFormsSettings);
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => btn.closest('dialog')?.close());
@@ -238,7 +251,8 @@ function switchWorkspace(name) {
   });
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
-  if (name === 'media') loadMedia();
+  if (name === 'media') media.load();
+  if (name === 'forms') loadForms();
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
@@ -266,6 +280,8 @@ function pluginHost() {
     pushCheckpoint: () => pushCheckpoint(),
     undoCheckpoint: () => undoCheckpoint(),
     notify: (message, isError) => showStatus(toast, message, !!isError),
+    pickMedia: (options) => media.pick(options || {}),
+    uploadMedia: (files, options) => media.upload(files, options || {}),
   };
 }
 
@@ -282,11 +298,38 @@ function syncDraftForm() {
   syncChromeModeUi();
 }
 
+function syncLanguageForm() {
+  if (!state.page) return;
+  renderPageLanguage(state.page, state.pages, {
+    onChange: () => markDirty(),
+    onTranslate: (lang) => translateCurrentPage(lang),
+  });
+}
+
+async function translateCurrentPage(lang) {
+  if (!state.page) return;
+  try {
+    if (state.dirty) await saveDraft(true);
+    const copy = (await api(`api/pages/${state.page.id}/translate`, {
+      method: 'POST',
+      body: JSON.stringify({ lang }),
+    })).page;
+    await loadPages();
+    await openPage(copy.id);
+    showStatus(toast, 'Translation created as a draft copy. Translate its text, then publish.');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
 function syncSocialForm() {
+  syncLanguageForm();
   document.getElementById('page-og-title').value = state.page.og_title || '';
   document.getElementById('page-og-image').value = state.page.og_image || '';
   document.getElementById('page-canonical').value = state.page.canonical_url || '';
   document.getElementById('page-noindex').checked = !!state.page.noindex;
+  document.getElementById('page-publish-at').value = scheduleToInput(state.page.publish_at);
+  document.getElementById('page-unpublish-at').value = scheduleToInput(state.page.unpublish_at);
 }
 
 function pushCheckpoint() {
@@ -489,12 +532,17 @@ function bindStudio() {
     state.page.og_image = document.getElementById('page-og-image').value;
     state.page.canonical_url = document.getElementById('page-canonical').value;
     state.page.noindex = document.getElementById('page-noindex').checked;
+    state.page.publish_at = inputToSchedule(document.getElementById('page-publish-at').value);
+    state.page.unpublish_at = inputToSchedule(document.getElementById('page-unpublish-at').value);
     markDirty();
   };
   ['page-og-title', 'page-og-image', 'page-canonical'].forEach((id) => {
     document.getElementById(id)?.addEventListener('input', readSocialForm);
   });
   document.getElementById('page-noindex')?.addEventListener('change', readSocialForm);
+  ['page-publish-at', 'page-unpublish-at'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', readSocialForm);
+  });
   document.getElementById('page-og-image-pick')?.addEventListener('click', () => pickMedia((url) => {
     document.getElementById('page-og-image').value = url;
     readSocialForm();
@@ -571,7 +619,7 @@ async function loadPages() {
     pages.forEach((page) => {
       const opt = document.createElement('option');
       opt.value = page.id;
-      opt.textContent = page.title;
+      opt.textContent = pageLabel(page);
       if (state.page && page.id === state.page.id) opt.selected = true;
       group.appendChild(opt);
     });
@@ -627,7 +675,7 @@ async function openPage(id) {
   renderPageAssetExcludes();
   const live = document.getElementById('btn-live');
   if (state.page.status === 'published' && !isArchivedPage(state.page)) {
-    live.href = apiUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
+    live.href = appUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
     live.classList.remove('hidden');
   } else {
     live.classList.add('hidden');
@@ -1079,6 +1127,7 @@ async function refreshPreview() {
         noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
+        lang: state.page.lang || '',
         template: state.templates.find((t) => t.id === state.page.template_id) || null,
         blocks: state.page.blocks,
       }),
@@ -1118,8 +1167,12 @@ async function saveDraft(silent) {
         og_image: state.page.og_image || '',
         canonical_url: state.page.canonical_url || '',
         noindex: !!state.page.noindex,
+        publish_at: state.page.publish_at || '',
+        unpublish_at: state.page.unpublish_at || '',
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
+        ...(state.page.lang !== undefined ? { lang: state.page.lang } : {}),
+        ...(state.page.translation_of !== undefined ? { translation_of: state.page.translation_of } : {}),
         blocks: state.page.blocks,
       }),
     });
@@ -1251,6 +1304,49 @@ function askOldSlugAction(page) {
   });
 }
 
+/**
+ * Warn about broken links before publishing. Resolves true to go ahead. A failed check never
+ * blocks publishing.
+ */
+async function confirmLinks(url) {
+  let pages;
+  try {
+    pages = (await api(url)).pages.filter((p) => p.issues.length);
+  } catch {
+    return true;
+  }
+  if (!pages.length) return true;
+  const labels = {
+    missing_page: 'No such page',
+    archived_page: 'Archived page',
+    unpublished_page: 'Not published yet',
+    missing_media: 'Missing media',
+    missing_file: 'Missing file',
+  };
+  const list = document.getElementById('link-check-list');
+  list.innerHTML = pages.map((p) => `
+    <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
+    <ul class="media-detail__usage">${p.issues.map((i) =>
+      `<li><strong>${labels[i.type] ?? 'Broken'}</strong> <code>${escapeHtml(i.url)}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
+    ).join('')}</ul>`).join('');
+  const dialog = document.getElementById('modal-link-check');
+  return new Promise((resolve) => {
+    let go = false;
+    const publish = document.getElementById('btn-link-check-publish');
+    const cancel = document.getElementById('btn-link-check-cancel');
+    const onPublish = () => { go = true; dialog.close(); };
+    const onCancel = () => dialog.close();
+    publish.addEventListener('click', onPublish);
+    cancel.addEventListener('click', onCancel);
+    dialog.addEventListener('close', () => {
+      publish.removeEventListener('click', onPublish);
+      cancel.removeEventListener('click', onCancel);
+      resolve(go);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 function movedMessage(moved) {
   if (!moved) return '';
   if (moved.action === 'redirect') return ` ${moved.from} now redirects here.`;
@@ -1261,6 +1357,7 @@ function movedMessage(moved) {
 async function publishPage() {
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
+  if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
   const oldSlugAction = await askOldSlugAction(state.page);
   if (!oldSlugAction) return;
   try {
@@ -1270,6 +1367,8 @@ async function publishPage() {
     });
     state.page.status = 'published';
     state.page.archived_at = null;
+    state.page.publish_at = null;
+    syncSocialForm();
     state.page.published_slug = data.page?.published_slug ?? state.page.slug;
     setSaveState('Published');
     syncPageActions();
@@ -1306,15 +1405,17 @@ function renderHistoryList() {
     const who = rev.created_by_name ? escapeHtml(rev.created_by_name) : 'system';
     const live = index === 0 ? ' · live' : '';
     const htmlOnly = rev.has_draft ? '' : ' · live page only';
+    const pin = rev.pinned ? ' · pinned' : '';
+    const name = rev.label ? `<span class="history-list__name">${escapeHtml(rev.label)}</span>` : '';
     return `<li><button type="button" data-revision-id="${rev.id}" aria-current="${current}">
-      <span class="history-list__when">${escapeHtml(formatRevisionTime(rev.created_at))}</span>
-      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${htmlOnly}</span>
+      ${name}<span class="history-list__when">${escapeHtml(formatRevisionTime(rev.created_at))}</span>
+      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${pin}${htmlOnly}</span>
     </button></li>`;
   }).join('');
 }
 
 function siteBaseHref() {
-  return new URL(apiUrl('../'), window.location.href).href;
+  return new URL(appUrl('../'), window.location.href).href;
 }
 
 function withBaseHref(html) {
@@ -1339,8 +1440,10 @@ async function selectRevision(id) {
     const rev = data.revision;
     frame.srcdoc = withBaseHref(rev.html);
     const who = rev.created_by_name || 'system';
-    meta.textContent = `Published ${formatRevisionTime(rev.created_at)} by ${who}${rev.id === latestId ? ' (live now)' : ''}`;
+    const name = rev.label ? `“${rev.label}” · ` : '';
+    meta.textContent = `${name}Published ${formatRevisionTime(rev.created_at)} by ${who}${rev.id === latestId ? ' (live now)' : ''}`;
     restoreBtn.disabled = rev.id === latestId;
+    syncHistoryActions(rev);
   } catch (e) {
     if (token !== revisionHistory.loadToken) return;
     meta.textContent = e.message;
@@ -1358,6 +1461,9 @@ async function openHistory() {
   document.getElementById('history-meta').textContent = 'Loading…';
   document.getElementById('btn-history-restore').disabled = true;
   document.getElementById('history-list').innerHTML = '';
+  document.getElementById('history-actions').hidden = true;
+  closeCompare();
+  showHistoryTab('published');
   document.getElementById('modal-history').showModal();
   try {
     const data = await api(`api/pages/${page.id}/revisions`);
@@ -1418,10 +1524,233 @@ async function rollBackToSelected() {
   }
 }
 
-function pickMedia(cb) {
-  state.mediaPicker = cb;
-  document.getElementById('modal-media-pick').showModal();
-  fillMediaGrid(document.getElementById('media-pick-grid'), true);
+// ---- History: names, pins, compare and draft checkpoints ----
+
+const checkpointHistory = { checkpoints: [], selectedId: null, loadToken: 0 };
+
+function revisionLabel(rev) {
+  const name = rev.label ? `“${rev.label}” ` : '';
+  return `${name}${formatRevisionTime(rev.created_at)}`;
+}
+
+function syncHistoryActions(rev) {
+  const actions = document.getElementById('history-actions');
+  actions.hidden = false;
+  const pin = document.getElementById('btn-history-pin');
+  pin.textContent = rev.pinned ? 'Unpin' : 'Pin';
+  pin.setAttribute('aria-pressed', rev.pinned ? 'true' : 'false');
+  pin.title = rev.pinned ? 'Let the 30-version limit remove this version again' : 'Keep this version even after 30 newer ones';
+  const others = revisionHistory.revisions.filter((r) => r.id !== rev.id);
+  const select = document.getElementById('history-compare-with');
+  select.innerHTML = others.map((r) => `<option value="${r.id}">${escapeHtml(revisionLabel(r))}</option>`).join('');
+  document.getElementById('btn-history-compare').disabled = others.length === 0;
+  select.disabled = others.length === 0;
+}
+
+function patchRevision(updated) {
+  const i = revisionHistory.revisions.findIndex((r) => r.id === updated.id);
+  if (i >= 0) revisionHistory.revisions[i] = { ...revisionHistory.revisions[i], ...updated };
+  renderHistoryList();
+}
+
+async function setRevisionMeta(patch) {
+  const id = revisionHistory.selectedId;
+  if (!id) return;
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/meta`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+    patchRevision(data.revision);
+    syncHistoryActions(data.revision);
+    return data.revision;
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+  return null;
+}
+
+async function nameSelectedRevision() {
+  const rev = revisionHistory.revisions.find((r) => r.id === revisionHistory.selectedId);
+  if (!rev) return;
+  const label = window.prompt('Name this version (leave empty to clear)', rev.label || '');
+  if (label === null) return;
+  // Naming a version is how people mark one worth keeping, so pin it with its first name.
+  const updated = await setRevisionMeta(label.trim() !== '' && !rev.pinned ? { label, pinned: true } : { label });
+  if (updated) {
+    const meta = document.getElementById('history-meta');
+    meta.textContent = meta.textContent.replace(/^“[^”]*” · /, '');
+    if (updated.label) meta.textContent = `“${updated.label}” · ${meta.textContent}`;
+  }
+}
+
+async function toggleSelectedPin() {
+  const rev = revisionHistory.revisions.find((r) => r.id === revisionHistory.selectedId);
+  if (rev) await setRevisionMeta({ pinned: !rev.pinned });
+}
+
+function closeCompare() {
+  document.getElementById('history-compare').hidden = true;
+  document.getElementById('history-frame').hidden = false;
+}
+
+async function runCompare() {
+  const selected = revisionHistory.selectedId;
+  const other = Number(document.getElementById('history-compare-with').value);
+  if (!selected || !other) return;
+  // Older on the left, newer on the right.
+  const [fromId, toId] = selected < other ? [selected, other] : [other, selected];
+  const diff = document.getElementById('history-compare-diff');
+  document.getElementById('history-frame').hidden = true;
+  document.getElementById('history-compare').hidden = false;
+  diff.innerHTML = '<p class="muted">Comparing…</p>';
+  const token = ++revisionHistory.loadToken;
+  try {
+    const [cmp, a, b] = await Promise.all([
+      api(`api/pages/${revisionHistory.pageId}/revisions/${fromId}/compare/${toId}`),
+      api(`api/pages/${revisionHistory.pageId}/revisions/${fromId}`),
+      api(`api/pages/${revisionHistory.pageId}/revisions/${toId}`),
+    ]);
+    if (token !== revisionHistory.loadToken) return;
+    document.getElementById('history-compare-from-label').textContent = `Older: ${revisionLabel(a.revision)}`;
+    document.getElementById('history-compare-to-label').textContent = `Newer: ${revisionLabel(b.revision)}`;
+    document.getElementById('history-compare-from').srcdoc = withBaseHref(a.revision.html);
+    document.getElementById('history-compare-to').srcdoc = withBaseHref(b.revision.html);
+    diff.innerHTML = renderCompare(cmp.compare);
+  } catch (e) {
+    diff.innerHTML = `<p class="contact-form__status contact-form__status--error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function showHistoryTab(name) {
+  const drafts = name === 'drafts';
+  document.getElementById('history-published').hidden = drafts;
+  document.getElementById('history-drafts').hidden = !drafts;
+  document.getElementById('history-tab-published').setAttribute('aria-selected', drafts ? 'false' : 'true');
+  document.getElementById('history-tab-drafts').setAttribute('aria-selected', drafts ? 'true' : 'false');
+  if (drafts) loadCheckpoints();
+}
+
+const CHECKPOINT_KINDS = { auto: 'Automatic', manual: 'Saved by you', 'before-restore': 'Before a restore' };
+
+function renderCheckpointList() {
+  const list = document.getElementById('checkpoint-list');
+  if (!checkpointHistory.checkpoints.length) {
+    list.innerHTML = '<li class="muted">No checkpoints yet. One is saved automatically when you edit a page that has unpublished changes.</li>';
+    return;
+  }
+  list.innerHTML = checkpointHistory.checkpoints.map((cp) => {
+    const current = cp.id === checkpointHistory.selectedId ? 'true' : 'false';
+    const who = cp.created_by_name ? escapeHtml(cp.created_by_name) : 'system';
+    const name = cp.label ? `<span class="history-list__name">${escapeHtml(cp.label)}</span>` : '';
+    return `<li><button type="button" data-checkpoint-id="${cp.id}" aria-current="${current}">
+      ${name}<span class="history-list__when">${escapeHtml(formatUtc(cp.created_at))}</span>
+      <span class="history-list__meta">${who} · ${escapeHtml(CHECKPOINT_KINDS[cp.kind] || cp.kind)}</span>
+    </button></li>`;
+  }).join('');
+}
+
+async function loadCheckpoints() {
+  const pageId = revisionHistory.pageId;
+  if (!pageId) return;
+  document.getElementById('checkpoint-diff').innerHTML = '';
+  document.getElementById('btn-checkpoint-restore').disabled = true;
+  checkpointHistory.selectedId = null;
+  try {
+    const data = await api(`api/pages/${pageId}/checkpoints`);
+    checkpointHistory.checkpoints = data.checkpoints || [];
+    renderCheckpointList();
+    document.getElementById('checkpoint-meta').textContent = checkpointHistory.checkpoints.length
+      ? 'Select a checkpoint to see how it differs from the current draft.'
+      : 'Nothing saved yet.';
+  } catch (e) {
+    document.getElementById('checkpoint-meta').textContent = e.message;
+  }
+}
+
+async function selectCheckpoint(id) {
+  checkpointHistory.selectedId = id;
+  renderCheckpointList();
+  const meta = document.getElementById('checkpoint-meta');
+  const diff = document.getElementById('checkpoint-diff');
+  const restore = document.getElementById('btn-checkpoint-restore');
+  restore.disabled = true;
+  meta.textContent = 'Loading…';
+  const token = ++checkpointHistory.loadToken;
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/checkpoints/${id}`);
+    if (token !== checkpointHistory.loadToken) return;
+    const cp = data.checkpoint;
+    meta.textContent = `Draft as it was ${formatUtc(cp.created_at)}${cp.label ? ` (${cp.label})` : ''}. Restoring replaces the current draft; the live page is not changed.`;
+    diff.innerHTML = renderCheckpointChanges(cp.changes);
+    restore.disabled = false;
+  } catch (e) {
+    if (token !== checkpointHistory.loadToken) return;
+    meta.textContent = e.message;
+    diff.innerHTML = '';
+  }
+}
+
+async function saveCheckpointNow() {
+  const label = window.prompt('Name this checkpoint (optional)', '');
+  if (label === null) return;
+  try {
+    // Push any pending autosave first so the checkpoint holds what is on screen.
+    if (state.dirty) await saveDraft(true);
+    const data = await api(`api/pages/${revisionHistory.pageId}/checkpoints`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+    checkpointHistory.checkpoints = data.checkpoints || [];
+    renderCheckpointList();
+    showStatus(toast, 'Checkpoint saved');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function restoreSelectedCheckpoint() {
+  const id = checkpointHistory.selectedId;
+  const cp = checkpointHistory.checkpoints.find((c) => c.id === id);
+  if (!cp || !state.page || state.page.id !== revisionHistory.pageId) return;
+  if (!window.confirm(`Replace the current draft with the checkpoint from ${formatUtc(cp.created_at)}? The current draft is saved as a checkpoint first.`)) return;
+  clearTimeout(state.saveTimer);
+  try {
+    const data = await api(`api/pages/${revisionHistory.pageId}/checkpoints/${id}/restore`, { method: 'POST' });
+    state.dirty = false;
+    await openPage(revisionHistory.pageId);
+    checkpointHistory.checkpoints = data.checkpoints || [];
+    renderCheckpointList();
+    document.getElementById('checkpoint-diff').innerHTML = '';
+    document.getElementById('btn-checkpoint-restore').disabled = true;
+    const skipped = data.skipped_blocks ? ` (${data.skipped_blocks} block${data.skipped_blocks === 1 ? '' : 's'} of a deleted type left out)` : '';
+    showStatus(toast, `Draft restored${skipped}. Publish to make it live.`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+function bindHistoryExtras() {
+  document.getElementById('btn-history-name').addEventListener('click', () => nameSelectedRevision());
+  document.getElementById('btn-history-pin').addEventListener('click', () => toggleSelectedPin());
+  document.getElementById('btn-history-compare').addEventListener('click', () => runCompare());
+  document.getElementById('btn-history-compare-close').addEventListener('click', () => closeCompare());
+  document.getElementById('history-tab-published').addEventListener('click', () => showHistoryTab('published'));
+  document.getElementById('history-tab-drafts').addEventListener('click', () => showHistoryTab('drafts'));
+  document.getElementById('checkpoint-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-checkpoint-id]');
+    if (btn) selectCheckpoint(Number(btn.dataset.checkpointId));
+  });
+  document.getElementById('btn-checkpoint-save').addEventListener('click', () => saveCheckpointNow());
+  document.getElementById('btn-checkpoint-restore').addEventListener('click', () => restoreSelectedCheckpoint());
+}
+
+
+function pickMedia(cb, options = {}) {
+  return media.pick(options).then((item) => {
+    if (item && typeof cb === 'function') cb(item.path || item.url);
+    return item;
+  });
 }
 
 function bindLibrary() {
@@ -1757,52 +2086,6 @@ function bindDesign() {
   });
 }
 
-function bindMedia() {
-  document.getElementById('btn-media-delete').addEventListener('click', deleteMediaItem);
-  document.getElementById('media-upload').addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const body = new FormData();
-    body.append('file', file);
-    try {
-      await api('api/media', { method: 'POST', body });
-      await loadMedia();
-    } catch (err) {
-      showStatus(toast, err.message, true);
-    }
-    e.target.value = '';
-  });
-}
-
-async function loadMedia() {
-  const data = await api('api/media');
-  fillMediaGrid(document.getElementById('media-grid'), false, data.items);
-}
-
-async function fillMediaGrid(grid, picking, items) {
-  if (!items) items = (await api('api/media')).items;
-  grid.innerHTML = '';
-  items.forEach((item) => {
-    const div = document.createElement('button');
-    div.type = 'button';
-    div.className = 'media-item';
-    const img = item.mime?.startsWith('image/')
-      ? `<img src="${escapeAttr(item.thumb ? apiUrl(item.thumb) : item.url)}" alt="">`
-      : '<div class="media-item__name">File</div>';
-    const draft = item.published ? '' : ' <span class="muted">draft</span>';
-    div.innerHTML = `${img}<div class="media-item__name">${escapeHtml(item.filename)}${draft}</div>`;
-    div.addEventListener('click', () => {
-      if (picking && state.mediaPicker) {
-        state.mediaPicker(item.path || item.url);
-        document.getElementById('modal-media-pick').close();
-      } else if (!picking) {
-        openMediaDetail(item);
-      }
-    });
-    grid.appendChild(div);
-  });
-}
-
 let resetPasswordUserId = null;
 
 function bindPasswordForms() {
@@ -1865,68 +2148,6 @@ function openResetPassword(user) {
   document.getElementById('modal-reset-password').showModal();
 }
 
-const mediaDetail = { item: null, usedOn: null, token: 0 };
-
-async function openMediaDetail(item) {
-  const token = ++mediaDetail.token;
-  mediaDetail.item = item;
-  mediaDetail.usedOn = null;
-  document.getElementById('media-detail-name').textContent = item.filename;
-  document.getElementById('media-detail-preview').innerHTML = item.mime?.startsWith('image/')
-    ? `<img src="${escapeAttr(item.url)}" alt="">`
-    : '';
-  document.getElementById('media-detail-meta').textContent =
-    `${item.mime} · ${formatBytes(item.size)} · ${item.published ? 'on the site' : 'not published yet'}`;
-  const usage = document.getElementById('media-detail-usage');
-  usage.innerHTML = '<li class="muted">Checking pages…</li>';
-  const deleteBtn = document.getElementById('btn-media-delete');
-  deleteBtn.disabled = true;
-  document.getElementById('modal-media-detail').showModal();
-  try {
-    const data = await api(`api/media/${item.id}/usage`);
-    if (token !== mediaDetail.token) return;
-    mediaDetail.usedOn = data.used_on || [];
-    renderMediaUsage(usage, mediaDetail.usedOn);
-  } catch (e) {
-    if (token !== mediaDetail.token) return;
-    usage.innerHTML = `<li class="muted">${escapeHtml(e.message)}</li>`;
-  }
-  deleteBtn.disabled = false;
-}
-
-function renderMediaUsage(list, usedOn) {
-  if (!usedOn.length) {
-    list.innerHTML = '<li class="muted">No pages use this file.</li>';
-    return;
-  }
-  list.innerHTML = usedOn.map((page) => {
-    const where = page.live && page.draft ? 'live and in the draft' : page.live ? 'live page only' : 'draft only';
-    return `<li>${escapeHtml(page.title)} <span class="muted">(${escapeHtml(pageFile(page.slug))}, ${where})</span></li>`;
-  }).join('');
-}
-
-async function deleteMediaItem() {
-  const item = mediaDetail.item;
-  if (!item) return;
-  const usedOn = mediaDetail.usedOn;
-  let message = `Delete ${item.filename}? This cannot be undone.`;
-  if (usedOn === null) {
-    message = `Delete ${item.filename}? Sneeze could not check which pages use it. This cannot be undone.`;
-  } else if (usedOn.length) {
-    const titles = usedOn.map((page) => page.title).join(', ');
-    message = `${item.filename} is used on: ${titles}. Deleting it breaks the image or link on those pages, including the live site. Delete it anyway?`;
-  }
-  if (!window.confirm(message)) return;
-  try {
-    await api(`api/media/${item.id}`, { method: 'DELETE', body: JSON.stringify({ force: usedOn === null || usedOn.length > 0 }) });
-    document.getElementById('modal-media-detail').close();
-    showStatus(toast, `Deleted ${item.filename}`);
-    await loadMedia();
-  } catch (e) {
-    showStatus(toast, e.message, true);
-  }
-}
-
 function bindUsers() {
   bindPasswordForms();
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
@@ -1946,6 +2167,74 @@ function bindUsers() {
       showStatus(toast, err.message, true);
     }
   });
+}
+
+async function loadForms() {
+  const filter = document.getElementById('forms-filter');
+  const wanted = filter.value;
+  const data = await api(`api/forms/submissions${wanted ? `?form=${encodeURIComponent(wanted)}` : ''}`);
+  if (!wanted) {
+    filter.innerHTML = '<option value="">All forms</option>';
+    (data.forms || []).forEach((f) => {
+      const opt = document.createElement('option');
+      opt.value = f.form_id;
+      opt.textContent = `${f.form_id} (${f.n})`;
+      filter.appendChild(opt);
+    });
+  }
+  const list = document.getElementById('forms-list');
+  list.innerHTML = '';
+  document.getElementById('forms-empty').classList.toggle('hidden', data.submissions.length > 0);
+  data.submissions.forEach((sub) => {
+    const card = document.createElement('details');
+    card.className = 'site-files__preview';
+    const rows = Object.entries(sub.data).map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v).replace(/\n/g, '<br>')}</td></tr>`).join('');
+    const first = Object.values(sub.data)[0] || '';
+    card.innerHTML = `<summary>${sub.read ? '' : '● '}${escapeHtml(sub.created_at)} · ${escapeHtml(sub.form_id)} · ${escapeHtml(String(first).slice(0, 60))}</summary><table class="users-table"><tbody>${rows}</tbody></table>${sub.page_url ? `<p class="muted">From ${escapeHtml(sub.page_url)}</p>` : ''}`;
+    card.addEventListener('toggle', () => {
+      if (card.open && !sub.read) {
+        sub.read = true;
+        api(`api/forms/submissions/${sub.id}`, { method: 'POST' }).catch(() => {});
+      }
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn btn--ghost btn--sm';
+    del.textContent = 'Delete';
+    del.addEventListener('click', async () => {
+      await api(`api/forms/submissions/${sub.id}`, { method: 'DELETE' });
+      await loadForms();
+    });
+    card.appendChild(del);
+    list.appendChild(card);
+  });
+  if (isAdmin()) {
+    const { settings } = await api('api/forms/settings');
+    document.getElementById('forms-notify').value = settings.notify_email;
+    document.getElementById('forms-min-seconds').value = settings.min_seconds;
+    document.getElementById('forms-captcha').value = settings.captcha_provider;
+    document.getElementById('forms-captcha-secret').placeholder = settings.captcha_configured ? 'Saved. Leave empty to keep it' : '';
+  }
+}
+
+async function saveFormsSettings(e) {
+  e.preventDefault();
+  const status = document.getElementById('forms-settings-status');
+  try {
+    await api('api/forms/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        notify_email: document.getElementById('forms-notify').value,
+        min_seconds: Number(document.getElementById('forms-min-seconds').value || 0),
+        captcha_provider: document.getElementById('forms-captcha').value,
+        captcha_secret: document.getElementById('forms-captcha-secret').value,
+      }),
+    });
+    document.getElementById('forms-captcha-secret').value = '';
+    showStatus(status, 'Saved.');
+  } catch (err) {
+    showStatus(status, err.message, true);
+  }
 }
 
 async function loadUsers() {
@@ -2290,6 +2579,7 @@ function bindSettings() {
     }
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
+    if (!(await confirmLinks('api/link-check'))) return;
     try {
       const data = await api('api/publish-all', { method: 'POST' });
       showStatus(toast, `Published ${data.pages.length} pages`);
@@ -2299,6 +2589,8 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindSchedule(toast);
+  bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
     const input = document.getElementById('settings-update-zip');
     const file = input?.files?.[0];
@@ -2388,9 +2680,12 @@ async function loadSettings() {
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();
+  loadSchedule();
+  loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
+  loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }
 
 function bindPageCodeEditors() {

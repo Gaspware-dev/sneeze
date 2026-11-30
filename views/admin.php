@@ -8,6 +8,7 @@ $user = Auth::user();
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sneeze-route" content="<?= htmlspecialchars($routePrefix ?? '') ?>">
   <title><?= htmlspecialchars($title) ?></title>
   <?php require __DIR__ . '/partials/favicon.php'; ?>
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/tokens.css">
@@ -28,6 +29,7 @@ $user = Auth::user();
             <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
             <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
+            <button type="button" class="studio-workspaces__btn" data-workspace="forms">Forms</button>
           </div>
         </div>
         <div class="studio-nav-section" data-nav-section="site">
@@ -136,6 +138,13 @@ $user = Auth::user();
             <label for="page-slug">Slug</label>
             <input type="text" id="page-slug">
           </div>
+          <div class="contact-form__field hidden" id="page-language-field">
+            <label for="page-lang">Language</label>
+            <select id="page-lang"></select>
+            <label for="page-translation-of" style="margin-top:0.5rem">Translation of</label>
+            <select id="page-translation-of"></select>
+            <div id="page-translate-buttons" style="margin-top:0.5rem"></div>
+          </div>
           <div class="contact-form__field">
             <label for="page-seo">SEO description</label>
             <textarea id="page-seo" rows="2"></textarea>
@@ -157,8 +166,17 @@ $user = Auth::user();
           </div>
           <label class="toolchain-check" for="page-noindex">
             <input type="checkbox" id="page-noindex">
-            Hide from search engines
+            Hide from search engines and site search
           </label>
+          <div class="contact-form__field">
+            <label for="page-publish-at">Publish at</label>
+            <input type="datetime-local" id="page-publish-at">
+          </div>
+          <div class="contact-form__field">
+            <label for="page-unpublish-at">Unpublish at</label>
+            <input type="datetime-local" id="page-unpublish-at">
+            <p class="muted" style="margin:0.25rem 0 0">Your local time. The saved draft goes live at that time; a cron job (Settings → Scheduled publishing) or a studio visit triggers it.</p>
+          </div>
           <div class="contact-form__field">
             <label for="page-header-mode">Header</label>
             <select id="page-header-mode">
@@ -333,18 +351,110 @@ $user = Auth::user();
 
   <!-- Media -->
   <div class="workspace workspace--scroll" id="workspace-media">
-    <section class="card card--flat">
+    <section class="card card--flat media-manager" id="media-manager">
       <div class="panel-head">
         <h3>Media library</h3>
-        <label class="btn btn--primary btn--sm">
-          Upload
-          <input type="file" id="media-upload" accept="image/*,.pdf,.svg,.woff,.woff2" hidden>
-        </label>
+        <div class="media-manager__actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="media-new-folder">New folder</button>
+          <label class="btn btn--primary btn--sm">
+            Upload files
+            <input type="file" id="media-upload" multiple hidden>
+          </label>
+        </div>
       </div>
-      <p class="muted">Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
-      <div class="media-grid" id="media-grid"></div>
+      <p class="muted">Drop files anywhere on this page, paste an image, or use Upload files. Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
+      <div class="media-uploads hidden" id="media-uploads" aria-live="polite"></div>
+      <div class="media-layout">
+        <aside class="media-side" aria-label="Folders and tags">
+          <h4 class="media-side__heading">Folders</h4>
+          <nav class="media-folders" id="media-folders"></nav>
+          <h4 class="media-side__heading">Tags</h4>
+          <div class="media-tagcloud" id="media-tagcloud"></div>
+        </aside>
+        <div class="media-main">
+          <div class="media-toolbar">
+            <input type="search" id="media-search" placeholder="Search name, title, alt text, tags" aria-label="Search media">
+            <select id="media-type" aria-label="File type">
+              <option value="">All types</option>
+              <option value="image">Images</option>
+              <option value="video">Video</option>
+              <option value="audio">Audio</option>
+              <option value="document">Documents</option>
+              <option value="font">Fonts</option>
+            </select>
+            <select id="media-sort" aria-label="Sort">
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="name">Name</option>
+              <option value="size">Largest</option>
+            </select>
+            <div class="media-view" role="group" aria-label="View">
+              <button type="button" class="btn btn--ghost btn--sm is-active" data-media-view="grid">Grid</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-media-view="list">List</button>
+            </div>
+          </div>
+          <div class="media-bulk hidden" id="media-bulk">
+            <strong id="media-bulk-count"></strong>
+            <select id="media-bulk-folder" aria-label="Move to folder"></select>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-move">Move</button>
+            <input type="text" id="media-bulk-tags" placeholder="tags, comma separated" aria-label="Tags to add">
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-tag">Add tags</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-delete">Delete</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-bulk-clear">Clear</button>
+          </div>
+          <div class="media-grid" id="media-grid"></div>
+          <p class="muted media-empty hidden" id="media-empty"></p>
+          <div class="media-more hidden" id="media-more">
+            <button type="button" class="btn btn--ghost btn--sm" id="media-more-btn">Show more</button>
+          </div>
+        </div>
+      </div>
+      <div class="media-drop hidden" id="media-drop"><span>Drop files to upload</span></div>
     </section>
     <div id="media-plugin-slots" class="plugin-slots"></div>
+  </div>
+
+  <!-- Forms -->
+  <div class="workspace workspace--scroll" id="workspace-forms">
+    <section class="card card--flat">
+      <h3>Form submissions</h3>
+      <p class="muted">Messages sent from Form blocks that post to Sneeze.</p>
+      <div class="contact-form__field">
+        <label for="forms-filter">Form</label>
+        <select id="forms-filter"><option value="">All forms</option></select>
+      </div>
+      <p class="muted hidden" id="forms-empty">No submissions yet.</p>
+      <div id="forms-list"></div>
+    </section>
+    <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">
+      <h3>Form settings</h3>
+      <form id="forms-settings-form">
+        <div class="contact-form__field">
+          <label for="forms-notify">Email new submissions to</label>
+          <input type="email" id="forms-notify" placeholder="you@example.com">
+          <p class="muted">Uses the server's PHP mail(). Leave empty to only store submissions.</p>
+        </div>
+        <div class="contact-form__field">
+          <label for="forms-min-seconds">Minimum seconds before a form can be sent</label>
+          <input type="number" id="forms-min-seconds" min="0" max="60">
+        </div>
+        <div class="contact-form__field">
+          <label for="forms-captcha">Captcha provider (verifies the token the block sends)</label>
+          <select id="forms-captcha">
+            <option value="none">None</option>
+            <option value="turnstile">Cloudflare Turnstile</option>
+            <option value="hcaptcha">hCaptcha</option>
+            <option value="recaptcha">reCAPTCHA</option>
+          </select>
+        </div>
+        <div class="contact-form__field">
+          <label for="forms-captcha-secret">Captcha secret key</label>
+          <input type="password" id="forms-captcha-secret" autocomplete="off" placeholder="Leave empty to keep the saved key">
+        </div>
+        <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Save</button></div>
+        <p class="contact-form__status hidden" id="forms-settings-status" role="status"></p>
+      </form>
+    </section>
   </div>
 
   <!-- Users -->
@@ -487,6 +597,38 @@ $user = Auth::user();
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
     </section>
+    <section class="card card--flat" id="schedule-settings" style="margin-top:1.5rem">
+      <h3>Scheduled publishing</h3>
+      <p class="muted">Pages with a publish or unpublish time are handled by <code>cron.php</code>. Without a cron job they still run, but only while someone is using the studio.</p>
+      <p class="muted" id="schedule-status"></p>
+      <div class="contact-form__field">
+        <label for="schedule-cli">Command line (cron)</label>
+        <input type="text" id="schedule-cli" readonly>
+      </div>
+      <div class="contact-form__field">
+        <label for="schedule-url">URL (for a web cron or Coolify scheduled task)</label>
+        <input type="text" id="schedule-url" readonly>
+      </div>
+      <button type="button" class="btn btn--ghost" id="schedule-regenerate">Regenerate token</button>
+    </section>
+    <section class="card card--flat" id="site-rollback-settings" style="margin-top:1.5rem">
+      <h3>Site rollback</h3>
+      <p class="muted">Put every page back to how it was live at a point in time. Each page goes back to the newest published version made at or before that time, with its draft. Pages first published later are left as they are. Every rolled-back page gets a new version, so you can undo it page by page from History.</p>
+      <div class="contact-form__field">
+        <label for="site-rollback-at">Roll back to (your local time)</label>
+        <input type="datetime-local" id="site-rollback-at">
+      </div>
+      <div class="contact-form__field" id="site-rollback-points-field" hidden>
+        <label for="site-rollback-points">Or pick a named or pinned version</label>
+        <select id="site-rollback-points"></select>
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-site-rollback-preview">Preview</button>
+        <button type="button" class="btn btn--primary" id="btn-site-rollback-run" disabled>Roll back site</button>
+      </div>
+      <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
+      <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
+    </section>
     <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
@@ -508,6 +650,20 @@ $user = Auth::user();
         <p class="muted">Taken automatically before each restore. The last 5 are kept.</p>
         <ul class="backup-safety-list" id="backup-safety-list" style="padding-left:1.25rem"></ul>
       </div>
+    </section>
+    <section class="card card--flat" id="languages-settings" style="margin-top:1.5rem">
+      <h3>Languages</h3>
+      <p class="muted">One language per line: a code, then a name (<code>en English</code>). The first line is the default language and publishes at the top of the site; every other language publishes under its code (<code>/no/about.html</code>). Leave empty for a single-language site. Each page is then written in one language, and its translations are linked from the page editor. Search engines get hreflang links and sitemap alternates once the site address is set below.</p>
+      <form id="languages-form">
+        <div class="contact-form__field">
+          <label for="languages-list">Languages</label>
+          <textarea id="languages-list" rows="4" spellcheck="false" placeholder="en English&#10;no Norsk"></textarea>
+        </div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save languages</button>
+        </div>
+        <p class="contact-form__status hidden" id="languages-status" role="status"></p>
+      </form>
     </section>
     <section class="card card--flat site-files" id="site-files" style="margin-top:1.5rem">
       <h3>Search engines &amp; AI</h3>
@@ -618,6 +774,41 @@ $user = Auth::user();
           <button type="button" class="btn btn--ghost btn--sm" id="btn-server-copy">Copy</button>
         </div>
       </details>
+    </section>
+    <section class="card card--flat deploy" id="deploy" style="margin-top:1.5rem">
+      <h3>Deploy</h3>
+      <p class="muted">Push the published site to a server or host after you publish. Only files that changed are sent, and files you unpublish are removed. Passwords and tokens are stored encrypted. They are not included in site backups, so enter them again after a restore.</p>
+      <ul class="deploy__targets" id="deploy-targets"></ul>
+      <p class="muted hidden" id="deploy-empty">No deploy targets yet.</p>
+      <div class="server-rules__row">
+        <label class="sr-only" for="deploy-add-type">Target type</label>
+        <select id="deploy-add-type"></select>
+        <button type="button" class="btn btn--ghost" id="btn-deploy-add">Add target</button>
+        <button type="button" class="btn btn--primary" id="btn-deploy-run">Deploy now</button>
+      </div>
+      <form class="deploy__form hidden" id="deploy-form" autocomplete="off">
+        <h4 id="deploy-form-title"></h4>
+        <p class="muted" id="deploy-form-summary"></p>
+        <div class="contact-form__field">
+          <label for="deploy-name">Name</label>
+          <input type="text" id="deploy-name" maxlength="80">
+        </div>
+        <div id="deploy-fields"></div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="deploy-auto"> Deploy automatically after publishing, rolling back or unpublishing</label>
+          <label><input type="checkbox" id="deploy-enabled" checked> Enabled</label>
+        </div>
+        <p class="contact-form__status hidden" id="deploy-form-status" role="status"></p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save target</button>
+          <button type="button" class="btn btn--ghost" id="btn-deploy-test">Test connection</button>
+          <button type="button" class="btn btn--ghost" id="btn-deploy-cancel">Close</button>
+        </div>
+      </form>
+      <p class="contact-form__status hidden" id="deploy-status" role="status"></p>
+      <h4>Deploy log</h4>
+      <ul class="deploy__log" id="deploy-log"></ul>
+      <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
     </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
@@ -762,16 +953,52 @@ $user = Auth::user();
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
       <h2 class="contact-modal__title">Publish history</h2>
-      <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live (the last 30). Rolling back puts a snapshot back on the site. Your draft is not changed.</p>
-      <div class="history-browser">
-        <ul class="history-list" id="history-list" aria-label="Published versions"></ul>
-        <div class="history-preview">
-          <p class="muted" id="history-meta">Select a version to preview it.</p>
-          <iframe id="history-frame" title="Published version preview" sandbox=""></iframe>
+      <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live and the draft behind it (the last 30, plus any you pin). Rolling back puts a snapshot back on the site and in the editor. Draft checkpoints are saved automatically as you edit, so unpublished work can be recovered.</p>
+      <div class="history-tabs" role="tablist" aria-label="History views">
+        <button type="button" role="tab" id="history-tab-published" aria-selected="true" aria-controls="history-published">Published versions</button>
+        <button type="button" role="tab" id="history-tab-drafts" aria-selected="false" aria-controls="history-drafts">Draft checkpoints</button>
+      </div>
+      <div id="history-published" role="tabpanel" aria-labelledby="history-tab-published">
+        <div class="history-browser">
+          <ul class="history-list" id="history-list" aria-label="Published versions"></ul>
+          <div class="history-preview">
+            <p class="muted" id="history-meta">Select a version to preview it.</p>
+            <div class="history-actions" id="history-actions" hidden>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-name">Name this version</button>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-pin" aria-pressed="false">Pin</button>
+              <label class="history-actions__compare">
+                <span class="muted">Compare with</span>
+                <select id="history-compare-with"></select>
+              </label>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-compare">Compare</button>
+            </div>
+            <iframe id="history-frame" title="Published version preview" sandbox=""></iframe>
+            <div class="history-compare" id="history-compare" hidden>
+              <div class="history-compare__frames">
+                <figure><figcaption id="history-compare-from-label"></figcaption><iframe id="history-compare-from" title="Older version" sandbox=""></iframe></figure>
+                <figure><figcaption id="history-compare-to-label"></figcaption><iframe id="history-compare-to" title="Newer version" sandbox=""></iframe></figure>
+              </div>
+              <div id="history-compare-diff" class="history-diff"></div>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-compare-close">Back to preview</button>
+            </div>
+          </div>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="btn-history-restore" disabled>Roll back to this version</button>
         </div>
       </div>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--primary" id="btn-history-restore" disabled>Roll back to this version</button>
+      <div id="history-drafts" role="tabpanel" aria-labelledby="history-tab-drafts" hidden>
+        <div class="history-browser">
+          <ul class="history-list" id="checkpoint-list" aria-label="Draft checkpoints"></ul>
+          <div class="history-preview">
+            <p class="muted" id="checkpoint-meta">Select a checkpoint to see how it differs from the current draft.</p>
+            <div id="checkpoint-diff" class="history-diff"></div>
+          </div>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--ghost" id="btn-checkpoint-save">Save a checkpoint now</button>
+          <button type="button" class="btn btn--primary" id="btn-checkpoint-restore" disabled>Restore this draft</button>
+        </div>
       </div>
     </div>
   </dialog>
@@ -789,25 +1016,109 @@ $user = Auth::user();
     </div>
   </dialog>
 
-  <dialog class="contact-modal" id="modal-media-detail">
+  <dialog class="contact-modal" id="modal-link-check">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
-      <h2 class="contact-modal__title" id="media-detail-name"></h2>
-      <div class="media-detail__preview" id="media-detail-preview"></div>
-      <p class="muted" id="media-detail-meta"></p>
-      <h3 class="media-detail__heading">Used on</h3>
-      <ul class="media-detail__usage" id="media-detail-usage"></ul>
+      <h2 class="contact-modal__title">Some links look broken</h2>
+      <p class="contact-modal__lead">Visitors would hit these after publishing. You can still publish and fix them later.</p>
+      <div id="link-check-list"></div>
       <div class="contact-form__actions">
-        <button type="button" class="btn btn--ghost" id="btn-media-delete">Delete file</button>
+        <button type="button" class="btn btn--ghost" id="btn-link-check-cancel">Go back</button>
+        <button type="button" class="btn btn--primary" id="btn-link-check-publish">Publish anyway</button>
       </div>
     </div>
   </dialog>
 
-  <dialog class="contact-modal contact-modal--wide" id="modal-media-pick">
+    <dialog class="contact-modal contact-modal--history" id="modal-media-detail">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
-      <h2 class="contact-modal__title">Choose image</h2>
-      <div class="media-grid" id="media-pick-grid"></div>
+      <h2 class="contact-modal__title" id="media-detail-name"></h2>
+      <div class="media-detail">
+        <div class="media-detail__stage">
+          <div class="media-detail__preview" id="media-detail-preview"></div>
+          <div class="media-detail__nav">
+            <button type="button" class="btn btn--ghost btn--sm" id="media-detail-prev">Previous</button>
+            <span class="muted" id="media-detail-pos"></span>
+            <button type="button" class="btn btn--ghost btn--sm" id="media-detail-next">Next</button>
+          </div>
+        </div>
+        <div class="media-detail__side">
+          <form id="media-detail-form" class="media-detail__form">
+            <div class="contact-form__field">
+              <label for="media-detail-filename">Name</label>
+              <input type="text" id="media-detail-filename" maxlength="200" required>
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-title">Title</label>
+              <input type="text" id="media-detail-title" maxlength="200">
+            </div>
+            <div class="contact-form__field" id="media-detail-alt-field">
+              <label for="media-detail-alt">Alt text</label>
+              <input type="text" id="media-detail-alt" maxlength="500" placeholder="Describe the image for screen readers">
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-caption">Caption</label>
+              <textarea id="media-detail-caption" rows="2" maxlength="2000"></textarea>
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-folder">Folder</label>
+              <select id="media-detail-folder"></select>
+            </div>
+            <div class="contact-form__field">
+              <label for="media-detail-tags">Tags</label>
+              <input type="text" id="media-detail-tags" list="media-tag-options" placeholder="logo, team, 2026">
+              <datalist id="media-tag-options"></datalist>
+            </div>
+            <div class="contact-form__actions">
+              <button type="submit" class="btn btn--primary btn--sm" id="btn-media-save">Save details</button>
+            </div>
+          </form>
+          <p class="muted" id="media-detail-meta"></p>
+          <div class="media-detail__path">
+            <input type="text" id="media-detail-path" readonly aria-label="Path used in pages">
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-media-copy">Copy path</button>
+          </div>
+          <h3 class="media-detail__heading">Used on</h3>
+          <ul class="media-detail__usage" id="media-detail-usage"></ul>
+          <div class="contact-form__actions">
+            <a class="btn btn--ghost btn--sm" id="btn-media-download" download>Download</a>
+            <label class="btn btn--ghost btn--sm" title="Swap the file but keep every URL">
+              Replace file
+              <input type="file" id="media-replace" hidden>
+            </label>
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-media-delete">Delete file</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal contact-modal--history" id="modal-media-pick">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Choose from the library</h2>
+      <div class="media-toolbar">
+        <input type="search" id="media-pick-search" placeholder="Search" aria-label="Search media">
+        <select id="media-pick-folder" aria-label="Folder"></select>
+        <select id="media-pick-type" aria-label="File type">
+          <option value="">All types</option>
+          <option value="image">Images</option>
+          <option value="video">Video</option>
+          <option value="audio">Audio</option>
+          <option value="document">Documents</option>
+          <option value="font">Fonts</option>
+        </select>
+        <label class="btn btn--primary btn--sm">
+          Upload
+          <input type="file" id="media-pick-upload" multiple hidden>
+        </label>
+      </div>
+      <div class="media-uploads hidden" id="media-pick-uploads" aria-live="polite"></div>
+      <div class="media-grid media-grid--pick" id="media-pick-grid"></div>
+      <p class="muted media-empty hidden" id="media-pick-empty"></p>
+      <div class="media-more hidden" id="media-pick-more">
+        <button type="button" class="btn btn--ghost btn--sm" id="media-pick-more-btn">Show more</button>
+      </div>
     </div>
   </dialog>
 

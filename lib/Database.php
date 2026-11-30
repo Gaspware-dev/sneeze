@@ -15,6 +15,7 @@ class Database
         if (!is_dir($dataDir)) {
             mkdir($dataDir, 0750, true);
         }
+        self::protectDataDir($dataDir);
 
         if (!extension_loaded('pdo_sqlite')) {
             throw new RuntimeException(
@@ -26,9 +27,24 @@ class Database
         self::$pdo = new PDO('sqlite:' . $path, null, null, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            // Wait for another request's write instead of failing with "database is locked".
+            PDO::ATTR_TIMEOUT => 5,
         ]);
         self::migrate(self::$pdo);
         return self::$pdo;
+    }
+
+    /** Apache: keep data/ (database, config, backups) private even when mod_rewrite is off. */
+    public const DATA_HTACCESS = "# Written by Sneeze. Runtime data is never served over the web.\n"
+        . "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n"
+        . "<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n";
+
+    private static function protectDataDir(string $dataDir): void
+    {
+        $file = $dataDir . '/.htaccess';
+        if (!is_file($file) && is_writable($dataDir)) {
+            @file_put_contents($file, self::DATA_HTACCESS);
+        }
     }
 
     private static function migrate(PDO $pdo): void
@@ -261,13 +277,21 @@ SQL);
             $pdo->exec('PRAGMA user_version = 11');
         }
         self::ensurePageSocialColumns($pdo);
+        self::ensureMediaLibrary($pdo);
+        self::ensurePageScheduleColumns($pdo);
+        self::ensurePageLanguageColumns($pdo);
+        self::ensureHistoryTables($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
+        self::ensureDeployTables($pdo);
+        Forms::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
             Seed::run($pdo);
         }
+        self::ensureSearchBlock($pdo);
+        Seed::ensureFormBlockType($pdo);
 
         DesignRepository::ensureChrome();
         ToolchainRepository::ensure();
@@ -542,6 +566,27 @@ SQL);
     }
 
     /**
+     * Adds the Search block to sites created before it existed. Not tied to a user_version step.
+     */
+    private static function ensureSearchBlock(PDO $pdo): void
+    {
+        $has = $pdo->prepare('SELECT 1 FROM block_types WHERE slug = ?');
+        $has->execute(['search']);
+        if ($has->fetchColumn() !== false) {
+            return;
+        }
+        $type = Seed::searchBlockType();
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare(
+            'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+        )->execute([
+            $type['name'], $type['slug'], $type['category'], $type['icon'],
+            Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
+        ]);
+    }
+
+    /**
      * Per-page social and indexing fields. Added by column check rather than a
      * user_version step, so it is safe to run on every connect and does not
      * compete with other schema versions.
@@ -563,6 +608,118 @@ SQL);
                 $pdo->exec($sql);
             }
         }
+    }
+
+    /** Scheduled publish/unpublish times (UTC, 'Y-m-d H:i:s'). See Scheduler. */
+    private static function ensurePageScheduleColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        foreach (['publish_at', 'unpublish_at'] as $name) {
+            if (!isset($cols[$name])) {
+                $pdo->exec("ALTER TABLE pages ADD COLUMN {$name} TEXT");
+            }
+        }
+    }
+
+    /**
+     * Media Manager: metadata columns on media, folders, and tags. Column and table checks
+     * rather than a user_version step, so it is safe on every connect. Width, height, and the
+     * content hash of older rows are filled later by MediaStore::backfillMeta(), which needs
+     * the configured upload folder.
+     */
+    private static function ensureMediaLibrary(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS media_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    parent_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS media_tags (
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (media_id, tag)
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_tags_tag ON media_tags(tag)');
+
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(media)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        $alters = [
+            'title' => "ALTER TABLE media ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+            'alt' => "ALTER TABLE media ADD COLUMN alt TEXT NOT NULL DEFAULT ''",
+            'caption' => "ALTER TABLE media ADD COLUMN caption TEXT NOT NULL DEFAULT ''",
+            'folder_id' => 'ALTER TABLE media ADD COLUMN folder_id INTEGER',
+            'width' => 'ALTER TABLE media ADD COLUMN width INTEGER',
+            'height' => 'ALTER TABLE media ADD COLUMN height INTEGER',
+            'sha1' => 'ALTER TABLE media ADD COLUMN sha1 TEXT',
+            'updated_at' => 'ALTER TABLE media ADD COLUMN updated_at TEXT',
+        ];
+        foreach ($alters as $name => $sql) {
+            if (!isset($cols[$name])) {
+                $pdo->exec($sql);
+            }
+        }
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_folder ON media(folder_id)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_sha1 ON media(sha1)');
+    }
+
+    /**
+     * Multilingual sites: pages.lang is the page's language code ('' follows the default language)
+     * and pages.translation_group ties the versions of one page together. Added by column check
+     * so it does not compete with other schema versions.
+     */
+    private static function ensurePageLanguageColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['lang'])) {
+            $pdo->exec("ALTER TABLE pages ADD COLUMN lang TEXT NOT NULL DEFAULT ''");
+        }
+        if (!isset($cols['translation_group'])) {
+            $pdo->exec('ALTER TABLE pages ADD COLUMN translation_group INTEGER');
+        }
+    }
+
+    /**
+     * Version history extras, added by column/table check like the page social fields:
+     * a name and a pin on each published version, and server-side draft checkpoints.
+     */
+    private static function ensureHistoryTables(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(page_revisions)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['label'])) {
+            $pdo->exec("ALTER TABLE page_revisions ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+        }
+        if (!isset($cols['pinned'])) {
+            $pdo->exec('ALTER TABLE page_revisions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+        }
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS draft_checkpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'auto',
+    label TEXT NOT NULL DEFAULT '',
+    snapshot_json TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_draft_checkpoints_page ON draft_checkpoints (page_id, id)');
     }
 
     /**
@@ -590,6 +747,54 @@ SQL);
             // Pages published before this column existed were written under their current slug.
             $pdo->exec('UPDATE pages SET published_slug = slug WHERE published_at IS NOT NULL AND archived_at IS NULL');
         }
+    }
+
+    /**
+     * Deploy targets, the files each one last received, and the deploy log. Created on connect,
+     * not by a user_version step, so it does not compete with other schema changes.
+     */
+    private static function ensureDeployTables(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS deploy_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auto INTEGER NOT NULL DEFAULT 0,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    secrets_enc TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS deploy_files (
+    target_id INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    sha1 TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (target_id, path)
+)
+SQL);
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS deploy_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id INTEGER,
+    target_name TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    trigger TEXT NOT NULL DEFAULT 'manual',
+    user_id INTEGER,
+    uploaded INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    details_json TEXT NOT NULL DEFAULT '{}',
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL
+)
+SQL);
     }
 
     private static function tableExists(PDO $pdo, string $table): bool

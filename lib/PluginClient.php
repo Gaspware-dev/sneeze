@@ -32,6 +32,11 @@ class PluginClient
                 'signature' => 'stream(path: string, options?: { method?: string, body?: string, headers?: object }, onEvent?: (event: object) => void): Promise<object[]>',
             ],
             [
+                'name' => 'sneeze.url',
+                'summary' => 'URL of a studio route, correct under a sub-folder install and when the server has no URL rewriting. Use it for links and for fetch() calls that bypass sneeze.api, for example sneeze.url("api/plugin/my-plugin/export"). API 3.',
+                'signature' => '(path: string): string',
+            ],
+            [
                 'name' => 'sneeze.plugin',
                 'summary' => 'The plugin that registered the script.',
                 'signature' => '{ id: string, name: string }',
@@ -100,6 +105,16 @@ class PluginClient
                 'name' => 'sneeze.studio.notify',
                 'summary' => 'Show a toast in the studio.',
                 'signature' => '(message: string, isError?: boolean): void',
+            ],
+            [
+                'name' => 'sneeze.studio.pickMedia',
+                'summary' => 'Open the media library picker (search, folders, upload) and resolve with the chosen item, the same shape as PluginApi::media() items, or null when the person closes it. options.type limits the files shown to image, video, audio, document, or font. Plugin API 3.',
+                'signature' => '(options?: { type?: "image" | "video" | "audio" | "document" | "font" }): Promise<object | null>',
+            ],
+            [
+                'name' => 'sneeze.studio.uploadMedia',
+                'summary' => 'Upload files into the media library with the studio upload queue (progress, size and type checks, duplicate detection). Resolves with the stored items; an item that matched a file already in the library has duplicate: true. options.folderId files them in a folder and options.tags adds tags. Plugin API 3.',
+                'signature' => '(files: File[] | FileList, options?: { folderId?: number, tags?: string[] }): Promise<object[]>',
             ],
             [
                 'name' => 'sneeze.studio.on',

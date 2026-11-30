@@ -1,12 +1,22 @@
-RewriteEngine On
+# Sneeze studio. Works with or without mod_rewrite: without it the studio
+# answers at index.php/... addresses instead of rewritten ones.
+# lib/, views/, plugins/ and tests/ hold their own "deny all" .htaccess, and
+# Sneeze writes one into data/, so they stay private either way.
 
-# Deny direct access to lib and data
-RewriteRule ^lib/ - [F,L]
-RewriteRule ^data/ - [F,L]
-RewriteRule ^views/ - [F,L]
-RewriteRule ^plugins/ - [F,L]
+<IfModule mod_rewrite.c>
+    RewriteEngine On
 
-# Route API and pages through index.php
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule ^ index.php [L,QSA]
+    # Deny direct access to code and runtime data
+    RewriteRule ^(lib|data|views|plugins|tests|docker)(/|$) - [F,L]
+
+    # Route API and pages through index.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+<IfModule !mod_rewrite.c>
+    <IfModule mod_env.c>
+        SetEnv SNEEZE_NO_REWRITE 1
+    </IfModule>
+</IfModule>

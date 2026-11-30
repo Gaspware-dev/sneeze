@@ -47,6 +47,10 @@ class Plugins
         if ($basePath !== '' && $basePath !== '/' && str_starts_with($uri, $basePath)) {
             $uri = substr($uri, strlen($basePath)) ?: '/';
         }
+        // index.php/... addresses (no URL rewriting) route like the rewritten ones.
+        if ($uri === '/index.php' || str_starts_with($uri, '/index.php/')) {
+            $uri = substr($uri, strlen('/index.php')) ?: '/';
+        }
         $uri = '/' . trim($uri, '/');
         if ($uri !== '/') {
             $uri = rtrim($uri, '/');
@@ -303,7 +307,8 @@ class Plugins
                 'Plugin routes are /api/plugin/{id}/{path}. They require a signed-in user. Requests that are not GET require the studio CSRF header. The handler receives the JSON body, the query, and $_FILES.',
                 'A JSON plugin route ends when PHP max_execution_time does, often 30 seconds. sneeze.api has no client timeout. A route with stream: true answers text/event-stream, lifts that limit for the request, and holds one PHP worker until the generator finishes. A reverse proxy can still close the connection. Read it with sneeze.stream.',
                 'GET /api/plugins/reference returns this document. Render it for Plugin API documentation.',
-                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2.',
+                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; every API 1, 2 and 3 plugin keeps working unchanged.',
+                'Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags.',
                 'Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.',
                 'Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.',
             ],
@@ -696,6 +701,7 @@ class Plugins
             $record['booted'] = true;
         } catch (Throwable $e) {
             PluginHooks::forget($id);
+            Deploy::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
             $record['instance'] = null;
@@ -741,6 +747,7 @@ class Plugins
             }
         }
         PluginHooks::forget($id);
+        Deploy::forgetPlugin($id);
         self::forgetRoutes($id);
         Database::pdo()->prepare('DELETE FROM plugin_options WHERE plugin_id = ?')->execute([$id]);
         Database::pdo()->prepare('DELETE FROM plugins WHERE id = ?')->execute([$id]);
@@ -1009,7 +1016,8 @@ class Plugins
         }
     }
 
-    private static function unsafeZipName(string $name): bool
+    /** True for a zip entry name that is empty, absolute, drive-qualified or climbs out with "..". */
+    public static function unsafeZipName(string $name): bool
     {
         $name = str_replace('\\', '/', $name);
         if ($name === '' || str_contains($name, "\0")) {

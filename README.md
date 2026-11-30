@@ -9,7 +9,7 @@ See [PLAN.md](PLAN.md) for the redesign architecture.
 
 - PHP 8.2+ with **PDO SQLite** (`php-sqlite3` / `pdo_sqlite`), DOM, JSON, fileinfo
 - Optional for self-update: **zip** (`php-zip` / `ZipArchive`) — required only when using **Update Sneeze**
-- Apache with `mod_rewrite` (or nginx equivalent), or PHP built-in server for local dev
+- Apache (`mod_rewrite` recommended; without it the studio still works at `/sneeze/index.php/...` addresses), nginx equivalent, or PHP built-in server for local dev
 - PHP write access to the folder where published HTML should land (and the published asset folder)
 
 ## Installation
@@ -132,18 +132,20 @@ return true;
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
 - **Backup on publish** — previous files copied to `sneeze/data/backups/`
 - **Site backup & restore** — Settings → Backup & restore downloads one zip with a consistent snapshot of `sneeze.db` plus studio uploads and thumbnails. Restoring validates the zip (allowed paths only, SQLite integrity check, schema not newer than this install, at least one admin), saves a safety backup of the current site to `sneeze/data/site-backups/` (last 5 kept), swaps the files in, runs migrations, and signs you out. Published HTML, plugin code and `config.json` are not included: run Publish all after restoring
-- **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder. Click a file to see which pages use it; deleting a file that live or draft pages use asks for confirmation first
+- **Media library** — studio uploads stay in `sneeze/data/uploads`. Upload several files at once by drag and drop, paste, or the file picker, with per-file progress, size and type checks, and duplicate detection (an identical file is not stored twice). Organise with folders (nested; deleting one moves its files up) and tags, search by name, title, alt text, caption, or tag, filter by type, and sort. Each file has a title, alt text, caption, dimensions, and a preview for images, video, audio, PDFs, and fonts. Select several files to move, tag, or delete them together, or replace a file's bytes while keeping its URL. Click a file to see which pages use it; deleting a file that live or draft pages use asks for confirmation first. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder. Folders and tags never change a file's URL
 - **Renamed pages** — after changing a published page's slug, the next publish asks whether to leave a small redirect page at the old address (the default, and what Publish all does) or remove the old file
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
 - **SEO** — each published page includes its title and meta description, plus Open Graph and Twitter card tags. Pages can set a social title, a social image, a canonical URL, and "Hide from search engines" (adds `<meta name="robots" content="noindex">` and leaves the page out of `sitemap.xml`). Templates that already output one of these tags keep theirs, and can use `{{page.og_title}}`, `{{page.og_image}}`, `{{page.canonical}}`, and `{{page.robots}}`.
+- **Site search** — every publish writes `search-index.json` (title, address, description and the main text of each published page; pages marked "Hide from search engines and site search" and the 404 page are left out). Add the **Search** block to a page, or tick "Show a search box" in the header settings, and small built-in JavaScript searches that file in the visitor's browser. No server needed
 - **Search engines & AI** — Settings → Search engines & AI generates `robots.txt` (sitemap link, studio folder hidden) or takes your own, blocks chosen AI crawlers and agents (GPTBot, ClaudeBot, Google-Extended, CCBot, PerplexityBot and more), optionally publishes `llms.txt`, and sets a site address for absolute sitemap URLs
+- **Languages** — Settings → Languages takes one language per line (`en English`, `no Norsk`); the first is the default and publishes at the top of the site, every other language publishes under its code (`/no/about.html`, home page `no/index`). Each page is written in one language; the page editor links translations and can create a draft copy for another language. Published pages get `<html lang>`, hreflang links (with `x-default`) and sitemap alternates once a site address is set. The menu shows each reader their own language (custom menus swap in the translation and skip untranslated items). Templates can use `{{#each languages}}` (`code`, `label`, `url`, `current`) and `{{lang.code}}`; the header presets include a language switcher that stays hidden on single-language sites
 - **Custom 404 page** — mark any page as the 404 page and it is also published as `404.html` (noindex, left out of the menu and sitemap). Point your web server's error page at `/404.html`
 - **CMS plugin** — posts and remote sources are a separate plugin with id `cms`. It publishes static files. Visitors never call a CMS
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
-- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 2 (loads API 1 plugins)
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 3 (loads API 1 and 2 plugins)
 
 ## Plugins
 
@@ -151,17 +153,29 @@ Addons are PHP packages an admin enables. They survive **Update Sneeze** because
 
 Each plugin has a `plugin.json` and a class that implements `SneezePlugin`. The only host object it receives is `PluginApi`. Capabilities in the manifest (`site.read`, `site.write`, `studio`, `routes`, `compile`) are the contract for that object.
 
-The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
+The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, `media.updated`, `media.replaced`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
 
 Plugins with the `studio` capability can add a sidebar workspace (`section` is `content`, `site`, `system`, or `plugins`), a side tab, a Write panel, a Media panel, a Settings panel, and a top-bar item. Core catalog hooks require `compile`. A listener that throws is skipped.
 
 Admins can disable a plugin, remove its data, or delete it from the Plugins workspace. A plugin class can also implement `SneezePluginLifecycle` (Plugin API 2) to take part: `onEnable` runs after it is enabled, `onDisable` runs before it is disabled, and `onUninstall` runs before its data is removed or it is deleted, enabled or not, so it can drop its tables and remove files it wrote. Core then deletes the plugin's options. `POST /api/plugins/{id}/uninstall` removes the data and keeps the files; `DELETE /api/plugins/{id}` also deletes `data/plugins/{id}`. If cleanup throws, nothing is removed and the request answers 409; the studio then offers to force it. Plugins written for API 1 still load unchanged.
 
-`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
+`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is [docs/PLUGIN-API.md](docs/PLUGIN-API.md), generated from that payload with `php tools/plugin-api-docs.php > docs/PLUGIN-API.md` (the test suite fails when it is stale) and mirrored on the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
 
 A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
 
-`insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMediaBytes` and `importMediaFromUrl` add files to the media library. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
+`insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMedia`, `importMediaBytes`, and `importMediaFromUrl` add files to the media library (optionally into a folder, with tags, title, and alt text). Plugin API 3 adds the rest of the Media Manager: `media($filter)` searches by folder, tag, type, and text; `mediaItem`, `mediaFolders`, `mediaTags`, and `mediaUsage` read; `updateMedia`, `updateMediaMany`, `replaceMedia`, `deleteMedia`, and the `*MediaFolder` methods write. In the studio, `sneeze.studio.pickMedia()` opens the library picker and `sneeze.studio.uploadMedia()` uploads with the studio queue. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
+
+## Scheduled publishing
+
+Each page has **Publish at** and **Unpublish at** fields (page settings, your local time). The saved draft goes live, or the live file is removed, once the time has passed. Publishing manually clears a pending publish time.
+
+Something has to trigger the check. Use any of:
+
+- **cron (CLI):** `* * * * * php /path/to/sneeze/cron.php` — prints a JSON summary, exits 1 on errors.
+- **URL:** `GET /sneeze/cron/run?token=…` (or `Authorization: Bearer <token>`). The token is in Settings → Scheduled publishing, where it can be regenerated. Use this from a web cron service or a Coolify scheduled task.
+- **Fallback:** with no cron at all, scheduled pages are processed (at most once a minute) while anyone is using the studio. Visitors to the published site do not trigger it, so use cron for anything time-critical.
+
+Docker / Coolify: in Coolify add a **Scheduled Task** on the app, frequency `* * * * *`, command `php /var/www/html/sneeze/cron.php` (the container runs as root there; add `su www-data -s /bin/sh -c '…'` if file ownership matters, since published files should stay writable by `www-data`). With plain Docker, use the host crontab: `* * * * * docker exec -u www-data <container> php /var/www/html/sneeze/cron.php`.
 
 ## Updating Sneeze
 
@@ -188,7 +202,7 @@ The product version lives in the root `VERSION` file (no leading `v`):
 
 `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
 
-Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 2; API 1 plugins still load).
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 3; API 1 and 2 plugins still load).
 
 ## Publish pipeline
 
@@ -232,7 +246,7 @@ Delete the `sneeze/` folder. Your last published HTML files and the published as
 
 ## Apache configuration
 
-If rewrite rules do not work, ensure `AllowOverride All` is set for the directory. The included `.htaccess` routes all requests through `index.php`.
+If rewrite rules do not work, ensure `AllowOverride All` is set for the directory. The included `.htaccess` routes all requests through `index.php`. If Apache has no `mod_rewrite`, the `.htaccess` no longer fails: the studio switches to `/sneeze/index.php/...` addresses on its own. `lib/`, `views/`, `plugins/`, `tests/` and `data/` carry their own deny rules, so they stay private either way.
 
 **Settings → Server rules** edits the published site's `.htaccess` (redirects, the `404.html` page, clean URLs). Saving checks the file for mistakes that would take the site down and keeps earlier versions under `data/backups/htaccess/`. **Check server** asks the live server whether it reads `.htaccess` and whether the studio's `data/` folder is publicly downloadable. On nginx, Caddy, or behind Traefik, the same screen shows equivalent rules generated from the `.htaccess`.
 

@@ -53,7 +53,7 @@ class Compiler
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
                 'header_mode', 'footer_mode', 'header_html', 'footer_html',
                 'disabled_stylesheet_ids', 'disabled_script_ids',
-                'og_title', 'og_image', 'canonical_url', 'noindex',
+                'og_title', 'og_image', 'canonical_url', 'noindex', 'lang',
             ] as $key) {
                 if (array_key_exists($key, $draft)) {
                     $page[$key] = $draft[$key];
@@ -307,8 +307,19 @@ class Compiler
     {
         $webBase = Config::siteWebBase();
         $home = $webBase === '/' ? 'index.html' : $webBase . 'index.html';
+        $multilingual = Languages::enabled();
+        $lang = $multilingual ? Languages::pageLang($page) : '';
+        if ($multilingual && !Languages::isDefault($lang)) {
+            $langHome = Languages::homePage($lang);
+            if ($langHome !== null) {
+                $home = self::pageUrl((string) $langHome['slug'], $webBase);
+            }
+        }
         $pages = [];
         foreach (PageRepository::active() as $item) {
+            if ($multilingual && Languages::pageLang($item) !== $lang) {
+                continue;
+            }
             $url = self::pageUrl($item['slug'], $webBase);
             $pages[] = [
                 'id' => $item['id'],
@@ -344,7 +355,14 @@ class Compiler
                 'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
                 'noindex' => $noindex,
                 'robots' => $noindex ? 'noindex' : '',
+                'alternates' => $multilingual && !empty($page['id']) ? Languages::alternates($page) : [],
             ],
+            'lang' => [
+                'code' => $lang,
+                'label' => $multilingual ? Languages::label($lang) : '',
+                'multilingual' => $multilingual,
+            ],
+            'languages' => $multilingual && !empty($page['id']) ? Languages::switcher($page, $webBase) : [],
             'pages' => $pages,
             'nav' => NavRepository::build($page, $webBase),
         ];
@@ -402,10 +420,20 @@ class Compiler
             }
             $loc = htmlspecialchars($loc, ENT_QUOTES, 'UTF-8');
             $last = htmlspecialchars($last, ENT_QUOTES, 'UTF-8');
-            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod></url>\n";
+            $links = '';
+            foreach (is_array($entry['alternates'] ?? null) ? $entry['alternates'] : [] as $alt) {
+                if (!is_array($alt) || !is_string($alt['hreflang'] ?? null) || !is_string($alt['href'] ?? null)) {
+                    continue;
+                }
+                $links .= '<xhtml:link rel="alternate" hreflang="' . htmlspecialchars($alt['hreflang'], ENT_QUOTES, 'UTF-8')
+                    . '" href="' . htmlspecialchars($alt['href'], ENT_QUOTES, 'UTF-8') . '"/>';
+                $hasAlternates = true;
+            }
+            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$links}</url>\n";
         }
+        $xhtml = !empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            . "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+            . "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"{$xhtml}>\n"
             . $body
             . "</urlset>\n";
     }
@@ -511,6 +539,9 @@ class Compiler
                 $text = '<span class="sneeze-editable" contenteditable="true" data-sneeze-field="text">' . $text . '</span>';
             }
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
+        }
+        if (($type['slug'] ?? '') === 'form') {
+            $data = array_merge($data, FormBlock::context($data));
         }
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
             $data['height'] = 48;
@@ -715,6 +746,9 @@ class Compiler
         }
         $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview);
         $html = MediaStore::applyToDocument($html, $preview, (string) ($page['slug'] ?? 'index'));
+        if (Languages::enabled() && !empty($page['id'])) {
+            $html = $this->setHtmlLang($html, Languages::pageLang($page));
+        }
         if ($meta !== null) {
             $html = $this->injectHeadMeta($html, $meta, $preview);
         }
@@ -723,6 +757,19 @@ class Compiler
         }
         $next = PluginHooks::filter(PluginHooks::COMPILE_HTML, $html, $base);
         return is_string($next) ? $next : $html;
+    }
+
+    /** Set the lang attribute on <html> to the page's language. */
+    private function setHtmlLang(string $html, string $lang): string
+    {
+        if ($lang === '' || !preg_match('/<html\b[^>]*>/i', $html, $m)) {
+            return $html;
+        }
+        $tag = $m[0];
+        $new = preg_match('/\blang\s*=/i', $tag)
+            ? preg_replace('/\blang\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', 'lang="' . $lang . '"', $tag, 1)
+            : preg_replace('/<html\b/i', '<html lang="' . $lang . '"', $tag, 1);
+        return $new === null ? $html : substr_replace($html, $new, (int) strpos($html, $tag), strlen($tag));
     }
 
     /**
@@ -754,6 +801,15 @@ class Compiler
         }
         if ($canonical !== '' && !$has('rel', 'canonical')) {
             $tags[] = '<link rel="canonical" href="' . $esc($canonical) . '">';
+        }
+        // hreflang needs full addresses, so it waits until the site address is known.
+        if (!empty($meta['alternates']) && preg_match('/<link\b[^>]*\bhreflang\s*=/i', $html) !== 1) {
+            foreach ($meta['alternates'] as $alt) {
+                $href = SiteFiles::absolute((string) $alt['path']);
+                if (preg_match('#^https?://#i', $href)) {
+                    $tags[] = '<link rel="alternate" hreflang="' . $esc((string) $alt['hreflang']) . '" href="' . $esc($href) . '">';
+                }
+            }
         }
         $og = [
             'og:type' => 'website',
@@ -796,6 +852,10 @@ class Compiler
      */
     private function compileLanguages(string $html, array $assets): array
     {
+        if (str_contains($html, 'data-sz-search')) {
+            $assets['css'] .= "\n\n/* search */\n" . SiteSearch::css();
+            $assets['jsFoot'] .= "\n\n/* search */\n" . SiteSearch::js();
+        }
         $tool = ToolchainRepository::settings();
         if (!empty($tool['typescript'])) {
             $assets['jsHead'] = TypeScriptCompiler::compile($assets['jsHead']);

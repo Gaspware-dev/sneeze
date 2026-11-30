@@ -31,24 +31,37 @@ class Api
                 Response::error('Setup already complete', 403);
             }
             $body = self::jsonBody();
-            $siteRoot = $body['site_root'] ?? '';
+            $username = self::stringField($body, 'username');
+            $password = self::stringField($body, 'password');
+            // Check the account before anything is saved: a rejected password must not
+            // leave setup marked complete with no user to sign in as.
+            Auth::assertNewAccount($username, $password);
+            $siteRoot = self::stringField($body, 'site_root');
             $pathBrowser->validateSiteRoot($siteRoot);
 
+            $uploadDir = Config::sanitizeUploadDir(self::stringField($body, 'upload_dir', 'uploads'));
+            $user = Auth::createUser($username, $password, 'admin');
             Config::set('site_root', realpath($siteRoot));
-            Config::set('site_web_base', $body['site_web_base'] ?? Config::detectWebBase());
-            Config::set('upload_dir', Config::sanitizeUploadDir((string) ($body['upload_dir'] ?? 'uploads')));
-            Config::set('site_title', $body['site_title'] ?? 'Sneeze Admin');
+            Config::set('site_web_base', Config::normalizeWebBase(self::stringField($body, 'site_web_base', Config::detectWebBase())));
+            Config::set('upload_dir', $uploadDir);
+            Config::set('site_title', Config::normalizeTitle(self::stringField($body, 'site_title', 'Sneeze Admin')));
             Config::set('setup_complete', true);
-            Config::save();
+            try {
+                Config::save();
+            } catch (RuntimeException $e) {
+                // Leave setup re-runnable: no half-created admin without a saved config.
+                Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([(int) $user['id']]);
+                Config::set('setup_complete', false);
+                Response::error($e->getMessage(), 500);
+            }
 
-            $user = Auth::createUser($body['username'] ?? '', $body['password'] ?? '', 'admin');
-            Auth::login($body['username'] ?? '', $body['password'] ?? '');
+            Auth::login($username, $password);
             Response::json(['ok' => true, 'user' => $user]);
         }
 
         if ($uri === '/api/auth/login' && $method === 'POST') {
             $body = self::jsonBody();
-            $user = Auth::login($body['username'] ?? '', $body['password'] ?? '');
+            $user = Auth::login(self::stringField($body, 'username'), self::stringField($body, 'password'));
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
         }
 
@@ -70,7 +83,41 @@ class Api
             Response::error('Setup required', 503);
         }
 
+        if ($uri === '/api/forms/submit' && in_array($method, ['POST', 'OPTIONS'], true)) {
+            Forms::handleSubmit();
+        }
+
         $user = Auth::requireAuth();
+        Scheduler::maybeRun();
+
+        if ($uri === '/api/forms/submissions' && $method === 'GET') {
+            Response::json(Forms::list(isset($_GET['form']) ? (string) $_GET['form'] : null));
+        }
+
+        if (preg_match('#^/api/forms/submissions/(\d+)$#', $uri, $m)) {
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                Forms::markRead((int) $m[1]);
+                Response::json(['ok' => true]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                Forms::delete((int) $m[1]);
+                Auth::audit((int) $user['id'], 'delete_form_submission', (string) $m[1]);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if ($uri === '/api/forms/settings') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(['settings' => Forms::settings()]);
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                Response::json(['settings' => Forms::saveSettings(self::jsonBody())]);
+            }
+        }
 
         if ($uri === '/api/auth/password' && $method === 'POST') {
             Auth::verifyCsrf();
@@ -128,6 +175,7 @@ class Api
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
+            Auth::audit((int) $user['id'], 'plugin_settings', $m[1]);
             Response::json(['settings' => $settings]);
         }
 
@@ -196,6 +244,14 @@ class Api
             Response::json(['page' => $page]);
         }
 
+        if (preg_match('#^/api/pages/(\d+)/translate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $page = Languages::translate((int) $m[1], (string) ($body['lang'] ?? ''));
+            Auth::audit((int) $user['id'], 'translate_page', $page['slug']);
+            Response::json(['page' => $page]);
+        }
+
         if (preg_match('#^/api/pages/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $id = (int) $m[1];
@@ -237,6 +293,15 @@ class Api
             Response::html($html);
         }
 
+        if (preg_match('#^/api/pages/(\d+)/link-check$#', $uri, $m) && $method === 'GET') {
+            Response::json(['pages' => [(new LinkChecker())->checkPage((int) $m[1])]]);
+        }
+
+        if ($uri === '/api/link-check' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['pages' => (new LinkChecker())->checkAll()]);
+        }
+
         if (preg_match('#^/api/pages/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
@@ -255,6 +320,64 @@ class Api
             Auth::verifyCsrf();
             $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
             Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id'], $oldSlugAction));
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/meta$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $label = array_key_exists('label', $body) ? (string) $body['label'] : null;
+            $pinned = array_key_exists('pinned', $body) ? (bool) $body['pinned'] : null;
+            Response::json(['revision' => PageHistory::setRevisionMeta((int) $m[1], (int) $m[2], $label, $pinned)]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/compare/(\d+)$#', $uri, $m) && $method === 'GET') {
+            Response::json(['compare' => PageHistory::compare((int) $m[1], (int) $m[2], (int) $m[3])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints$#', $uri, $m) && $method === 'GET') {
+            Response::json(['checkpoints' => PageHistory::checkpoints((int) $m[1])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $label = (string) (self::jsonBody()['label'] ?? '');
+            PageRepository::get((int) $m[1], false);
+            PageHistory::checkpoint((int) $m[1], PageHistory::KIND_MANUAL, (int) $user['id'], $label, true);
+            Response::json(['checkpoints' => PageHistory::checkpoints((int) $m[1])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints/(\d+)$#', $uri, $m) && $method === 'GET') {
+            Response::json(['checkpoint' => PageHistory::checkpointRow((int) $m[1], (int) $m[2])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Response::json(PageHistory::restoreCheckpoint((int) $m[1], (int) $m[2], (int) $user['id']));
+        }
+
+        if ($uri === '/api/site/restore-points' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['restore_points' => PageHistory::restorePoints()]);
+        }
+
+        if ($uri === '/api/site/rollback' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['plan' => Publisher::planSiteRestore((string) ($_GET['at'] ?? ''))]);
+        }
+
+        if ($uri === '/api/site/rollback' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            if (($body['confirm'] ?? '') !== 'rollback') {
+                Response::error('Site rollback not confirmed');
+            }
+            @set_time_limit(0);
+            Response::json((new Publisher())->restoreSiteAt(
+                Publisher::normalizeRestoreTime($body['at'] ?? ''),
+                (int) $user['id'],
+                Publisher::oldSlugAction($body['old_slug_action'] ?? null)
+            ));
         }
 
         if ($uri === '/api/publish-all' && $method === 'POST') {
@@ -433,46 +556,8 @@ class Api
             Response::json(['ok' => true]);
         }
 
-        $media = new MediaStore();
-
-        if ($uri === '/api/media' && $method === 'GET') {
-            Response::json(['items' => $media->list()]);
-        }
-
-        if ($uri === '/api/media' && $method === 'POST') {
-            Auth::verifyCsrf();
-            if (!isset($_FILES['file'])) {
-                Response::error('file required');
-            }
-            $item = $media->upload($_FILES['file'], (int) $user['id']);
-            Auth::audit((int) $user['id'], 'upload', $item['path']);
-            Response::json(['item' => $item]);
-        }
-
-        if (preg_match('#^/api/media/(\d+)/usage$#', $uri, $m) && $method === 'GET') {
-            Response::json(['used_on' => MediaStore::usage((int) $m[1])]);
-        }
-
-        if (preg_match('#^/api/media/(\d+)$#', $uri, $m) && $method === 'DELETE') {
-            Auth::verifyCsrf();
-            $media->delete((int) $m[1], (bool) (self::jsonBody()['force'] ?? false));
-            Auth::audit((int) $user['id'], 'delete_media', $m[1]);
-            Response::json(['ok' => true]);
-        }
-
-        if (preg_match('#^/api/media/file/(\d+)$#', $uri, $m) && $method === 'GET') {
-            $media->stream((int) $m[1]);
-        }
-
-        if (preg_match('#^/api/media/thumb/(\d+)$#', $uri, $m) && $method === 'GET') {
-            $thumb = Config::dataDir() . '/thumbs/' . $m[1] . '.jpg';
-            if (!is_file($thumb)) {
-                http_response_code(404);
-                exit;
-            }
-            header('Content-Type: image/jpeg');
-            readfile($thumb);
-            exit;
+        if (str_starts_with($uri, '/api/media')) {
+            self::handleMedia($method, $uri, $user);
         }
 
         if ($uri === '/api/import/html' && $method === 'POST') {
@@ -533,7 +618,12 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             $body = self::jsonBody();
-            $newUser = Auth::createUser($body['username'] ?? '', $body['password'] ?? '', $body['role'] ?? 'editor');
+            $newUser = Auth::createUser(
+                self::stringField($body, 'username'),
+                self::stringField($body, 'password'),
+                self::stringField($body, 'role', 'editor')
+            );
+            Auth::audit((int) $user['id'], 'create_user', $newUser['username'] . ' (' . $newUser['role'] . ')');
             Response::json(['user' => $newUser]);
         }
 
@@ -554,7 +644,7 @@ class Api
                 Response::error('Cannot delete yourself');
             }
             $admins = (int) Database::pdo()->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn();
-            $stmt = Database::pdo()->prepare('SELECT role FROM users WHERE id = ?');
+            $stmt = Database::pdo()->prepare('SELECT username, role FROM users WHERE id = ?');
             $stmt->execute([$id]);
             $target = $stmt->fetch();
             if (!$target) {
@@ -564,6 +654,7 @@ class Api
                 Response::error('Cannot delete last admin');
             }
             Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
+            Auth::audit((int) $user['id'], 'delete_user', (string) $target['username']);
             Response::json(['ok' => true]);
         }
 
@@ -571,12 +662,37 @@ class Api
             self::handleServer($method, $uri, $user);
         }
 
+        if ($uri === '/api/deploy' || str_starts_with($uri, '/api/deploy/')) {
+            self::handleDeploy($method, $uri, $user);
+        }
+
         if ($uri === '/api/settings' && $method === 'GET') {
             Auth::requireAdmin();
-            $settings = Config::all();
-            $settings['version'] = Version::current();
-            $settings['image_support'] = ImageOptimizer::support();
-            Response::json(['settings' => $settings]);
+            Response::json(['settings' => self::settingsPayload()]);
+        }
+
+        if ($uri === '/api/schedule' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['schedule' => Scheduler::status() + ['token' => Scheduler::token()]]);
+        }
+
+        if ($uri === '/api/schedule/token' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Scheduler::regenerateToken();
+            Response::json(['schedule' => Scheduler::status() + ['token' => Scheduler::token()]]);
+        }
+
+        if ($uri === '/api/languages' && $method === 'GET') {
+            Response::json(['languages' => Languages::settings()]);
+        }
+
+        if ($uri === '/api/languages' && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $settings = Languages::save(self::jsonBody());
+            Auth::audit((int) $user['id'], 'languages', implode(',', array_column($settings['items'], 'code')));
+            Response::json(['languages' => $settings]);
         }
 
         if ($uri === '/api/site-files' && $method === 'GET') {
@@ -699,20 +815,21 @@ class Api
             Auth::requireAdmin();
             $body = self::jsonBody();
             if (isset($body['site_root'])) {
-                $pathBrowser->validateSiteRoot($body['site_root']);
-                Config::set('site_root', realpath($body['site_root']));
+                $siteRoot = self::stringField($body, 'site_root');
+                $pathBrowser->validateSiteRoot($siteRoot);
+                Config::set('site_root', realpath($siteRoot));
             }
             if (isset($body['site_web_base'])) {
-                Config::set('site_web_base', $body['site_web_base']);
+                Config::set('site_web_base', Config::normalizeWebBase(self::stringField($body, 'site_web_base')));
             }
             if (isset($body['upload_dir'])) {
-                Config::set('upload_dir', Config::sanitizeUploadDir((string) $body['upload_dir']));
+                Config::set('upload_dir', Config::sanitizeUploadDir(self::stringField($body, 'upload_dir')));
             }
             if (isset($body['backup_retention'])) {
-                Config::set('backup_retention', max(1, (int) $body['backup_retention']));
+                Config::set('backup_retention', max(1, min(500, (int) $body['backup_retention'])));
             }
             if (isset($body['site_title'])) {
-                Config::set('site_title', $body['site_title']);
+                Config::set('site_title', Config::normalizeTitle(self::stringField($body, 'site_title')));
             }
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
@@ -727,13 +844,64 @@ class Api
                 Config::set('image_max_width', Config::normalizeImageMaxWidth($body['image_max_width']));
             }
             Config::save();
-            $settings = Config::all();
-            $settings['version'] = Version::current();
-            $settings['image_support'] = ImageOptimizer::support();
-            Response::json(['settings' => $settings]);
+            Auth::audit((int) $user['id'], 'save_settings', implode(', ', array_keys($body)));
+            Response::json(['settings' => self::settingsPayload()]);
         }
 
         Response::error('Not found', 404);
+    }
+
+    /**
+     * Last resort for an exception no route caught: answer JSON instead of a PHP
+     * error page. Validation errors keep their message; anything unexpected is
+     * logged and reported without internals (no SQL or stack traces).
+     */
+    public static function failed(Throwable $e): void
+    {
+        if ($e instanceof PluginException || $e instanceof InvalidArgumentException) {
+            $status = 400;
+            $message = $e->getMessage();
+        } elseif ($e instanceof RuntimeException && !$e instanceof PDOException) {
+            $status = 500;
+            $message = $e->getMessage();
+        } else {
+            $status = 500;
+            $message = 'Internal error. See the PHP error log.';
+        }
+        error_log('Sneeze API: ' . get_class($e) . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        if (headers_sent()) {
+            return;
+        }
+        Response::error($message !== '' ? $message : 'Request failed', $status);
+    }
+
+    /** Settings as the Settings workspace reads them. */
+    private static function settingsPayload(): array
+    {
+        $settings = Config::all();
+        $settings['version'] = Version::current();
+        $settings['image_support'] = ImageOptimizer::support();
+        return $settings;
+    }
+
+    /**
+     * A string from the JSON body. Numbers are accepted as text; arrays, objects
+     * and other types are rejected instead of being cast to "Array".
+     */
+    private static function stringField(array $body, string $key, string $default = ''): string
+    {
+        if (!array_key_exists($key, $body) || $body[$key] === null) {
+            return $default;
+        }
+        $value = $body[$key];
+        if (is_string($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+        Response::error($key . ' must be text');
+        return $default;
     }
 
     /** Settings → Server rules: the site's .htaccess and its nginx/Caddy/Traefik equivalents. */
@@ -777,6 +945,272 @@ class Api
         }
 
         Response::error('Not found', 404);
+    }
+
+    /** Settings → Deploy: targets, test connection, deploy now, and the deploy log. */
+    private static function handleDeploy(string $method, string $uri, array $user): void
+    {
+        Auth::requireAdmin();
+
+        if ($uri === '/api/deploy' && $method === 'GET') {
+            Response::json([
+                'types' => Deploy::typeCatalog(),
+                'targets' => Deploy::all(),
+                'log' => Deployer::log(null, 30),
+            ]);
+        }
+
+        if ($uri === '/api/deploy/log' && $method === 'GET') {
+            $target = isset($_GET['target_id']) ? (int) $_GET['target_id'] : null;
+            Response::json(['log' => Deployer::log($target, (int) ($_GET['limit'] ?? 30))]);
+        }
+
+        if (preg_match('#^/api/deploy/log/(\d+)$#', $uri, $m) && $method === 'GET') {
+            try {
+                Response::json(['entry' => Deployer::logEntry((int) $m[1])]);
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 404);
+            }
+        }
+
+        if ($uri === '/api/deploy/targets' && $method === 'POST') {
+            Auth::verifyCsrf();
+            try {
+                $target = Deploy::save(self::jsonBody(), null);
+            } catch (InvalidArgumentException | DeployException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'deploy_target_add', $target['name']);
+            Response::json(['target' => $target], 201);
+        }
+
+        if ($uri === '/api/deploy/test' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $id = isset($body['id']) ? (int) $body['id'] : null;
+            try {
+                $row = $id !== null ? Deploy::row($id) : [];
+                $target = Deploy::instance(
+                    $id,
+                    is_array($body['config'] ?? null) ? $body['config'] : [],
+                    isset($body['type']) ? (string) $body['type'] : null
+                );
+                Response::json(['ok' => true, 'message' => $target->test()]);
+            } catch (InvalidArgumentException | DeployException $e) {
+                Response::json(['ok' => false, 'message' => Deploy::redact($e->getMessage(), $row ?? [])]);
+            }
+        }
+
+        if ($uri === '/api/deploy/run' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            try {
+                $results = Deployer::run(
+                    isset($body['target_id']) ? (int) $body['target_id'] : null,
+                    'manual',
+                    (int) $user['id'],
+                    !empty($body['full'])
+                );
+            } catch (InvalidArgumentException | DeployException $e) {
+                Response::error($e->getMessage());
+            }
+            Response::json(['results' => $results, 'targets' => Deploy::all(), 'log' => Deployer::log(null, 30)]);
+        }
+
+        if (preg_match('#^/api/deploy/targets/(\d+)$#', $uri, $m)) {
+            $id = (int) $m[1];
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                try {
+                    $target = Deploy::save(self::jsonBody(), $id);
+                } catch (InvalidArgumentException | DeployException $e) {
+                    Response::error($e->getMessage());
+                }
+                Auth::audit((int) $user['id'], 'deploy_target_save', $target['name']);
+                Response::json(['target' => $target]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                try {
+                    $name = Deploy::row($id)['name'];
+                    Deploy::remove($id);
+                } catch (InvalidArgumentException $e) {
+                    Response::error($e->getMessage(), 404);
+                }
+                Auth::audit((int) $user['id'], 'deploy_target_delete', (string) $name);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        Response::error('Not found', 404);
+    }
+
+    /**
+     * Media Manager routes. Every signed-in user may manage media; writes need the CSRF header.
+     *
+     * @param array<string, mixed> $user
+     */
+    private static function handleMedia(string $method, string $uri, array $user): void
+    {
+        $media = new MediaStore();
+        $userId = (int) $user['id'];
+
+        if ($uri === '/api/media' && $method === 'GET') {
+            if ($_GET === []) {
+                Response::json(['items' => $media->list()]);
+            }
+            Response::json($media->query(self::mediaFilter($_GET)));
+        }
+
+        if ($uri === '/api/media/library' && $method === 'GET') {
+            MediaStore::backfillMeta();
+            $total = (int) Database::pdo()->query('SELECT COUNT(*) FROM media')->fetchColumn();
+            $unfiled = (int) Database::pdo()->query('SELECT COUNT(*) FROM media WHERE folder_id IS NULL')->fetchColumn();
+            Response::json([
+                'folders' => MediaStore::folders(),
+                'tags' => MediaStore::tags(),
+                'limits' => MediaStore::limits(),
+                'counts' => ['all' => $total, 'unfiled' => $unfiled],
+            ]);
+        }
+
+        if ($uri === '/api/media' && $method === 'POST') {
+            Auth::verifyCsrf();
+            if (!isset($_FILES['file']) || !is_array($_FILES['file'])) {
+                Response::error('file required');
+            }
+            $meta = [
+                'folder_id' => $_POST['folder_id'] ?? null,
+                'tags' => (string) ($_POST['tags'] ?? ''),
+                'title' => (string) ($_POST['title'] ?? ''),
+                'alt' => (string) ($_POST['alt'] ?? ''),
+                'dedupe' => ($_POST['allow_duplicate'] ?? '') !== '1',
+            ];
+            $item = $media->upload($_FILES['file'], $userId, $meta);
+            if (empty($item['duplicate'])) {
+                Auth::audit($userId, 'upload', $item['path']);
+            }
+            Response::json(['item' => $item, 'duplicate' => !empty($item['duplicate'])]);
+        }
+
+        if ($uri === '/api/media/bulk' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $ids = is_array($body['ids'] ?? null) ? $body['ids'] : [];
+            if ($ids === []) {
+                Response::error('ids required');
+            }
+            $action = (string) ($body['action'] ?? '');
+            if ($action === 'delete') {
+                $deleted = $media->deleteMany($ids, (bool) ($body['force'] ?? false));
+                foreach ($deleted as $id) {
+                    Auth::audit($userId, 'delete_media', (string) $id);
+                }
+                Response::json(['deleted' => $deleted]);
+            }
+            $data = match ($action) {
+                'move' => ['folder_id' => $body['folder_id'] ?? null],
+                'tag' => ['add_tags' => $body['tags'] ?? []],
+                'untag' => ['remove_tags' => $body['tags'] ?? []],
+                default => null,
+            };
+            if ($data === null) {
+                Response::error('action must be move, tag, untag, or delete');
+            }
+            Response::json(['items' => $media->updateMany($ids, $data)]);
+        }
+
+        if ($uri === '/api/media/folders' && $method === 'GET') {
+            Response::json(['folders' => MediaStore::folders()]);
+        }
+
+        if ($uri === '/api/media/folders' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $parent = isset($body['parent_id']) && (int) $body['parent_id'] > 0 ? (int) $body['parent_id'] : null;
+            Response::json(['folder' => MediaStore::createFolder((string) ($body['name'] ?? ''), $parent)]);
+        }
+
+        if (preg_match('#^/api/media/folders/(\d+)$#', $uri, $m)) {
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                Response::json(['folder' => MediaStore::updateFolder((int) $m[1], self::jsonBody())]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                MediaStore::deleteFolder((int) $m[1]);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if ($uri === '/api/media/tags' && $method === 'GET') {
+            Response::json(['tags' => MediaStore::tags()]);
+        }
+
+        if (preg_match('#^/api/media/(\d+)/usage$#', $uri, $m) && $method === 'GET') {
+            Response::json(['used_on' => MediaStore::usage((int) $m[1])]);
+        }
+
+        if (preg_match('#^/api/media/(\d+)/replace$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            if (!isset($_FILES['file']) || !is_array($_FILES['file'])) {
+                Response::error('file required');
+            }
+            $item = $media->replace((int) $m[1], $_FILES['file'], $userId);
+            Auth::audit($userId, 'replace_media', $item['path']);
+            Response::json(['item' => $item]);
+        }
+
+        if (preg_match('#^/api/media/(\d+)$#', $uri, $m)) {
+            if ($method === 'GET') {
+                Response::json(['item' => $media->get((int) $m[1])]);
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                Response::json(['item' => $media->update((int) $m[1], self::jsonBody())]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                $media->delete((int) $m[1], (bool) (self::jsonBody()['force'] ?? false));
+                Auth::audit($userId, 'delete_media', $m[1]);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if (preg_match('#^/api/media/file/(\d+)$#', $uri, $m) && $method === 'GET') {
+            $media->stream((int) $m[1]);
+        }
+
+        if (preg_match('#^/api/media/thumb/(\d+)$#', $uri, $m) && $method === 'GET') {
+            $media->streamThumb((int) $m[1]);
+        }
+    }
+
+    /**
+     * Query-string filter for GET /api/media. Keys match MediaStore::query().
+     *
+     * @param array<string, mixed> $query
+     * @return array<string, mixed>
+     */
+    private static function mediaFilter(array $query): array
+    {
+        $filter = [];
+        if (isset($query['folder']) && $query['folder'] !== '' && $query['folder'] !== 'all') {
+            $filter['folder_id'] = $query['folder'] === 'none' ? 0 : (int) $query['folder'];
+            $filter['recursive'] = ($query['recursive'] ?? '') === '1';
+        }
+        foreach (['type', 'q', 'sort', 'limit', 'offset'] as $key) {
+            if (isset($query[$key]) && is_scalar($query[$key]) && $query[$key] !== '') {
+                $filter[$key] = (string) $query[$key];
+            }
+        }
+        if (isset($query['tag'])) {
+            $filter['tag'] = is_array($query['tag']) ? $query['tag'] : (string) $query['tag'];
+        }
+        if (isset($query['ids']) && is_string($query['ids'])) {
+            $filter['ids'] = explode(',', $query['ids']);
+        }
+        return $filter;
     }
 
     private static function jsonBody(): array

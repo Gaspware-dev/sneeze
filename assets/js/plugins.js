@@ -72,6 +72,12 @@ function studioBridge(host) {
     notify(message, isError = false) {
       host.notify(message, !!isError);
     },
+    pickMedia(options) {
+      return host.pickMedia(options);
+    },
+    uploadMedia(files, options) {
+      return host.uploadMedia(files, options);
+    },
     on(event, fn) {
       const set = studioListeners[event];
       if (!set || typeof fn !== 'function') return () => {};
@@ -97,6 +103,7 @@ async function bootScript(contribution, studio) {
       await mod.default({
         api,
         stream,
+        url: apiUrl,
         plugin: { id: contribution.plugin_id, name: contribution.plugin_name },
         studio,
       });
@@ -111,7 +118,7 @@ export async function mountPlugins(host) {
   resetStudioEvents();
   clearPluginUi();
   const studio = studioBridge(host);
-  window.Sneeze = { api, stream, studio };
+  window.Sneeze = { api, stream, url: apiUrl, studio };
 
   let payload;
   try {

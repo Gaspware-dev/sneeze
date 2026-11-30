@@ -22,8 +22,8 @@ class Publisher
         }
         $result = $this->publishPageWithoutFeeds($pageId, $userId, $oldSlugAction);
         $this->writeSitemap('page');
-        $this->finishPublish('page', $userId, [$pageId]);
-        return $result;
+        $deploy = $this->finishPublish('page', $userId, [$pageId]);
+        return $deploy === [] ? $result : $result + ['deploy' => $deploy];
     }
 
     public function publishAll(?int $userId = null): array
@@ -36,8 +36,8 @@ class Publisher
             $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
         }
         $this->writeSitemap('all');
-        $this->finishPublish('all', $userId, $pageIds);
-        return ['ok' => true, 'pages' => $results];
+        $deploy = $this->finishPublish('all', $userId, $pageIds);
+        return ['ok' => true, 'pages' => $results] + ($deploy === [] ? [] : ['deploy' => $deploy]);
     }
 
     /**
@@ -60,6 +60,8 @@ class Publisher
         $snapshot = $revision['snapshot'];
         $skipped = 0;
         if (is_array($snapshot)) {
+            // The draft about to be replaced stays recoverable from the Drafts list.
+            PageHistory::checkpoint($pageId, PageHistory::KIND_BEFORE_RESTORE, $userId, 'Before rolling back to version ' . $revisionId, true);
             $skipped = PageRepository::restoreDraft($pageId, $snapshot);
             $snapshot = PageRepository::draftSnapshot($pageId);
         }
@@ -73,7 +75,8 @@ class Publisher
         $moved = $this->settleSlug($page, $oldSlugAction);
         $this->writeSitemap('rollback');
         Auth::audit($userId ?? 0, 'rollback', $relative . '#' . $revisionId);
-        return [
+        $deploy = Deployer::auto('rollback', $userId);
+        return ($deploy === [] ? [] : ['deploy' => $deploy]) + [
             'ok' => true,
             'path' => $relative,
             'url' => Compiler::pageUrl((string) $page['slug']),
@@ -84,6 +87,74 @@ class Publisher
             'page' => PageRepository::get($pageId, false),
             'revisions' => PageRepository::revisions($pageId),
         ];
+    }
+
+    /** Accept 'YYYY-MM-DD HH:MM[:SS]' (UTC, a T separator or a trailing Z are fine) and return it as SQLite datetime text. */
+    public static function normalizeRestoreTime(mixed $value): string
+    {
+        $text = trim((string) $value);
+        if (!preg_match('/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?(?:\.\d+)?Z?$/', $text, $m)) {
+            Response::error('Choose a date and time to restore to');
+        }
+        return $m[1] . ' ' . $m[2] . (($m[3] ?? '') !== '' ? $m[3] : ':59');
+    }
+
+    /**
+     * What a site rollback to $at (UTC) would do: for each page that is not archived, the newest
+     * published version made at or before $at. Pages already live on that version are unchanged,
+     * pages first published after $at have no version to go back to and are left as they are.
+     *
+     * @return array{at: string, restore: list<array<string, mixed>>, unchanged: int, skipped: list<array<string, mixed>>}
+     */
+    public static function planSiteRestore(string $at): array
+    {
+        $at = self::normalizeRestoreTime($at);
+        $pdo = Database::pdo();
+        $pick = $pdo->prepare('SELECT id, created_at, label, html FROM page_revisions WHERE page_id = ? AND created_at <= ? ORDER BY id DESC LIMIT 1');
+        $latest = $pdo->prepare('SELECT id, html FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 1');
+        $plan = ['at' => $at, 'restore' => [], 'unchanged' => 0, 'skipped' => []];
+        foreach (PageRepository::active() as $page) {
+            $pageId = (int) $page['id'];
+            $latest->execute([$pageId]);
+            $live = $latest->fetch();
+            if (!$live) {
+                continue;
+            }
+            $pick->execute([$pageId, $at]);
+            $rev = $pick->fetch();
+            $entry = ['page_id' => $pageId, 'title' => (string) $page['title'], 'slug' => (string) $page['slug']];
+            if (!$rev) {
+                $plan['skipped'][] = $entry + ['reason' => 'First published after this time'];
+            } elseif ((int) $rev['id'] === (int) $live['id'] || $rev['html'] === $live['html']) {
+                $plan['unchanged']++;
+            } else {
+                $plan['restore'][] = $entry + ['revision_id' => (int) $rev['id'], 'version_time' => (string) $rev['created_at'], 'label' => (string) $rev['label']];
+            }
+        }
+        return $plan;
+    }
+
+    /**
+     * Roll every page back to how it was live at $at. Each page is restored like a single
+     * rollback (live HTML and draft, with a new revision so it can be undone page by page).
+     *
+     * @return array<string, mixed>
+     */
+    public function restoreSiteAt(string $at, ?int $userId = null, string $oldSlugAction = self::OLD_SLUG_REDIRECT): array
+    {
+        $plan = self::planSiteRestore($at);
+        $done = [];
+        $failed = [];
+        foreach ($plan['restore'] as $entry) {
+            try {
+                $result = $this->restoreRevision((int) $entry['page_id'], (int) $entry['revision_id'], $userId, $oldSlugAction);
+                $done[] = $entry + ['draft_restored' => $result['draft_restored'], 'skipped_blocks' => $result['skipped_blocks']];
+            } catch (Throwable $e) {
+                $failed[] = $entry + ['error' => $e->getMessage()];
+            }
+        }
+        Auth::audit($userId ?? 0, 'site_rollback', $plan['at']);
+        return ['ok' => $failed === [], 'at' => $plan['at'], 'restored' => $done, 'failed' => $failed, 'unchanged' => $plan['unchanged'], 'skipped' => $plan['skipped']];
     }
 
     /**
@@ -126,18 +197,21 @@ class Publisher
             'path' => $relative,
             'user_id' => $user ? (int) $user['id'] : null,
         ]);
+        Deployer::auto('unpublish', $user ? (int) $user['id'] : null);
     }
 
     /**
      * @param list<int> $pageIds
+     * @return list<array<string, mixed>> deploy results for targets that deploy automatically
      */
-    private function finishPublish(string $scope, ?int $userId, array $pageIds): void
+    private function finishPublish(string $scope, ?int $userId, array $pageIds): array
     {
         PluginHooks::action(PluginHooks::PUBLISH_FINISHED, [
             'scope' => $scope,
             'user_id' => $userId,
             'page_ids' => array_values($pageIds),
         ]);
+        return Deployer::auto('publish', $userId);
     }
 
     private function writeSitemap(string $scope): void
@@ -148,10 +222,18 @@ class Publisher
             if (!empty($page['noindex']) || (int) $page['id'] === $notFound) {
                 continue;
             }
-            $entries[] = [
+            $entry = [
                 'loc' => SiteFiles::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? '')))),
                 'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
             ];
+            // Translations list each other, so search engines serve the right language.
+            foreach (Languages::alternates($page) as $alt) {
+                $entry['alternates'][] = [
+                    'hreflang' => $alt['hreflang'],
+                    'href' => SiteFiles::absolute($alt['path']),
+                ];
+            }
+            $entries[] = $entry;
         }
         $filtered = PluginHooks::filter(PluginHooks::SITEMAP_URLS, $entries, ['scope' => $scope]);
         if (!is_array($filtered)) {
@@ -159,6 +241,7 @@ class Publisher
         }
         $this->writeSiteFile('sitemap.xml', (new Compiler())->compileSitemap($filtered));
         SiteFiles::writeTextFiles($this);
+        SiteSearch::write($this);
     }
 
     /**
@@ -252,10 +335,6 @@ class Publisher
             . "</head>\n<body>\n"
             . '<p>This page has moved to <a href="' . $e($href) . '">' . $e($label) . "</a>.</p>\n"
             . "</body>\n</html>\n";
-        $full = $this->siteFile($fromPath);
-        if ($full !== null && is_file($full) && file_get_contents($full) === $html) {
-            return;
-        }
         $this->writeSiteFile($fromPath, $html);
     }
 
@@ -294,15 +373,19 @@ class Publisher
         return $result;
     }
 
+    /**
+     * Write a file under the site root: back up the old one, then rename the new one into place.
+     * A file that already holds exactly this content is left alone, so republishing an unchanged
+     * page neither touches it nor pushes older backups out of the retention window.
+     */
     public function writeSiteFile(string $relativePath, string $content): void
     {
         $full = $this->resolvePath($relativePath);
-        $dir = dirname($full);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
 
         if (is_file($full)) {
+            if (filesize($full) === strlen($content) && file_get_contents($full) === $content) {
+                return;
+            }
             $this->backup($relativePath, $full);
         }
 
@@ -331,36 +414,31 @@ class Publisher
         }
     }
 
+    /**
+     * Absolute path for a file under the site root, creating its folder when needed.
+     * Rejects "..", empty paths and anything that resolves outside the site root.
+     */
     public function resolvePath(string $relativePath): string
     {
-        $relativePath = str_replace('\\', '/', $relativePath);
-        $relativePath = ltrim($relativePath, '/');
-        if ($relativePath === '' || str_contains($relativePath, '..')) {
+        $full = $this->siteFile($relativePath);
+        if ($full === null) {
+            $relative = ltrim(str_replace('\\', '/', $relativePath), '/');
+            $dir = dirname(Config::siteRoot() . '/' . $relative);
+            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new PluginException('Could not create folder for ' . $relative);
+            }
+            $full = $this->siteFile($relativePath);
+        }
+        if ($full === null) {
             throw new PluginException('Invalid path');
         }
-
-        $siteRoot = Config::siteRoot();
-        $full = $siteRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
-        $dir = dirname($full);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
-        $realDir = realpath($dir);
-        $root = realpath($siteRoot);
-        if ($realDir === false || $root === false) {
-            throw new PluginException('Invalid path');
-        }
-        $resolved = $realDir . DIRECTORY_SEPARATOR . basename($full);
-        if (!str_starts_with($resolved, $root)) {
-            throw new PluginException('Path traversal denied');
-        }
-        return $resolved;
+        return $full;
     }
 
     /**
      * Absolute path of a published file. Null when its directory does not exist yet.
      */
-    private function siteFile(string $relativePath): ?string
+    public function siteFile(string $relativePath): ?string
     {
         $relativePath = str_replace('\\', '/', $relativePath);
         $relativePath = ltrim($relativePath, '/');

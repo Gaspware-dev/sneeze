@@ -128,12 +128,14 @@ class NavRepository
         foreach (PageRepository::active() as $page) {
             $active[(int) $page['id']] = $page;
         }
+        // Multilingual sites show each reader the menu in their own language.
+        $lang = Languages::enabled() ? Languages::pageLang($currentPage) : null;
 
         if ($settings['mode'] !== 'custom') {
             $out = [];
             $notFound = SiteFiles::notFoundPageId();
             foreach ($active as $page) {
-                if ((int) $page['id'] === $notFound) {
+                if ((int) $page['id'] === $notFound || ($lang !== null && Languages::pageLang($page) !== $lang)) {
                     continue;
                 }
                 $out[] = self::item($page, '', [], $currentPage, $webBase);
@@ -141,19 +143,23 @@ class NavRepository
             return $out;
         }
 
-        return self::buildItems($settings['items'], $active, $currentPage, $webBase);
+        return self::buildItems($settings['items'], $active, $currentPage, $webBase, $lang);
     }
 
-    private static function buildItems(array $items, array $active, array $currentPage, string $webBase): array
+    private static function buildItems(array $items, array $active, array $currentPage, string $webBase, ?string $lang = null): array
     {
         $out = [];
         foreach ($items as $item) {
-            $children = self::buildItems($item['children'] ?? [], $active, $currentPage, $webBase);
+            $children = self::buildItems($item['children'] ?? [], $active, $currentPage, $webBase, $lang);
             if (($item['type'] ?? 'page') === 'link') {
                 $out[] = self::linkItem($item, $children);
                 continue;
             }
             $page = $active[(int) $item['page_id']] ?? null;
+            if ($page !== null && $lang !== null && Languages::pageLang($page) !== $lang) {
+                // The menu lists pages once; show this reader's translation, or skip the item.
+                $page = Languages::versionIn($page, $lang);
+            }
             if ($page === null) {
                 // Archived or deleted page: keep its subitems visible one level up.
                 foreach ($children as $child) {
