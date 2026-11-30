@@ -45,7 +45,45 @@ class SiteSearch
             }
             $entries[] = $entry;
         }
-        return $entries;
+        return self::pluginEntries($entries, $multilingual);
+    }
+
+    /**
+     * Let plugins add entries (search.entries). Entries without a title or URL, and entries
+     * marked noindex, are dropped; the rest are cut to the same shape as page entries.
+     *
+     * @param list<array<string, string>> $entries
+     * @return list<array<string, string>>
+     */
+    private static function pluginEntries(array $entries, bool $multilingual): array
+    {
+        $filtered = PluginHooks::filter(PluginHooks::SEARCH_ENTRIES, $entries, ['multilingual' => $multilingual]);
+        if (!is_array($filtered)) {
+            return $entries;
+        }
+        $out = [];
+        foreach ($filtered as $entry) {
+            if (!is_array($entry) || !empty($entry['noindex'])) {
+                continue;
+            }
+            $title = trim((string) ($entry['t'] ?? ''));
+            $url = trim((string) ($entry['u'] ?? ''));
+            if ($title === '' || $url === '') {
+                continue;
+            }
+            $clean = [
+                't' => $title,
+                'u' => $url,
+                'd' => trim((string) ($entry['d'] ?? '')),
+                'x' => mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) ($entry['x'] ?? ''))), 0, self::MAX_TEXT),
+            ];
+            $lang = trim((string) ($entry['l'] ?? ''));
+            if ($multilingual && $lang !== '') {
+                $clean['l'] = $lang;
+            }
+            $out[] = $clean;
+        }
+        return $out;
     }
 
     public static function write(Publisher $publisher): void

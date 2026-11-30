@@ -32,6 +32,9 @@ class PluginHooks
     public const DEPLOY_FILES = 'deploy.files';
     public const DEPLOY_FINISHED = 'deploy.finished';
     public const FORMS_SPAM_CHECK = 'forms.spam_check';
+    public const SEARCH_ENTRIES = 'search.entries';
+    public const LLMS_ENTRIES = 'llms.entries';
+    public const SCHEDULER_RUN = 'scheduler.run';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -68,6 +71,9 @@ class PluginHooks
             self::DEPLOY_FILES,
             self::DEPLOY_FINISHED,
             self::FORMS_SPAM_CHECK,
+            self::SEARCH_ENTRIES,
+            self::LLMS_ENTRIES,
+            self::SCHEDULER_RUN,
         ];
     }
 
@@ -190,6 +196,24 @@ class PluginHooks
                 'kind' => 'filter',
                 'summary' => 'Runs on every submission to the Form block endpoint after the honeypot, minimum fill time, rate limit and captcha checks passed, and before the submission is stored. Return false to reject it as spam; any other value accepts it. The default value is true.',
                 'arguments' => 'value: bool; context: {form_id: string, fields: array<string, string>, ip: string}',
+            ],
+            [
+                'name' => self::SEARCH_ENTRIES,
+                'kind' => 'filter',
+                'summary' => 'Entries of search-index.json, the file the Search block reads, before it is written. The default value is one entry per published page that is not marked noindex. Append entries for content a plugin publishes itself (for example posts). Each entry is {t: title, u: path as it is served (use PluginApi::publicPath()), d: short description, x: plain text to search, l: language code}. t and u are required; x is cut to 3000 characters; an entry with noindex: true is dropped. On a multilingual site give every entry its language in l, as page entries do; an entry without l shows on every language. Runs on every publish, and when a plugin calls refreshSiteFiles().',
+                'arguments' => 'value: list<{t: string, u: string, d?: string, x?: string, l?: string, noindex?: bool}>; context: {multilingual: bool}',
+            ],
+            [
+                'name' => self::LLMS_ENTRIES,
+                'kind' => 'filter',
+                'summary' => 'Links listed in llms.txt before it is written. The default value is one entry per published page that is not marked noindex, in section "Pages". Append entries for content a plugin publishes itself. Each entry is {title, url, description?, section?, lang?, noindex?}. title and url are required; url is a full address or a path as it is served (use PluginApi::publicPath()), and a path is made absolute with the site address; section defaults to "Pages" and each new section becomes its own "##" heading; an entry with noindex: true is dropped. lang is the language code on a multilingual site (llms.txt is one file for all languages, so core lists every language). Only runs while llms.txt is switched on, on every publish and when a plugin calls refreshSiteFiles().',
+                'arguments' => 'value: list<{title: string, url: string, description?: string, section?: string, lang?: string, noindex?: bool}>; context: {}',
+            ],
+            [
+                'name' => self::SCHEDULER_RUN,
+                'kind' => 'action',
+                'summary' => 'Runs at the end of every scheduler run, after due pages were published or unpublished, whether or not any were due. A run starts from cron.php (CLI), the token-protected /cron/run endpoint, or, when no cron job exists, from a studio request at most once a minute. A run that finds another run still going is skipped and does not fire. With a cron job calling every minute, a plugin gets a tick on the minute. Without one it only ticks while someone uses the studio. Keep the work short and safe to repeat; a throwing listener is recorded and skipped.',
+                'arguments' => 'context: {source: "cli"|"http"|"studio"|string, now: string UTC "Y-m-d H:i:s", published: list<int>, unpublished: list<int>, errors: list<string>}',
             ],
         ];
     }

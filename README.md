@@ -145,7 +145,7 @@ return true;
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
-- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 3 (loads API 1 and 2 plugins)
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 5 (loads API 1 to 4 plugins)
 
 ## Plugins
 
@@ -202,7 +202,7 @@ The product version lives in the root `VERSION` file (no leading `v`):
 
 `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
 
-Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 3; API 1 and 2 plugins still load).
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 5; API 1 to 4 plugins still load).
 
 ## Publish pipeline
 

@@ -49,8 +49,9 @@ function pluginApiMarkdown(): string
     $out[] = '| 2 | `SneezePluginLifecycle` (`onEnable`, `onDisable`, `onUninstall`), uninstall and delete endpoints |';
     $out[] = '| 3 | The Media Manager (media filters, folders, tags, metadata, replace and delete on `PluginApi`, hooks `media.updated` and `media.replaced`, `sneeze.studio.pickMedia` and `sneeze.studio.uploadMedia`), `readSiteFile`, `removeSiteFile`, `audit`, `studioUrl`, `publish()` with `oldSlugAction`, `sneeze.url()`, plugin routes and studio links that work without URL rewriting |';
     $out[] = '| 4 | `deployTarget()` and the `deploy` capability: a plugin adds a deploy target type next to FTP, SFTP, S3 and Netlify. Hooks `deploy.files` and `deploy.finished`. The Form block adds the `forms.spam_check` filter |';
+    $out[] = '| 5 | `listSiteFiles()` lists files under a site folder and `refreshSiteFiles()` rewrites sitemap.xml, llms.txt and search-index.json. Hooks `search.entries` and `llms.entries` let a plugin add its content to site search and llms.txt, and `scheduler.run` fires on every scheduler run |';
     $out[] = '';
-    $out[] = 'A plugin declares the API it was written for in `plugin.json` (`"api": 4`). Sneeze loads every plugin from `min_api_version` up to the current version, so plugins written for an older API keep working.';
+    $out[] = 'A plugin declares the API it was written for in `plugin.json` (`"api": 5`). Sneeze loads every plugin from `min_api_version` up to the current version, so plugins written for an older API keep working.';
     $out[] = '';
 
     $out[] = '## Notes';

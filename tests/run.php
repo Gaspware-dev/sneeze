@@ -909,6 +909,47 @@ expect('search page indexed', in_array('find.html', array_column(json_decode(fil
 $searchType = Database::pdo()->query("SELECT is_system, html FROM block_types WHERE slug = 'search'")->fetch();
 expect('search block exists', (int) ($searchType['is_system'] ?? 0), 1);
 expectContains('search block markup', (string) $searchType['html'], 'data-sz-search');
+// API 5: plugins add entries to search-index.json and llms.txt
+PluginHooks::listen(PluginHooks::SEARCH_ENTRIES, static function (array $entries, array $context): array {
+    $entries[] = ['t' => 'Plugin post', 'u' => '/posts/plugin-post.html', 'd' => 'A post', 'x' => "Body   of\nthe post"];
+    $entries[] = ['t' => 'Hidden post', 'u' => '/posts/hidden.html', 'x' => 'hidden', 'noindex' => true];
+    $entries[] = ['t' => '', 'u' => '/posts/untitled.html'];
+    $entries[] = 'junk';
+    return $entries;
+}, 10, 'search-entries-test', 'filter');
+PluginHooks::listen(PluginHooks::LLMS_ENTRIES, static function (array $entries): array {
+    $entries[] = ['title' => 'Plugin [post]', 'url' => '/posts/plugin-post.html', 'description' => "Line one\nline two", 'section' => 'Posts'];
+    $entries[] = ['title' => 'Hidden post', 'url' => '/posts/hidden.html', 'section' => 'Posts', 'noindex' => true];
+    $entries[] = ['title' => 'No url', 'url' => ''];
+    return $entries;
+}, 10, 'llms-entries-test', 'filter');
+$apiRefresh = PluginApi::forPlugin(['id' => 'refresher', 'version' => '1', 'capabilities' => ['site.write']], $installDir);
+SiteFiles::save(['llms_enabled' => true], $sfPublisher);
+$apiRefresh->refreshSiteFiles();
+$hookSearch = json_decode(file_get_contents($siteRoot . '/search-index.json') ?: '', true)['pages'];
+$hookSearchByUrl = array_column($hookSearch, null, 'u');
+expect('search.entries adds an entry', $hookSearchByUrl['/posts/plugin-post.html']['t'] ?? null, 'Plugin post');
+expect('search.entries entry text is flattened', $hookSearchByUrl['/posts/plugin-post.html']['x'] ?? null, 'Body of the post');
+expect('search.entries drops noindex', isset($hookSearchByUrl['/posts/hidden.html']), false);
+expect('search.entries drops entries without a title', isset($hookSearchByUrl['/posts/untitled.html']), false);
+expect('search.entries keeps page entries', isset($hookSearchByUrl['index.html']), true);
+$hookLlms = file_get_contents($siteRoot . '/llms.txt') ?: '';
+expectContains('llms.entries adds a section', $hookLlms, "## Posts\n\n- [Plugin (post)](https://example.test/posts/plugin-post.html): Line one line two\n");
+expectContains('llms.entries keeps the pages section', $hookLlms, "## Pages\n\n- [");
+expect('llms.entries drops noindex', str_contains($hookLlms, 'Hidden post'), false);
+expect('llms.entries drops entries without a url', str_contains($hookLlms, 'No url'), false);
+$threwRefresh = false;
+try {
+    PluginApi::forPlugin(['id' => 'ro', 'version' => '1', 'capabilities' => ['site.read']], $installDir)->refreshSiteFiles();
+} catch (PluginException $e) {
+    $threwRefresh = true;
+}
+expect('refreshSiteFiles needs site.write', $threwRefresh, true);
+PluginHooks::forget('search-entries-test');
+PluginHooks::forget('llms-entries-test');
+SiteFiles::save(['llms_enabled' => false], $sfPublisher);
+$apiRefresh->refreshSiteFiles();
+expect('search.entries listener removed', isset(array_column(json_decode(file_get_contents($siteRoot . '/search-index.json') ?: '', true)['pages'], null, 'u')['/posts/plugin-post.html']), false);
 $hostApi->deletePage((int) $llmsHidden['id']);
 (new Publisher())->publishPage((int) $home['id']);
 expectContains('sitemap absolute with site url', file_get_contents($siteRoot . '/sitemap.xml') ?: '', '<loc>https://example.test/index.html</loc>');
@@ -1680,7 +1721,7 @@ $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 5 not supported', PluginApi::supports(5), false);
+expect('api 6 not supported', PluginApi::supports(6), false);
 expect('api 2 still supported', PluginApi::supports(2), true);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
@@ -2605,6 +2646,19 @@ if ($mmGd) {
     expectContains('preview rewrites the exact id', $mmRewritten, 'api/media/file/' . $mmItem['id'] . '"');
     expectContains('preview leaves a longer id alone', $mmRewritten, 'api/media/file/' . $mmItem['id'] . '0"');
 
+    // Preview URLs repeat neither the studio address nor the studio path
+    $previewHostWas = $_SERVER['HTTP_HOST'] ?? null;
+    $_SERVER['HTTP_HOST'] = 'studio.example.test';
+    $mmFileUrl = MediaStore::fileUrl((int) $mmItem['id']);
+    $mmAgain = MediaStore::applyToDocument('<img src="' . $mmFileUrl . '"><img src="/api/media/file/' . $mmItem['id'] . '">', true, 'index');
+    expect('preview media url is not repeated', $mmAgain, '<img src="' . $mmFileUrl . '"><img src="' . $mmFileUrl . '">');
+    expect('preview media url has one studio address', substr_count($mmAgain, 'studio.example.test'), 2);
+    if ($previewHostWas === null) {
+        unset($_SERVER['HTTP_HOST']);
+    } else {
+        $_SERVER['HTTP_HOST'] = $previewHostWas;
+    }
+
     // Bulk delete: used files are refused unless forced.
     $mmSecondFile = $mmDir . '/second.png';
     file_put_contents($mmSecondFile, $mmPng(8, 8, 99));
@@ -2952,7 +3006,8 @@ expect('child is inside', $pbRef->invoke($pb, $pbBase . '/parent/studio'), true)
 expect('root itself is inside', $pbRef->invoke($pb, $pbBase . '/parent'), true);
 
 // Plugin API 3
-expect('plugin api version', PluginApi::VERSION, 4);
+expect('plugin api version', PluginApi::VERSION, 5);
+expect('api 5 plugins load', PluginApi::supports(5), true);
 expect('api 4 plugins load', PluginApi::supports(4), true);
 expect('api 3 plugins load', PluginApi::supports(3), true);
 $api3 = PluginApi::forPlugin(['id' => 'apithree', 'version' => '1', 'capabilities' => ['site.read', 'site.write']], $installDir);
@@ -2978,6 +3033,44 @@ try {
     $threwCap = true;
 }
 expect('removeSiteFile needs site.write', $threwCap, true);
+// API 5: listSiteFiles
+$api3->writeSiteFile('api5/posts/one.md', 'one');
+$api3->writeSiteFile('api5/posts/two.md', 'two!');
+$api3->writeSiteFile('api5/posts/deep/three.md', '3');
+$api3->writeSiteFile('api5/.hidden', 'x');
+$listed = $api3->listSiteFiles('api5/posts');
+expect('listSiteFiles paths', array_column($listed, 'path'), ['api5/posts/deep', 'api5/posts/one.md', 'api5/posts/two.md']);
+expect('listSiteFiles types', array_column($listed, 'type'), ['dir', 'file', 'file']);
+expect('listSiteFiles size', array_column($listed, 'size'), [null, 3, 4]);
+expect('listSiteFiles names', array_column($listed, 'name'), ['deep', 'one.md', 'two.md']);
+expect('listSiteFiles has modified time', $listed[1]['modified'] > 0, true);
+expect('listSiteFiles recursive', array_column($api3->listSiteFiles('api5/posts', true), 'path'), ['api5/posts/deep', 'api5/posts/deep/three.md', 'api5/posts/one.md', 'api5/posts/two.md']);
+expect('listSiteFiles skips dotfiles', array_column($api3->listSiteFiles('api5'), 'path'), ['api5/posts']);
+expect('listSiteFiles missing folder is empty', $api3->listSiteFiles('api5/none'), []);
+expect('listSiteFiles on a file is empty', $api3->listSiteFiles('api5/posts/one.md'), []);
+expect('listSiteFiles root lists the site folder', in_array('api5', array_column($api3->listSiteFiles(), 'path'), true), true);
+$threwList = false;
+try {
+    $api3->listSiteFiles('../');
+} catch (PluginException $e) {
+    $threwList = true;
+}
+expect('listSiteFiles rejects ..', $threwList, true);
+$outsideDir = sys_get_temp_dir() . '/sneeze-outside-' . bin2hex(random_bytes(4));
+mkdir($outsideDir);
+file_put_contents($outsideDir . '/secret.txt', 'no');
+symlink($outsideDir, Config::siteRoot() . '/api5/link');
+expect('listSiteFiles skips symlinks', array_column($api3->listSiteFiles('api5'), 'name'), ['posts']);
+expect('listSiteFiles does not follow a symlink', $api3->listSiteFiles('api5/link'), []);
+unlink(Config::siteRoot() . '/api5/link');
+$threwListCap = false;
+try {
+    PluginApi::forPlugin(['id' => 'nolist', 'version' => '1', 'capabilities' => []], $installDir)->listSiteFiles();
+} catch (PluginException $e) {
+    $threwListCap = true;
+}
+expect('listSiteFiles needs site.read', $threwListCap, true);
+
 $api3->audit('exported', 'file.csv');
 $auditRow = Database::pdo()->query("SELECT action, target_path FROM audit_log WHERE action = 'apithree.exported'")->fetch();
 expect('plugin audit action prefixed', $auditRow['action'] ?? null, 'apithree.exported');
@@ -2993,7 +3086,7 @@ $_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';
 unset($_SERVER['REQUEST_URI']);
 expect('studioUrl', $api3->studioUrl('api/plugin/apithree/export'), '/sneeze/api/plugin/apithree/export');
 $apiMethods = array_column(PluginApi::reference(), 'method');
-foreach (['readSiteFile', 'removeSiteFile', 'audit', 'studioUrl'] as $newMethod) {
+foreach (['readSiteFile', 'removeSiteFile', 'audit', 'studioUrl', 'listSiteFiles', 'refreshSiteFiles'] as $newMethod) {
     expect("reference lists {$newMethod}", in_array($newMethod, $apiMethods, true), true);
 }
 $publicMethods = array_map(static fn (ReflectionMethod $m): string => $m->getName(), (new ReflectionClass(PluginApi::class))->getMethods(ReflectionMethod::IS_PUBLIC));
@@ -3332,6 +3425,24 @@ expect('publish_at cleared, unpublish_at kept', [$sched['publish_at'], $sched['u
 $r = Scheduler::run('test', new DateTimeImmutable('2030-02-01 10:00:00', $utc));
 $sched = PageRepository::get($schedId, false);
 expect('schedule unpublishes when due', [$r['unpublished'], is_file($schedSite), $sched['status'], $sched['unpublish_at']], [[$schedId], false, 'draft', null]);
+$schedTicks = [];
+PluginHooks::listen(PluginHooks::SCHEDULER_RUN, static function (array $context) use (&$schedTicks): void {
+    $schedTicks[] = $context;
+}, 10, 'scheduler-run-test', 'action');
+$r = Scheduler::run('cli', new DateTimeImmutable('2030-06-01 08:30:15', $utc));
+expect('scheduler.run fires when nothing is due', count($schedTicks), 1);
+expect('scheduler.run context', [$schedTicks[0]['source'], $schedTicks[0]['now'], $schedTicks[0]['published'], $schedTicks[0]['unpublished'], $schedTicks[0]['errors']], ['cli', '2030-06-01 08:30:15', [], [], []]);
+PageRepository::update($schedId, ['publish_at' => '2030-07-01T00:00:00Z', 'unpublish_at' => null]);
+Scheduler::run('http', new DateTimeImmutable('2030-07-01 00:00:05', $utc));
+expect('scheduler.run reports what it published', [count($schedTicks), $schedTicks[1]['source'], $schedTicks[1]['published']], [2, 'http', [$schedId]]);
+PluginHooks::listen(PluginHooks::SCHEDULER_RUN, static function (array $context): void {
+    throw new RuntimeException('tick failed');
+}, 5, 'scheduler-throws-test', 'action');
+$r = Scheduler::run('cli', new DateTimeImmutable('2030-07-01 00:01:00', $utc));
+expect('scheduler.run survives a throwing listener', [count($schedTicks), $r['errors']], [3, []]);
+PluginHooks::forget('scheduler-run-test');
+PluginHooks::forget('scheduler-throws-test');
+PageRepository::update($schedId, ['publish_at' => null, 'unpublish_at' => null]);
 $r = Scheduler::run('test', new DateTimeImmutable('2031-01-01 00:00:00', $utc));
 expect('schedule idle once cleared', [$r['published'], $r['unpublished'], $r['errors']], [[], [], []]);
 expectRejected('schedule rejects unpublish before publish', $installDir, "PageRepository::update({$schedId}, ['publish_at' => '2030-03-01T00:00:00Z', 'unpublish_at' => '2030-02-01T00:00:00Z']);", 'after the publish');
