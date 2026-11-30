@@ -216,6 +216,7 @@ function renderHeaderPreset() {
   if (h.layout !== 'minimal') {
     toggles.appendChild(checkbox('Show the site menu', h.show_menu, (v) => { h.show_menu = v; }));
   }
+  toggles.appendChild(checkbox('Show a search box (searches published pages in the visitor\'s browser)', h.show_search, (v) => { h.show_search = v; }));
   toggles.appendChild(checkbox('Keep the header visible while scrolling', h.sticky, (v) => { h.sticky = v; }));
   box.appendChild(toggles);
   if (h.layout !== 'minimal') {
