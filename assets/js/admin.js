@@ -2,6 +2,7 @@ import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
+import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
@@ -135,6 +136,9 @@ async function init() {
     }
     bindShell();
     bindStudio();
+    bindDrawerTabs();
+    brand.bind();
+    brand.load().catch((err) => showStatus(toast, err.message, true));
     bindLibrary();
     bindDesign();
     media.bind();
@@ -159,6 +163,13 @@ async function init() {
     window.location.href = apiUrl('login');
   }
 }
+
+const brand = createBrand({
+  api,
+  isAdmin: () => state.user?.role === 'admin',
+  onSaved: () => schedulePreview(),
+  status: (msg, isError) => showStatus(toast, msg, isError),
+});
 
 const MODE_KEY = 'sneeze-studio-mode';
 
@@ -298,6 +309,7 @@ function switchWorkspace(name) {
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
+  if (name === 'studio') brand.load().catch(() => {});
   if (name === 'studio') setTimeout(() => state.codeEditor?.refresh(), 50);
 }
 
@@ -411,7 +423,7 @@ function cssAttr(value) {
 
 function openPluginSideTab(name) {
   if (name === 'blocks') {
-    document.getElementById('studio-drawer')?.scrollIntoView({ block: 'nearest' });
+    showDrawer('sections');
     return true;
   }
   const btn = document.querySelector(`#side-tabs button[data-tab="${cssAttr(name)}"]`);
@@ -735,14 +747,25 @@ async function openPage(id) {
   emitStudio('page', state.page);
 }
 
+const SECTION_CATEGORIES = ['sections', 'content', 'media'];
+
 function renderPalette() {
-  const el = document.getElementById('block-palette');
-  el.innerHTML = '';
+  const sections = document.getElementById('block-palette');
+  const primitives = document.getElementById('primitive-palette');
+  sections.innerHTML = '';
+  primitives.innerHTML = '';
   state.blockTypes.forEach((type) => {
+    const isSection = SECTION_CATEGORIES.includes(type.category);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.draggable = true;
-    btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    if (isSection) {
+      btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
+      btn.querySelector('.palette__icon').textContent = type.icon || '■';
+      btn.querySelector('.palette__name').textContent = type.name;
+    } else {
+      btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    }
     btn.title = `Add ${type.name} (or drag into preview)`;
     btn.addEventListener('click', () => addBlock(type.id));
     btn.addEventListener('dragstart', (e) => {
@@ -750,7 +773,7 @@ function renderPalette() {
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
     });
-    el.appendChild(btn);
+    (isSection ? sections : primitives).appendChild(btn);
   });
 }
 
@@ -912,9 +935,37 @@ function renderOutline() {
   (state.page?.blocks || []).forEach((node) => root.appendChild(outlineItem(node)));
 }
 
-function outlineItem(node) {
+function outlineItem(node, parentId = null, slotName = 'content') {
   const wrap = document.createElement('div');
   wrap.className = 'outline-item' + (String(node.id) === String(state.selectedId) ? ' is-selected' : '');
+  wrap.draggable = true;
+  wrap.dataset.blockId = String(node.id);
+  wrap.dataset.parentId = String(parentId ?? 0);
+  wrap.dataset.slot = parentId ? slotName : 'content';
+  wrap.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-sneeze-outline', String(node.id));
+  });
+  wrap.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('application/x-sneeze-outline')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = wrap.firstElementChild.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    clearOutlineDrop();
+    wrap.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+  });
+  wrap.addEventListener('dragleave', () => wrap.classList.remove('is-drop-before', 'is-drop-after'));
+  wrap.addEventListener('drop', (e) => {
+    const dragId = e.dataTransfer.getData('application/x-sneeze-outline');
+    if (!dragId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const after = wrap.classList.contains('is-drop-after');
+    clearOutlineDrop();
+    reorderInto(dragId, wrap.dataset.parentId, wrap.dataset.slot, node.id, after);
+  });
   const row = document.createElement('div');
   row.className = 'outline-item__row';
   const pick = document.createElement('button');
@@ -967,12 +1018,31 @@ function outlineItem(node) {
       lab.appendChild(add);
       kids.appendChild(lab);
       (node.children || []).filter((c) => c.slot === slot).forEach((child) => {
-        kids.appendChild(outlineItem(child));
+        kids.appendChild(outlineItem(child, node.id, slot));
       });
     });
     wrap.appendChild(kids);
   }
   return wrap;
+}
+
+function clearOutlineDrop() {
+  document.querySelectorAll('.outline-item.is-drop-before, .outline-item.is-drop-after').forEach((el) => {
+    el.classList.remove('is-drop-before', 'is-drop-after');
+  });
+}
+
+/** Move a block next to a sibling in the outline (before or after it). */
+function reorderInto(dragId, parentId, slot, targetId, after) {
+  if (String(dragId) === String(targetId)) return;
+  const dragged = findBlock(dragId);
+  if (!dragged || (parentId && isDescendant(dragged, parentId))) return;
+  const pid = !parentId || parentId === '0' ? null : parentId;
+  const info = siblingList(pid, slot);
+  if (!info) return;
+  const siblings = info.list.filter(info.filter);
+  const at = siblings.findIndex((n) => String(n.id) === String(targetId));
+  dropBlock(dragId, pid, slot, at + (after ? 1 : 0));
 }
 
 function selectBlock(id) {

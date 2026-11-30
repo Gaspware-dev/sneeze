@@ -99,14 +99,45 @@ $user = Auth::user();
   <!-- Studio -->
   <div class="workspace is-active" id="workspace-studio">
     <aside class="drawer" id="studio-drawer" aria-label="Page structure">
-      <div class="drawer__body" id="tab-blocks">
-        <p class="muted palette-hint">Drag a block onto the outline or the live preview. Click a block to append it. Undo and redo cover structure and text.</p>
-        <div class="palette" id="block-palette"></div>
+      <div class="side-tabs" id="drawer-tabs">
+        <button type="button" class="is-active" data-drawer="sections">Sections</button>
+        <button type="button" data-drawer="outline">Outline</button>
+        <button type="button" data-drawer="brand">Brand</button>
+      </div>
+      <div class="drawer__body is-active" id="drawer-sections">
+        <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
+        <div class="palette palette--sections" id="block-palette"></div>
+        <div class="pro-only">
+          <div class="outline-head"><strong>Primitives</strong></div>
+          <div class="palette" id="primitive-palette"></div>
+        </div>
+      </div>
+      <div class="drawer__body" id="drawer-outline">
         <div class="outline-head">
-          <strong>Outline</strong>
+          <strong>Page outline</strong>
           <span class="muted" id="selected-label"></span>
         </div>
+        <p class="muted palette-hint">Drag rows to reorder.</p>
         <div class="outline" id="block-outline"></div>
+      </div>
+      <div class="drawer__body" id="drawer-brand">
+        <div id="brand-simple">
+          <div class="outline-head"><strong>Colors</strong></div>
+          <div class="brand-swatches" id="brand-colors"></div>
+          <div class="outline-head"><strong>Font pairing</strong></div>
+          <div class="brand-fonts" id="brand-fonts"></div>
+        </div>
+        <div class="pro-only">
+          <div class="outline-head"><strong>Design tokens</strong></div>
+          <div id="brand-tokens"></div>
+          <div class="brand-add">
+            <input type="text" id="brand-new-token" placeholder="group.name (e.g. space.lg)" aria-label="New token name">
+            <button type="button" class="btn btn--ghost btn--sm" id="brand-add-token">Add</button>
+          </div>
+        </div>
+        <p class="contact-form__status hidden" id="brand-status" role="status"></p>
+        <div class="admin-only hidden" id="brand-save-row"><button type="button" class="btn btn--primary btn--sm" id="brand-save">Save brand</button></div>
+        <p class="muted admin-note hidden" id="brand-readonly">Only admins can change the brand.</p>
       </div>
     </aside>
 
