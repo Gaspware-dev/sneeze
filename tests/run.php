@@ -3675,6 +3675,56 @@ Config::set('languages', []);
 Config::save();
 expect('languages off again', Languages::enabled(), false);
 
+// Block variants: schema.variants + data._variants -> variant_class on the block
+$vStored = PageRepository::get((int) $home['id']);
+$vHero = null;
+foreach ($vStored['blocks'] as $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vHero = $vNode;
+    }
+}
+expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 2);
+expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered"');
+$vBlocks = $vStored['blocks'];
+foreach ($vBlocks as $vi => $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vBlocks[$vi]['data']['_variants'] = ['style' => 'dark', 'align' => 'bogus', 'extra' => 'x'];
+    }
+}
+PageRepository::update((int) $home['id'], ['blocks' => $vBlocks]);
+$vSaved = null;
+foreach (PageRepository::get((int) $home['id'])['blocks'] as $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vSaved = $vNode['data']['_variants'] ?? null;
+    }
+}
+expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered']);
+expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered"');
+expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
+PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
+
+// Block Design presets and Settings (data._design / data._settings)
+expect('no options, no wrapper', BlockOptions::wrapper(5, ['title' => 'x']), null);
+expect('lock flag alone renders nothing', BlockOptions::wrapper(5, ['_settings' => ['locked' => true]]), null);
+expect('lock flag kept', BlockOptions::cleanSettings(['locked' => false, 'junk' => 1]), ['locked' => false]);
+expect('design cleaned', BlockOptions::cleanDesign(['bg' => 'dark', 'space' => 'huge', 'custom' => ['on' => true, 'bg' => 'red;x', 'padding' => ['mobile' => ['top' => '2rem', 'bottom' => 'url(x)']]]]), ['bg' => 'dark', 'custom' => ['on' => true, 'padding' => ['mobile' => ['top' => '2rem']]]]);
+expect('settings cleaned', BlockOptions::cleanSettings(['anchor' => '1bad', 'anim' => 'fade', 'class' => 'a"><b', 'attrs' => "data-x=1\nonclick=evil\naria-label=Hi"]), ['anim' => 'fade', 'attrs' => "data-x=1\naria-label=Hi"]);
+$optWrap = BlockOptions::wrapper(7, ['_design' => ['bg' => 'brand', 'custom' => ['on' => true, 'padding' => ['desktop' => ['top' => '40'], 'mobile' => ['top' => '1rem']]]], '_settings' => ['anchor' => 'pricing', 'hide_mobile' => true, 'class' => 'x y']]);
+expectContains('wrapper id', $optWrap['open'], 'id="pricing"');
+expectContains('wrapper classes', $optWrap['open'], 'class="sz-b sz-bg-brand szb-7 sz-hide-mobile x y"');
+expect('wrapper scoped css', $optWrap['css'], '.szb-7{padding-top:40px;}@media (max-width:639px){.szb-7{padding-top:1rem;}}');
+$oStored = PageRepository::get((int) $home['id']);
+$oBlocks = $oStored['blocks'];
+$oBlocks[0]['data']['_settings'] = ['anchor' => 'top', 'anim' => 'slide'];
+$oBlocks[0]['data']['_design'] = ['bg' => 'dark'];
+PageRepository::update((int) $home['id'], ['blocks' => $oBlocks]);
+$oHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('published wrapper', $oHtml, 'id="top"');
+expectContains('published preset css', $oHtml, '.sz-bg-dark{');
+expectContains('published anim js', $oHtml, 'IntersectionObserver');
+PageRepository::update((int) $home['id'], ['blocks' => $oStored['blocks']]);
+expect('options off, no preset css', str_contains((new Compiler())->compilePage((int) $home['id'], false), 'sz-bg-dark'), false);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

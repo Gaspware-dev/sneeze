@@ -4,6 +4,7 @@ const studioListeners = {
   page: new Set(),
   selection: new Set(),
   saved: new Set(),
+  mode: new Set(),
 };
 
 function resetStudioEvents() {

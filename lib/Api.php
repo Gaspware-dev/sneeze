@@ -834,6 +834,9 @@ class Api
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
             }
+            if (array_key_exists('studio_pro_for_editors', $body)) {
+                Config::set('studio_pro_for_editors', (bool) $body['studio_pro_for_editors']);
+            }
             if (isset($body['inline_image_max_bytes'])) {
                 Config::set('inline_image_max_bytes', Config::normalizeInlineImageMaxBytes($body['inline_image_max_bytes']));
             }
@@ -1238,6 +1241,7 @@ class Api
             'upload_dir' => Config::uploadDir(),
             'draft_upload_dir' => 'sneeze/data/uploads',
             'visual_editors' => Config::get('visual_editors', true) !== false,
+            'studio_pro_for_editors' => Config::get('studio_pro_for_editors', true) !== false,
             'version' => Version::current(),
         ];
     }

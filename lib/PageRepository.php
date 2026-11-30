@@ -643,6 +643,18 @@ class PageRepository
                 $allowed[$name] = is_scalar($value) ? (string) $value : '';
             }
         }
+        foreach (['_design' => BlockOptions::cleanDesign($data['_design'] ?? null), '_settings' => BlockOptions::cleanSettings($data['_settings'] ?? null)] as $key => $clean) {
+            if ($clean !== []) {
+                $allowed[$key] = $clean;
+            }
+        }
+        $choices = Compiler::variantChoices($type, $data);
+        if ($choices !== []) {
+            $allowed['_variants'] = [];
+            foreach ($choices as $group) {
+                $allowed['_variants'][$group['name']] = $group['value'];
+            }
+        }
         if (isset($data['_cms']) && is_array($data['_cms'])) {
             $entryKey = $data['_cms']['entry_key'] ?? null;
             $allowed['_cms'] = [

@@ -27,7 +27,7 @@ $user = Auth::user();
           <p class="studio-nav-section__label">Content</p>
           <div class="studio-nav-section__links">
             <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
+            <button type="button" class="studio-workspaces__btn pro-only admin-only hidden" data-workspace="library">Library</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="forms">Forms</button>
           </div>
@@ -70,9 +70,14 @@ $user = Auth::user();
     <button type="button" class="btn btn--header btn--sm" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
-    <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-import-html">Import HTML</button>
+    <button type="button" class="btn btn--header btn--sm pro-only admin-only hidden" id="btn-import-html">Import HTML</button>
 
     <div class="studio-top__spacer"></div>
+
+    <div class="mode-switch" id="mode-switch" role="group" aria-label="Interface mode">
+      <button type="button" data-mode="simple" aria-pressed="true" title="Guided editing with safe presets">Simple</button>
+      <button type="button" data-mode="pro" aria-pressed="false" title="Raw values, code and layer tools">Pro</button>
+    </div>
 
     <div class="studio-top__status">
       <span id="save-state" class="save-state">Ready</span>
@@ -93,6 +98,49 @@ $user = Auth::user();
 
   <!-- Studio -->
   <div class="workspace is-active" id="workspace-studio">
+    <aside class="drawer" id="studio-drawer" aria-label="Page structure">
+      <div class="side-tabs" id="drawer-tabs">
+        <button type="button" class="is-active" data-drawer="sections">Sections</button>
+        <button type="button" data-drawer="outline">Outline</button>
+        <button type="button" data-drawer="brand">Brand</button>
+      </div>
+      <div class="drawer__body is-active" id="drawer-sections">
+        <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
+        <div class="palette palette--sections" id="block-palette"></div>
+        <div class="pro-only">
+          <div class="outline-head"><strong>Primitives</strong></div>
+          <div class="palette" id="primitive-palette"></div>
+        </div>
+      </div>
+      <div class="drawer__body" id="drawer-outline">
+        <div class="outline-head">
+          <strong>Page outline</strong>
+          <span class="muted" id="selected-label"></span>
+        </div>
+        <p class="muted palette-hint">Drag rows to reorder.</p>
+        <div class="outline" id="block-outline"></div>
+      </div>
+      <div class="drawer__body" id="drawer-brand">
+        <div id="brand-simple">
+          <div class="outline-head"><strong>Colors</strong></div>
+          <div class="brand-swatches" id="brand-colors"></div>
+          <div class="outline-head"><strong>Font pairing</strong></div>
+          <div class="brand-fonts" id="brand-fonts"></div>
+        </div>
+        <div class="pro-only">
+          <div class="outline-head"><strong>Design tokens</strong></div>
+          <div id="brand-tokens"></div>
+          <div class="brand-add">
+            <input type="text" id="brand-new-token" placeholder="group.name (e.g. space.lg)" aria-label="New token name">
+            <button type="button" class="btn btn--ghost btn--sm" id="brand-add-token">Add</button>
+          </div>
+        </div>
+        <p class="contact-form__status hidden" id="brand-status" role="status"></p>
+        <div class="admin-only hidden" id="brand-save-row"><button type="button" class="btn btn--primary btn--sm" id="brand-save">Save brand</button></div>
+        <p class="muted admin-note hidden" id="brand-readonly">Only admins can change the brand.</p>
+      </div>
+    </aside>
+
     <section class="preview-pane">
       <div class="preview-toolbar">
         <div class="history-controls">
@@ -104,32 +152,39 @@ $user = Auth::user();
           <button type="button" data-width="768px">Tablet</button>
           <button type="button" data-width="390px">Phone</button>
         </div>
+        <button type="button" id="btn-versions" class="preview-tool" title="Browse earlier versions and revert">Versions</button>
+        <button type="button" id="btn-guides" class="preview-tool pro-only" aria-pressed="false" title="Show column guides">Guides</button>
         <a href="#" class="preview-live hidden" id="btn-live" target="_blank" rel="noopener">Open published</a>
       </div>
       <div class="preview-stage" id="preview-stage">
         <iframe id="preview-frame" title="Live preview" sandbox="allow-scripts allow-same-origin"></iframe>
       </div>
+      <nav class="canvas-crumbs pro-only" id="canvas-crumbs" aria-label="Selected block path"></nav>
     </section>
 
     <aside class="side-pane">
       <div class="side-tabs" id="side-tabs">
-        <button type="button" class="is-active" data-tab="blocks">Blocks</button>
-        <button type="button" data-tab="write">Write</button>
-        <button type="button" data-tab="code">Code</button>
+        <button type="button" class="is-active" data-tab="write">Content</button>
+        <button type="button" data-tab="design">Design</button>
+        <button type="button" data-tab="settings">Settings</button>
+        <button type="button" class="pro-only" data-tab="code">Code</button>
       </div>
 
-      <div class="side-tab is-active" id="tab-blocks">
-        <p class="muted palette-hint">Drag a block onto the outline or the live preview. Click a block to append it. Undo and redo cover structure and text.</p>
-        <div class="palette" id="block-palette"></div>
-        <div class="outline-head">
-          <strong>Outline</strong>
-          <span class="muted" id="selected-label"></span>
+      <div class="side-tab is-active" id="tab-write">
+        <div id="write-fields" class="write-fields">
+          <p class="muted">Select a block in the outline or preview.</p>
         </div>
-        <div class="outline" id="block-outline"></div>
+        <div id="write-plugin-slots" class="plugin-slots"></div>
       </div>
 
-      <div class="side-tab" id="tab-write">
+      <div class="side-tab" id="tab-design">
+        <div id="design-fields" class="design-fields"></div>
+      </div>
+
+      <div class="side-tab" id="tab-settings">
+        <div id="block-settings" class="block-settings"></div>
         <form id="page-meta" class="meta-form">
+          <details class="acc" open><summary>Page</summary>
           <div class="contact-form__field">
             <label for="page-title">Page title</label>
             <input type="text" id="page-title">
@@ -145,6 +200,8 @@ $user = Auth::user();
             <select id="page-translation-of"></select>
             <div id="page-translate-buttons" style="margin-top:0.5rem"></div>
           </div>
+          </details>
+          <details class="acc"><summary>SEO &amp; social</summary>
           <div class="contact-form__field">
             <label for="page-seo">SEO description</label>
             <textarea id="page-seo" rows="2"></textarea>
@@ -168,6 +225,8 @@ $user = Auth::user();
             <input type="checkbox" id="page-noindex">
             Hide from search engines and site search
           </label>
+          </details>
+          <details class="acc"><summary>Publishing</summary>
           <div class="contact-form__field">
             <label for="page-publish-at">Publish at</label>
             <input type="datetime-local" id="page-publish-at">
@@ -177,6 +236,8 @@ $user = Auth::user();
             <input type="datetime-local" id="page-unpublish-at">
             <p class="muted" style="margin:0.25rem 0 0">Your local time. The saved draft goes live at that time; a cron job (Settings → Scheduled publishing) or a studio visit triggers it.</p>
           </div>
+          </details>
+          <details class="acc pro-only"><summary>Header &amp; footer</summary>
           <div class="contact-form__field">
             <label for="page-header-mode">Header</label>
             <select id="page-header-mode">
@@ -201,15 +262,14 @@ $user = Auth::user();
             <label for="page-footer-html">Custom footer HTML</label>
             <textarea id="page-footer-html" rows="5" class="code-textarea" spellcheck="false"></textarea>
           </div>
+          </details>
+          <details class="acc pro-only"><summary>Global assets</summary>
           <div class="contact-form__field">
             <span class="field-label">Global assets on this page</span>
             <div id="page-asset-excludes" class="page-asset-excludes muted">Load Design assets to choose exclusions.</div>
           </div>
+          </details>
         </form>
-        <div id="write-fields" class="write-fields">
-          <p class="muted">Select a block in the outline or preview.</p>
-        </div>
-        <div id="write-plugin-slots" class="plugin-slots"></div>
       </div>
 
       <div class="side-tab" id="tab-code">
@@ -549,6 +609,11 @@ $user = Auth::user();
           <label for="settings-title">Admin / site title</label>
           <input type="text" id="settings-title">
         </div>
+        <label class="toolchain-check" for="settings-pro-editors">
+          <input type="checkbox" id="settings-pro-editors" checked>
+          Allow editors to use Pro mode
+        </label>
+        <p class="muted">Editors start in Simple mode. Turn this off to hide the Simple | Pro switch from them completely. Admins start in Pro mode.</p>
         <label class="toolchain-check" for="settings-visual-editors">
           <input type="checkbox" id="settings-visual-editors" checked>
           Visual editors
@@ -901,6 +966,26 @@ $user = Auth::user();
         </div>
       </form>
     </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-add-section">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Add a section</h2>
+      <div class="add-section__grid" id="add-section-grid"></div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-unlock">
+    <form method="dialog" class="contact-modal__inner">
+      <h2 class="contact-modal__title">Unlock section layout to customize?</h2>
+      <p>The <strong id="unlock-name">section</strong> is locked so its layout stays tidy. Unlock it to add or move blocks inside it. You can lock it again in Settings.</p>
+      <label class="toolchain-check pro-only"><input type="checkbox" id="unlock-never"> Don't ask again</label>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn--ghost">Keep locked</button>
+        <button type="submit" value="unlock" class="btn btn--primary">Unlock</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="contact-modal" id="modal-new-page">

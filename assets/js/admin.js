@@ -2,6 +2,8 @@ import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
+import { renderDesign, renderBlockSettings } from './inspector.js';
+import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
@@ -33,6 +35,12 @@ const state = {
   saveTimer: null,
   tempId: -1,
   checkpoints: [],
+  undoStack: [],
+  redoStack: [],
+  baseline: '',
+  undoOpen: false,
+  undoTimer: null,
+  undoApplying: false,
   codeEditor: null,
   design: { tokens: {}, stylesheets: [], scripts: [], chrome: { header_html: '', footer_html: '' } },
 };
@@ -98,6 +106,7 @@ function syncPageActions() {
 }
 
 function markDirty() {
+  recordUndo();
   state.dirty = true;
   setSaveState('Unsaved');
   schedulePreview();
@@ -128,12 +137,17 @@ async function init() {
       if (ver) ver.textContent = `Sneeze v${data.config.version}`;
     }
     setVisualEditors(data.config?.visual_editors !== false);
+    initMode(data.config?.studio_pro_for_editors !== false);
     bindPageCodeEditors();
     if (isAdmin()) {
       document.querySelectorAll('.admin-only').forEach((el) => el.classList.remove('hidden'));
     }
     bindShell();
     bindStudio();
+    bindDrawerTabs();
+    bindShortcuts();
+    brand.bind();
+    brand.load().catch((err) => showStatus(toast, err.message, true));
     bindLibrary();
     bindDesign();
     media.bind();
@@ -156,6 +170,62 @@ async function init() {
     if (state.pages[0]) await openPage(state.pages[0].id);
   } catch (e) {
     window.location.href = apiUrl('login');
+  }
+}
+
+const brand = createBrand({
+  api,
+  isAdmin: () => state.user?.role === 'admin',
+  onSaved: () => schedulePreview(),
+  status: (msg, isError) => showStatus(toast, msg, isError),
+});
+
+function syncFrameFlags() {
+  document.getElementById('preview-frame')?.contentWindow?.postMessage(
+    { type: 'sneeze:flags', mode: state.mode, guides: !!state.guides },
+    '*',
+  );
+}
+
+const MODE_KEY = 'sneeze-studio-mode';
+
+/** Simple (guided) or Pro (raw values, code). Role sets the default; the user's last choice wins. */
+function initMode(proAllowedForEditors) {
+  const canPro = isAdmin() || proAllowedForEditors;
+  let mode = isAdmin() ? 'pro' : 'simple';
+  try {
+    const saved = localStorage.getItem(`${MODE_KEY}:${state.user?.id}`);
+    if (saved === 'simple' || saved === 'pro') mode = saved;
+  } catch {
+    /* storage can be unavailable */
+  }
+  document.getElementById('mode-switch').classList.toggle('hidden', !canPro);
+  setMode(canPro ? mode : 'simple', false);
+  document.getElementById('mode-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mode]');
+    if (btn) setMode(btn.dataset.mode, true);
+  });
+}
+
+function setMode(mode, persist) {
+  state.mode = mode;
+  document.body.dataset.mode = mode;
+  document.querySelectorAll('#mode-switch [data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (mode === 'simple') {
+    const code = document.querySelector('#side-tabs [data-tab="code"]');
+    if (code?.classList.contains('is-active')) document.querySelector('#side-tabs [data-tab="write"]')?.click();
+  }
+  syncFrameFlags();
+  emitStudio('mode', mode);
+  if (!persist) return;
+  try {
+    localStorage.setItem(`${MODE_KEY}:${state.user?.id}`, mode);
+  } catch {
+    /* storage can be unavailable */
   }
 }
 
@@ -256,6 +326,7 @@ function switchWorkspace(name) {
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
+  if (name === 'studio') brand.load().catch(() => {});
   if (name === 'studio') setTimeout(() => state.codeEditor?.refresh(), 50);
 }
 
@@ -332,6 +403,134 @@ function syncSocialForm() {
   document.getElementById('page-unpublish-at').value = scheduleToInput(state.page.unpublish_at);
 }
 
+const UNDO_LIMIT = 40;
+
+function snapPage() {
+  try {
+    return JSON.stringify(state.page);
+  } catch {
+    return '';
+  }
+}
+
+/** Fresh history for a newly opened page. */
+function resetUndo() {
+  clearTimeout(state.undoTimer);
+  state.undoStack = [];
+  state.redoStack = [];
+  state.undoOpen = false;
+  state.baseline = snapPage();
+  syncUndoButtons();
+}
+
+/** Called after every edit. Edits within 700 ms (typing) share one undo step. */
+function recordUndo() {
+  if (state.undoApplying || !state.page) return;
+  if (!state.undoOpen) {
+    if (state.baseline) state.undoStack.push(state.baseline);
+    if (state.undoStack.length > UNDO_LIMIT) state.undoStack.shift();
+    state.redoStack = [];
+    state.undoOpen = true;
+  }
+  clearTimeout(state.undoTimer);
+  state.undoTimer = setTimeout(() => {
+    state.baseline = snapPage();
+    state.undoOpen = false;
+    syncUndoButtons();
+  }, 700);
+  syncUndoButtons();
+}
+
+function syncUndoButtons() {
+  const undo = document.getElementById('btn-undo');
+  const redo = document.getElementById('btn-redo');
+  if (undo) undo.disabled = !state.undoStack.length;
+  if (redo) redo.disabled = !state.redoStack.length;
+}
+
+function stepHistory(from, to) {
+  const target = from.pop();
+  if (!target || !state.page) return;
+  clearTimeout(state.undoTimer);
+  to.push(snapPage());
+  const page = JSON.parse(target);
+  page.id = state.page.id;
+  state.undoApplying = true;
+  state.page = page;
+  if (!findBlock(state.selectedId)) state.selectedId = state.page.blocks?.[0]?.id ?? null;
+  syncDraftForm();
+  renderOutline();
+  renderWrite();
+  markDirty();
+  state.undoApplying = false;
+  state.baseline = target;
+  state.undoOpen = false;
+  syncUndoButtons();
+  refreshPreview();
+}
+
+const undo = () => stepHistory(state.undoStack, state.redoStack);
+const redo = () => stepHistory(state.redoStack, state.undoStack);
+
+/**
+ * Keyboard shortcuts. `editing` is true when the key was typed in a text field, where
+ * the browser's own undo and delete must win.
+ */
+function handleShortcut(e, editing) {
+  const mod = e.ctrlKey || e.metaKey;
+  const key = String(e.key || '').toLowerCase();
+  if (mod && key === 's') {
+    saveDraft(false);
+    return true;
+  }
+  if (editing) return false;
+  if (mod && key === 'z') {
+    (e.shiftKey ? redo : undo)();
+    return true;
+  }
+  if (mod && key === 'y') {
+    redo();
+    return true;
+  }
+  if (mod && key === 'd' && state.selectedId) {
+    duplicateBlock(state.selectedId);
+    return true;
+  }
+  if (e.altKey && (key === 'arrowup' || key === 'arrowdown') && state.selectedId) {
+    moveBlock(state.selectedId, key === 'arrowup' ? -1 : 1);
+    return true;
+  }
+  if (key === 'delete' && state.selectedId && state.page) {
+    removeBlock(state.selectedId);
+    return true;
+  }
+  if (e.altKey && key === 'm') {
+    const next = state.mode === 'pro' ? 'simple' : 'pro';
+    if (!document.getElementById('mode-switch').classList.contains('hidden')) setMode(next, true);
+    return true;
+  }
+  return false;
+}
+
+function bindShortcuts() {
+  document.getElementById('btn-versions')?.addEventListener('click', () => openHistory());
+  document.getElementById('btn-guides')?.addEventListener('click', (e) => {
+    state.guides = !state.guides;
+    e.currentTarget.setAttribute('aria-pressed', state.guides ? 'true' : 'false');
+    e.currentTarget.classList.toggle('is-active', state.guides);
+    syncFrameFlags();
+  });
+  document.getElementById('btn-undo')?.addEventListener('click', undo);
+  document.getElementById('btn-redo')?.addEventListener('click', redo);
+  document.addEventListener('keydown', (e) => {
+    if (!document.getElementById('workspace-studio').classList.contains('is-active')) return;
+    if (document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    const editing = !!t?.closest?.('input, textarea, select, [contenteditable="true"], .CodeMirror, .ql-editor');
+    if (handleShortcut(e, editing)) e.preventDefault();
+  });
+}
+
 function pushCheckpoint() {
   if (!state.page) return false;
   try {
@@ -368,6 +567,10 @@ function cssAttr(value) {
 }
 
 function openPluginSideTab(name) {
+  if (name === 'blocks') {
+    showDrawer('sections');
+    return true;
+  }
   const btn = document.querySelector(`#side-tabs button[data-tab="${cssAttr(name)}"]`);
   if (!btn) return false;
   btn.click();
@@ -475,8 +678,8 @@ function bindStudio() {
     document.querySelectorAll('.side-tab').forEach((tab) => {
       tab.classList.toggle('is-active', tab.id === `tab-${btn.dataset.tab}`);
     });
-    if (btn.dataset.tab === 'write') {
-      renderWrite();
+    if (btn.dataset.tab === 'write' || btn.dataset.tab === 'settings') {
+      if (btn.dataset.tab === 'write') renderWrite();
       refreshCodeEditor(document.getElementById('page-header-html'));
       refreshCodeEditor(document.getElementById('page-footer-html'));
     }
@@ -511,6 +714,26 @@ function bindStudio() {
     }
     if (e.data?.type === 'sneeze:add') {
       addBlockAt(Number(e.data.typeId), e.data.parentId, e.data.slot, e.data.index);
+      return;
+    }
+    if (e.data?.type === 'sneeze:add-menu') {
+      openAddSection(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:variant') {
+      setBlockVariant(e.data.id, e.data.name, e.data.value);
+      return;
+    }
+    if (e.data?.type === 'sneeze:action') {
+      blockAction(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:key') {
+      handleShortcut(e.data, !!e.data.editing);
+      return;
+    }
+    if (e.data?.type === 'sneeze:padding') {
+      setBlockPadding(e.data.id, e.data.side, e.data.value);
     }
   });
 
@@ -656,6 +879,7 @@ async function openPage(id) {
   state.selectedId = state.page.blocks?.[0]?.id ?? null;
   state.dirty = false;
   state.checkpoints = [];
+  resetUndo();
   document.getElementById('page-select').value = String(id);
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
@@ -689,14 +913,25 @@ async function openPage(id) {
   emitStudio('page', state.page);
 }
 
+const SECTION_CATEGORIES = ['sections', 'content', 'media'];
+
 function renderPalette() {
-  const el = document.getElementById('block-palette');
-  el.innerHTML = '';
+  const sections = document.getElementById('block-palette');
+  const primitives = document.getElementById('primitive-palette');
+  sections.innerHTML = '';
+  primitives.innerHTML = '';
   state.blockTypes.forEach((type) => {
+    const isSection = SECTION_CATEGORIES.includes(type.category);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.draggable = true;
-    btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    if (isSection) {
+      btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
+      btn.querySelector('.palette__icon').textContent = type.icon || '■';
+      btn.querySelector('.palette__name').textContent = type.name;
+    } else {
+      btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    }
     btn.title = `Add ${type.name} (or drag into preview)`;
     btn.addEventListener('click', () => addBlock(type.id));
     btn.addEventListener('dragstart', (e) => {
@@ -704,7 +939,7 @@ function renderPalette() {
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
     });
-    el.appendChild(btn);
+    (isSection ? sections : primitives).appendChild(btn);
   });
 }
 
@@ -758,7 +993,7 @@ function insertIntoSlot(listInfo, node, index) {
   listInfo.list.splice(pos, 0, node);
 }
 
-function addBlock(typeId, parent = null, slot = 'content') {
+async function addBlock(typeId, parent = null, slot = 'content') {
   const type = state.blockTypes.find((t) => t.id === typeId);
   if (!type || !state.page) return;
 
@@ -771,6 +1006,7 @@ function addBlock(typeId, parent = null, slot = 'content') {
     }
   }
 
+  if (parent && !(await ensureUnlocked(parent.id))) return;
   const node = createBlockNode(type, parent?.id ?? null, slot);
   if (parent) {
     parent.children = parent.children || [];
@@ -785,12 +1021,13 @@ function addBlock(typeId, parent = null, slot = 'content') {
   renderWrite();
 }
 
-function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
+async function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
   const type = state.blockTypes.find((t) => Number(t.id) === Number(typeId));
   if (!type || !state.page) return;
   const listInfo = siblingList(parentId, slot);
   if (!listInfo) return;
   const parent = (!parentId || parentId === '0' || parentId === 0) ? null : findBlock(parentId);
+  if (parent && !(await ensureUnlocked(parent.id))) return;
   const node = createBlockNode(type, parent?.id ?? null, slot);
   insertIntoSlot(listInfo, node, Number(index) || 0);
   state.selectedId = node.id;
@@ -799,7 +1036,12 @@ function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
   renderWrite();
 }
 
-function dropBlock(id, parentId, slot = 'content', index = 0) {
+async function dropBlock(id, parentId, slot = 'content', index = 0) {
+  if (!state.page) return;
+  const dragged = findBlock(id);
+  if (!dragged) return;
+  const intoParent = (!parentId || parentId === '0' || parentId === 0) ? null : parentId;
+  if (intoParent && String(dragged.parent_id ?? '') !== String(intoParent) && !(await ensureUnlocked(intoParent))) return;
   if (!state.page) return;
   const found = locate(state.page.blocks || [], id);
   if (!found) return;
@@ -860,15 +1102,44 @@ function applyInlineEdit(id, field, value) {
 function renderOutline() {
   const root = document.getElementById('block-outline');
   root.innerHTML = '';
+  renderCrumbs();
   const label = document.getElementById('selected-label');
   const selected = findBlock(state.selectedId);
   label.textContent = selected ? selected.block_type?.name || '' : '';
   (state.page?.blocks || []).forEach((node) => root.appendChild(outlineItem(node)));
 }
 
-function outlineItem(node) {
+function outlineItem(node, parentId = null, slotName = 'content') {
   const wrap = document.createElement('div');
   wrap.className = 'outline-item' + (String(node.id) === String(state.selectedId) ? ' is-selected' : '');
+  wrap.draggable = true;
+  wrap.dataset.blockId = String(node.id);
+  wrap.dataset.parentId = String(parentId ?? 0);
+  wrap.dataset.slot = parentId ? slotName : 'content';
+  wrap.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-sneeze-outline', String(node.id));
+  });
+  wrap.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('application/x-sneeze-outline')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = wrap.firstElementChild.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    clearOutlineDrop();
+    wrap.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+  });
+  wrap.addEventListener('dragleave', () => wrap.classList.remove('is-drop-before', 'is-drop-after'));
+  wrap.addEventListener('drop', (e) => {
+    const dragId = e.dataTransfer.getData('application/x-sneeze-outline');
+    if (!dragId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const after = wrap.classList.contains('is-drop-after');
+    clearOutlineDrop();
+    reorderInto(dragId, wrap.dataset.parentId, wrap.dataset.slot, node.id, after);
+  });
   const row = document.createElement('div');
   row.className = 'outline-item__row';
   const pick = document.createElement('button');
@@ -921,12 +1192,174 @@ function outlineItem(node) {
       lab.appendChild(add);
       kids.appendChild(lab);
       (node.children || []).filter((c) => c.slot === slot).forEach((child) => {
-        kids.appendChild(outlineItem(child));
+        kids.appendChild(outlineItem(child, node.id, slot));
       });
     });
     wrap.appendChild(kids);
   }
   return wrap;
+}
+
+/** Floating "+ Add section" on the canvas: pick a section, insert it at that gap. */
+function openAddSection({ parentId, slot, index }) {
+  const grid = document.getElementById('add-section-grid');
+  grid.innerHTML = '';
+  state.blockTypes
+    .filter((t) => SECTION_CATEGORIES.includes(t.category))
+    .forEach((type) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'add-section__card';
+      btn.innerHTML = '<span class="palette__icon"></span><span></span>';
+      btn.firstChild.textContent = type.icon || '■';
+      btn.lastChild.textContent = type.name;
+      btn.addEventListener('click', () => {
+        document.getElementById('modal-add-section').close();
+        addBlockAt(type.id, parentId, slot || 'content', index);
+      });
+      grid.appendChild(btn);
+    });
+  document.getElementById('modal-add-section').showModal();
+}
+
+/** Pro canvas handle: set top/bottom padding for the breakpoint the preview is showing. */
+function setBlockPadding(id, side, px) {
+  const node = findBlock(id);
+  if (!node || !['top', 'bottom'].includes(side)) return;
+  const width = document.querySelector('.preview-widths .is-active')?.dataset.width;
+  const bp = width === '768px' ? 'tablet' : width === '390px' ? 'mobile' : 'desktop';
+  node.data = node.data || {};
+  const design = node.data._design || {};
+  const custom = design.custom || {};
+  const padding = { ...(custom.padding || {}) };
+  padding[bp] = { ...(padding[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
+  node.data._design = { ...design, custom: { ...custom, on: true, padding } };
+  markDirty();
+  renderInspector();
+}
+
+/** A section is locked when its settings say so, or (unless overridden) when it is a stock section with slots. */
+function isLocked(node) {
+  const flag = node?.data?._settings?.locked;
+  if (typeof flag === 'boolean') return flag;
+  return node?.block_type?.category === 'sections' && (node.block_type.schema?.slots || []).length > 0;
+}
+
+const UNLOCK_KEY = 'sneeze-unlock-prompt';
+
+function unlockPromptOff() {
+  try {
+    return localStorage.getItem(UNLOCK_KEY) === 'off';
+  } catch {
+    return false;
+  }
+}
+
+/** Gentle prompt before changing the contents of a locked section. Resolves true to go ahead. */
+function ensureUnlocked(parentId) {
+  const parent = findBlock(parentId);
+  if (!parent || !isLocked(parent)) return Promise.resolve(true);
+  if (state.mode === 'pro' && unlockPromptOff()) return Promise.resolve(true);
+  const dialog = document.getElementById('modal-unlock');
+  const never = document.getElementById('unlock-never');
+  never.checked = false;
+  document.getElementById('unlock-name').textContent = parent.block_type?.name || 'section';
+  return new Promise((resolve) => {
+    const finish = (ok) => {
+      dialog.removeEventListener('close', onClose);
+      if (ok) {
+        parent.data = parent.data || {};
+        parent.data._settings = { ...(parent.data._settings || {}), locked: false };
+        if (state.mode === 'pro' && never.checked) {
+          try {
+            localStorage.setItem(UNLOCK_KEY, 'off');
+          } catch {
+            /* storage can be unavailable */
+          }
+        }
+      }
+      resolve(ok);
+    };
+    const onClose = () => finish(dialog.returnValue === 'unlock');
+    dialog.returnValue = 'cancel';
+    dialog.addEventListener('close', onClose);
+    dialog.showModal();
+  });
+}
+
+function setBlockVariant(id, name, value) {
+  const node = findBlock(id);
+  if (!node) return;
+  node.data = node.data || {};
+  node.data._variants = { ...(node.data._variants || {}), [name]: value };
+  markDirty();
+}
+
+function blockAction({ id, action, src }) {
+  if (action === 'up') moveBlock(id, -1);
+  else if (action === 'down') moveBlock(id, 1);
+  else if (action === 'duplicate') duplicateBlock(id);
+  else if (action === 'remove') removeBlock(id);
+  else if (action === 'image') changeBlockImage(id, src);
+}
+
+/** Swap an image: pick the field whose value matches the clicked src, else the first image field. */
+function changeBlockImage(id, src) {
+  const node = findBlock(id);
+  const fields = (node?.block_type?.schema?.fields || []).filter((f) => f.type === 'image');
+  if (!node || !fields.length) return;
+  const base = (v) => String(v || '').split('?')[0].split('/').pop();
+  const field = fields.find((f) => src && base(node.data?.[f.name]) === base(src)) || fields[0];
+  pickMedia((url) => {
+    applyInlineEdit(node.id, field.name, url);
+    renderWrite();
+  });
+}
+
+function blockPath(id) {
+  const walk = (nodes, trail) => {
+    for (const n of nodes) {
+      const next = [...trail, n];
+      if (String(n.id) === String(id)) return next;
+      const hit = walk(n.children || [], next);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(state.page?.blocks || [], []) || [];
+}
+
+function renderCrumbs() {
+  const root = document.getElementById('canvas-crumbs');
+  if (!root) return;
+  root.innerHTML = '';
+  blockPath(state.selectedId).forEach((node, i) => {
+    if (i) root.append(' › ');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = node.block_type?.name || 'Block';
+    b.addEventListener('click', () => selectBlock(node.id));
+    root.appendChild(b);
+  });
+}
+
+function clearOutlineDrop() {
+  document.querySelectorAll('.outline-item.is-drop-before, .outline-item.is-drop-after').forEach((el) => {
+    el.classList.remove('is-drop-before', 'is-drop-after');
+  });
+}
+
+/** Move a block next to a sibling in the outline (before or after it). */
+function reorderInto(dragId, parentId, slot, targetId, after) {
+  if (String(dragId) === String(targetId)) return;
+  const dragged = findBlock(dragId);
+  if (!dragged || (parentId && isDescendant(dragged, parentId))) return;
+  const pid = !parentId || parentId === '0' ? null : parentId;
+  const info = siblingList(pid, slot);
+  if (!info) return;
+  const siblings = info.list.filter(info.filter);
+  const at = siblings.findIndex((n) => String(n.id) === String(targetId));
+  dropBlock(dragId, pid, slot, at + (after ? 1 : 0));
 }
 
 function selectBlock(id) {
@@ -983,7 +1416,14 @@ function removeBlock(id) {
   renderWrite();
 }
 
+function renderInspector() {
+  const node = findBlock(state.selectedId);
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector });
+  renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
+}
+
 function renderWrite() {
+  renderInspector();
   const box = document.getElementById('write-fields');
   const node = findBlock(state.selectedId);
   if (!node) {
@@ -1135,6 +1575,7 @@ async function refreshPreview() {
     const frame = document.getElementById('preview-frame');
     frame.srcdoc = data.html;
     frame.onload = () => {
+      syncFrameFlags();
       if (state.selectedId) {
         frame.contentWindow?.postMessage({ type: 'sneeze:highlight', id: String(state.selectedId) }, '*');
       }
@@ -1179,6 +1620,7 @@ async function saveDraft(silent) {
     const prevSelected = state.selectedId;
     state.page = data.page;
     applyLocalTypes(state.page.blocks || []);
+    if (!state.undoOpen) state.baseline = snapPage();
     if (!findBlock(prevSelected)) {
       state.selectedId = state.page.blocks?.[0]?.id ?? null;
     } else {
@@ -2563,6 +3005,7 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
           inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
@@ -2673,6 +3116,7 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
   document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
