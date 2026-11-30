@@ -60,7 +60,7 @@ All creative artifacts live in SQLite (`data/sneeze.db`).
 - **stylesheets** / **scripts** — global assets concatenated at compile time. Scripts compile as TypeScript.
 - **design_tokens** — JSON map flattened to CSS custom properties.
 - **toolchain** — TypeScript and Tailwind toggles plus stored `tailwind.config.ts` (theme colors also come from design tokens).
-- **page_revisions** — HTML snapshot on each publish.
+- **page_revisions** — HTML snapshot on each publish, plus the draft (page settings and block tree) that produced it, so a rollback restores the editor too. Revisions from before schema v10 hold HTML only.
 - **cms_sources** / **cms_entries** — adapter config + cached payloads (includes built-in posts source).
 - **cms_posts** — Markdown posts with SEO fields; sync into `cms_entries` when published.
 - Existing **users**, **media**, **audit_log**, **login_attempts**.
@@ -147,10 +147,10 @@ Later adapters (Contentful, Sanity, WordPress REST) implement the same `CmsAdapt
 - Studio vs published media folders (draft uploads stay in `sneeze/data/uploads` until publish)
 - HTTP JSON CMS sync + cache
 - Setup writes to a **writable** folder (HTML files optional; they are generated)
+- Revision browser / rollback, restoring the draft along with the live HTML
 
 **Next**
 
-- Revision browser / rollback
 - More remote CMS adapters (Contentful, Sanity, WordPress REST)
 
 **Later**

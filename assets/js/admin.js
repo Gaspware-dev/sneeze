@@ -1170,9 +1170,10 @@ function renderHistoryList() {
     const current = rev.id === revisionHistory.selectedId ? 'true' : 'false';
     const who = rev.created_by_name ? escapeHtml(rev.created_by_name) : 'system';
     const live = index === 0 ? ' · live' : '';
+    const htmlOnly = rev.has_draft ? '' : ' · live page only';
     return `<li><button type="button" data-revision-id="${rev.id}" aria-current="${current}">
       <span class="history-list__when">${escapeHtml(formatRevisionTime(rev.created_at))}</span>
-      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}</span>
+      <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${htmlOnly}</span>
     </button></li>`;
   }).join('');
 }
@@ -1242,12 +1243,22 @@ async function rollBackToSelected() {
   const rev = revisionHistory.revisions.find((r) => r.id === id);
   if (!rev || !state.page || state.page.id !== revisionHistory.pageId) return;
   const when = formatRevisionTime(rev.created_at);
-  if (!window.confirm(`Put the version published ${when} back on the live site? Your draft stays as it is, so publishing again replaces this rollback.`)) return;
+  const question = rev.has_draft
+    ? `Put the version published ${when} back on the live site and in the editor? Unpublished changes to this page's draft will be replaced.`
+    : `Put the version published ${when} back on the live site? This version was published before drafts were saved with each publish, so your draft stays as it is and publishing again replaces this rollback.`;
+  if (!window.confirm(question)) return;
   const restoreBtn = document.getElementById('btn-history-restore');
   restoreBtn.disabled = true;
+  // A pending autosave would write the old draft back over the restored one.
+  if (rev.has_draft) clearTimeout(state.saveTimer);
   try {
     const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/restore`, { method: 'POST' });
     revisionHistory.revisions = data.revisions || [];
+    if (data.draft_restored) {
+      // The server replaced the draft, so drop local edits and reload the editor from it.
+      state.dirty = false;
+      await openPage(revisionHistory.pageId);
+    }
     state.page.status = 'published';
     setSaveState('Published');
     syncPageActions();
@@ -1256,7 +1267,10 @@ async function rollBackToSelected() {
     live.classList.remove('hidden');
     await loadPages();
     await selectRevision(revisionHistory.revisions[0]?.id ?? id);
-    showStatus(toast, `Rolled back ${data.path} to the version from ${when}`);
+    let message = `Rolled back ${data.path} to the version from ${when}`;
+    if (data.draft_restored) message += ', draft included';
+    if (data.skipped_blocks) message += ` (${data.skipped_blocks} block${data.skipped_blocks === 1 ? '' : 's'} of a deleted type left out)`;
+    showStatus(toast, message);
   } catch (e) {
     restoreBtn.disabled = false;
     showStatus(toast, e.message, true);
