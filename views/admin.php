@@ -193,8 +193,8 @@ $user = Auth::user();
 
   <!-- Library -->
   <div class="workspace workspace--scroll" id="workspace-library">
-    <div class="library-grid">
-      <section class="card card--flat">
+    <div class="library-layout">
+      <aside class="card card--flat library-sidebar" aria-label="Templates and block types">
         <div class="panel-head">
           <h3>Templates</h3>
           <div class="panel-head__actions">
@@ -202,15 +202,15 @@ $user = Auth::user();
             <button type="button" class="btn btn--primary btn--sm admin-only hidden" id="btn-new-template">New</button>
           </div>
         </div>
-        <ul class="events-list" id="template-list"></ul>
-      </section>
-      <section class="card card--flat">
-        <div class="panel-head">
+        <ul class="events-list library-list" id="template-list"></ul>
+        <div class="panel-head library-sidebar__section">
           <h3>Block types</h3>
-          <button type="button" class="btn btn--primary btn--sm admin-only hidden" id="btn-new-block-type">New</button>
+          <div class="panel-head__actions">
+            <button type="button" class="btn btn--primary btn--sm admin-only hidden" id="btn-new-block-type">New</button>
+          </div>
         </div>
-        <ul class="events-list" id="block-type-list"></ul>
-      </section>
+        <ul class="events-list library-list" id="block-type-list"></ul>
+      </aside>
       <section class="card card--flat library-editor">
         <h3 id="library-title">Select an item</h3>
         <div id="library-form"></div>

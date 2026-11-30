@@ -1181,6 +1181,11 @@ function renderLibrary(selected = null, kind = null) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'event';
+    if (kind === 'template' && selected?.id === tpl.id) {
+      btn.classList.add('is-active');
+      btn.setAttribute('aria-current', 'true');
+    }
+    btn.title = tpl.name;
     btn.innerHTML = `<div class="event__details"><h3>${escapeHtml(tpl.name)}</h3><p>${escapeHtml(tpl.slug)}</p></div>`;
     btn.addEventListener('click', () => renderLibrary(tpl, 'template'));
     li.appendChild(btn);
@@ -1191,6 +1196,11 @@ function renderLibrary(selected = null, kind = null) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'event';
+    if (kind === 'block' && selected?.id === type.id) {
+      btn.classList.add('is-active');
+      btn.setAttribute('aria-current', 'true');
+    }
+    btn.title = type.name;
     btn.innerHTML = `<div class="event__details"><h3>${escapeHtml(type.name)}</h3><p>${escapeHtml(type.category)} · ${escapeHtml(type.slug)}</p></div>`;
     btn.addEventListener('click', () => renderLibrary(type, 'block'));
     li.appendChild(btn);
@@ -1218,7 +1228,9 @@ function renderLibrary(selected = null, kind = null) {
         await loadTypes();
       }
       showStatus(toast, 'Library item saved');
-      renderLibrary();
+      const list = kind === 'template' ? state.templates : state.blockTypes;
+      const updated = list.find((x) => x.id === selected.id);
+      renderLibrary(updated || null, updated ? kind : null);
     } catch (err) {
       showStatus(toast, err.message, true);
     }
