@@ -1,0 +1,30 @@
+---
+description: Non-visual validation allowed; visual testing prohibited unless explicitly approved for this task
+alwaysApply: true
+---
+
+# Testing
+
+Run relevant automated non-visual tests when they are reasonably fast, reasonably inexpensive, non-destructive, and relevant to the change. Examples: unit tests, targeted integration tests, static analysis, type checking, linting, compilation, and build validation.
+
+Prefer targeted tests over an unnecessarily large suite. Do not modify production data or external production systems. Use the commands in `AGENTS.md` for this repository. Do not rerun tests that already passed unless there is a reason.
+
+## Visual testing is prohibited by default
+
+Agents must never run visual tests without explicit user approval for the current task.
+
+This includes browser-driven visual testing, screenshot testing, screenshot generation for validation, visual regression testing, automated UI navigation for visual verification, Playwright visual or screenshot tests, Cypress visual tests, browser automation whose primary purpose is visual inspection, and automated image comparison.
+
+A general or standing instruction to "test", "verify", "QA", or "make sure it works" is not authorization. Approval must be explicit for the current task.
+
+When visual verification is appropriate:
+
+1. Do not execute the visual test.
+2. Finish implementation and available non-visual validation.
+3. Prepare the branch and pull request as appropriate.
+4. Tell the user exactly what requires visual verification, with concise manual steps.
+5. Leave visual verification to the user, normally from the pull request.
+
+Perform visual testing only after explicit authorization for the current task. Never claim that visual functionality was verified when visual testing did not occur.
+
+State: "Implementation and non-visual validation are complete. Visual validation remains for the user to perform."
