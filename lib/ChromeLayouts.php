@@ -44,6 +44,7 @@ class ChromeLayouts
                 'logo_height' => 40,
                 'show_menu' => true,
                 'sticky' => false,
+                'show_search' => false,
                 'cta' => ['label' => '', 'page_id' => 0, 'url' => ''],
             ],
             'footer' => [
@@ -80,6 +81,7 @@ class ChromeLayouts
             'logo_height' => max(16, min(160, (int) ($h['logo_height'] ?? 40))),
             'show_menu' => self::flag($h['show_menu'] ?? true),
             'sticky' => self::flag($h['sticky'] ?? false),
+            'show_search' => self::flag($h['show_search'] ?? false),
             'cta' => self::link($h['cta'] ?? []),
         ];
 
@@ -124,6 +126,9 @@ class ChromeLayouts
             $out .= '    <button type="button" class="sz-hd__toggle" aria-expanded="false" aria-controls="sz-menu" hidden>'
                 . '<span class="sz-hd__toggle-bars" aria-hidden="true"></span><span class="sz-hd__sr">Menu</span></button>' . "\n";
             $out .= self::menu('    ', 'sz-menu', 'Main');
+        }
+        if ($h['show_search']) {
+            $out .= '    ' . SiteSearch::markup('sz-hd__search') . "\n";
         }
         if ($withCta) {
             $out .= '    ' . self::anchor($h['cta'], 'sz-hd__cta') . "\n";

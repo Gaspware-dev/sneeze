@@ -374,6 +374,21 @@ HTML;
 HTML;
     }
 
+    /** @return array<string, mixed> */
+    public static function searchBlockType(): array
+    {
+        return [
+            'name' => 'Search',
+            'slug' => 'search',
+            'category' => 'sections',
+            'icon' => '⌕',
+            'schema' => ['fields' => [], 'slots' => []],
+            'html' => '<div class="wrap" style="padding-block: 1.5rem">' . SiteSearch::markup() . '</div>',
+            'css' => '',
+            'js' => '',
+        ];
+    }
+
     public static function blockTypes(): array
     {
         return [
@@ -548,6 +563,7 @@ HTML,
 .cta .btn { background: var(--color-brand); }
 CSS,
             ],
+            self::searchBlockType(),
             [
                 'name' => 'Spacer',
                 'slug' => 'spacer',

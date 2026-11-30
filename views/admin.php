@@ -157,7 +157,7 @@ $user = Auth::user();
           </div>
           <label class="toolchain-check" for="page-noindex">
             <input type="checkbox" id="page-noindex">
-            Hide from search engines
+            Hide from search engines and site search
           </label>
           <div class="contact-form__field">
             <label for="page-header-mode">Header</label>

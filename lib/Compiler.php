@@ -796,6 +796,10 @@ class Compiler
      */
     private function compileLanguages(string $html, array $assets): array
     {
+        if (str_contains($html, 'data-sz-search')) {
+            $assets['css'] .= "\n\n/* search */\n" . SiteSearch::css();
+            $assets['jsFoot'] .= "\n\n/* search */\n" . SiteSearch::js();
+        }
         $tool = ToolchainRepository::settings();
         if (!empty($tool['typescript'])) {
             $assets['jsHead'] = TypeScriptCompiler::compile($assets['jsHead']);

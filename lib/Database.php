@@ -268,6 +268,7 @@ SQL);
         if ($count === 0) {
             Seed::run($pdo);
         }
+        self::ensureSearchBlock($pdo);
 
         DesignRepository::ensureChrome();
         ToolchainRepository::ensure();
@@ -539,6 +540,27 @@ SQL);
         $layout['header']['source'] = in_array($header, $stockHeaders, true) ? 'preset' : 'html';
         $layout['footer']['source'] = $footer === trim(Seed::defaultFooter()) ? 'preset' : 'html';
         $pdo->prepare('UPDATE site_chrome SET layout_json = ? WHERE id = 1')->execute([Json::encode($layout)]);
+    }
+
+    /**
+     * Adds the Search block to sites created before it existed. Not tied to a user_version step.
+     */
+    private static function ensureSearchBlock(PDO $pdo): void
+    {
+        $has = $pdo->prepare('SELECT 1 FROM block_types WHERE slug = ?');
+        $has->execute(['search']);
+        if ($has->fetchColumn() !== false) {
+            return;
+        }
+        $type = Seed::searchBlockType();
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare(
+            'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+        )->execute([
+            $type['name'], $type['slug'], $type['category'], $type['icon'],
+            Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
+        ]);
     }
 
     /**
