@@ -268,11 +268,19 @@ function syncDraftForm() {
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
   document.getElementById('page-seo').value = state.page.seo_description || '';
+  syncSocialForm();
   document.getElementById('page-header-mode').value = state.page.header_mode || 'inherit';
   document.getElementById('page-footer-mode').value = state.page.footer_mode || 'inherit';
   setCodeValue(document.getElementById('page-header-html'), state.page.header_html || '');
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html || '');
   syncChromeModeUi();
+}
+
+function syncSocialForm() {
+  document.getElementById('page-og-title').value = state.page.og_title || '';
+  document.getElementById('page-og-image').value = state.page.og_image || '';
+  document.getElementById('page-canonical').value = state.page.canonical_url || '';
+  document.getElementById('page-noindex').checked = !!state.page.noindex;
 }
 
 function pushCheckpoint() {
@@ -329,6 +337,7 @@ function applyPluginPage(partial, options = {}) {
   const keys = [
     'title', 'slug', 'seo_title', 'seo_description', 'template_id', 'custom_css', 'custom_js',
     'header_mode', 'footer_mode', 'header_html', 'footer_html',
+    'og_title', 'og_image', 'canonical_url', 'noindex',
     'disabled_stylesheet_ids', 'disabled_script_ids', 'blocks',
   ];
   const present = keys.filter((key) => Object.prototype.hasOwnProperty.call(partial, key));
@@ -468,6 +477,23 @@ function bindStudio() {
     });
   });
 
+  const readSocialForm = () => {
+    if (!state.page) return;
+    state.page.og_title = document.getElementById('page-og-title').value;
+    state.page.og_image = document.getElementById('page-og-image').value;
+    state.page.canonical_url = document.getElementById('page-canonical').value;
+    state.page.noindex = document.getElementById('page-noindex').checked;
+    markDirty();
+  };
+  ['page-og-title', 'page-og-image', 'page-canonical'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('input', readSocialForm);
+  });
+  document.getElementById('page-noindex')?.addEventListener('change', readSocialForm);
+  document.getElementById('page-og-image-pick')?.addEventListener('click', () => pickMedia((url) => {
+    document.getElementById('page-og-image').value = url;
+    readSocialForm();
+  }));
+
   ['page-header-mode', 'page-footer-mode'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => {
       if (!state.page) return;
@@ -580,6 +606,7 @@ async function openPage(id) {
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
   document.getElementById('page-seo').value = state.page.seo_description || '';
+  syncSocialForm();
   state.page.header_mode = state.page.header_mode || 'inherit';
   state.page.footer_mode = state.page.footer_mode || 'inherit';
   state.page.header_html = state.page.header_html || '';
@@ -1011,6 +1038,10 @@ async function refreshPreview() {
         footer_mode: state.page.footer_mode,
         header_html: state.page.header_html,
         footer_html: state.page.footer_html,
+        og_title: state.page.og_title || '',
+        og_image: state.page.og_image || '',
+        canonical_url: state.page.canonical_url || '',
+        noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
         template: state.templates.find((t) => t.id === state.page.template_id) || null,
@@ -1048,6 +1079,10 @@ async function saveDraft(silent) {
         footer_mode: state.page.footer_mode,
         header_html: state.page.header_html,
         footer_html: state.page.footer_html,
+        og_title: state.page.og_title || '',
+        og_image: state.page.og_image || '',
+        canonical_url: state.page.canonical_url || '',
+        noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
         blocks: state.page.blocks,

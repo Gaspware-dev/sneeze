@@ -134,7 +134,7 @@ return true;
 - **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
-- **SEO** — each published page includes its title and meta description
+- **SEO** — each published page includes its title and meta description, plus Open Graph and Twitter card tags. Pages can set a social title, a social image, a canonical URL, and "Hide from search engines" (adds `<meta name="robots" content="noindex">` and leaves the page out of `sitemap.xml`). Templates that already output one of these tags keep theirs, and can use `{{page.og_title}}`, `{{page.og_image}}`, `{{page.canonical}}`, and `{{page.robots}}`.
 - **CMS plugin** — posts and remote sources are a separate plugin with id `cms`. It publishes static files. Visitors never call a CMS
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish

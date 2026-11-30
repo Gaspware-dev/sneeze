@@ -139,6 +139,25 @@ $user = Auth::user();
             <textarea id="page-seo" rows="2"></textarea>
           </div>
           <div class="contact-form__field">
+            <label for="page-og-title">Social title</label>
+            <input type="text" id="page-og-title" placeholder="Uses the page title when empty">
+          </div>
+          <div class="contact-form__field">
+            <label for="page-og-image">Social image</label>
+            <div class="image-field">
+              <input type="text" id="page-og-image" placeholder="uploads/… or https://…">
+              <button type="button" class="btn btn--ghost btn--sm" id="page-og-image-pick">Library</button>
+            </div>
+          </div>
+          <div class="contact-form__field">
+            <label for="page-canonical">Canonical URL</label>
+            <input type="url" id="page-canonical" placeholder="https://example.com/page.html">
+          </div>
+          <label class="toolchain-check" for="page-noindex">
+            <input type="checkbox" id="page-noindex">
+            Hide from search engines
+          </label>
+          <div class="contact-form__field">
             <label for="page-header-mode">Header</label>
             <select id="page-header-mode">
               <option value="inherit">Sitewide</option>
