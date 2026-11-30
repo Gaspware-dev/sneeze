@@ -151,6 +151,7 @@ Later adapters (Contentful, Sanity, WordPress REST) implement the same `CmsAdapt
 - HTTP JSON CMS sync + cache
 - Setup writes to a **writable** folder (HTML files optional; they are generated)
 - Revision browser / rollback, restoring the draft along with the live HTML
+- Form block: posts to a Sneeze endpoint (stored, listed in the Forms workspace, optional email) or an external URL such as Formspree; honeypot, minimum fill time, rate limit, optional Turnstile/hCaptcha/reCAPTCHA, plugin filter `forms.spam_check`
 
 **Next**
 

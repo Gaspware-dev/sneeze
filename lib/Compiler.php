@@ -512,6 +512,9 @@ class Compiler
             }
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
         }
+        if (($type['slug'] ?? '') === 'form') {
+            $data = array_merge($data, FormBlock::context($data));
+        }
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
             $data['height'] = 48;
         }

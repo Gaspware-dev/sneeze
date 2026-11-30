@@ -28,6 +28,7 @@ $user = Auth::user();
             <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
             <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
+            <button type="button" class="studio-workspaces__btn" data-workspace="forms">Forms</button>
           </div>
         </div>
         <div class="studio-nav-section" data-nav-section="site">
@@ -345,6 +346,49 @@ $user = Auth::user();
       <div class="media-grid" id="media-grid"></div>
     </section>
     <div id="media-plugin-slots" class="plugin-slots"></div>
+  </div>
+
+  <!-- Forms -->
+  <div class="workspace workspace--scroll" id="workspace-forms">
+    <section class="card card--flat">
+      <h3>Form submissions</h3>
+      <p class="muted">Messages sent from Form blocks that post to Sneeze.</p>
+      <div class="contact-form__field">
+        <label for="forms-filter">Form</label>
+        <select id="forms-filter"><option value="">All forms</option></select>
+      </div>
+      <p class="muted hidden" id="forms-empty">No submissions yet.</p>
+      <div id="forms-list"></div>
+    </section>
+    <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">
+      <h3>Form settings</h3>
+      <form id="forms-settings-form">
+        <div class="contact-form__field">
+          <label for="forms-notify">Email new submissions to</label>
+          <input type="email" id="forms-notify" placeholder="you@example.com">
+          <p class="muted">Uses the server's PHP mail(). Leave empty to only store submissions.</p>
+        </div>
+        <div class="contact-form__field">
+          <label for="forms-min-seconds">Minimum seconds before a form can be sent</label>
+          <input type="number" id="forms-min-seconds" min="0" max="60">
+        </div>
+        <div class="contact-form__field">
+          <label for="forms-captcha">Captcha provider (verifies the token the block sends)</label>
+          <select id="forms-captcha">
+            <option value="none">None</option>
+            <option value="turnstile">Cloudflare Turnstile</option>
+            <option value="hcaptcha">hCaptcha</option>
+            <option value="recaptcha">reCAPTCHA</option>
+          </select>
+        </div>
+        <div class="contact-form__field">
+          <label for="forms-captcha-secret">Captcha secret key</label>
+          <input type="password" id="forms-captcha-secret" autocomplete="off" placeholder="Leave empty to keep the saved key">
+        </div>
+        <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Save</button></div>
+        <p class="contact-form__status hidden" id="forms-settings-status" role="status"></p>
+      </form>
+    </section>
   </div>
 
   <!-- Users -->

@@ -263,11 +263,13 @@ SQL);
         self::ensurePageSocialColumns($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
+        Forms::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
             Seed::run($pdo);
         }
+        Seed::ensureFormBlockType($pdo);
 
         DesignRepository::ensureChrome();
         ToolchainRepository::ensure();
