@@ -874,7 +874,20 @@ $user = Auth::user();
     </div>
   </dialog>
 
-  <dialog class="contact-modal contact-modal--history" id="modal-media-detail">
+  <dialog class="contact-modal" id="modal-link-check">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Some links look broken</h2>
+      <p class="contact-modal__lead">Visitors would hit these after publishing. You can still publish and fix them later.</p>
+      <div id="link-check-list"></div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-link-check-cancel">Go back</button>
+        <button type="button" class="btn btn--primary" id="btn-link-check-publish">Publish anyway</button>
+      </div>
+    </div>
+  </dialog>
+
+    <dialog class="contact-modal contact-modal--history" id="modal-media-detail">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
       <h2 class="contact-modal__title" id="media-detail-name"></h2>

@@ -3150,6 +3150,24 @@ DeployHttp::$handler = null;
 expect('deploy log is capped and readable', count(Deployer::log(null, 5)) <= 5, true);
 PluginHooks::reset();
 
+// Broken link check
+$linkCheck = new LinkChecker();
+$linkPage = PageRepository::get((int) PageRepository::active()[0]['id'], false);
+$linkMedia = addMediaFile('x', 'ok.txt', 'text/plain');
+$linkHtml = '<a href="index.html">ok</a><a href="#top">anchor</a><a href="https://example.com/x">ext</a>'
+    . '<a href="mailto:a@b.c">mail</a><a href="no-such-page.html">missing</a>'
+    . '<a href="no-such-page.html#again">dup</a><img src="/api/media/file/' . $linkMedia['id'] . '">'
+    . '<img src="/api/media/file/999999"><a href="files/gone.pdf">pdf</a>';
+$linkIssues = $linkCheck->checkHtml($linkHtml, 'index');
+expect('link check issue types', array_column($linkIssues, 'type'), [
+    LinkChecker::MISSING_PAGE, LinkChecker::MISSING_MEDIA, LinkChecker::MISSING_FILE,
+]);
+$archivedLink = PageRepository::create(['title' => 'Linkcheck archived', 'slug' => 'linkcheck-archived']);
+PageRepository::archive((int) $archivedLink['id']);
+$archivedIssues = (new LinkChecker())->checkHtml('<a href="/linkcheck-archived.html">x</a>', 'index');
+expect('link check archived page', array_column($archivedIssues, 'type'), [LinkChecker::ARCHIVED_PAGE]);
+expect('link check page result', $linkCheck->checkPage((int) $linkPage['id'])['slug'], $linkPage['slug']);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
