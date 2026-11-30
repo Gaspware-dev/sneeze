@@ -1115,8 +1115,8 @@ Upload files into the media library with the studio upload queue (progress, size
 
 ### `sneeze.studio.on`
 
-Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save. Returns an unsubscribe function.
+Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode). Returns an unsubscribe function.
 
 ```
-(event: "page" | "selection" | "saved", fn: (payload: any) => void): () => void
+(event: "page" | "selection" | "saved" | "mode", fn: (payload: any) => void): () => void
 ```

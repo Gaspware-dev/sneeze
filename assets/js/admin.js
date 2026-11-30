@@ -128,6 +128,7 @@ async function init() {
       if (ver) ver.textContent = `Sneeze v${data.config.version}`;
     }
     setVisualEditors(data.config?.visual_editors !== false);
+    initMode(data.config?.studio_pro_for_editors !== false);
     bindPageCodeEditors();
     if (isAdmin()) {
       document.querySelectorAll('.admin-only').forEach((el) => el.classList.remove('hidden'));
@@ -156,6 +157,47 @@ async function init() {
     if (state.pages[0]) await openPage(state.pages[0].id);
   } catch (e) {
     window.location.href = apiUrl('login');
+  }
+}
+
+const MODE_KEY = 'sneeze-studio-mode';
+
+/** Simple (guided) or Pro (raw values, code). Role sets the default; the user's last choice wins. */
+function initMode(proAllowedForEditors) {
+  const canPro = isAdmin() || proAllowedForEditors;
+  let mode = isAdmin() ? 'pro' : 'simple';
+  try {
+    const saved = localStorage.getItem(`${MODE_KEY}:${state.user?.id}`);
+    if (saved === 'simple' || saved === 'pro') mode = saved;
+  } catch {
+    /* storage can be unavailable */
+  }
+  document.getElementById('mode-switch').classList.toggle('hidden', !canPro);
+  setMode(canPro ? mode : 'simple', false);
+  document.getElementById('mode-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mode]');
+    if (btn) setMode(btn.dataset.mode, true);
+  });
+}
+
+function setMode(mode, persist) {
+  state.mode = mode;
+  document.body.dataset.mode = mode;
+  document.querySelectorAll('#mode-switch [data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (mode === 'simple') {
+    const code = document.querySelector('#side-tabs [data-tab="code"]');
+    if (code?.classList.contains('is-active')) document.querySelector('#side-tabs [data-tab="write"]')?.click();
+  }
+  emitStudio('mode', mode);
+  if (!persist) return;
+  try {
+    localStorage.setItem(`${MODE_KEY}:${state.user?.id}`, mode);
+  } catch {
+    /* storage can be unavailable */
   }
 }
 
@@ -368,6 +410,10 @@ function cssAttr(value) {
 }
 
 function openPluginSideTab(name) {
+  if (name === 'blocks') {
+    document.getElementById('studio-drawer')?.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
   const btn = document.querySelector(`#side-tabs button[data-tab="${cssAttr(name)}"]`);
   if (!btn) return false;
   btn.click();
@@ -2563,6 +2609,7 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
           inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
@@ -2673,6 +2720,7 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
   document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
