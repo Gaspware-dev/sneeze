@@ -520,6 +520,10 @@ class Compiler
         if (is_string($filteredInner)) {
             $inner = $filteredInner;
         }
+        $wrap = BlockOptions::wrapper($blockId, $data);
+        if ($wrap !== null) {
+            $inner = $wrap['open'] . $inner . '</div>';
+        }
         if (!$preview) {
             return $inner;
         }
@@ -703,8 +707,15 @@ class Compiler
         }
 
         $seenTypes = [];
-        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot): void {
+        $optionCss = [];
+        $usesAnim = false;
+        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim): void {
             foreach ($nodes as $block) {
+                $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : []);
+                if ($wrap !== null) {
+                    $optionCss[] = $wrap['css'];
+                    $usesAnim = $usesAnim || $wrap['anim'];
+                }
                 $type = $block['block_type'] ?? null;
                 if ($type) {
                     $id = (int) ($type['id'] ?? 0);
@@ -724,6 +735,12 @@ class Compiler
             }
         };
         $walk($blocks);
+        if ($optionCss !== []) {
+            $cssParts[] = "/* block options */\n" . BlockOptions::baseCss() . "\n" . implode('', $optionCss);
+            if ($usesAnim) {
+                $jsFoot[] = BlockOptions::animJs();
+            }
+        }
 
         // Preset header/footer styles go after template and block CSS so
         // page CSS can still override them.
@@ -1040,6 +1057,8 @@ class Compiler
   background: rgba(208,76,76,.06);
 }
 .sneeze-editable--rich { display: block; }
+.sneeze-block .sz-hide-mobile, .sneeze-block .sz-hide-desktop { display: block !important; opacity: .4; }
+.sneeze-block .sz-anim-fade, .sneeze-block .sz-anim-slide { opacity: 1 !important; transform: none !important; }
 .sneeze-bar {
   position: absolute; top: 6px; right: 6px; z-index: 50;
   display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end;

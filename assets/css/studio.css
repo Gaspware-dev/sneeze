@@ -1408,3 +1408,57 @@ body[data-mode="simple"] .pro-only {
 .add-section__card .palette__icon {
   font-size: 1.5rem;
 }
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.pill {
+  border: 1px solid var(--color-border);
+  background: var(--color-white);
+  border-radius: 999px;
+  padding: 0.3rem 0.85rem;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.pill.is-active {
+  background: var(--color-brand-red);
+  border-color: var(--color-brand-red);
+  color: #fff;
+}
+
+.acc {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-white);
+  margin-bottom: 0.5rem;
+  padding: 0 0.75rem;
+}
+
+.acc > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0.6rem 0;
+}
+
+.acc[open] > summary {
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 0.6rem;
+}
+
+.acc > :last-child {
+  margin-bottom: 0.75rem;
+}
+
+.block-settings__title {
+  margin: 0 0 0.5rem;
+  font-weight: 700;
+}
+
+.block-settings {
+  margin-bottom: 1rem;
+}

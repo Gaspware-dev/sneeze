@@ -1,0 +1,162 @@
+/** Inspector Design and Settings tabs for the selected block (data._design, data._settings). */
+
+const BG = [['', 'Default'], ['surface', 'Surface'], ['brand', 'Brand'], ['dark', 'Dark']];
+const SPACE = [['', 'Normal'], ['compact', 'Compact'], ['spacious', 'Spacious']];
+const ALIGN = [['', 'Default'], ['left', 'Left'], ['center', 'Center']];
+const BREAKPOINTS = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']];
+const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up']];
+
+let breakpoint = 'desktop';
+
+function el(tag, attrs = {}, ...kids) {
+  const node = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => {
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) node.setAttribute(k, v === true ? '' : v);
+  });
+  kids.forEach((kid) => kid && node.append(kid));
+  return node;
+}
+
+function pills(label, options, value, onPick) {
+  const row = el('div', { class: 'pills', role: 'group', 'aria-label': label });
+  options.forEach(([val, text]) => {
+    row.append(el('button', {
+      type: 'button',
+      class: 'pill' + (val === (value || '') ? ' is-active' : ''),
+      'aria-pressed': val === (value || '') ? 'true' : 'false',
+      text,
+      onclick: () => onPick(val),
+    }));
+  });
+  return el('div', { class: 'contact-form__field' }, el('label', { text: label }), row);
+}
+
+function field(label, input) {
+  return el('div', { class: 'contact-form__field' }, el('label', { text: label }), input);
+}
+
+function empty(root, text) {
+  root.innerHTML = '';
+  root.append(el('p', { class: 'muted', text }));
+}
+
+/** Design tab: presets for everyone, a Custom toggle with raw values and breakpoints in Pro. */
+export function renderDesign(root, node, { changed, rerender }) {
+  if (!node) return empty(root, 'Select a block to style it.');
+  root.innerHTML = '';
+  node.data = node.data || {};
+  const design = node.data._design || {};
+  const set = (patch) => {
+    node.data._design = { ...(node.data._design || {}), ...patch };
+    changed();
+    rerender();
+  };
+  root.append(
+    pills('Background', BG, design.bg, (v) => set({ bg: v })),
+    pills('Space around', SPACE, design.space, (v) => set({ space: v })),
+    pills('Alignment', ALIGN, design.align, (v) => set({ align: v })),
+  );
+
+  const cur = () => node.data._design?.custom || {};
+  const custom = cur();
+  const setCustom = (patch) => {
+    node.data._design = { ...(node.data._design || {}), custom: { ...cur(), ...patch } };
+    changed();
+  };
+  const pro = el('div', { class: 'pro-only' });
+  pro.append(el('label', { class: 'toolchain-check' },
+    el('input', {
+      type: 'checkbox',
+      checked: !!custom.on,
+      onchange: (e) => { setCustom({ on: e.target.checked }); rerender(); },
+    }),
+    ' Custom overrides'));
+  if (custom.on) {
+    const hex = custom.bg && /^#[0-9a-f]{6}$/i.test(custom.bg) ? custom.bg : '#ffffff';
+    const textInput = el('input', { type: 'text', value: custom.bg || '', placeholder: '#hex or rgba()', oninput: (e) => setCustom({ bg: e.target.value }) });
+    const colorInput = el('input', { type: 'color', value: hex, oninput: (e) => { textInput.value = e.target.value; setCustom({ bg: e.target.value }); } });
+    pro.append(field('Background color', el('div', { class: 'image-field' }, colorInput, textInput)));
+
+    const tabs = el('div', { class: 'pills', role: 'group', 'aria-label': 'Breakpoint' });
+    BREAKPOINTS.forEach(([key, text]) => {
+      tabs.append(el('button', {
+        type: 'button',
+        class: 'pill' + (key === breakpoint ? ' is-active' : ''),
+        text,
+        onclick: () => { breakpoint = key; rerender(); },
+      }));
+    });
+    pro.append(el('div', { class: 'contact-form__field' }, el('label', { text: 'Padding by breakpoint' }), tabs));
+    ['top', 'bottom'].forEach((side) => {
+      pro.append(field(`Padding ${side} (px, rem, em or %)`, el('input', {
+        type: 'text',
+        value: custom.padding?.[breakpoint]?.[side] || '',
+        placeholder: breakpoint === 'desktop' ? 'e.g. 64px' : 'inherits from desktop',
+        oninput: (e) => {
+          const padding = { ...(cur().padding || {}) };
+          padding[breakpoint] = { ...(padding[breakpoint] || {}), [side]: e.target.value.trim() };
+          setCustom({ padding });
+        },
+      })));
+    });
+  }
+  root.append(pro);
+}
+
+function accordion(title, ...kids) {
+  return el('details', { class: 'acc' }, el('summary', { text: title }), ...kids);
+}
+
+/** Settings tab (block part): closed accordions for anchor, visibility, animation, class and attributes. */
+export function renderBlockSettings(root, node, { changed }) {
+  root.innerHTML = '';
+  if (!node) return;
+  node.data = node.data || {};
+  const settings = node.data._settings || {};
+  const patch = (next) => {
+    node.data._settings = { ...(node.data._settings || {}), ...next };
+    changed();
+  };
+  const check = (label, key) => el('label', { class: 'toolchain-check' },
+    el('input', { type: 'checkbox', checked: !!settings[key], onchange: (e) => patch({ [key]: e.target.checked }) }),
+    ` ${label}`);
+
+  root.append(
+    el('p', { class: 'block-settings__title', text: `${node.block_type?.name || 'Block'} settings` }),
+    accordion('Link anchor',
+      field('Anchor ID', el('input', {
+        type: 'text', value: settings.anchor || '', placeholder: 'pricing',
+        oninput: (e) => patch({ anchor: e.target.value.trim() }),
+      })),
+      el('p', { class: 'muted', text: 'Link to this section with #anchor. Letters, digits, - and _.' })),
+    accordion('Visibility', check('Hide on mobile', 'hide_mobile'), check('Hide on desktop', 'hide_desktop'),
+      el('p', { class: 'muted', text: 'Hidden blocks are dimmed in the preview.' })),
+    accordion('Scroll animation', (() => {
+      const row = el('div', { class: 'pills' });
+      ANIMS.forEach(([val, text]) => row.append(el('button', {
+        type: 'button',
+        class: 'pill' + (val === (settings.anim || '') ? ' is-active' : ''),
+        text,
+        onclick: (e) => {
+          patch({ anim: val });
+          row.querySelectorAll('.pill').forEach((b) => b.classList.toggle('is-active', b === e.currentTarget));
+        },
+      })));
+      return row;
+    })()),
+  );
+  const proBox = accordion('CSS class & attributes',
+    field('Extra CSS classes', el('input', {
+      type: 'text', value: settings.class || '', placeholder: 'my-class another',
+      oninput: (e) => patch({ class: e.target.value }),
+    })),
+    field('Attributes (one per line, data-* or aria-*)', el('textarea', {
+      rows: 3, class: 'code-textarea', spellcheck: 'false', placeholder: 'data-track=hero',
+      oninput: (e) => patch({ attrs: e.target.value }),
+    }, document.createTextNode(settings.attrs || ''))));
+  proBox.classList.add('pro-only');
+  root.append(proBox);
+}
