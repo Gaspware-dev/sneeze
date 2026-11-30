@@ -61,6 +61,8 @@ class PageRepository
         $row['og_image'] = (string) ($row['og_image'] ?? '');
         $row['canonical_url'] = (string) ($row['canonical_url'] ?? '');
         $row['noindex'] = !empty($row['noindex']);
+        $publishedSlug = $row['published_slug'] ?? null;
+        $row['published_slug'] = ($publishedSlug === null || $publishedSlug === '') ? null : (string) $publishedSlug;
         $archived = $row['archived_at'] ?? null;
         $row['archived_at'] = ($archived === null || $archived === '') ? null : (string) $archived;
         return $row;

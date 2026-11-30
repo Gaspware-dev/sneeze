@@ -239,7 +239,8 @@ class Api
 
         if (preg_match('#^/api/pages/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
-            Response::json((new Publisher())->publishPage((int) $m[1], (int) $user['id']));
+            $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
+            Response::json((new Publisher())->publishPage((int) $m[1], (int) $user['id'], $oldSlugAction));
         }
 
         if (preg_match('#^/api/pages/(\d+)/revisions$#', $uri, $m) && $method === 'GET') {
@@ -252,7 +253,8 @@ class Api
 
         if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
-            Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id']));
+            $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
+            Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id'], $oldSlugAction));
         }
 
         if ($uri === '/api/publish-all' && $method === 'POST') {
@@ -447,9 +449,13 @@ class Api
             Response::json(['item' => $item]);
         }
 
+        if (preg_match('#^/api/media/(\d+)/usage$#', $uri, $m) && $method === 'GET') {
+            Response::json(['used_on' => MediaStore::usage((int) $m[1])]);
+        }
+
         if (preg_match('#^/api/media/(\d+)$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
-            $media->delete((int) $m[1]);
+            $media->delete((int) $m[1], (bool) (self::jsonBody()['force'] ?? false));
             Auth::audit((int) $user['id'], 'delete_media', $m[1]);
             Response::json(['ok' => true]);
         }

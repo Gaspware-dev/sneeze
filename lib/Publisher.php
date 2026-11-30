@@ -4,13 +4,23 @@ declare(strict_types=1);
 
 class Publisher
 {
-    public function publishPage(int $pageId, ?int $userId = null): array
+    /** A renamed page leaves a small redirect page at its old address. */
+    public const OLD_SLUG_REDIRECT = 'redirect';
+    /** A renamed page removes the file at its old address. */
+    public const OLD_SLUG_DELETE = 'delete';
+
+    public static function oldSlugAction(mixed $value): string
+    {
+        return $value === self::OLD_SLUG_DELETE ? self::OLD_SLUG_DELETE : self::OLD_SLUG_REDIRECT;
+    }
+
+    public function publishPage(int $pageId, ?int $userId = null, string $oldSlugAction = self::OLD_SLUG_REDIRECT): array
     {
         $page = PageRepository::get($pageId, false);
         if (($page['archived_at'] ?? null) !== null) {
             Response::error('Restore this page before publishing');
         }
-        $result = $this->publishPageWithoutFeeds($pageId, $userId);
+        $result = $this->publishPageWithoutFeeds($pageId, $userId, $oldSlugAction);
         $this->writeSitemap('page');
         $this->finishPublish('page', $userId, [$pageId]);
         return $result;
@@ -22,6 +32,7 @@ class Publisher
         $pageIds = [];
         foreach (PageRepository::active() as $page) {
             $pageIds[] = (int) $page['id'];
+            // Publish all has no one to ask, so renamed pages keep a redirect at their old address.
             $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
         }
         $this->writeSitemap('all');
@@ -35,8 +46,12 @@ class Publisher
      * revision kept its draft, the page settings and block tree are restored too, so the next
      * publish keeps the rollback; older revisions without one leave the draft untouched.
      */
-    public function restoreRevision(int $pageId, int $revisionId, ?int $userId = null): array
-    {
+    public function restoreRevision(
+        int $pageId,
+        int $revisionId,
+        ?int $userId = null,
+        string $oldSlugAction = self::OLD_SLUG_REDIRECT
+    ): array {
         $page = PageRepository::get($pageId, false);
         if (($page['archived_at'] ?? null) !== null) {
             Response::error('Restore this page before rolling back');
@@ -55,6 +70,7 @@ class Publisher
         }
         PageRepository::addRevision($pageId, $revision['html'], $userId, $snapshot);
         PageRepository::markPublished($pageId);
+        $moved = $this->settleSlug($page, $oldSlugAction);
         $this->writeSitemap('rollback');
         Auth::audit($userId ?? 0, 'rollback', $relative . '#' . $revisionId);
         return [
@@ -64,23 +80,43 @@ class Publisher
             'restored_revision' => $revisionId,
             'draft_restored' => $snapshot !== null,
             'skipped_blocks' => $skipped,
+            'moved' => $moved,
             'page' => PageRepository::get($pageId, false),
             'revisions' => PageRepository::revisions($pageId),
         ];
     }
 
     /**
-     * Remove a page's published HTML, keep a backup when a file exists, and rewrite the sitemap
-     * from pages that are not archived and not hidden from search.
+     * Remove a page's published HTML and the redirect pages at its old addresses, keep a backup
+     * of each removed file, and rewrite the sitemap from pages that are not archived and not
+     * hidden from search. Redirect rows are kept for an archived page, so publishing it again
+     * brings them back.
      *
      * @param array<string, mixed> $page
      */
     public function unpublishPage(array $page): void
     {
-        $relative = Compiler::outputPath((string) ($page['slug'] ?? ''));
-        $this->removeSiteFile($relative);
-        if (SiteFiles::isNotFoundPage((int) ($page['id'] ?? 0))) {
+        $pageId = (int) ($page['id'] ?? 0);
+        $liveSlug = (string) (($page['published_slug'] ?? null) ?: ($page['slug'] ?? ''));
+        $relative = Compiler::outputPath($liveSlug);
+        if (!self::addressOwnedByOther($liveSlug, $pageId)) {
+            $this->removeSiteFile($relative);
+        }
+        foreach (self::redirectSlugs($pageId) as $old) {
+            if (!self::addressOwnedByOther($old, $pageId)) {
+                $this->removeSiteFile(Compiler::outputPath($old));
+            }
+        }
+        if (SiteFiles::isNotFoundPage($pageId)) {
             SiteFiles::removeNotFound($this);
+        }
+        $pdo = Database::pdo();
+        $exists = $pdo->prepare('SELECT 1 FROM pages WHERE id = ?');
+        $exists->execute([$pageId]);
+        if ($exists->fetchColumn() === false) {
+            $pdo->prepare('DELETE FROM page_redirects WHERE page_id = ?')->execute([$pageId]);
+        } else {
+            $pdo->prepare('UPDATE pages SET published_slug = NULL WHERE id = ?')->execute([$pageId]);
         }
         $this->writeSitemap('unpublish');
         $user = Auth::user();
@@ -125,8 +161,109 @@ class Publisher
         SiteFiles::writeTextFiles($this);
     }
 
-    private function publishPageWithoutFeeds(int $pageId, ?int $userId = null): array
+    /**
+     * Slugs this page used to be published under that now hold a redirect page.
+     *
+     * @return list<string>
+     */
+    public static function redirectSlugs(int $pageId): array
     {
+        $stmt = Database::pdo()->prepare('SELECT slug FROM page_redirects WHERE page_id = ? ORDER BY slug');
+        $stmt->execute([$pageId]);
+        return array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * After a page's file is written: deal with the file at its previous address (redirect or
+     * delete), point every redirect the page owns at its current address, and record the slug
+     * the live file now uses. Returns what happened to the old address, or null when the slug
+     * did not change.
+     *
+     * @param array<string, mixed> $page
+     * @return array{from: string, action: string}|null
+     */
+    private function settleSlug(array $page, string $oldSlugAction): ?array
+    {
+        $pageId = (int) $page['id'];
+        $slug = (string) $page['slug'];
+        $old = (string) ($page['published_slug'] ?? '');
+        $pdo = Database::pdo();
+
+        // This page now owns the file at its own address, so nothing may redirect from it.
+        $pdo->prepare('DELETE FROM page_redirects WHERE slug = ?')->execute([$slug]);
+
+        $moved = null;
+        if ($old !== '' && $old !== $slug) {
+            $from = Compiler::outputPath($old);
+            if (self::addressOwnedByOther($old, $pageId)) {
+                // Another page has already published to the old address. Leave its file alone.
+                $moved = ['from' => $from, 'action' => 'taken'];
+            } elseif (self::oldSlugAction($oldSlugAction) === self::OLD_SLUG_DELETE) {
+                $this->removeSiteFile($from);
+                $pdo->prepare('DELETE FROM page_redirects WHERE slug = ?')->execute([$old]);
+                $moved = ['from' => $from, 'action' => self::OLD_SLUG_DELETE];
+            } else {
+                $pdo->prepare('INSERT OR REPLACE INTO page_redirects (slug, page_id) VALUES (?, ?)')
+                    ->execute([$old, $pageId]);
+                $moved = ['from' => $from, 'action' => self::OLD_SLUG_REDIRECT];
+            }
+        }
+
+        foreach (self::redirectSlugs($pageId) as $redirect) {
+            if (self::addressOwnedByOther($redirect, $pageId)) {
+                $pdo->prepare('DELETE FROM page_redirects WHERE slug = ?')->execute([$redirect]);
+                continue;
+            }
+            $this->writeRedirectFile($redirect, $slug, (string) ($page['title'] ?? ''));
+        }
+
+        $pdo->prepare('UPDATE pages SET published_slug = ? WHERE id = ?')->execute([$slug, $pageId]);
+        return $moved;
+    }
+
+    /**
+     * True when another page's live file, or another page's redirect, sits at this slug.
+     */
+    private static function addressOwnedByOther(string $slug, int $pageId): bool
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare('SELECT 1 FROM pages WHERE published_slug = ? AND id != ? LIMIT 1');
+        $stmt->execute([$slug, $pageId]);
+        if ($stmt->fetchColumn() !== false) {
+            return true;
+        }
+        $stmt = $pdo->prepare('SELECT 1 FROM page_redirects WHERE slug = ? AND page_id != ? LIMIT 1');
+        $stmt->execute([$slug, $pageId]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    private function writeRedirectFile(string $fromSlug, string $toSlug, string $title): void
+    {
+        $fromPath = Compiler::outputPath($fromSlug);
+        $href = self::relativeUrlTo($fromPath, Compiler::outputPath($toSlug));
+        $canonical = Compiler::absoluteUrl(Compiler::pageUrl($toSlug));
+        $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        $label = $title !== '' ? $title : $toSlug;
+        $html = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+            . '<title>' . $e($label) . "</title>\n"
+            . "<meta name=\"robots\" content=\"noindex\">\n"
+            . '<link rel="canonical" href="' . $e($canonical) . "\">\n"
+            . '<meta http-equiv="refresh" content="0; url=' . $e($href) . "\">\n"
+            . "</head>\n<body>\n"
+            . '<p>This page has moved to <a href="' . $e($href) . '">' . $e($label) . "</a>.</p>\n"
+            . "</body>\n</html>\n";
+        $full = $this->siteFile($fromPath);
+        if ($full !== null && is_file($full) && file_get_contents($full) === $html) {
+            return;
+        }
+        $this->writeSiteFile($fromPath, $html);
+    }
+
+    private function publishPageWithoutFeeds(
+        int $pageId,
+        ?int $userId = null,
+        string $oldSlugAction = self::OLD_SLUG_REDIRECT
+    ): array {
         PluginHooks::action(PluginHooks::PUBLISH_BEFORE, [
             'page_id' => $pageId,
             'user_id' => $userId,
@@ -140,10 +277,12 @@ class Publisher
         }
         PageRepository::addRevision($pageId, $html, $userId, PageRepository::draftSnapshot($pageId));
         PageRepository::markPublished($pageId);
+        $moved = $this->settleSlug($page, $oldSlugAction);
         Auth::audit($userId ?? 0, 'publish', $relative);
         $result = [
             'ok' => true,
             'path' => $relative,
+            'moved' => $moved,
             'url' => Compiler::pageUrl((string) $page['slug']),
             'page' => PageRepository::get($pageId, false),
         ];

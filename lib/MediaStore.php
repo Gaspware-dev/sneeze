@@ -80,13 +80,66 @@ class MediaStore
         return Database::pdo()->query('SELECT * FROM media ORDER BY id')->fetchAll() ?: [];
     }
 
-    public function delete(int $id): void
+    /**
+     * Pages that use a media file. "draft" means the page's current content (template, chrome,
+     * blocks, custom CSS) references it, so the next publish needs the file. "live" means the
+     * page's published HTML on disk references the copy in the site asset folder.
+     *
+     * @return list<array{id: int, title: string, slug: string, draft: bool, live: bool}>
+     */
+    public static function usage(int $id): array
     {
-        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
-        if (!$row) {
-            Response::error('Not found', 404);
+        $row = self::row($id);
+        $key = self::storageKey((string) $row['path']);
+        if ($key === '') {
+            return [];
+        }
+        $root = rtrim(Config::siteRoot(), '/\\');
+        $used = [];
+        foreach (PageRepository::active() as $page) {
+            $pageId = (int) $page['id'];
+            try {
+                $preview = (new Compiler())->compilePage($pageId, true);
+            } catch (Throwable) {
+                // A page that cannot compile right now cannot be checked. Its live file still is.
+                $preview = '';
+            }
+            $draft = str_contains($preview, 'api/media/file/' . $id) || str_contains($preview, $key);
+
+            $live = false;
+            $liveSlug = (string) ($page['published_slug'] ?? '');
+            if ($liveSlug !== '' && $root !== '') {
+                $file = $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, Compiler::outputPath($liveSlug));
+                $html = is_file($file) ? (string) file_get_contents($file) : '';
+                $live = $html !== '' && str_contains($html, $key);
+            }
+            if ($draft || $live) {
+                $used[] = [
+                    'id' => $pageId,
+                    'title' => (string) $page['title'],
+                    'slug' => (string) $page['slug'],
+                    'draft' => $draft,
+                    'live' => $live,
+                ];
+            }
+        }
+        return $used;
+    }
+
+    /**
+     * Delete a media file, its published copy, and its thumbnail. Unless $force is set, a file
+     * that pages still use is refused with 409 and the list of pages under "used_on", so the
+     * studio can show them and ask before breaking images on the live site.
+     */
+    public function delete(int $id, bool $force = false): void
+    {
+        $row = self::row($id);
+        if (!$force) {
+            $usedOn = self::usage($id);
+            if ($usedOn !== []) {
+                $titles = implode(', ', array_column($usedOn, 'title'));
+                Response::error('Used on: ' . $titles . '. Confirm to delete it anyway.', 409, ['used_on' => $usedOn]);
+            }
         }
 
         $key = self::storageKey((string) $row['path']);
@@ -113,6 +166,20 @@ class MediaStore
             'path' => self::publicPath((string) $row['path']),
             'user_id' => $user ? (int) $user['id'] : null,
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function row(int $id): array
+    {
+        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            Response::error('Not found', 404);
+        }
+        return $row;
     }
 
     public function stream(int $id): void
