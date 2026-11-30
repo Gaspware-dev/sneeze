@@ -60,6 +60,8 @@ class Publisher
         $snapshot = $revision['snapshot'];
         $skipped = 0;
         if (is_array($snapshot)) {
+            // The draft about to be replaced stays recoverable from the Drafts list.
+            PageHistory::checkpoint($pageId, PageHistory::KIND_BEFORE_RESTORE, $userId, 'Before rolling back to version ' . $revisionId, true);
             $skipped = PageRepository::restoreDraft($pageId, $snapshot);
             $snapshot = PageRepository::draftSnapshot($pageId);
         }
@@ -84,6 +86,74 @@ class Publisher
             'page' => PageRepository::get($pageId, false),
             'revisions' => PageRepository::revisions($pageId),
         ];
+    }
+
+    /** Accept 'YYYY-MM-DD HH:MM[:SS]' (UTC, a T separator or a trailing Z are fine) and return it as SQLite datetime text. */
+    public static function normalizeRestoreTime(mixed $value): string
+    {
+        $text = trim((string) $value);
+        if (!preg_match('/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?(?:\.\d+)?Z?$/', $text, $m)) {
+            Response::error('Choose a date and time to restore to');
+        }
+        return $m[1] . ' ' . $m[2] . (($m[3] ?? '') !== '' ? $m[3] : ':59');
+    }
+
+    /**
+     * What a site rollback to $at (UTC) would do: for each page that is not archived, the newest
+     * published version made at or before $at. Pages already live on that version are unchanged,
+     * pages first published after $at have no version to go back to and are left as they are.
+     *
+     * @return array{at: string, restore: list<array<string, mixed>>, unchanged: int, skipped: list<array<string, mixed>>}
+     */
+    public static function planSiteRestore(string $at): array
+    {
+        $at = self::normalizeRestoreTime($at);
+        $pdo = Database::pdo();
+        $pick = $pdo->prepare('SELECT id, created_at, label, html FROM page_revisions WHERE page_id = ? AND created_at <= ? ORDER BY id DESC LIMIT 1');
+        $latest = $pdo->prepare('SELECT id, html FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 1');
+        $plan = ['at' => $at, 'restore' => [], 'unchanged' => 0, 'skipped' => []];
+        foreach (PageRepository::active() as $page) {
+            $pageId = (int) $page['id'];
+            $latest->execute([$pageId]);
+            $live = $latest->fetch();
+            if (!$live) {
+                continue;
+            }
+            $pick->execute([$pageId, $at]);
+            $rev = $pick->fetch();
+            $entry = ['page_id' => $pageId, 'title' => (string) $page['title'], 'slug' => (string) $page['slug']];
+            if (!$rev) {
+                $plan['skipped'][] = $entry + ['reason' => 'First published after this time'];
+            } elseif ((int) $rev['id'] === (int) $live['id'] || $rev['html'] === $live['html']) {
+                $plan['unchanged']++;
+            } else {
+                $plan['restore'][] = $entry + ['revision_id' => (int) $rev['id'], 'version_time' => (string) $rev['created_at'], 'label' => (string) $rev['label']];
+            }
+        }
+        return $plan;
+    }
+
+    /**
+     * Roll every page back to how it was live at $at. Each page is restored like a single
+     * rollback (live HTML and draft, with a new revision so it can be undone page by page).
+     *
+     * @return array<string, mixed>
+     */
+    public function restoreSiteAt(string $at, ?int $userId = null, string $oldSlugAction = self::OLD_SLUG_REDIRECT): array
+    {
+        $plan = self::planSiteRestore($at);
+        $done = [];
+        $failed = [];
+        foreach ($plan['restore'] as $entry) {
+            try {
+                $result = $this->restoreRevision((int) $entry['page_id'], (int) $entry['revision_id'], $userId, $oldSlugAction);
+                $done[] = $entry + ['draft_restored' => $result['draft_restored'], 'skipped_blocks' => $result['skipped_blocks']];
+            } catch (Throwable $e) {
+                $failed[] = $entry + ['error' => $e->getMessage()];
+            }
+        }
+        Auth::audit($userId ?? 0, 'site_rollback', $plan['at']);
+        return ['ok' => $failed === [], 'at' => $plan['at'], 'restored' => $done, 'failed' => $failed, 'unchanged' => $plan['unchanged'], 'skipped' => $plan['skipped']];
     }
 
     /**

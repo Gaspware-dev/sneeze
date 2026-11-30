@@ -261,6 +261,7 @@ SQL);
             $pdo->exec('PRAGMA user_version = 11');
         }
         self::ensurePageSocialColumns($pdo);
+        self::ensureHistoryTables($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
 
@@ -563,6 +564,37 @@ SQL);
                 $pdo->exec($sql);
             }
         }
+    }
+
+    /**
+     * Version history extras, added by column/table check like the page social fields:
+     * a name and a pin on each published version, and server-side draft checkpoints.
+     */
+    private static function ensureHistoryTables(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(page_revisions)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['label'])) {
+            $pdo->exec("ALTER TABLE page_revisions ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+        }
+        if (!isset($cols['pinned'])) {
+            $pdo->exec('ALTER TABLE page_revisions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+        }
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS draft_checkpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'auto',
+    label TEXT NOT NULL DEFAULT '',
+    snapshot_json TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_draft_checkpoints_page ON draft_checkpoints (page_id, id)');
     }
 
     /**

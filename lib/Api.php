@@ -257,6 +257,64 @@ class Api
             Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id'], $oldSlugAction));
         }
 
+        if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/meta$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $label = array_key_exists('label', $body) ? (string) $body['label'] : null;
+            $pinned = array_key_exists('pinned', $body) ? (bool) $body['pinned'] : null;
+            Response::json(['revision' => PageHistory::setRevisionMeta((int) $m[1], (int) $m[2], $label, $pinned)]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/compare/(\d+)$#', $uri, $m) && $method === 'GET') {
+            Response::json(['compare' => PageHistory::compare((int) $m[1], (int) $m[2], (int) $m[3])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints$#', $uri, $m) && $method === 'GET') {
+            Response::json(['checkpoints' => PageHistory::checkpoints((int) $m[1])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $label = (string) (self::jsonBody()['label'] ?? '');
+            PageRepository::get((int) $m[1], false);
+            PageHistory::checkpoint((int) $m[1], PageHistory::KIND_MANUAL, (int) $user['id'], $label, true);
+            Response::json(['checkpoints' => PageHistory::checkpoints((int) $m[1])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints/(\d+)$#', $uri, $m) && $method === 'GET') {
+            Response::json(['checkpoint' => PageHistory::checkpointRow((int) $m[1], (int) $m[2])]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/checkpoints/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Response::json(PageHistory::restoreCheckpoint((int) $m[1], (int) $m[2], (int) $user['id']));
+        }
+
+        if ($uri === '/api/site/restore-points' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['restore_points' => PageHistory::restorePoints()]);
+        }
+
+        if ($uri === '/api/site/rollback' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['plan' => Publisher::planSiteRestore((string) ($_GET['at'] ?? ''))]);
+        }
+
+        if ($uri === '/api/site/rollback' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            if (($body['confirm'] ?? '') !== 'rollback') {
+                Response::error('Site rollback not confirmed');
+            }
+            @set_time_limit(0);
+            Response::json((new Publisher())->restoreSiteAt(
+                Publisher::normalizeRestoreTime($body['at'] ?? ''),
+                (int) $user['id'],
+                Publisher::oldSlugAction($body['old_slug_action'] ?? null)
+            ));
+        }
+
         if ($uri === '/api/publish-all' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();

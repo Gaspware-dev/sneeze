@@ -487,6 +487,24 @@ $user = Auth::user();
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
     </section>
+    <section class="card card--flat" id="site-rollback-settings" style="margin-top:1.5rem">
+      <h3>Site rollback</h3>
+      <p class="muted">Put every page back to how it was live at a point in time. Each page goes back to the newest published version made at or before that time, with its draft. Pages first published later are left as they are. Every rolled-back page gets a new version, so you can undo it page by page from History.</p>
+      <div class="contact-form__field">
+        <label for="site-rollback-at">Roll back to (your local time)</label>
+        <input type="datetime-local" id="site-rollback-at">
+      </div>
+      <div class="contact-form__field" id="site-rollback-points-field" hidden>
+        <label for="site-rollback-points">Or pick a named or pinned version</label>
+        <select id="site-rollback-points"></select>
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-site-rollback-preview">Preview</button>
+        <button type="button" class="btn btn--primary" id="btn-site-rollback-run" disabled>Roll back site</button>
+      </div>
+      <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
+      <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
+    </section>
     <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
@@ -762,16 +780,52 @@ $user = Auth::user();
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
       <h2 class="contact-modal__title">Publish history</h2>
-      <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live (the last 30). Rolling back puts a snapshot back on the site. Your draft is not changed.</p>
-      <div class="history-browser">
-        <ul class="history-list" id="history-list" aria-label="Published versions"></ul>
-        <div class="history-preview">
-          <p class="muted" id="history-meta">Select a version to preview it.</p>
-          <iframe id="history-frame" title="Published version preview" sandbox=""></iframe>
+      <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live and the draft behind it (the last 30, plus any you pin). Rolling back puts a snapshot back on the site and in the editor. Draft checkpoints are saved automatically as you edit, so unpublished work can be recovered.</p>
+      <div class="history-tabs" role="tablist" aria-label="History views">
+        <button type="button" role="tab" id="history-tab-published" aria-selected="true" aria-controls="history-published">Published versions</button>
+        <button type="button" role="tab" id="history-tab-drafts" aria-selected="false" aria-controls="history-drafts">Draft checkpoints</button>
+      </div>
+      <div id="history-published" role="tabpanel" aria-labelledby="history-tab-published">
+        <div class="history-browser">
+          <ul class="history-list" id="history-list" aria-label="Published versions"></ul>
+          <div class="history-preview">
+            <p class="muted" id="history-meta">Select a version to preview it.</p>
+            <div class="history-actions" id="history-actions" hidden>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-name">Name this version</button>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-pin" aria-pressed="false">Pin</button>
+              <label class="history-actions__compare">
+                <span class="muted">Compare with</span>
+                <select id="history-compare-with"></select>
+              </label>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-compare">Compare</button>
+            </div>
+            <iframe id="history-frame" title="Published version preview" sandbox=""></iframe>
+            <div class="history-compare" id="history-compare" hidden>
+              <div class="history-compare__frames">
+                <figure><figcaption id="history-compare-from-label"></figcaption><iframe id="history-compare-from" title="Older version" sandbox=""></iframe></figure>
+                <figure><figcaption id="history-compare-to-label"></figcaption><iframe id="history-compare-to" title="Newer version" sandbox=""></iframe></figure>
+              </div>
+              <div id="history-compare-diff" class="history-diff"></div>
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-history-compare-close">Back to preview</button>
+            </div>
+          </div>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="btn-history-restore" disabled>Roll back to this version</button>
         </div>
       </div>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--primary" id="btn-history-restore" disabled>Roll back to this version</button>
+      <div id="history-drafts" role="tabpanel" aria-labelledby="history-tab-drafts" hidden>
+        <div class="history-browser">
+          <ul class="history-list" id="checkpoint-list" aria-label="Draft checkpoints"></ul>
+          <div class="history-preview">
+            <p class="muted" id="checkpoint-meta">Select a checkpoint to see how it differs from the current draft.</p>
+            <div id="checkpoint-diff" class="history-diff"></div>
+          </div>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--ghost" id="btn-checkpoint-save">Save a checkpoint now</button>
+          <button type="button" class="btn btn--primary" id="btn-checkpoint-restore" disabled>Restore this draft</button>
+        </div>
       </div>
     </div>
   </dialog>

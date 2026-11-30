@@ -61,7 +61,8 @@ All creative artifacts live in SQLite (`data/sneeze.db`).
 - **stylesheets** / **scripts** — global assets concatenated at compile time. Scripts compile as TypeScript.
 - **design_tokens** — JSON map flattened to CSS custom properties.
 - **toolchain** — TypeScript and Tailwind toggles plus stored `tailwind.config.ts` (theme colors also come from design tokens).
-- **page_revisions** — HTML snapshot on each publish, plus the draft (page settings and block tree) that produced it, so a rollback restores the editor too. Revisions from before schema v10 hold HTML only.
+- **page_revisions** — HTML snapshot on each publish, plus the draft (page settings and block tree) that produced it, so a rollback restores the editor too. Revisions from before schema v10 hold HTML only. `label` names a version and `pinned` keeps it out of the 30-version limit (added by column check on connect).
+- **draft_checkpoints** — draft snapshots saved server-side before a page save overwrites the draft (automatic, at most one a minute, newest 25 kept), by hand, and before a rollback or checkpoint restore. Skipped when the draft equals the live version or the newest checkpoint.
 - **cms_sources** / **cms_entries** — adapter config + cached payloads (includes built-in posts source).
 - **cms_posts** — Markdown posts with SEO fields; sync into `cms_entries` when published.
 - Existing **users**, **media**, **audit_log**, **login_attempts**.
@@ -151,6 +152,7 @@ Later adapters (Contentful, Sanity, WordPress REST) implement the same `CmsAdapt
 - HTTP JSON CMS sync + cache
 - Setup writes to a **writable** folder (HTML files optional; they are generated)
 - Revision browser / rollback, restoring the draft along with the live HTML
+- Version history: name and pin versions, compare two versions (preview side by side, HTML/block/settings diff), draft checkpoints, site-wide rollback to a point in time (Settings → Site rollback)
 
 **Next**
 
