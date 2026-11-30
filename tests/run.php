@@ -784,6 +784,61 @@ expectRejected(
 );
 expect('archived publish wrote nothing', is_file($siteRoot . '/hidden.html'), false);
 
+// Duplicate pages, templates and block types
+$typeIdBySlug = array_column(BlockTypeRepository::all(), 'id', 'slug');
+$dupSource = PageRepository::create([
+    'title' => 'Dup source',
+    'slug' => 'dup-source',
+    'template_id' => $home['template_id'],
+    'custom_css' => '.dup{color:red}',
+    'header_mode' => 'none',
+]);
+PageRepository::update((int) $dupSource['id'], ['blocks' => [
+    ['block_type_id' => $typeIdBySlug['heading'], 'data' => ['text' => 'Dup heading']],
+    ['block_type_id' => $typeIdBySlug['columns'], 'data' => [], 'children' => [
+        ['block_type_id' => $typeIdBySlug['richtext'], 'slot' => 'left', 'data' => ['body' => '<p>Left side</p>']],
+        ['block_type_id' => $typeIdBySlug['richtext'], 'slot' => 'right', 'data' => ['body' => '<p>Right side</p>']],
+    ]],
+]]);
+(new Publisher())->publishPage((int) $dupSource['id']);
+$dupSource = PageRepository::get((int) $dupSource['id']);
+$dupCopy = PageRepository::duplicate((int) $dupSource['id']);
+expect('duplicate new id', $dupCopy['id'] !== $dupSource['id'], true);
+expect('duplicate title', $dupCopy['title'], 'Dup source (copy)');
+expect('duplicate slug', $dupCopy['slug'], 'dup-source-copy');
+expect('duplicate is draft', $dupCopy['status'], 'draft');
+expect('duplicate not archived', $dupCopy['archived_at'], null);
+expect('duplicate keeps css', $dupCopy['custom_css'], '.dup{color:red}');
+expect('duplicate keeps header mode', $dupCopy['header_mode'], 'none');
+expect('duplicate has no revisions', PageRepository::revisions((int) $dupCopy['id']), []);
+$stripIds = function (array $nodes) use (&$stripIds): array {
+    return array_map(static function (array $n) use ($stripIds): array {
+        return [$n['block_type_id'], $n['slot'], $n['data'], $stripIds($n['children'])];
+    }, $nodes);
+};
+expect('duplicate copies block tree', $stripIds($dupCopy['blocks']), $stripIds($dupSource['blocks']));
+expect('duplicate nests children', count($dupCopy['blocks'][1]['children'] ?? []), 2);
+expect(
+    'duplicate blocks are new rows',
+    $dupCopy['blocks'][1]['children'][0]['id'] !== $dupSource['blocks'][1]['children'][0]['id'],
+    true
+);
+expect('duplicate source untouched', count(PageRepository::get((int) $dupSource['id'])['blocks']), 2);
+expect('second duplicate slug', PageRepository::duplicate((int) $dupSource['id'])['slug'], 'dup-source-copy-2');
+expect('duplicate home slug', PageRepository::duplicate((int) $home['id'])['slug'], 'index-copy');
+$dupTpl = TemplateRepository::duplicate((int) $home['template_id']);
+$srcTpl = TemplateRepository::get((int) $home['template_id']);
+expect('template duplicate name', $dupTpl['name'], $srcTpl['name'] . ' (copy)');
+expect('template duplicate slug', $dupTpl['slug'], $srcTpl['slug'] . '-copy');
+expect('template duplicate html', $dupTpl['html'], $srcTpl['html']);
+$dupType = BlockTypeRepository::duplicate((int) $typeIdBySlug['columns']);
+$srcType = BlockTypeRepository::get((int) $typeIdBySlug['columns']);
+expect('block type duplicate slug', $dupType['slug'], 'columns-copy');
+expect('block type duplicate is custom', $dupType['is_system'], 0);
+expect('block type duplicate schema', $dupType['schema'], $srcType['schema']);
+expect('block type duplicate html', $dupType['html'], $srcType['html']);
+expect('block type duplicate slug again', BlockTypeRepository::duplicate((int) $typeIdBySlug['columns'])['slug'], 'columns-copy-2');
+
 // Revision browser and rollback
 $rollPage = PageRepository::create([
     'title' => 'Rollback v1',
