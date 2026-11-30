@@ -66,6 +66,19 @@ class Updater
             if ($open !== true) {
                 Response::error('Could not open zip archive');
             }
+            $unpacked = 0;
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entry = $zip->getNameIndex($i);
+                if (!is_string($entry) || Plugins::unsafeZipName($entry)) {
+                    $zip->close();
+                    Response::error('Zip contains an unsafe path');
+                }
+                $unpacked += (int) (($zip->statIndex($i)['size'] ?? 0));
+                if ($unpacked > 200 * 1024 * 1024 || $i > 20000) {
+                    $zip->close();
+                    Response::error('Zip is too large to unpack');
+                }
+            }
             if (!$zip->extractTo($extractRoot)) {
                 $zip->close();
                 Response::error('Could not extract zip archive');

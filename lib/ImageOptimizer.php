@@ -262,6 +262,14 @@ class ImageOptimizer
         return $image;
     }
 
+    /**
+     * Rotate or flip a decoded image to match a JPEG EXIF orientation (1 to 8). Used for media thumbnails.
+     */
+    public static function applyOrientation(\GdImage $image, int $orientation): \GdImage
+    {
+        return self::orient($image, $orientation);
+    }
+
     private static function orient(\GdImage $image, int $orientation): \GdImage
     {
         if (in_array($orientation, [2, 4, 5, 7], true)) {

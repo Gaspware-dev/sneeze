@@ -90,14 +90,34 @@ class Config
 
     public static function siteWebBase(): string
     {
-        $base = (string) self::get('site_web_base', '/');
-        if ($base === '') {
-            return '/';
+        return self::normalizeWebBase((string) self::get('site_web_base', '/'));
+    }
+
+    /**
+     * Public URL path of the site: "/" or "/sub/folder/". Backslashes, repeated
+     * slashes, whitespace and "." / ".." segments are dropped.
+     */
+    public static function normalizeWebBase(string $base): string
+    {
+        $parts = [];
+        foreach (explode('/', str_replace('\\', '/', trim($base))) as $part) {
+            $part = trim($part);
+            if ($part === '' || $part === '.' || $part === '..') {
+                continue;
+            }
+            $parts[] = $part;
         }
-        if ($base[0] !== '/') {
-            $base = '/' . $base;
+        return $parts === [] ? '/' : '/' . implode('/', $parts) . '/';
+    }
+
+    /** Site title: one line, at most 200 characters. */
+    public static function normalizeTitle(string $title): string
+    {
+        $title = trim((string) preg_replace('/\s+/u', ' ', $title));
+        if ($title === '') {
+            return 'Sneeze';
         }
-        return rtrim($base, '/') === '' ? '/' : rtrim($base, '/') . '/';
+        return mb_substr($title, 0, 200);
     }
 
     public static function uploadDir(): string
@@ -150,6 +170,45 @@ class Config
     public static function adminUrl(string $path = ''): string
     {
         return self::sneezeBasePath() . '/' . ltrim($path, '/');
+    }
+
+    /**
+     * URL path to a route that index.php answers (login, api/..., plugin-assets/...).
+     * Same as adminUrl() when URL rewriting works; with rewriting off it goes
+     * through index.php/..., so the studio still works without mod_rewrite.
+     * Real files (assets/...) keep using adminUrl().
+     */
+    public static function routeUrl(string $path = ''): string
+    {
+        $path = ltrim($path, '/');
+        return self::adminUrl($path === '' ? '' : self::routePrefix() . $path);
+    }
+
+    /**
+     * "index.php/" when requests cannot be rewritten to index.php, else "".
+     *
+     * Rewriting counts as off when the studio .htaccess flags it (SetEnv
+     * SNEEZE_NO_REWRITE, set when mod_rewrite is missing), when Apache reports
+     * no mod_rewrite, or when this request itself came in as index.php/...
+     */
+    public static function routePrefix(): string
+    {
+        foreach (['SNEEZE_NO_REWRITE', 'REDIRECT_SNEEZE_NO_REWRITE'] as $key) {
+            $flag = $_SERVER[$key] ?? null;
+            if ($flag !== null && $flag !== '' && $flag !== '0') {
+                return 'index.php/';
+            }
+        }
+        if (PHP_SAPI === 'apache2handler' && function_exists('apache_get_modules')
+            && !in_array('mod_rewrite', apache_get_modules(), true)) {
+            return 'index.php/';
+        }
+        $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+        $uri = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
+        if (str_ends_with($script, '/index.php') && str_starts_with($uri, $script . '/')) {
+            return 'index.php/';
+        }
+        return '';
     }
 
     public static function sneezeOrigin(): string
@@ -213,10 +272,13 @@ class Config
         if (isset(self::$data['inline_image_max_bytes'])) {
             self::$data['inline_image_max_bytes'] = self::normalizeInlineImageMaxBytes(self::$data['inline_image_max_bytes']);
         }
-        file_put_contents(
-            self::$configPath,
-            json_encode(self::$data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-        );
+        $json = json_encode(self::$data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        // Write a temp file and rename it, so a full disk or a crash never leaves half a config.
+        $tmp = self::$configPath . '.tmp.' . bin2hex(random_bytes(4));
+        if ($json === false || file_put_contents($tmp, $json) === false || !rename($tmp, self::$configPath)) {
+            @unlink($tmp);
+            throw new RuntimeException('Could not save data/config.json. Check that the data folder is writable.');
+        }
     }
 
     public static function detectWebBase(): string

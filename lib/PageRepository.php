@@ -61,6 +61,11 @@ class PageRepository
         $row['og_image'] = (string) ($row['og_image'] ?? '');
         $row['canonical_url'] = (string) ($row['canonical_url'] ?? '');
         $row['noindex'] = !empty($row['noindex']);
+        foreach (['publish_at', 'unpublish_at'] as $key) {
+            $row[$key] = ($row[$key] ?? '') === '' ? null : (string) $row[$key];
+        }
+        $row['lang'] = (string) ($row['lang'] ?? '');
+        $row['translation_group'] = !empty($row['translation_group']) ? (int) $row['translation_group'] : null;
         $publishedSlug = $row['published_slug'] ?? null;
         $row['published_slug'] = ($publishedSlug === null || $publishedSlug === '') ? null : (string) $publishedSlug;
         $archived = $row['archived_at'] ?? null;
@@ -125,13 +130,19 @@ class PageRepository
         if ($title === '' || $slug === '') {
             Response::error('title required');
         }
+        $lang = self::requestedLang($body, '');
+        if ($lang !== '') {
+            $slug = Languages::slugFor($slug, $lang);
+        }
         $templateId = (int) ($body['template_id'] ?? 0);
         if ($templateId < 1) {
             $first = Database::pdo()->query('SELECT id FROM templates ORDER BY id LIMIT 1')->fetch();
             $templateId = $first ? (int) $first['id'] : 0;
-        }
-        if ($templateId < 1) {
-            Response::error('Create a template first');
+            if ($templateId < 1) {
+                Response::error('Create a template first');
+            }
+        } else {
+            self::assertTemplate($templateId);
         }
 
         try {
@@ -163,17 +174,68 @@ class PageRepository
             Response::error('Page slug already exists', 409);
         }
 
-        $page = self::get((int) Database::pdo()->lastInsertId());
+        $newId = (int) Database::pdo()->lastInsertId();
+        self::applyLanguage($newId, $body, $lang);
+
+        $page = self::get($newId);
         self::notifySaved($page, true);
         return $page;
+    }
+
+    /**
+     * The language a request asks for, or $current when it does not mention one. Unknown codes
+     * are refused; the default language is stored as given so it keeps working if the default moves.
+     */
+    private static function requestedLang(array $body, string $current): string
+    {
+        if (!array_key_exists('lang', $body)) {
+            return $current;
+        }
+        $lang = Languages::cleanCode($body['lang']);
+        if ($lang !== '' && !in_array($lang, Languages::codes(), true)) {
+            Response::error('Unknown language "' . $lang . '"');
+        }
+        return $lang;
+    }
+
+    /** Store a page's language and translation link from a create or update request. */
+    private static function applyLanguage(int $id, array $body, string $lang): void
+    {
+        Database::pdo()->prepare('UPDATE pages SET lang = ? WHERE id = ?')->execute([$lang, $id]);
+        if (array_key_exists('translation_of', $body)) {
+            $other = (int) $body['translation_of'];
+            if ($other > 0) {
+                Languages::link($id, $other);
+            } else {
+                Languages::unlink($id);
+            }
+        }
     }
 
     public static function update(int $id, array $body): array
     {
         $page = self::get($id, false);
+        // Keep the draft as it is now before this save replaces it.
+        PageHistory::autoCheckpoint($id);
         $title = trim((string) ($body['title'] ?? $page['title']));
+        if ($title === '') {
+            Response::error('title required');
+        }
         $slug = isset($body['slug']) ? self::slug((string) $body['slug'], $title) : $page['slug'];
+        if ($slug === '') {
+            Response::error('Slug must contain letters or numbers');
+        }
+        if ($page['slug'] === 'index' && $slug !== 'index') {
+            Response::error('The home page keeps the slug index');
+        }
+        $lang = self::requestedLang($body, (string) $page['lang']);
+        if ($lang !== '' && ($lang !== $page['lang'] || isset($body['slug']))) {
+            $slug = Languages::slugFor($slug, $lang);
+        }
         $templateId = (int) ($body['template_id'] ?? $page['template_id']);
+        if ($templateId !== (int) $page['template_id']) {
+            self::assertTemplate($templateId);
+        }
         $seoTitle = array_key_exists('seo_title', $body) ? trim((string) $body['seo_title']) : ($page['seo_title'] ?: $title);
         if ($seoTitle === '') {
             $seoTitle = $title;
@@ -203,12 +265,19 @@ class PageRepository
             : $page['canonical_url'];
         $noindex = array_key_exists('noindex', $body) ? self::flag($body['noindex']) : $page['noindex'];
 
+        $publishAt = array_key_exists('publish_at', $body) ? Scheduler::normalize($body['publish_at']) : $page['publish_at'];
+        $unpublishAt = array_key_exists('unpublish_at', $body) ? Scheduler::normalize($body['unpublish_at']) : $page['unpublish_at'];
+        if ($publishAt !== null && $unpublishAt !== null && $unpublishAt <= $publishAt) {
+            Response::error('Unpublish time must be after the publish time', 422);
+        }
+
         try {
             Database::pdo()->prepare(
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
                     custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
                     disabled_stylesheet_ids = ?, disabled_script_ids = ?,
-                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, updated_at = datetime(\'now\')
+                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, publish_at = ?, unpublish_at = ?,
+                    updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
                 $title,
@@ -228,12 +297,15 @@ class PageRepository
                 $ogImage,
                 $canonical,
                 $noindex ? 1 : 0,
+                $publishAt,
+                $unpublishAt,
                 $id,
             ]);
         } catch (PDOException $e) {
             Response::error('Page slug already exists', 409);
         }
 
+        self::applyLanguage($id, $body, $lang);
         if (isset($body['blocks']) && is_array($body['blocks'])) {
             self::saveTree($id, $body['blocks']);
         }
@@ -260,8 +332,8 @@ class PageRepository
             $pdo->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
                     header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
-                    og_title, og_image, noindex, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
+                    og_title, og_image, noindex, lang, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
             )->execute([
                 $title,
                 $slug,
@@ -280,6 +352,9 @@ class PageRepository
                 $source['og_title'],
                 $source['og_image'],
                 $source['noindex'] ? 1 : 0,
+                // The copy stays in the source's language (its slug keeps the language folder) but
+                // starts its own translation group, and a schedule is never copied.
+                (string) ($source['lang'] ?? ''),
             ]);
             $newId = (int) $pdo->lastInsertId();
 
@@ -338,6 +413,15 @@ class PageRepository
             'slug' => $slug,
             'user_id' => $user ? (int) $user['id'] : null,
         ]);
+    }
+
+    private static function assertTemplate(int $templateId): void
+    {
+        $stmt = Database::pdo()->prepare('SELECT 1 FROM templates WHERE id = ?');
+        $stmt->execute([$templateId]);
+        if ($stmt->fetchColumn() === false) {
+            Response::error('Template not found', 404);
+        }
     }
 
     /**
@@ -441,8 +525,23 @@ class PageRepository
     {
         $pdo = Database::pdo();
         $keep = [];
+        // One query for the ids this page owns and one statement per kind of write,
+        // instead of a lookup and a fresh prepare for every block.
+        $owned = $pdo->prepare('SELECT id FROM page_blocks WHERE page_id = ?');
+        $owned->execute([$pageId]);
+        $existing = array_flip(array_map('intval', $owned->fetchAll(PDO::FETCH_COLUMN)));
+        $update = $pdo->prepare(
+            'UPDATE page_blocks SET block_type_id = ?, parent_id = ?, slot = ?, sort_order = ?, data_json = ?,
+                updated_at = datetime(\'now\')
+             WHERE id = ?'
+        );
+        $insert = $pdo->prepare(
+            'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $types = [];
 
-        $walk = function (array $nodes, ?int $parentId) use (&$walk, &$keep, $pageId, $pdo): void {
+        $walk = function (array $nodes, ?int $parentId) use (&$walk, &$keep, &$types, &$existing, $pageId, $pdo, $update, $insert): void {
             foreach (array_values($nodes) as $index => $node) {
                 if (!is_array($node)) {
                     continue;
@@ -456,27 +555,16 @@ class PageRepository
                 if (!is_array($data)) {
                     $data = [];
                 }
-                $data = self::sanitizeData($typeId, $data);
+                $types[$typeId] ??= BlockTypeRepository::get($typeId);
+                $data = self::sanitizeData($types[$typeId], $data);
 
                 $id = (int) ($node['id'] ?? 0);
-                $exists = false;
-                if ($id > 0) {
-                    $check = $pdo->prepare('SELECT id FROM page_blocks WHERE id = ? AND page_id = ?');
-                    $check->execute([$id, $pageId]);
-                    $exists = (bool) $check->fetch();
-                }
-
-                if ($exists) {
-                    $pdo->prepare(
-                        'UPDATE page_blocks SET block_type_id = ?, parent_id = ?, slot = ?, sort_order = ?, data_json = ?,
-                            updated_at = datetime(\'now\')
-                         WHERE id = ?'
-                    )->execute([$typeId, $parentId, $slot, $index, Json::encode($data), $id]);
+                // An id is reused once: a tree that repeats an id gets a new row for the copy.
+                if ($id > 0 && isset($existing[$id])) {
+                    unset($existing[$id]);
+                    $update->execute([$typeId, $parentId, $slot, $index, Json::encode($data), $id]);
                 } else {
-                    $pdo->prepare(
-                        'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json)
-                         VALUES (?, ?, ?, ?, ?, ?)'
-                    )->execute([$pageId, $typeId, $parentId, $slot, $index, Json::encode($data)]);
+                    $insert->execute([$pageId, $typeId, $parentId, $slot, $index, Json::encode($data)]);
                     $id = (int) $pdo->lastInsertId();
                 }
 
@@ -530,10 +618,13 @@ class PageRepository
         return self::get($pageId);
     }
 
-    private static function sanitizeData(int $typeId, array $data): array
+    /**
+     * @param array<string, mixed> $type a block type from BlockTypeRepository::get()
+     */
+    private static function sanitizeData(array $type, array $data): array
     {
-        $type = BlockTypeRepository::get($typeId);
         $fields = $type['schema']['fields'] ?? [];
+        $sanitizer = null;
         $allowed = [];
         foreach ($fields as $field) {
             $name = $field['name'] ?? '';
@@ -544,8 +635,8 @@ class PageRepository
             $kind = $field['type'] ?? 'text';
             if ($kind === 'richtext' || $kind === 'textarea' || $kind === 'code') {
                 $allowed[$name] = ($kind === 'richtext' || $kind === 'textarea')
-                    ? (new Sanitizer())->clean((string) $value)
-                    : (string) $value;
+                    ? ($sanitizer ??= new Sanitizer())->clean(is_scalar($value) ? (string) $value : '')
+                    : (is_scalar($value) ? (string) $value : '');
             } elseif ($kind === 'number') {
                 $allowed[$name] = is_numeric($value) ? (0 + $value) : 0;
             } else {
@@ -562,11 +653,22 @@ class PageRepository
         return $allowed;
     }
 
+    /**
+     * URL slug: lowercase letters, digits and hyphens, with "/" between folder segments.
+     * "home" and "index" both mean the home page. Empty or dot-only segments are dropped,
+     * so "a//b" and "a/-/b" become "a/b".
+     */
     public static function slug(string $value, string $fallback = ''): string
     {
         $value = strtolower(trim($value !== '' ? $value : $fallback));
-        $value = preg_replace('/[^a-z0-9\/-]+/', '-', $value) ?? '';
-        $value = trim($value, '/-');
+        $segments = [];
+        foreach (explode('/', $value) as $segment) {
+            $segment = trim((string) preg_replace('/[^a-z0-9-]+/', '-', $segment), '-');
+            if ($segment !== '') {
+                $segments[] = $segment;
+            }
+        }
+        $value = implode('/', $segments);
         if ($value === 'index' || $value === 'home') {
             return 'index';
         }
@@ -576,7 +678,7 @@ class PageRepository
     public static function markPublished(int $id): void
     {
         Database::pdo()->prepare(
-            'UPDATE pages SET status = \'published\', published_at = datetime(\'now\'), updated_at = datetime(\'now\') WHERE id = ?'
+            'UPDATE pages SET status = \'published\', published_at = datetime(\'now\'), publish_at = NULL, updated_at = datetime(\'now\') WHERE id = ?'
         )->execute([$id]);
     }
 
@@ -600,8 +702,9 @@ class PageRepository
             'INSERT INTO page_revisions (page_id, html, snapshot_json, created_by) VALUES (?, ?, ?, ?)'
         )->execute([$pageId, $html, $snapshot === null ? null : Json::encode($snapshot), $userId]);
 
+        // Pinned versions never count toward the limit and are never removed by it.
         $keep = Database::pdo()->prepare(
-            'SELECT id FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 30'
+            'SELECT id FROM page_revisions WHERE page_id = ? AND pinned = 0 ORDER BY id DESC LIMIT ' . PageHistory::KEEP_REVISIONS
         );
         $keep->execute([$pageId]);
         $ids = $keep->fetchAll(PDO::FETCH_COLUMN);
@@ -610,7 +713,7 @@ class PageRepository
             $params = $ids;
             array_unshift($params, $pageId);
             Database::pdo()->prepare(
-                "DELETE FROM page_revisions WHERE page_id = ? AND id NOT IN ($placeholders)"
+                "DELETE FROM page_revisions WHERE page_id = ? AND pinned = 0 AND id NOT IN ($placeholders)"
             )->execute($params);
         }
     }
@@ -712,7 +815,7 @@ class PageRepository
         self::get($pageId, false);
         $stmt = Database::pdo()->prepare(
             'SELECT r.id, r.page_id, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes,
-                    r.snapshot_json IS NOT NULL AS has_draft, u.username AS created_by_name
+                    r.snapshot_json IS NOT NULL AS has_draft, r.label, r.pinned, u.username AS created_by_name
              FROM page_revisions r
              LEFT JOIN users u ON u.id = r.created_by
              WHERE r.page_id = ?
@@ -735,7 +838,7 @@ class PageRepository
     {
         $stmt = Database::pdo()->prepare(
             'SELECT r.id, r.page_id, r.html, r.snapshot_json, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes,
-                    r.snapshot_json IS NOT NULL AS has_draft, u.username AS created_by_name
+                    r.snapshot_json IS NOT NULL AS has_draft, r.label, r.pinned, u.username AS created_by_name
              FROM page_revisions r
              LEFT JOIN users u ON u.id = r.created_by
              WHERE r.id = ? AND r.page_id = ?'
@@ -765,6 +868,8 @@ class PageRepository
             'created_at' => (string) $row['created_at'],
             'bytes' => (int) $row['bytes'],
             'has_draft' => (bool) $row['has_draft'],
+            'label' => (string) ($row['label'] ?? ''),
+            'pinned' => (bool) ($row['pinned'] ?? false),
         ];
     }
 }

@@ -1,0 +1,173 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Builds the markup for the Form block: the field list, the destination, the
+ * honeypot and the optional captcha widget. Published pages stay plain HTML;
+ * only the block's small script talks to the endpoint.
+ */
+class FormBlock
+{
+    public const DEFAULT_FIELDS = "Name | text | required\nEmail | email | required\nMessage | textarea | required";
+    public const TRAP_SNEEZE = 'website';
+    public const TRAP_EXTERNAL = '_gotcha';
+    public const TYPES = ['text', 'email', 'tel', 'url', 'number', 'textarea', 'select', 'checkbox'];
+
+    public const CAPTCHA = [
+        'turnstile' => ['class' => 'cf-turnstile', 'src' => 'https://challenges.cloudflare.com/turnstile/v0/api.js', 'field' => 'cf-turnstile-response', 'verify' => 'https://challenges.cloudflare.com/turnstile/v0/siteverify'],
+        'hcaptcha' => ['class' => 'h-captcha', 'src' => 'https://js.hcaptcha.com/1/api.js', 'field' => 'h-captcha-response', 'verify' => 'https://hcaptcha.com/siteverify'],
+        'recaptcha' => ['class' => 'g-recaptcha', 'src' => 'https://www.google.com/recaptcha/api.js', 'field' => 'g-recaptcha-response', 'verify' => 'https://www.google.com/recaptcha/api/siteverify'],
+    ];
+
+    /**
+     * @return list<array{name: string, label: string, type: string, required: bool, options: list<string>}>
+     */
+    public static function parseFields(string $spec): array
+    {
+        if (trim($spec) === '') {
+            $spec = self::DEFAULT_FIELDS;
+        }
+        $fields = [];
+        $seen = [];
+        foreach (preg_split('/\R/', $spec) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $parts = array_map('trim', explode('|', $line));
+            $label = $parts[0];
+            if ($label === '') {
+                continue;
+            }
+            $typeSpec = strtolower($parts[1] ?? 'text');
+            $options = [];
+            if (str_starts_with($typeSpec, 'select:')) {
+                $options = array_values(array_filter(array_map('trim', explode('/', substr($parts[1], 7))), 'strlen'));
+                $typeSpec = 'select';
+            }
+            $type = in_array($typeSpec, self::TYPES, true) ? $typeSpec : 'text';
+            if ($type === 'select' && $options === []) {
+                $type = 'text';
+            }
+            $name = self::fieldName($label);
+            $base = $name;
+            for ($n = 2; isset($seen[$name]); $n++) {
+                $name = $base . '_' . $n;
+            }
+            $seen[$name] = true;
+            $required = isset($parts[2]) && in_array(strtolower($parts[2]), ['required', 'req', '*', 'yes'], true);
+            $fields[] = ['name' => $name, 'label' => $label, 'type' => $type, 'required' => $required, 'options' => $options];
+            if (count($fields) >= 20) {
+                break;
+            }
+        }
+        return $fields;
+    }
+
+    public static function fieldName(string $label): string
+    {
+        $slug = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', $label));
+        $slug = trim($slug, '_');
+        if ($slug === '' || str_starts_with($slug, '_')) {
+            $slug = 'field';
+        }
+        if (in_array($slug, ['form_id', 'website', 'captcha_token'], true)) {
+            $slug .= '_value';
+        }
+        return substr($slug, 0, 40);
+    }
+
+    /**
+     * Extra keys the compiler hands to the block template.
+     *
+     * @return array<string, string>
+     */
+    public static function context(array $data): array
+    {
+        $external = (string) ($data['destination'] ?? 'Sneeze') === 'External URL';
+        $endpoint = trim((string) ($data['endpoint'] ?? ''));
+        $formId = self::formId((string) ($data['form_id'] ?? ''));
+        $action = '';
+        if ($external) {
+            $action = preg_match('#^https?://#i', $endpoint) ? $endpoint : '';
+        } else {
+            $action = Config::sneezeOrigin() . Config::adminUrl('api/forms/submit');
+        }
+        $success = trim((string) ($data['success_message'] ?? ''));
+        $submit = trim((string) ($data['submit_label'] ?? ''));
+        $provider = strtolower((string) ($data['captcha'] ?? 'none'));
+        $siteKey = trim((string) ($data['captcha_site_key'] ?? ''));
+        $fieldsHtml = self::fieldsHtml(self::parseFields((string) ($data['fields'] ?? '')), $formId);
+        $trap = $external ? self::TRAP_EXTERNAL : self::TRAP_SNEEZE;
+        $hidden = $external ? '' : '<input type="hidden" name="form_id" value="' . self::e($formId) . '">';
+
+        return [
+            'f_action' => $action,
+            'f_mode' => $external ? 'external' : 'sneeze',
+            'f_form_id' => $formId,
+            'f_success' => $success !== '' ? $success : 'Thanks, your message was sent.',
+            'f_submit' => $submit !== '' ? $submit : 'Send',
+            'f_fields_html' => $hidden . $fieldsHtml,
+            'f_trap' => $trap,
+            'f_captcha_html' => self::captchaHtml($provider, $siteKey),
+            'f_misconfigured' => $action === '' ? '1' : '',
+        ];
+    }
+
+    public static function formId(string $raw): string
+    {
+        $id = strtolower((string) preg_replace('/[^a-z0-9]+/i', '-', trim($raw)));
+        $id = trim($id, '-');
+        return $id === '' ? 'contact' : substr($id, 0, 40);
+    }
+
+    /**
+     * @param list<array{name: string, label: string, type: string, required: bool, options: list<string>}> $fields
+     */
+    public static function fieldsHtml(array $fields, string $formId): string
+    {
+        $out = '';
+        $prefix = 'sf-' . substr(md5($formId), 0, 6) . '-';
+        foreach ($fields as $f) {
+            $id = $prefix . $f['name'];
+            $label = self::e($f['label']);
+            $req = $f['required'] ? ' required' : '';
+            $name = self::e($f['name']);
+            if ($f['type'] === 'checkbox') {
+                $out .= '<div class="sneeze-form__field sneeze-form__field--check"><label for="' . $id . '"><input type="checkbox" id="' . $id . '" name="' . $name . '" value="Yes"' . $req . '> ' . $label . '</label></div>';
+                continue;
+            }
+            $out .= '<div class="sneeze-form__field"><label for="' . $id . '">' . $label . ($f['required'] ? ' <span aria-hidden="true">*</span>' : '') . '</label>';
+            if ($f['type'] === 'textarea') {
+                $out .= '<textarea id="' . $id . '" name="' . $name . '" rows="5"' . $req . '></textarea>';
+            } elseif ($f['type'] === 'select') {
+                $out .= '<select id="' . $id . '" name="' . $name . '"' . $req . '><option value="">Choose…</option>';
+                foreach ($f['options'] as $opt) {
+                    $out .= '<option>' . self::e($opt) . '</option>';
+                }
+                $out .= '</select>';
+            } else {
+                $auto = ['email' => 'email', 'tel' => 'tel'][$f['type']] ?? '';
+                $out .= '<input type="' . $f['type'] . '" id="' . $id . '" name="' . $name . '"' . $req . ($auto !== '' ? ' autocomplete="' . $auto . '"' : '') . '>';
+            }
+            $out .= '</div>';
+        }
+        return $out;
+    }
+
+    private static function captchaHtml(string $provider, string $siteKey): string
+    {
+        if (!isset(self::CAPTCHA[$provider]) || $siteKey === '') {
+            return '';
+        }
+        $c = self::CAPTCHA[$provider];
+        return '<div class="sneeze-form__captcha ' . $c['class'] . '" data-sitekey="' . self::e($siteKey) . '"></div>'
+            . '<script src="' . $c['src'] . '" async defer></script>';
+    }
+
+    private static function e(string $s): string
+    {
+        return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+}
