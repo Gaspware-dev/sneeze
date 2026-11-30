@@ -278,6 +278,7 @@ SQL);
         }
         self::ensurePageSocialColumns($pdo);
         self::ensureMediaLibrary($pdo);
+        self::ensurePageScheduleColumns($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
@@ -579,6 +580,20 @@ SQL);
         foreach ($alters as $name => $sql) {
             if (!isset($cols[$name])) {
                 $pdo->exec($sql);
+            }
+        }
+    }
+
+    /** Scheduled publish/unpublish times (UTC, 'Y-m-d H:i:s'). See Scheduler. */
+    private static function ensurePageScheduleColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        foreach (['publish_at', 'unpublish_at'] as $name) {
+            if (!isset($cols[$name])) {
+                $pdo->exec("ALTER TABLE pages ADD COLUMN {$name} TEXT");
             }
         }
     }

@@ -67,6 +67,19 @@ if (str_starts_with($uri, '/plugin-assets/')) {
     exit;
 }
 
+if ($uri === '/cron/run') {
+    header('Content-Type: application/json');
+    $bearer = preg_match('/^Bearer\s+(\S+)$/i', $_SERVER['HTTP_AUTHORIZATION'] ?? '', $m) ? $m[1] : '';
+    $given = $bearer !== '' ? $bearer : (string) ($_GET['token'] ?? '');
+    if (!Config::isSetupComplete() || !Scheduler::checkToken($given)) {
+        http_response_code(403);
+        echo '{"error":"Forbidden"}';
+        exit;
+    }
+    echo json_encode(Scheduler::run('http'), JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
 if (str_starts_with($uri, '/api/')) {
     set_exception_handler([Api::class, 'failed']);
     Api::handle($method, $uri);

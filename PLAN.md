@@ -158,8 +158,8 @@ Later adapters (Contentful, Sanity, WordPress REST) implement the same `CmsAdapt
 
 **Later**
 
-- Multi-language, scheduled publish, collaborative presence
-- Cron-style scheduled publish for posts (still static files at emit time)
+- Multi-language, collaborative presence
+- Scheduled publish for CMS posts (pages: done)
 
 ---
 

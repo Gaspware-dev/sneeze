@@ -5,6 +5,7 @@ import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
 import { loadServerRules } from './server.js';
@@ -291,6 +292,8 @@ function syncSocialForm() {
   document.getElementById('page-og-image').value = state.page.og_image || '';
   document.getElementById('page-canonical').value = state.page.canonical_url || '';
   document.getElementById('page-noindex').checked = !!state.page.noindex;
+  document.getElementById('page-publish-at').value = scheduleToInput(state.page.publish_at);
+  document.getElementById('page-unpublish-at').value = scheduleToInput(state.page.unpublish_at);
 }
 
 function pushCheckpoint() {
@@ -493,12 +496,17 @@ function bindStudio() {
     state.page.og_image = document.getElementById('page-og-image').value;
     state.page.canonical_url = document.getElementById('page-canonical').value;
     state.page.noindex = document.getElementById('page-noindex').checked;
+    state.page.publish_at = inputToSchedule(document.getElementById('page-publish-at').value);
+    state.page.unpublish_at = inputToSchedule(document.getElementById('page-unpublish-at').value);
     markDirty();
   };
   ['page-og-title', 'page-og-image', 'page-canonical'].forEach((id) => {
     document.getElementById(id)?.addEventListener('input', readSocialForm);
   });
   document.getElementById('page-noindex')?.addEventListener('change', readSocialForm);
+  ['page-publish-at', 'page-unpublish-at'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', readSocialForm);
+  });
   document.getElementById('page-og-image-pick')?.addEventListener('click', () => pickMedia((url) => {
     document.getElementById('page-og-image').value = url;
     readSocialForm();
@@ -1122,6 +1130,8 @@ async function saveDraft(silent) {
         og_image: state.page.og_image || '',
         canonical_url: state.page.canonical_url || '',
         noindex: !!state.page.noindex,
+        publish_at: state.page.publish_at || '',
+        unpublish_at: state.page.unpublish_at || '',
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
         blocks: state.page.blocks,
@@ -1318,6 +1328,8 @@ async function publishPage() {
     });
     state.page.status = 'published';
     state.page.archived_at = null;
+    state.page.publish_at = null;
+    syncSocialForm();
     state.page.published_slug = data.page?.published_slug ?? state.page.slug;
     setSaveState('Published');
     syncPageActions();
@@ -2241,6 +2253,7 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindSchedule(toast);
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
     const input = document.getElementById('settings-update-zip');
     const file = input?.files?.[0];
@@ -2330,6 +2343,7 @@ async function loadSettings() {
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();
+  loadSchedule();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
