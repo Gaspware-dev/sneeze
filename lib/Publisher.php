@@ -22,8 +22,8 @@ class Publisher
         }
         $result = $this->publishPageWithoutFeeds($pageId, $userId, $oldSlugAction);
         $this->writeSitemap('page');
-        $this->finishPublish('page', $userId, [$pageId]);
-        return $result;
+        $deploy = $this->finishPublish('page', $userId, [$pageId]);
+        return $deploy === [] ? $result : $result + ['deploy' => $deploy];
     }
 
     public function publishAll(?int $userId = null): array
@@ -36,8 +36,8 @@ class Publisher
             $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
         }
         $this->writeSitemap('all');
-        $this->finishPublish('all', $userId, $pageIds);
-        return ['ok' => true, 'pages' => $results];
+        $deploy = $this->finishPublish('all', $userId, $pageIds);
+        return ['ok' => true, 'pages' => $results] + ($deploy === [] ? [] : ['deploy' => $deploy]);
     }
 
     /**
@@ -73,7 +73,8 @@ class Publisher
         $moved = $this->settleSlug($page, $oldSlugAction);
         $this->writeSitemap('rollback');
         Auth::audit($userId ?? 0, 'rollback', $relative . '#' . $revisionId);
-        return [
+        $deploy = Deployer::auto('rollback', $userId);
+        return ($deploy === [] ? [] : ['deploy' => $deploy]) + [
             'ok' => true,
             'path' => $relative,
             'url' => Compiler::pageUrl((string) $page['slug']),
@@ -126,18 +127,21 @@ class Publisher
             'path' => $relative,
             'user_id' => $user ? (int) $user['id'] : null,
         ]);
+        Deployer::auto('unpublish', $user ? (int) $user['id'] : null);
     }
 
     /**
      * @param list<int> $pageIds
+     * @return list<array<string, mixed>> deploy results for targets that deploy automatically
      */
-    private function finishPublish(string $scope, ?int $userId, array $pageIds): void
+    private function finishPublish(string $scope, ?int $userId, array $pageIds): array
     {
         PluginHooks::action(PluginHooks::PUBLISH_FINISHED, [
             'scope' => $scope,
             'user_id' => $userId,
             'page_ids' => array_values($pageIds),
         ]);
+        return Deployer::auto('publish', $userId);
     }
 
     private function writeSitemap(string $scope): void

@@ -279,6 +279,7 @@ SQL);
         self::ensurePageSocialColumns($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
+        self::ensureDeployTables($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
@@ -606,6 +607,54 @@ SQL);
             // Pages published before this column existed were written under their current slug.
             $pdo->exec('UPDATE pages SET published_slug = slug WHERE published_at IS NOT NULL AND archived_at IS NULL');
         }
+    }
+
+    /**
+     * Deploy targets, the files each one last received, and the deploy log. Created on connect,
+     * not by a user_version step, so it does not compete with other schema changes.
+     */
+    private static function ensureDeployTables(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS deploy_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auto INTEGER NOT NULL DEFAULT 0,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    secrets_enc TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS deploy_files (
+    target_id INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    sha1 TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (target_id, path)
+)
+SQL);
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS deploy_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id INTEGER,
+    target_name TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    trigger TEXT NOT NULL DEFAULT 'manual',
+    user_id INTEGER,
+    uploaded INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    details_json TEXT NOT NULL DEFAULT '{}',
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL
+)
+SQL);
     }
 
     private static function tableExists(PDO $pdo, string $table): bool

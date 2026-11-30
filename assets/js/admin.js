@@ -7,6 +7,7 @@ import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { loadSiteFiles } from './site-files.js';
 import { loadServerRules } from './server.js';
+import { loadDeploy } from './deploy.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -2391,6 +2392,7 @@ async function loadSettings() {
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
+  loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }
 
 function bindPageCodeEditors() {

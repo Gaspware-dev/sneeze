@@ -1536,7 +1536,7 @@ $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 4 not supported', PluginApi::supports(4), false);
+expect('api 5 not supported', PluginApi::supports(5), false);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
 expect('reference has notes', count($referenceDoc['notes']) >= 1, true);
@@ -2619,7 +2619,8 @@ expect('child is inside', $pbRef->invoke($pb, $pbBase . '/parent/studio'), true)
 expect('root itself is inside', $pbRef->invoke($pb, $pbBase . '/parent'), true);
 
 // Plugin API 3
-expect('plugin api version', PluginApi::VERSION, 3);
+expect('plugin api version', PluginApi::VERSION, 4);
+expect('api 4 plugins load', PluginApi::supports(4), true);
 expect('api 3 plugins load', PluginApi::supports(3), true);
 $api3 = PluginApi::forPlugin(['id' => 'apithree', 'version' => '1', 'capabilities' => ['site.read', 'site.write']], $installDir);
 $api3->writeSiteFile('api3/note.txt', 'hello');
@@ -2683,6 +2684,282 @@ foreach ([
 ] as [$failedLabel, $failedExpr]) {
     expectRejected("api failure handler ({$failedLabel})", $installDir, 'Api::failed(' . $failedExpr . ');', $failedLabel === 'PDO' ? 'Internal error' : 'Bad value');
 }
+
+// ---- Deploy targets ----
+// AWS documents this exact request (GET object with a Range header) and its signature.
+$awsSig = S3DeployTarget::sign(
+    'GET',
+    '/test.txt',
+    '',
+    ['host' => 'examplebucket.s3.amazonaws.com', 'range' => 'bytes=0-9', 'x-amz-content-sha256' => 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'x-amz-date' => '20130524T000000Z'],
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    'AKIAIOSFODNN7EXAMPLE',
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    'us-east-1',
+    '20130524T000000Z'
+);
+expect('sigv4 matches the AWS documentation example', $awsSig['signature'], 'f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
+
+expect('secrets round trip', DeploySecrets::open(DeploySecrets::seal(['password' => 'pässword', 'token' => 'abc'])), ['password' => 'pässword', 'token' => 'abc']);
+expect('secrets key file is private', substr(sprintf('%o', fileperms(Config::dataDir() . '/deploy.key')), -3), '600');
+expect('tampered secrets open as empty', DeploySecrets::open(substr(DeploySecrets::seal(['a' => 'b']), 0, -3) . 'AAA'), []);
+
+/** @var list<array<string, mixed>> $deployCalls */
+$deployCalls = [];
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+DeployHttp::$handler = static function (array $req) use (&$deployCalls, &$deployReply): array {
+    $deployCalls[] = $req;
+    return $deployReply($req);
+};
+
+// Saved targets keep secrets out of what the studio sees.
+$s3 = Deploy::save([
+    'type' => 's3', 'name' => 'Bucket', 'auto' => true,
+    'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'secret_key' => 'super-secret-key', 'prefix' => '/www/'],
+], null);
+expect('s3 target saved', $s3['name'], 'Bucket');
+expect('secret is not returned', array_key_exists('secret_key', $s3['config']), false);
+expect('secret is reported as set', $s3['secrets_set']['secret_key'], true);
+$rawRow = Database::pdo()->query('SELECT config_json, secrets_enc FROM deploy_targets WHERE id = ' . $s3['id'])->fetch();
+expect('database holds no plaintext secret', str_contains($rawRow['config_json'] . $rawRow['secrets_enc'], 'super-secret-key'), false);
+$kept = Deploy::save(['name' => 'Bucket renamed', 'auto' => true, 'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'secret_key' => '', 'prefix' => 'www']], $s3['id']);
+expect('blank secret keeps the stored one', Deploy::config(Deploy::row($kept['id']))['secret_key'], 'super-secret-key');
+$badType = false;
+try {
+    Deploy::save(['type' => 'carrier-pigeon', 'config' => []], null);
+} catch (InvalidArgumentException $e) {
+    $badType = true;
+}
+expect('unknown type rejected', $badType, true);
+$missing = '';
+try {
+    Deploy::save(['type' => 's3', 'config' => ['bucket' => '']], null);
+} catch (InvalidArgumentException $e) {
+    $missing = $e->getMessage();
+}
+expectContains('required field enforced', $missing, 'required');
+
+// Publish everything, then deploy to S3: every file goes up once.
+$deployPublisher = new Publisher();
+$deployCalls = [];
+$published = $deployPublisher->publishAll(1);
+expect('auto target deploys after publish', $published['deploy'][0]['status'] ?? null, 'ok');
+$puts = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
+expect('every published file was uploaded', count($puts), $published['deploy'][0]['uploaded']);
+$indexPut = array_values(array_filter($puts, static fn (array $r): bool => str_ends_with(strtok($r['url'], '?'), '/www/index.html')))[0] ?? null;
+expect('upload goes to the bucket and folder', $indexPut['url'] ?? '', 'https://my-site.s3.eu-north-1.amazonaws.com/www/index.html');
+expectContains('upload is signed', implode("\n", $indexPut['headers'] ?? []), 'AWS4-HMAC-SHA256 Credential=AKIATEST/');
+expectContains('upload has a content type', implode("\n", $indexPut['headers'] ?? []), 'Content-Type: text/html; charset=utf-8');
+expect('secret key never goes over the wire', str_contains(json_encode($deployCalls), 'super-secret-key'), false);
+
+// Nothing changed: nothing is sent.
+$deployCalls = [];
+$again = Deployer::run($s3['id'], 'manual', 1);
+expect('unchanged site sends nothing', $deployCalls, []);
+expect('unchanged site is reported up to date', $again[0]['message'], 'Already up to date.');
+
+// One page changes: only that file is sent.
+$aboutPage = PageRepository::create(['title' => 'Deploy about', 'slug' => 'deploy-about', 'template_id' => (int) $home['template_id']]);
+$deployPublisher->publishPage((int) $aboutPage['id'], 1);
+$deployCalls = [];
+$deployPublisher->publishPage((int) $aboutPage['id'], 1);
+expect('republishing identical HTML sends nothing', array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT')), []);
+PageRepository::update((int) $aboutPage['id'], ['title' => 'Deploy about changed']);
+$deployCalls = [];
+$deployPublisher->publishPage((int) $aboutPage['id'], 1);
+$changed = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
+expect('only the changed page is uploaded', array_map(static fn (array $r): string => basename(strtok($r['url'], '?')), $changed), ['deploy-about.html']);
+
+// Unpublishing removes the file remotely.
+$deployCalls = [];
+$deployPublisher->unpublishPage(PageRepository::get((int) $aboutPage['id'], false));
+$deletes = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'DELETE'));
+expect('unpublish deletes the remote file', array_map(static fn (array $r): string => strtok($r['url'], '?'), $deletes), ['https://my-site.s3.eu-north-1.amazonaws.com/www/deploy-about.html']);
+expect('deleted file leaves the state', array_key_exists('deploy-about.html', Deployer::state($s3['id'])), false);
+
+// A failing file is retried, others still go up.
+file_put_contents($siteRoot . '/robots.txt', "User-agent: *\nDisallow:\n");
+$deployReply = static fn (array $req): array => str_ends_with(strtok($req['url'], '?'), 'robots.txt')
+    ? ['status' => 500, 'headers' => [], 'body' => '<Error><Code>InternalError</Code><Message>try later super-secret-key</Message></Error>', 'error' => '', 'errno' => 0]
+    : ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+$partial = Deployer::run($s3['id'], 'manual', 1);
+expect('one failed file makes the run partial', $partial[0]['status'], 'partial');
+$partialLog = Deployer::logEntry($partial[0]['log_id']);
+expect('failure is in the log with its path', $partialLog['details']['files'][0]['path'] ?? '', 'robots.txt');
+expect('secrets are redacted from the log', str_contains(json_encode($partialLog), 'super-secret-key'), false);
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+$deployCalls = [];
+$retry = Deployer::run($s3['id'], 'manual', 1);
+expect('failed file is retried next run', array_map(static fn (array $r): string => basename(strtok($r['url'], '?')), $deployCalls), ['robots.txt']);
+expect('retry succeeds', $retry[0]['status'], 'ok');
+
+// Redeploy all ignores the saved state.
+$deployCalls = [];
+$fullRun = Deployer::run($s3['id'], 'manual', 1, true);
+expect('full run sends every file', $fullRun[0]['uploaded'], count(Deployer::fileSet()));
+
+// A broken target must not break publishing, and bad credentials stop the run early.
+$deployReply = static fn (array $req): array => ['status' => 403, 'headers' => [], 'body' => '<Error><Code>SignatureDoesNotMatch</Code><Message>nope</Message></Error>', 'error' => '', 'errno' => 0];
+PageRepository::update((int) $aboutPage['id'], ['title' => 'Deploy about again']);
+$deployCalls = [];
+$broken = $deployPublisher->publishPage((int) $aboutPage['id'], 1);
+expect('publish still succeeds when deploy fails', $broken['ok'], true);
+expect('deploy failure is reported', $broken['deploy'][0]['status'], 'failed');
+expect('bad credentials stop after one request', count($deployCalls), 1);
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+Deploy::save(['name' => 'Bucket renamed', 'auto' => false, 'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'prefix' => 'www']], $s3['id']);
+expect('auto off means publish does not deploy', array_key_exists('deploy', $deployPublisher->publishPage((int) $aboutPage['id'], 1)), false);
+
+// Moving to another bucket folder forgets what the old one had.
+Deploy::save(['name' => 'Bucket renamed', 'auto' => false, 'config' => ['bucket' => 'my-site', 'region' => 'eu-north-1', 'access_key' => 'AKIATEST', 'prefix' => 'other']], $s3['id']);
+expect('changing the destination clears the state', Deployer::state($s3['id']), []);
+
+// Test connection.
+$deployCalls = [];
+expect('s3 test ok', Deploy::instance($s3['id'])->test(), 'Connected to bucket my-site.');
+expectContains('s3 test lists with the folder prefix', $deployCalls[0]['url'], 'list-type=2');
+$deployReply = static fn (array $req): array => ['status' => 403, 'headers' => [], 'body' => '<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>', 'error' => '', 'errno' => 0];
+$denied = '';
+try {
+    Deploy::instance($s3['id'])->test();
+} catch (DeployException $e) {
+    $denied = $e->getMessage();
+}
+expectContains('s3 test explains the failure', $denied, 'AccessDenied');
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+Deploy::remove($s3['id']);
+expect('removing a target removes its state', (int) Database::pdo()->query('SELECT COUNT(*) FROM deploy_files')->fetchColumn(), 0);
+
+// Netlify: Netlify names the digests it is missing, and only those are uploaded.
+$netlify = Deploy::save(['type' => 'netlify', 'name' => 'Netlify', 'auto' => false, 'config' => ['site_id' => 'abc-123', 'token' => 'nfp_secret_token']], null);
+$allFiles = Deployer::fileSet();
+$firstPath = array_key_first($allFiles);
+$needed = $allFiles[$firstPath]['sha1'];
+$deployCalls = [];
+$deployReply = static function (array $req) use ($needed): array {
+    if ($req['method'] === 'POST') {
+        return ['status' => 200, 'headers' => [], 'body' => json_encode(['id' => 'dep1', 'required' => [$needed], 'deploy_ssl_url' => 'https://dep1--abc.netlify.app']), 'error' => '', 'errno' => 0];
+    }
+    return ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+};
+$nRun = Deployer::run($netlify['id'], 'manual', 1)[0];
+expect('netlify run ok', $nRun['status'], 'ok');
+$digestBody = json_decode($deployCalls[0]['body'], true);
+expect('netlify gets a digest for every file', array_keys($digestBody['files']), array_map(static fn (string $p): string => '/' . $p, array_keys($allFiles)));
+expect('netlify header carries the token', in_array('Authorization: Bearer nfp_secret_token', $deployCalls[0]['headers'], true), true);
+$nPuts = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
+expect('netlify uploads only the file it asked for', count($nPuts) >= 1 && count($nPuts) <= count(array_filter($allFiles, static fn (array $f): bool => $f['sha1'] === $needed)), true);
+expect('netlify unchanged files count as skipped', $nRun['uploaded'] + $nRun['skipped'] >= count($allFiles), true);
+expect('netlify state holds every file', count(Deployer::state($netlify['id'])), count($allFiles));
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => json_encode(['name' => 'my-site']), 'error' => '', 'errno' => 0];
+expect('netlify test ok', Deploy::instance($netlify['id'])->test(), 'Connected to Netlify site my-site.');
+Deploy::remove($netlify['id']);
+
+// FTP / SFTP URLs, authentication and deletes.
+$ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
+$deployCalls = [];
+$deployReply = static fn (array $req): array => ['status' => 0, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+Deployer::run($ftp['id'], 'manual', 1);
+$ftpUp = array_values(array_filter($deployCalls, static fn (array $r): bool => isset($r['file'])));
+expect('ftp uploads use an absolute path', str_starts_with($ftpUp[0]['url'], 'ftp://ftp.example.com:21//public_html/'), true);
+expect('ftp sends the login', $ftpUp[0]['userpwd'], 'bob:p@ss:word');
+expect('ftp asks for TLS', array_key_exists('CURLOPT_USE_SSL', $ftpUp[0]['curl']), true);
+expect('ftp creates missing folders', $ftpUp[0]['curl']['CURLOPT_FTP_CREATE_MISSING_DIRS'], 1);
+unlink($siteRoot . '/robots.txt');
+$deployCalls = [];
+Deployer::run($ftp['id'], 'manual', 1);
+$ftpDel = array_values(array_filter($deployCalls, static fn (array $r): bool => !empty($r['quote'])));
+expect('ftp deletes removed files', $ftpDel[0]['quote'] ?? null, ['DELE /public_html/robots.txt']);
+Deploy::remove($ftp['id']);
+
+$sftp = Deploy::save(['type' => 'sftp', 'name' => 'SSH', 'config' => ['host' => 'example.com', 'port' => 2222, 'username' => 'bob', 'password' => '', 'private_key' => "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", 'remote_path' => 'www']], null);
+$deployCalls = [];
+$sftpTarget = Deploy::instance($sftp['id']);
+$sftpTarget->test();
+expect('sftp lists the home-relative folder', $deployCalls[0]['url'], 'sftp://example.com:2222/~/www/');
+$keyFile = $deployCalls[0]['curl']['CURLOPT_SSH_PRIVATE_KEYFILE'];
+expect('sftp key goes to a private temp file', [is_file($keyFile), substr(sprintf('%o', fileperms($keyFile)), -3)], [true, '600']);
+unset($sftpTarget);
+expect('sftp key file is removed afterwards', is_file($keyFile), false);
+Deploy::remove($sftp['id']);
+
+// Plugins add target types.
+final class FakeDeployTarget implements DeployTarget
+{
+    public static array $sent = [];
+
+    public static function describe(): array
+    {
+        return ['type' => 'fake-host', 'label' => 'Fake host', 'summary' => 'Test double.', 'incremental' => true, 'fields' => [
+            ['key' => 'url', 'label' => 'URL', 'type' => 'text', 'required' => true],
+            ['key' => 'key', 'label' => 'Key', 'type' => 'secret', 'required' => true],
+        ]];
+    }
+
+    public function __construct(private array $config)
+    {
+    }
+
+    public function test(): string
+    {
+        return 'Fake ok ' . $this->config['url'];
+    }
+
+    public function deploy(DeployPlan $plan, DeployReport $report): void
+    {
+        foreach ($plan->upload as $path) {
+            self::$sent[] = $path;
+            $report->uploaded($path, $plan->files[$path]['size']);
+        }
+        foreach ($plan->delete as $path) {
+            $report->deleted($path);
+        }
+    }
+}
+$deployApi = PluginApi::forPlugin(['id' => 'deployer', 'version' => '1', 'capabilities' => ['deploy']], $installDir);
+$deployApi->deployTarget(FakeDeployTarget::class);
+expect('plugin type is listed', in_array('fake-host', array_column(Deploy::typeCatalog(), 'type'), true), true);
+$taken = false;
+try {
+    $deployApi->deployTarget(FakeDeployTarget::class);
+} catch (PluginException $e) {
+    $taken = true;
+}
+expect('plugin type id cannot be registered twice', $taken, true);
+$noCap = PluginApi::forPlugin(['id' => 'nocap', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+$threwDeploy = false;
+try {
+    $noCap->deployTarget(FakeDeployTarget::class);
+} catch (PluginException $e) {
+    $threwDeploy = true;
+}
+expect('deployTarget needs the deploy capability', $threwDeploy, true);
+$notTarget = false;
+try {
+    $deployApi->deployTarget(stdClass::class);
+} catch (PluginException $e) {
+    $notTarget = true;
+}
+expect('deployTarget rejects other classes', $notTarget, true);
+PluginHooks::listen(PluginHooks::DEPLOY_FILES, static fn (array $paths): array => array_merge($paths, ['api3/extra.txt', '../escape.txt', '.hidden']), 10, 'deployer', 'filter');
+$siteApi = PluginApi::forPlugin(['id' => 'extra', 'version' => '1', 'capabilities' => ['site.write']], $installDir);
+$siteApi->writeSiteFile('api3/extra.txt', 'extra');
+$withExtra = Deployer::fileSet();
+expect('deploy.files adds a plugin file', isset($withExtra['api3/extra.txt']), true);
+expect('deploy.files cannot escape the site root', array_key_exists('../escape.txt', $withExtra) || array_key_exists('.hidden', $withExtra), false);
+$fake = Deploy::save(['type' => 'fake-host', 'name' => 'Fake', 'auto' => false, 'config' => ['url' => 'https://x.test', 'key' => 'k']], null);
+$fakeRun = Deployer::run($fake['id'], 'manual', 1)[0];
+expect('plugin target runs', [$fakeRun['status'], $fakeRun['uploaded'] > 0], ['ok', true]);
+expect('plugin target test', Deploy::instance($fake['id'])->test(), 'Fake ok https://x.test');
+Deploy::forgetPlugin('deployer');
+expect('plugin type is gone with its plugin', in_array('fake-host', array_column(Deploy::typeCatalog(), 'type'), true), false);
+$orphan = Deployer::run($fake['id'], 'manual', 1)[0];
+expect('target of a missing plugin fails cleanly', $orphan['status'], 'failed');
+Deploy::remove($fake['id']);
+$siteApi->removeSiteFile('api3/extra.txt');
+DeployHttp::$handler = null;
+expect('deploy log is capped and readable', count(Deployer::log(null, 5)) <= 5, true);
+PluginHooks::reset();
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

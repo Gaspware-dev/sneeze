@@ -48,8 +48,9 @@ function pluginApiMarkdown(): string
     $out[] = '| 1 | Manifest, `PluginApi`, hooks, studio bridge |';
     $out[] = '| 2 | `SneezePluginLifecycle` (`onEnable`, `onDisable`, `onUninstall`), uninstall and delete endpoints |';
     $out[] = '| 3 | `readSiteFile`, `removeSiteFile`, `audit`, `studioUrl`, `publish()` with `oldSlugAction`, `sneeze.url()`, plugin routes and studio links that work without URL rewriting |';
+    $out[] = '| 4 | `deployTarget()` and the `deploy` capability: a plugin adds a deploy target type next to FTP, SFTP, S3 and Netlify. Hooks `deploy.files` and `deploy.finished` |';
     $out[] = '';
-    $out[] = 'A plugin declares the API it was written for in `plugin.json` (`"api": 3`). Sneeze loads every plugin from `min_api_version` up to the current version, so plugins written for an older API keep working.';
+    $out[] = 'A plugin declares the API it was written for in `plugin.json` (`"api": 4`). Sneeze loads every plugin from `min_api_version` up to the current version, so plugins written for an older API keep working.';
     $out[] = '';
 
     $out[] = '## Notes';
@@ -127,6 +128,41 @@ function pluginApiMarkdown(): string
         $out[] = '- Arguments: `' . $hook['arguments'] . '`';
         $out[] = '';
     }
+
+    $out[] = '## Deploy targets';
+    $out[] = '';
+    $out[] = 'After a publish, Sneeze can push the generated site to deploy targets (Settings, Deploy). FTP/FTPS, SFTP, S3-compatible storage and Netlify are built in. A plugin with the `deploy` capability adds another type with `deployTarget(Class::class)`; the class implements `DeployTarget`.';
+    $out[] = '';
+    $out[] = '```php';
+    $out[] = 'final class MyTarget implements DeployTarget';
+    $out[] = '{';
+    $out[] = '    public static function describe(): array';
+    $out[] = '    {';
+    $out[] = "        return ['type' => 'my-host', 'label' => 'My host', 'summary' => 'One line.', 'incremental' => true, 'fields' => [";
+    $out[] = "            ['key' => 'url', 'label' => 'URL', 'type' => 'text', 'required' => true],";
+    $out[] = "            ['key' => 'token', 'label' => 'Token', 'type' => 'secret', 'required' => true],";
+    $out[] = '        ]];';
+    $out[] = '    }';
+    $out[] = '    public function __construct(array $config) { /* field key => value, secrets included */ }';
+    $out[] = '    public function test(): string { /* throw DeployException on failure */ return \'Connected\'; }';
+    $out[] = '    public function deploy(DeployPlan $plan, DeployReport $report): void';
+    $out[] = '    {';
+    $out[] = '        foreach ($plan->upload as $path) {   // changed or new since this target\'s last run';
+    $out[] = '            $file = $plan->files[$path];       // [file => absolute path, sha1 => string, size => int]';
+    $out[] = '            // send $file[\'file\'] to the remote side, then:';
+    $out[] = '            $report->uploaded($path, $file[\'size\']);';
+    $out[] = '        }';
+    $out[] = '        foreach ($plan->delete as $path) { $report->deleted($path); }';
+    $out[] = '    }';
+    $out[] = '}';
+    $out[] = '```';
+    $out[] = '';
+    $out[] = '- `describe()` returns `type` (lowercase letters, digits, `-`, `_`; must not collide with a built-in or another plugin), `label`, `summary`, `incremental`, and `fields`. A field has `key`, `label`, `type` (`text`, `number`, `secret`, `textarea`, `checkbox`, `select`), and optionally `required`, `secret`, `default`, `help`, and `options` for `select`. The studio draws the form from the fields. A `secret` field (or one of type `secret`) is stored encrypted with a key kept in `data/deploy.key` and is never sent back to the browser.';
+    $out[] = '- `deploy()` receives a `DeployPlan`: `files` (every published file by path), `upload` (new or changed paths), `delete` (paths the site no longer publishes) and `full`. Sneeze remembers the SHA-1 of each file a target received, so a target only sends `upload`. A target whose remote side replaces the whole site (like Netlify) reads `files` and calls `skipped()` for files the remote already has.';
+    $out[] = '- Report every file: `uploaded($path, $bytes)`, `skipped($path)`, `deleted($path)` or `failed($path, $reason)`; `note($line)` adds a line to the deploy log. A file reported `failed` is retried on the next run. Throw `DeployException` (message safe to show) when nothing more can be done, for example bad credentials.';
+    $out[] = '- `deploy.files` lets a plugin add files written with `writeSiteFile()` to the set that is deployed. `deploy.finished` runs after each target.';
+    $out[] = '- Network calls go through `DeployHttp::request()` (curl; HTTPS, FTP, SFTP). Secret values are removed from messages before they reach the deploy log.';
+    $out[] = '';
 
     $out[] = '## Studio slots and sidebar';
     $out[] = '';

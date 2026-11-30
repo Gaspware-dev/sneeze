@@ -27,6 +27,8 @@ class PluginHooks
     public const SITEMAP_URLS = 'sitemap.urls';
     public const MEDIA_SAVED = 'media.saved';
     public const MEDIA_DELETED = 'media.deleted';
+    public const DEPLOY_FILES = 'deploy.files';
+    public const DEPLOY_FINISHED = 'deploy.finished';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -58,6 +60,8 @@ class PluginHooks
             self::SITEMAP_URLS,
             self::MEDIA_SAVED,
             self::MEDIA_DELETED,
+            self::DEPLOY_FILES,
+            self::DEPLOY_FINISHED,
         ];
     }
 
@@ -150,6 +154,18 @@ class PluginHooks
                 'kind' => 'action',
                 'summary' => 'Runs after a media row and its files are deleted. Fired from MediaStore::delete.',
                 'arguments' => 'context: {id: int, path: string, user_id: int|null}',
+            ],
+            [
+                'name' => self::DEPLOY_FILES,
+                'kind' => 'filter',
+                'summary' => 'Paths relative to the site root that a deploy sends to every target. The default list is the published pages and redirect pages, sitemap.xml, robots.txt, llms.txt, 404.html and the media folder. Add paths for files a plugin writes with writeSiteFile(). Missing files, dotfiles and paths outside the site root are dropped afterwards.',
+                'arguments' => 'value: list<string> paths; context: {}',
+            ],
+            [
+                'name' => self::DEPLOY_FINISHED,
+                'kind' => 'action',
+                'summary' => 'Runs after a deploy to one target finishes, whether it worked or not. Runs once per target.',
+                'arguments' => 'context: {log_id: int, target_id: int, name: string, type: string, status: "ok"|"partial"|"failed", trigger: string, uploaded: int, deleted: int, skipped: int, failed: int, message: string, user_id: int|null}',
             ],
         ];
     }

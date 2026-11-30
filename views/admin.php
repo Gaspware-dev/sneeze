@@ -620,6 +620,41 @@ $user = Auth::user();
         </div>
       </details>
     </section>
+    <section class="card card--flat deploy" id="deploy" style="margin-top:1.5rem">
+      <h3>Deploy</h3>
+      <p class="muted">Push the published site to a server or host after you publish. Only files that changed are sent, and files you unpublish are removed. Passwords and tokens are stored encrypted. They are not included in site backups, so enter them again after a restore.</p>
+      <ul class="deploy__targets" id="deploy-targets"></ul>
+      <p class="muted hidden" id="deploy-empty">No deploy targets yet.</p>
+      <div class="server-rules__row">
+        <label class="sr-only" for="deploy-add-type">Target type</label>
+        <select id="deploy-add-type"></select>
+        <button type="button" class="btn btn--ghost" id="btn-deploy-add">Add target</button>
+        <button type="button" class="btn btn--primary" id="btn-deploy-run">Deploy now</button>
+      </div>
+      <form class="deploy__form hidden" id="deploy-form" autocomplete="off">
+        <h4 id="deploy-form-title"></h4>
+        <p class="muted" id="deploy-form-summary"></p>
+        <div class="contact-form__field">
+          <label for="deploy-name">Name</label>
+          <input type="text" id="deploy-name" maxlength="80">
+        </div>
+        <div id="deploy-fields"></div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="deploy-auto"> Deploy automatically after publishing, rolling back or unpublishing</label>
+          <label><input type="checkbox" id="deploy-enabled" checked> Enabled</label>
+        </div>
+        <p class="contact-form__status hidden" id="deploy-form-status" role="status"></p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save target</button>
+          <button type="button" class="btn btn--ghost" id="btn-deploy-test">Test connection</button>
+          <button type="button" class="btn btn--ghost" id="btn-deploy-cancel">Close</button>
+        </div>
+      </form>
+      <p class="contact-form__status hidden" id="deploy-status" role="status"></p>
+      <h4>Deploy log</h4>
+      <ul class="deploy__log" id="deploy-log"></ul>
+      <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
+    </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>

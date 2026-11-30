@@ -24,8 +24,9 @@ class PluginApi
     /**
      * Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. API 3 added
      * readSiteFile, removeSiteFile, audit, studioUrl and the oldSlugAction argument of publish().
+     * API 4 added deployTarget() and the deploy capability.
      */
-    public const VERSION = 3;
+    public const VERSION = 4;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
@@ -154,6 +155,7 @@ class PluginApi
             self::method('site.read', 'readSiteFile', 'Contents of a file under the site root, or null when it does not exist. Rejects ".." and paths outside the site root. Files over 5 MB throw. API 3.', 'relativePath: string', 'string|null', 'site.read'),
             self::method('site.write', 'removeSiteFile', 'Delete a file under the site root and keep a backup of it. Does nothing when the file does not exist. Rejects ".." and paths outside the site root. Throws if called while compiling. API 3.', 'relativePath: string', 'void', 'site.write'),
             self::method('site.write', 'audit', 'Add a line to the studio audit log, attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. API 3.', 'action: string, target?: string', 'void', 'site.write'),
+            self::method('deploy', 'deployTarget', 'Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.', 'class: string', 'void', 'deploy'),
             self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
         ];
     }
@@ -339,6 +341,17 @@ class PluginApi
             !empty($opts['admin']),
             !empty($opts['stream'])
         );
+    }
+
+    /**
+     * Add a deploy target type. The class must implement DeployTarget.
+     *
+     * @param class-string<DeployTarget> $class
+     */
+    public function deployTarget(string $class): void
+    {
+        $this->requireCapability('deploy');
+        Deploy::registerType($this->pluginId, $class);
     }
 
     /**
