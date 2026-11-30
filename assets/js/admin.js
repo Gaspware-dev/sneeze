@@ -140,6 +140,33 @@ async function init() {
 }
 
 function bindShell() {
+  const navKey = 'sneeze-nav-collapsed';
+  const setNavCollapsed = (collapsed, persist) => {
+    document.body.classList.toggle('nav-collapsed', collapsed);
+    const toggle = document.getElementById('btn-nav-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      toggle.setAttribute('aria-label', collapsed ? 'Show navigation' : 'Hide navigation');
+    }
+    if (!persist) return;
+    try {
+      localStorage.setItem(navKey, collapsed ? '1' : '0');
+    } catch {
+      /* storage can be unavailable */
+    }
+  };
+  let stored = null;
+  try {
+    stored = localStorage.getItem(navKey);
+  } catch {
+    stored = null;
+  }
+  const startCollapsed = stored === '1' || (stored !== '0' && window.matchMedia('(max-width: 1100px)').matches);
+  setNavCollapsed(startCollapsed, false);
+  document.getElementById('btn-nav-toggle').addEventListener('click', () => {
+    setNavCollapsed(!document.body.classList.contains('nav-collapsed'), true);
+  });
+
   document.getElementById('btn-logout').addEventListener('click', async () => {
     await api('api/auth/logout', { method: 'POST' });
     window.location.href = 'login';

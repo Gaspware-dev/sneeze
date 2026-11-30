@@ -129,7 +129,9 @@ class PageRepository
             Response::error('Page slug already exists', 409);
         }
 
-        return self::get((int) Database::pdo()->lastInsertId());
+        $page = self::get((int) Database::pdo()->lastInsertId());
+        self::notifySaved($page, true);
+        return $page;
     }
 
     public static function update(int $id, array $body): array
@@ -191,7 +193,9 @@ class PageRepository
             self::saveTree($id, $body['blocks']);
         }
 
-        return self::get($id);
+        $page = self::get($id);
+        self::notifySaved($page, false);
+        return $page;
     }
 
     public static function delete(int $id): void
@@ -200,7 +204,29 @@ class PageRepository
         if ($page['slug'] === 'index') {
             Response::error('Cannot delete the home page');
         }
+        $pageId = (int) $page['id'];
+        $slug = (string) $page['slug'];
         Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$id]);
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::PAGE_DELETED, [
+            'page_id' => $pageId,
+            'slug' => $slug,
+            'user_id' => $user ? (int) $user['id'] : null,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $page
+     */
+    private static function notifySaved(array $page, bool $created): void
+    {
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::PAGE_SAVED, [
+            'page_id' => (int) $page['id'],
+            'slug' => (string) $page['slug'],
+            'created' => $created,
+            'user_id' => $user ? (int) $user['id'] : null,
+        ]);
     }
 
     public static function archive(int $id): array

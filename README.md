@@ -144,9 +144,11 @@ Addons are PHP packages an admin enables. They survive **Update Sneeze** because
 
 Each plugin has a `plugin.json` and a class that implements `SneezePlugin`. The only host object it receives is `PluginApi`. Capabilities in the manifest (`site.read`, `site.write`, `studio`, `routes`, `compile`) are the contract for that object.
 
-The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core `sitemap.xml` lists pages only. Core does not write `feed.xml` and does not know about posts.
+The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
 
-`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation.
+Plugins with the `studio` capability can add a sidebar workspace (`section` is `content`, `site`, `system`, or `plugins`), a side tab, a Write panel, a Media panel, a Settings panel, and a top-bar item. Core catalog hooks require `compile`. A listener that throws is skipped.
+
+`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin API: CMS-Split](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-CMS-Split).
 
 A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
 

@@ -21,6 +21,12 @@ class PluginHooks
     public const PUBLISH_BEFORE = 'publish.before';
     public const PUBLISH_AFTER = 'publish.after';
     public const PUBLISH_FINISHED = 'publish.finished';
+    public const PAGE_SAVED = 'page.saved';
+    public const PAGE_DELETED = 'page.deleted';
+    public const UNPUBLISH_AFTER = 'unpublish.after';
+    public const SITEMAP_URLS = 'sitemap.urls';
+    public const MEDIA_SAVED = 'media.saved';
+    public const MEDIA_DELETED = 'media.deleted';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -46,6 +52,12 @@ class PluginHooks
             self::PUBLISH_BEFORE,
             self::PUBLISH_AFTER,
             self::PUBLISH_FINISHED,
+            self::PAGE_SAVED,
+            self::PAGE_DELETED,
+            self::UNPUBLISH_AFTER,
+            self::SITEMAP_URLS,
+            self::MEDIA_SAVED,
+            self::MEDIA_DELETED,
         ];
     }
 
@@ -100,8 +112,44 @@ class PluginHooks
             [
                 'name' => self::PUBLISH_FINISHED,
                 'kind' => 'action',
-                'summary' => 'Runs once after a page publish has written that page and the pages-only sitemap, and once after publish-all has written every page and the pages-only sitemap.',
+                'summary' => 'Runs once after a page publish has written that page and sitemap.xml, and once after publish-all has written every page and sitemap.xml. sitemap.urls has already run.',
                 'arguments' => 'context: {scope: "page"|"all", user_id: int|null, page_ids: list<int>}',
+            ],
+            [
+                'name' => self::PAGE_SAVED,
+                'kind' => 'action',
+                'summary' => 'Runs after a page is created or updated. Fired from PageRepository::create and PageRepository::update, so the HTTP API and PluginApi both reach it.',
+                'arguments' => 'context: {page_id: int, slug: string, created: bool, user_id: int|null}',
+            ],
+            [
+                'name' => self::PAGE_DELETED,
+                'kind' => 'action',
+                'summary' => 'Runs after a page row is deleted. The slug is captured before the delete. unpublish.after runs separately when the published file is removed.',
+                'arguments' => 'context: {page_id: int, slug: string, user_id: int|null}',
+            ],
+            [
+                'name' => self::UNPUBLISH_AFTER,
+                'kind' => 'action',
+                'summary' => 'Runs at the end of Publisher::unpublishPage, after the published file is removed and sitemap.xml is rewritten. Archive and delete both call unpublishPage.',
+                'arguments' => 'context: {page_id: int, slug: string, path: string, user_id: int|null}',
+            ],
+            [
+                'name' => self::SITEMAP_URLS,
+                'kind' => 'filter',
+                'summary' => 'URL entries for sitemap.xml before they are escaped and written. The default value is one entry per page that is not archived. Return the list to keep, append, or replace. Fired from Publisher::writeSitemap.',
+                'arguments' => 'value: list<{loc: string, lastmod: string}>; context: {scope: "page"|"all"|"unpublish"}',
+            ],
+            [
+                'name' => self::MEDIA_SAVED,
+                'kind' => 'action',
+                'summary' => 'Runs after a file is stored in the media library. Fired from MediaStore::storeFromPath, which covers uploads and ingest (plugin imports).',
+                'arguments' => 'context: {id: int, path: string, filename: string, user_id: int|null}',
+            ],
+            [
+                'name' => self::MEDIA_DELETED,
+                'kind' => 'action',
+                'summary' => 'Runs after a media row and its files are deleted. Fired from MediaStore::delete.',
+                'arguments' => 'context: {id: int, path: string, user_id: int|null}',
             ],
         ];
     }

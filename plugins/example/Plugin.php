@@ -10,6 +10,18 @@ class ExamplePlugin implements SneezePlugin
 {
     public function boot(PluginApi $api): void
     {
+        $api->toolbarItem([
+            'id' => 'example-tool',
+            'label' => 'Example',
+            'html' => '<button type="button" class="btn btn--header btn--sm" id="example-toolbar">Example</button>',
+        ]);
+
+        $api->writePanel([
+            'id' => 'example-write',
+            'label' => 'Selection',
+            'html' => '<p class="muted">Selected block: <strong id="example-selected">none</strong></p>',
+        ]);
+
         $api->sideTab([
             'id' => 'example',
             'label' => 'Example',

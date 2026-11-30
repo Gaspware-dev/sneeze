@@ -354,20 +354,26 @@ class Compiler
         return $slug . '.html';
     }
 
-    public function compileSitemap(array $pages): string
+    /**
+     * @param list<array<string, mixed>> $entries
+     */
+    public function compileSitemap(array $entries): string
     {
         $body = '';
-        foreach ($pages as $page) {
-            $loc = htmlspecialchars(
-                self::absoluteUrl(self::pageUrl((string) $page['slug'])),
-                ENT_QUOTES,
-                'UTF-8'
-            );
-            $last = htmlspecialchars(
-                substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
-                ENT_QUOTES,
-                'UTF-8'
-            );
+        foreach ($entries as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $loc = $entry['loc'] ?? '';
+            if (!is_string($loc) || $loc === '') {
+                continue;
+            }
+            $last = $entry['lastmod'] ?? '';
+            if (!is_string($last)) {
+                $last = '';
+            }
+            $loc = htmlspecialchars($loc, ENT_QUOTES, 'UTF-8');
+            $last = htmlspecialchars($last, ENT_QUOTES, 'UTF-8');
             $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod></url>\n";
         }
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

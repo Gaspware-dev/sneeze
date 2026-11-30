@@ -342,6 +342,80 @@ expect('publish.finished user', array_key_exists('user_id', is_array($finished) 
 expect('publish.finished pages', $finished['page_ids'] ?? null, [(int) $home['id']]);
 PluginHooks::forget('finish-test');
 
+$savedEvents = [];
+PluginHooks::listen(PluginHooks::PAGE_SAVED, static function (array $context) use (&$savedEvents): void {
+    $savedEvents[] = $context;
+}, 10, 'page-saved-test', 'action');
+$hookPage = PageRepository::create([
+    'title' => 'Hook Page',
+    'slug' => 'hook-page',
+    'template_id' => (int) $home['template_id'],
+]);
+expect('page.saved created', $savedEvents[0]['created'] ?? null, true);
+expect('page.saved slug', $savedEvents[0]['slug'] ?? '', 'hook-page');
+expect('page.saved id', $savedEvents[0]['page_id'] ?? 0, (int) $hookPage['id']);
+PageRepository::update((int) $hookPage['id'], ['title' => 'Hook Page Updated']);
+expect('page.saved updated', $savedEvents[1]['created'] ?? null, false);
+expect('page.saved update id', $savedEvents[1]['page_id'] ?? 0, (int) $hookPage['id']);
+
+$deletedPage = null;
+PluginHooks::listen(PluginHooks::PAGE_DELETED, static function (array $context) use (&$deletedPage): void {
+    $deletedPage = $context;
+}, 10, 'page-deleted-test', 'action');
+$unpublished = null;
+PluginHooks::listen(PluginHooks::UNPUBLISH_AFTER, static function (array $context) use (&$unpublished): void {
+    $unpublished = $context;
+}, 10, 'unpublish-test', 'action');
+(new Publisher())->publishPage((int) $hookPage['id']);
+PageRepository::delete((int) $hookPage['id']);
+(new Publisher())->unpublishPage($hookPage);
+expect('page.deleted slug', $deletedPage['slug'] ?? '', 'hook-page');
+expect('page.deleted id', $deletedPage['page_id'] ?? 0, (int) $hookPage['id']);
+expect('unpublish.after path', $unpublished['path'] ?? '', 'hook-page.html');
+expect('unpublish.after slug', $unpublished['slug'] ?? '', 'hook-page');
+
+$sitemapScope = null;
+PluginHooks::listen(PluginHooks::SITEMAP_URLS, static function (array $entries, array $context) use (&$sitemapScope): array {
+    $entries[] = ['loc' => 'https://example.test/extra & page', 'lastmod' => '2026-01-02'];
+    $entries[] = ['loc' => '', 'lastmod' => 'skip'];
+    $entries[] = 'not-an-entry';
+    $sitemapScope = $context['scope'] ?? null;
+    return $entries;
+}, 10, 'sitemap-test', 'filter');
+(new Publisher())->publishPage((int) $home['id']);
+$hookSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expectContains('sitemap hook url escaped', $hookSitemap, 'https://example.test/extra &amp; page');
+expect('sitemap hook drops empty loc', str_contains($hookSitemap, '<lastmod>skip</lastmod>'), false);
+expect('sitemap hook scope', $sitemapScope, 'page');
+expect('sitemap hook has no posts path', str_contains($hookSitemap, 'posts/'), false);
+expectContains('sitemap hook keeps home', $hookSitemap, 'index.html');
+
+$mediaSaved = null;
+PluginHooks::listen(PluginHooks::MEDIA_SAVED, static function (array $context) use (&$mediaSaved): void {
+    $mediaSaved = $context;
+}, 10, 'media-saved-test', 'action');
+$mediaDeleted = null;
+PluginHooks::listen(PluginHooks::MEDIA_DELETED, static function (array $context) use (&$mediaDeleted): void {
+    $mediaDeleted = $context;
+}, 10, 'media-deleted-test', 'action');
+$hookPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==');
+$hookPngPath = $installDir . '/hook-dot.png';
+file_put_contents($hookPngPath, $hookPng);
+$hookMedia = (new MediaStore())->ingest($hookPngPath, 'hook-dot.png', 0);
+expect('media.saved filename', $mediaSaved['filename'] ?? '', 'hook-dot.png');
+expect('media.saved id', $mediaSaved['id'] ?? 0, (int) ($hookMedia['id'] ?? 0));
+expect('media.saved path', $mediaSaved['path'] ?? '', (string) ($hookMedia['path'] ?? ''));
+(new MediaStore())->delete((int) $hookMedia['id']);
+expect('media.deleted id', $mediaDeleted['id'] ?? 0, (int) $hookMedia['id']);
+expect('media.deleted path', $mediaDeleted['path'] ?? '', (string) ($mediaSaved['path'] ?? ''));
+
+PluginHooks::forget('page-saved-test');
+PluginHooks::forget('page-deleted-test');
+PluginHooks::forget('unpublish-test');
+PluginHooks::forget('sitemap-test');
+PluginHooks::forget('media-saved-test');
+PluginHooks::forget('media-deleted-test');
+
 $about = null;
 foreach (PageRepository::all() as $candidate) {
     if (($candidate['slug'] ?? '') === 'about') {
@@ -661,6 +735,22 @@ expect('user copy removed', is_dir($installDir . '/data/plugins/example'), false
 $enabled = Plugins::enable('example');
 expect('example enabled', $enabled['enabled'], true);
 expect('example booted tab', count($enabled['contributions']['side_tabs'] ?? []) === 1, true);
+expect('example write panel', count($enabled['contributions']['write_panels'] ?? []) === 1, true);
+expect('example toolbar item', count($enabled['contributions']['toolbar_items'] ?? []) === 1, true);
+expect('example media slot empty', count($enabled['contributions']['media_panels'] ?? []) === 0, true);
+$slotApi = PluginApi::forPlugin(
+    PluginManifest::parse($installDir . '/plugins/example'),
+    $installDir . '/plugins/example'
+);
+$slotApi->workspace([
+    'id' => 'misplaced',
+    'label' => 'Misplaced',
+    'section' => 'not-a-section',
+    'order' => 7,
+]);
+$placed = $slotApi->contributions()['workspaces'][0] ?? [];
+expect('bad section falls back', $placed['section'] ?? '', 'plugins');
+expect('workspace order kept', $placed['order'] ?? null, 7);
 expect('example class loaded', class_exists('ExamplePlugin', false), true);
 $getAccess = Plugins::accessFor('GET', '/api/plugin/example/ping');
 expect('route requires auth', $getAccess['auth'] ?? false, true);
