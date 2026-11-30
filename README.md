@@ -126,7 +126,7 @@ return true;
 - **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
 - **Page archive & delete** — archive or permanently remove studio pages from the Pages workspace
 - **Templates & blocks** — stored in SQLite, including HTML/CSS/JS for each definition
-- **Site chrome** — sitewide header/footer in Design; pages can inherit, override, or hide them
+- **Header & footer** — pick a layout (logo, menu, button, footer columns and links, mobile menu) and fill in plain fields, or write custom HTML; pages can inherit, override, or hide them
 - **Design tokens** — JSON tokens compile to `:root` CSS variables and are inlined on publish
 - **Global CSS/JS** — Design stylesheets and scripts, with per-page excludes
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
