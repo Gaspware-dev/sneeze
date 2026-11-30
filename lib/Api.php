@@ -131,16 +131,34 @@ class Api
             Response::json(['settings' => $settings]);
         }
 
+        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/uninstall$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            try {
+                $result = Plugins::uninstall($m[1], !empty($body['force']));
+            } catch (PluginCleanupException $e) {
+                Response::error($e->getMessage(), 409, ['cleanup_failed' => true]);
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'uninstall_plugin', $m[1]);
+            Response::json($result);
+        }
+
         if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
+            $force = in_array((string) ($_GET['force'] ?? ''), ['1', 'true'], true);
             try {
-                Plugins::delete($m[1]);
+                $result = Plugins::delete($m[1], $force);
+            } catch (PluginCleanupException $e) {
+                Response::error($e->getMessage(), 409, ['cleanup_failed' => true]);
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
             Auth::audit((int) $user['id'], 'delete_plugin', $m[1]);
-            Response::json(['ok' => true]);
+            Response::json(['ok' => true] + $result);
         }
 
         if (str_starts_with($uri, '/api/plugin/')) {

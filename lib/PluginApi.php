@@ -21,7 +21,11 @@ declare(strict_types=1);
  */
 class PluginApi
 {
-    public const VERSION = 1;
+    /** Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. */
+    public const VERSION = 2;
+
+    /** Oldest plugin API this Sneeze still loads. */
+    public const MIN_VERSION = 1;
 
     /** @var array<string, mixed> */
     private array $manifest;
@@ -83,6 +87,7 @@ class PluginApi
     {
         return [
             self::method('contract', 'reference', 'Catalog of every public method on PluginApi.', '', 'list of {group, method, summary, params, returns, capability}', null),
+            self::method('contract', 'supports', 'Whether this Sneeze loads a plugin written for that API version (MIN_VERSION through VERSION).', 'version: int', 'bool', null),
             self::method('contract', 'forPlugin', 'Build the object the loader passes to SneezePlugin::boot(). Plugins do not construct it.', 'manifest: array, directory: string', 'PluginApi', null),
             self::method('identity', 'id', 'Plugin id from plugin.json.', '', 'string', null),
             self::method('identity', 'version', 'Plugin version from plugin.json.', '', 'string', null),
@@ -165,6 +170,12 @@ class PluginApi
             'returns' => $returns,
             'capability' => $capability,
         ];
+    }
+
+    /** Whether a plugin.json `api` value can load on this Sneeze. */
+    public static function supports(int $version): bool
+    {
+        return $version >= self::MIN_VERSION && $version <= self::VERSION;
     }
 
     /** Plugin id from plugin.json. */

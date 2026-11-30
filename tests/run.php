@@ -1328,7 +1328,12 @@ foreach (array_keys($exampleJson) as $field) {
     expect('example field documented ' . $field, in_array($field, $described, true), true);
 }
 $referenceDoc = Plugins::referencePayload();
-expect('reference api version', $referenceDoc['api_version'], 1);
+expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
+expect('plugin api version is 2', PluginApi::VERSION, 2);
+expect('reference min api version', $referenceDoc['min_api_version'], 1);
+expect('api 1 still supported', PluginApi::supports(1), true);
+expect('api 3 not supported', PluginApi::supports(3), false);
+expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
 expect('reference has notes', count($referenceDoc['notes']) >= 1, true);
 $clientNames = array_column($referenceDoc['client'], 'name');
@@ -1421,6 +1426,12 @@ copyPluginDir($repoPlugins, $installDir . '/plugins/example');
 copyPluginDir($repoPlugins, $installDir . '/data/plugins/example');
 $overrideManifest = json_decode((string) file_get_contents($installDir . '/data/plugins/example/plugin.json'), true);
 $overrideManifest['version'] = '9.9.9';
+// A distinct class name: deleting the override loads its class for cleanup in this same process.
+$overrideManifest['class'] = 'ExampleOverridePlugin';
+file_put_contents(
+    $installDir . '/data/plugins/example/Plugin.php',
+    str_replace('class ExamplePlugin ', 'class ExampleOverridePlugin ', (string) file_get_contents($installDir . '/data/plugins/example/Plugin.php'))
+);
 file_put_contents($installDir . '/data/plugins/example/plugin.json', json_encode($overrideManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
 Plugins::boot();
@@ -1563,6 +1574,133 @@ if (class_exists('ZipArchive')) {
 } else {
     echo "skip plugin zip (ZipArchive missing)\n";
 }
+
+$lifeDir = $installDir . '/data/plugins/lifecycle';
+mkdir($lifeDir, 0755, true);
+file_put_contents($lifeDir . '/Plugin.php', <<<'PHP'
+<?php
+class LifecyclePlugin implements SneezePlugin, SneezePluginLifecycle
+{
+    public static array $calls = [];
+    public static bool $failUninstall = false;
+    public function boot(PluginApi $api): void {}
+    public function onEnable(PluginApi $api): void
+    {
+        self::$calls[] = 'enable';
+        Database::pdo()->exec('CREATE TABLE IF NOT EXISTS lifecycle_rows (id INTEGER PRIMARY KEY)');
+        $api->setOption('seeded', true);
+        @mkdir($api->path('cache'));
+        file_put_contents($api->path('cache/marker.txt'), 'x');
+    }
+    public function onDisable(PluginApi $api): void
+    {
+        self::$calls[] = 'disable';
+    }
+    public function onUninstall(PluginApi $api): void
+    {
+        self::$calls[] = 'uninstall';
+        if (self::$failUninstall) {
+            throw new RuntimeException('table locked');
+        }
+        Database::pdo()->exec('DROP TABLE IF EXISTS lifecycle_rows');
+        @unlink($api->path('cache/marker.txt'));
+    }
+}
+PHP);
+file_put_contents($lifeDir . '/plugin.json', json_encode([
+    'id' => 'lifecycle',
+    'name' => 'Lifecycle',
+    'version' => '1.0.0',
+    'description' => 'Cleanup fixture',
+    'api' => 2,
+    'entry' => 'Plugin.php',
+    'class' => 'LifecyclePlugin',
+    'capabilities' => [],
+]));
+$lifeTable = static fn (): bool => (bool) Database::pdo()->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lifecycle_rows'")->fetchColumn();
+Plugins::reboot();
+$lifeEnabled = Plugins::enable('lifecycle');
+expect('lifecycle enabled', $lifeEnabled['enabled'], true);
+expect('lifecycle flag reported', $lifeEnabled['lifecycle'], true);
+expect('onEnable ran once', LifecyclePlugin::$calls, ['enable']);
+expect('onEnable created table', $lifeTable(), true);
+Plugins::enable('lifecycle');
+expect('re-enable skips onEnable', LifecyclePlugin::$calls, ['enable']);
+$lifeDisabled = Plugins::disable('lifecycle');
+expect('lifecycle disabled', $lifeDisabled['enabled'], false);
+expect('onDisable ran', LifecyclePlugin::$calls, ['enable', 'disable']);
+expect('disable keeps table', $lifeTable(), true);
+Plugins::disable('lifecycle');
+expect('disabling twice skips onDisable', LifecyclePlugin::$calls, ['enable', 'disable']);
+
+Plugins::enable('lifecycle');
+LifecyclePlugin::$calls = [];
+LifecyclePlugin::$failUninstall = true;
+try {
+    Plugins::delete('lifecycle');
+    expect('failing cleanup blocks delete', false, true);
+} catch (PluginCleanupException $e) {
+    expectContains('failing cleanup blocks delete', $e->getMessage(), 'table locked');
+}
+expect('failed cleanup keeps files', is_dir($lifeDir), true);
+expect('failed cleanup keeps options', (PluginApi::forPlugin(['id' => 'lifecycle', 'version' => '1'], $lifeDir))->option('seeded'), true);
+expect('failed cleanup keeps table', $lifeTable(), true);
+
+LifecyclePlugin::$failUninstall = false;
+LifecyclePlugin::$calls = [];
+$wiped = Plugins::uninstall('lifecycle');
+expect('uninstall ran disable then cleanup', LifecyclePlugin::$calls, ['disable', 'uninstall']);
+expect('uninstall cleanup ran', $wiped['cleanup'], 'ran');
+expect('uninstall leaves plugin disabled', $wiped['plugin']['enabled'], false);
+expect('uninstall keeps files', is_file($lifeDir . '/Plugin.php'), true);
+expect('uninstall dropped table', $lifeTable(), false);
+expect('uninstall removed plugin file', is_file($lifeDir . '/cache/marker.txt'), false);
+expect('uninstall cleared options', (PluginApi::forPlugin(['id' => 'lifecycle', 'version' => '1'], $lifeDir))->options(), []);
+
+Plugins::enable('lifecycle');
+LifecyclePlugin::$failUninstall = true;
+LifecyclePlugin::$calls = [];
+$forced = Plugins::delete('lifecycle', true);
+expect('forced delete reports failure', $forced['cleanup'], 'failed');
+expectContains('forced delete warning', (string) $forced['warning'], 'table locked');
+expect('forced delete removed files', is_dir($lifeDir), false);
+expect('forced delete removed record', pluginById(Plugins::listPayload(false)['plugins'], 'lifecycle'), null);
+expect('forced delete cleared options', (PluginApi::forPlugin(['id' => 'lifecycle', 'version' => '1'], $installDir))->options(), []);
+Database::pdo()->exec('DROP TABLE IF EXISTS lifecycle_rows');
+LifecyclePlugin::$failUninstall = false;
+
+$failEnableDir = $installDir . '/data/plugins/badenable';
+mkdir($failEnableDir, 0755, true);
+file_put_contents($failEnableDir . '/Plugin.php', "<?php\nclass BadEnablePlugin implements SneezePlugin, SneezePluginLifecycle { public function boot(PluginApi \$api): void {} public function onEnable(PluginApi \$api): void { throw new RuntimeException('no db'); } public function onDisable(PluginApi \$api): void {} public function onUninstall(PluginApi \$api): void {} }\n");
+file_put_contents($failEnableDir . '/plugin.json', json_encode([
+    'id' => 'badenable',
+    'name' => 'Bad enable',
+    'version' => '1',
+    'description' => '',
+    'api' => 2,
+    'entry' => 'Plugin.php',
+    'class' => 'BadEnablePlugin',
+    'capabilities' => [],
+]));
+Plugins::reboot();
+try {
+    Plugins::enable('badenable');
+    expect('failing onEnable rejected', false, true);
+} catch (PluginException $e) {
+    expectContains('failing onEnable rejected', $e->getMessage(), 'no db');
+}
+expect('failing onEnable leaves plugin disabled', pluginById(Plugins::listPayload(false)['plugins'], 'badenable')['enabled'] ?? true, false);
+$plainUninstall = Plugins::uninstall('example');
+expect('bundled uninstall keeps plugin', $plainUninstall['plugin']['origin'], 'bundled');
+expect('bundled uninstall disables', $plainUninstall['plugin']['enabled'], false);
+try {
+    Plugins::delete('example');
+    expect('bundled delete refused', false, true);
+} catch (PluginException $e) {
+    expectContains('bundled delete refused', $e->getMessage(), 'bundled');
+}
+Plugins::delete('badenable');
+Plugins::enable('example');
 
 $headingType = null;
 foreach (BlockTypeRepository::all() as $type) {
