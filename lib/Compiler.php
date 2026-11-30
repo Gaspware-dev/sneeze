@@ -1080,6 +1080,21 @@ class Compiler
 }
 .sneeze-dropzone--slim:hover .sneeze-add, .sneeze-add:focus { display: block; }
 .sneeze-dropzone:not(.sneeze-dropzone--slim) .sneeze-add { display: inline-block; position: static; transform: none; margin-left: .5rem; }
+.sneeze-pad {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 55;
+  width: 48px; height: 8px; border-radius: 4px; background: #d04c4c; opacity: .85; cursor: ns-resize;
+}
+.sneeze-pad--top { top: 0; }
+.sneeze-pad--bottom { bottom: 0; }
+.sneeze-pad-tip {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 56; padding: 2px 6px; border-radius: 6px;
+  background: #2a2438; color: #fff; font: 600 11px system-ui, sans-serif; pointer-events: none;
+}
+.sneeze-guides {
+  position: fixed; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 40; pointer-events: none;
+  width: min(var(--width-wrap, 1100px), 100%);
+  background-image: repeating-linear-gradient(to right, rgba(208,76,76,.10) 0, rgba(208,76,76,.10) calc((100% - 176px) / 12), transparent calc((100% - 176px) / 12), transparent calc((100% - 176px) / 12 + 16px));
+}
 </style>
 <script>
 (function () {
@@ -1101,6 +1116,9 @@ class Compiler
   var barBlock = null;
   function post(msg) { parent.postMessage(msg, "*"); }
   function removeBar() {
+    document.querySelectorAll(".sneeze-pad, .sneeze-pad-tip").forEach(function (el) {
+      el.parentNode.removeChild(el);
+    });
     if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
     bar = null;
     barBlock = null;
@@ -1155,6 +1173,7 @@ class Compiler
       block.setAttribute("draggable", "true");
     }, { once: true });
     block.appendChild(bar);
+    if (proMode) addPadHandles(block, id);
     barBlock = block;
   }
   document.querySelectorAll('.sneeze-dropzone[data-sneeze-parent="0"]').forEach(function (zone) {
@@ -1186,6 +1205,68 @@ class Compiler
     if (blk && wasSelected) {
       post({ type: "sneeze:action", id: blk.getAttribute("data-sneeze-block"), action: "image", src: img.getAttribute("src") || "" });
     }
+  }, true);
+  var proMode = false;
+  var guidesOn = false;
+  function cap(side) { return side === "top" ? "Top" : "Bottom"; }
+  function addPadHandles(block, id) {
+    ["top", "bottom"].forEach(function (side) {
+      var h = document.createElement("div");
+      h.className = "sneeze-pad sneeze-pad--" + side;
+      h.title = "Drag to change padding";
+      h.setAttribute("contenteditable", "false");
+      h.addEventListener("mousedown", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var target = block.querySelector(".sz-b") || block;
+        var start = parseFloat(getComputedStyle(target)["padding" + cap(side)]) || 0;
+        var y0 = e.clientY;
+        var value = start;
+        var tip = document.createElement("div");
+        tip.className = "sneeze-pad-tip";
+        tip.style[side] = "12px";
+        block.appendChild(tip);
+        function move(ev) {
+          var d = ev.clientY - y0;
+          value = Math.max(0, Math.round((side === "top" ? start + d : start - d) / 4) * 4);
+          target.style["padding" + cap(side)] = value + "px";
+          tip.textContent = value + "px";
+        }
+        function up() {
+          document.removeEventListener("mousemove", move, true);
+          document.removeEventListener("mouseup", up, true);
+          if (tip.parentNode) tip.parentNode.removeChild(tip);
+          post({ type: "sneeze:padding", id: id, side: side, value: value });
+        }
+        document.addEventListener("mousemove", move, true);
+        document.addEventListener("mouseup", up, true);
+      });
+      block.appendChild(h);
+    });
+  }
+  window.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "sneeze:flags") return;
+    proMode = e.data.mode === "pro";
+    guidesOn = !!e.data.guides;
+    var g = document.querySelector(".sneeze-guides");
+    if (guidesOn && !g) {
+      g = document.createElement("div");
+      g.className = "sneeze-guides";
+      document.body.appendChild(g);
+    } else if (!guidesOn && g) {
+      g.parentNode.removeChild(g);
+    }
+    if (barBlock) buildBar(barBlock);
+  });
+  document.addEventListener("keydown", function (e) {
+    var editing = !!(e.target.closest && e.target.closest('[contenteditable="true"]'));
+    var k = String(e.key || "").toLowerCase();
+    var mod = e.ctrlKey || e.metaKey;
+    var relevant = (mod && (k === "s" || (!editing && (k === "z" || k === "y" || k === "d")))) ||
+      (!editing && (k === "delete" || (e.altKey && (k === "arrowup" || k === "arrowdown" || k === "m"))));
+    if (!relevant) return;
+    e.preventDefault();
+    post({ type: "sneeze:key", key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, editing: editing });
   }, true);
   function clearOver() {
     document.querySelectorAll(".sneeze-dropzone.is-over").forEach(function (el) {

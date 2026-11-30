@@ -68,6 +68,9 @@ final class BlockOptions
         if (in_array($raw['anim'] ?? '', self::ANIMATIONS, true)) {
             $out['anim'] = $raw['anim'];
         }
+        if (is_bool($raw['locked'] ?? null)) {
+            $out['locked'] = $raw['locked'];
+        }
         $class = trim(preg_replace('/\s+/', ' ', (string) ($raw['class'] ?? '')) ?? '');
         if ($class !== '' && preg_match('/^[A-Za-z0-9_ -]{1,200}$/', $class)) {
             $out['class'] = $class;
@@ -94,6 +97,7 @@ final class BlockOptions
     {
         $design = self::cleanDesign($data['_design'] ?? null);
         $settings = self::cleanSettings($data['_settings'] ?? null);
+        unset($settings['locked']); // Studio-only flag, nothing to render
         if ($design === [] && $settings === []) {
             return null;
         }

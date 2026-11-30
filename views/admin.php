@@ -152,6 +152,8 @@ $user = Auth::user();
           <button type="button" data-width="768px">Tablet</button>
           <button type="button" data-width="390px">Phone</button>
         </div>
+        <button type="button" id="btn-versions" class="preview-tool" title="Browse earlier versions and revert">Versions</button>
+        <button type="button" id="btn-guides" class="preview-tool pro-only" aria-pressed="false" title="Show column guides">Guides</button>
         <a href="#" class="preview-live hidden" id="btn-live" target="_blank" rel="noopener">Open published</a>
       </div>
       <div class="preview-stage" id="preview-stage">
@@ -972,6 +974,18 @@ $user = Auth::user();
       <h2 class="contact-modal__title">Add a section</h2>
       <div class="add-section__grid" id="add-section-grid"></div>
     </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-unlock">
+    <form method="dialog" class="contact-modal__inner">
+      <h2 class="contact-modal__title">Unlock section layout to customize?</h2>
+      <p>The <strong id="unlock-name">section</strong> is locked so its layout stays tidy. Unlock it to add or move blocks inside it. You can lock it again in Settings.</p>
+      <label class="toolchain-check pro-only"><input type="checkbox" id="unlock-never"> Don't ask again</label>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn--ghost">Keep locked</button>
+        <button type="submit" value="unlock" class="btn btn--primary">Unlock</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="contact-modal" id="modal-new-page">
