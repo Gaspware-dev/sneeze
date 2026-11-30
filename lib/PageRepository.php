@@ -57,9 +57,38 @@ class PageRepository
         $row['footer_html'] = (string) ($row['footer_html'] ?? '');
         $row['disabled_stylesheet_ids'] = self::idList($row['disabled_stylesheet_ids'] ?? '[]');
         $row['disabled_script_ids'] = self::idList($row['disabled_script_ids'] ?? '[]');
+        $row['og_title'] = (string) ($row['og_title'] ?? '');
+        $row['og_image'] = (string) ($row['og_image'] ?? '');
+        $row['canonical_url'] = (string) ($row['canonical_url'] ?? '');
+        $row['noindex'] = !empty($row['noindex']);
+        $publishedSlug = $row['published_slug'] ?? null;
+        $row['published_slug'] = ($publishedSlug === null || $publishedSlug === '') ? null : (string) $publishedSlug;
         $archived = $row['archived_at'] ?? null;
         $row['archived_at'] = ($archived === null || $archived === '') ? null : (string) $archived;
         return $row;
+    }
+
+    public static function flag(mixed $value): bool
+    {
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'on'], true);
+        }
+        return (bool) $value;
+    }
+
+    /**
+     * The canonical URL to output: absolute http(s) or root-relative, no whitespace. Anything else
+     * (including a half-typed value) yields an empty string so no tag is written.
+     */
+    public static function canonicalUrl(mixed $value): string
+    {
+        $url = trim((string) $value);
+        if ($url === '' || preg_match('/\s/', $url) === 1) {
+            return '';
+        }
+        $absolute = preg_match('#^https?://[^/?\#]+#i', $url) === 1;
+        $rooted = str_starts_with($url, '/') && !str_starts_with($url, '//');
+        return ($absolute || $rooted) ? $url : '';
     }
 
     public static function normalizeMode(mixed $mode): string
@@ -108,8 +137,9 @@ class PageRepository
         try {
             Database::pdo()->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
-                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
+                    og_title, og_image, canonical_url, noindex)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
                 $title,
                 $slug,
@@ -124,6 +154,10 @@ class PageRepository
                 (string) ($body['footer_html'] ?? ''),
                 Json::encode(self::idList($body['disabled_stylesheet_ids'] ?? [])),
                 Json::encode(self::idList($body['disabled_script_ids'] ?? [])),
+                trim((string) ($body['og_title'] ?? '')),
+                trim((string) ($body['og_image'] ?? '')),
+                trim((string) ($body['canonical_url'] ?? '')),
+                self::flag($body['noindex'] ?? false) ? 1 : 0,
             ]);
         } catch (PDOException $e) {
             Response::error('Page slug already exists', 409);
@@ -162,12 +196,19 @@ class PageRepository
         $disabledScripts = array_key_exists('disabled_script_ids', $body)
             ? self::idList($body['disabled_script_ids'])
             : $page['disabled_script_ids'];
+        $ogTitle = array_key_exists('og_title', $body) ? trim((string) $body['og_title']) : $page['og_title'];
+        $ogImage = array_key_exists('og_image', $body) ? trim((string) $body['og_image']) : $page['og_image'];
+        $canonical = array_key_exists('canonical_url', $body)
+            ? trim((string) $body['canonical_url'])
+            : $page['canonical_url'];
+        $noindex = array_key_exists('noindex', $body) ? self::flag($body['noindex']) : $page['noindex'];
 
         try {
             Database::pdo()->prepare(
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
                     custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
-                    disabled_stylesheet_ids = ?, disabled_script_ids = ?, updated_at = datetime(\'now\')
+                    disabled_stylesheet_ids = ?, disabled_script_ids = ?,
+                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
                 $title,
@@ -183,6 +224,10 @@ class PageRepository
                 $footerHtml,
                 Json::encode($disabledSheets),
                 Json::encode($disabledScripts),
+                $ogTitle,
+                $ogImage,
+                $canonical,
+                $noindex ? 1 : 0,
                 $id,
             ]);
         } catch (PDOException $e) {
@@ -195,6 +240,86 @@ class PageRepository
 
         $page = self::get($id);
         self::notifySaved($page, false);
+        return $page;
+    }
+
+    /**
+     * Copy a page as a new draft: settings, chrome and the whole block tree. Revisions and the
+     * archive flag are not copied. The copy gets "(copy)" in its title and a free "-copy" slug.
+     */
+    public static function duplicate(int $id): array
+    {
+        $source = self::get($id, false);
+        $title = $source['title'] . ' (copy)';
+        $seoTitle = (string) ($source['seo_title'] ?? '');
+        $slug = TemplateRepository::uniqueSlug('pages', $source['slug'] . '-copy');
+        $pdo = Database::pdo();
+
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare(
+                'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
+                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
+                    og_title, og_image, noindex, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
+            )->execute([
+                $title,
+                $slug,
+                $source['template_id'],
+                ($seoTitle === '' || $seoTitle === $source['title']) ? $title : $seoTitle,
+                (string) $source['seo_description'],
+                (string) $source['custom_css'],
+                (string) $source['custom_js'],
+                $source['header_mode'],
+                $source['footer_mode'],
+                $source['header_html'],
+                $source['footer_html'],
+                Json::encode($source['disabled_stylesheet_ids']),
+                Json::encode($source['disabled_script_ids']),
+                // Social title and image carry over; the canonical URL names the source page's address, so it does not.
+                $source['og_title'],
+                $source['og_image'],
+                $source['noindex'] ? 1 : 0,
+            ]);
+            $newId = (int) $pdo->lastInsertId();
+
+            $rows = $pdo->prepare('SELECT * FROM page_blocks WHERE page_id = ? ORDER BY sort_order, id');
+            $rows->execute([$id]);
+            $byParent = [];
+            foreach ($rows->fetchAll() as $row) {
+                $byParent[(int) ($row['parent_id'] ?? 0)][] = $row;
+            }
+            $insert = $pdo->prepare(
+                'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json, cms_source_id, cms_entry_key)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            );
+            $copy = function (int $oldParent, ?int $newParent) use (&$copy, $byParent, $insert, $pdo, $newId): void {
+                foreach ($byParent[$oldParent] ?? [] as $row) {
+                    $insert->execute([
+                        $newId,
+                        (int) $row['block_type_id'],
+                        $newParent,
+                        $row['slot'],
+                        (int) $row['sort_order'],
+                        $row['data_json'],
+                        $row['cms_source_id'],
+                        $row['cms_entry_key'],
+                    ]);
+                    $copy((int) $row['id'], (int) $pdo->lastInsertId());
+                }
+            };
+            $copy(0, null);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            if ($e instanceof PDOException) {
+                Response::error('Could not duplicate the page', 409);
+            }
+            throw $e;
+        }
+
+        $page = self::get($newId);
+        self::notifySaved($page, true);
         return $page;
     }
 
@@ -460,6 +585,7 @@ class PageRepository
         'title', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
         'header_mode', 'footer_mode', 'header_html', 'footer_html',
         'disabled_stylesheet_ids', 'disabled_script_ids',
+        'og_title', 'og_image', 'canonical_url', 'noindex',
     ];
 
     /**

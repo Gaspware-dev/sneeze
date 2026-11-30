@@ -3,6 +3,10 @@ import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fie
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
+import { loadChromeEditor } from './chrome.js';
+import { bindBackups, loadBackups } from './backup.js';
+import { loadSiteFiles } from './site-files.js';
+import { loadServerRules } from './server.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -78,6 +82,7 @@ function syncPageActions() {
   archiveBtn.textContent = archived ? 'Restore' : 'Archive';
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
+  document.getElementById('btn-duplicate-page').disabled = !page;
   publishBtn.disabled = archived;
   const historyBtn = document.getElementById('btn-history');
   historyBtn.disabled = !page || archived;
@@ -190,6 +195,7 @@ function bindShell() {
   document.getElementById('btn-new-page').addEventListener('click', () => {
     document.getElementById('modal-new-page').showModal();
   });
+  document.getElementById('btn-duplicate-page').addEventListener('click', () => duplicateCurrentPage());
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
   document.getElementById('btn-history').addEventListener('click', () => openHistory());
   document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
@@ -268,11 +274,19 @@ function syncDraftForm() {
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
   document.getElementById('page-seo').value = state.page.seo_description || '';
+  syncSocialForm();
   document.getElementById('page-header-mode').value = state.page.header_mode || 'inherit';
   document.getElementById('page-footer-mode').value = state.page.footer_mode || 'inherit';
   setCodeValue(document.getElementById('page-header-html'), state.page.header_html || '');
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html || '');
   syncChromeModeUi();
+}
+
+function syncSocialForm() {
+  document.getElementById('page-og-title').value = state.page.og_title || '';
+  document.getElementById('page-og-image').value = state.page.og_image || '';
+  document.getElementById('page-canonical').value = state.page.canonical_url || '';
+  document.getElementById('page-noindex').checked = !!state.page.noindex;
 }
 
 function pushCheckpoint() {
@@ -329,6 +343,7 @@ function applyPluginPage(partial, options = {}) {
   const keys = [
     'title', 'slug', 'seo_title', 'seo_description', 'template_id', 'custom_css', 'custom_js',
     'header_mode', 'footer_mode', 'header_html', 'footer_html',
+    'og_title', 'og_image', 'canonical_url', 'noindex',
     'disabled_stylesheet_ids', 'disabled_script_ids', 'blocks',
   ];
   const present = keys.filter((key) => Object.prototype.hasOwnProperty.call(partial, key));
@@ -468,6 +483,23 @@ function bindStudio() {
     });
   });
 
+  const readSocialForm = () => {
+    if (!state.page) return;
+    state.page.og_title = document.getElementById('page-og-title').value;
+    state.page.og_image = document.getElementById('page-og-image').value;
+    state.page.canonical_url = document.getElementById('page-canonical').value;
+    state.page.noindex = document.getElementById('page-noindex').checked;
+    markDirty();
+  };
+  ['page-og-title', 'page-og-image', 'page-canonical'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('input', readSocialForm);
+  });
+  document.getElementById('page-noindex')?.addEventListener('change', readSocialForm);
+  document.getElementById('page-og-image-pick')?.addEventListener('click', () => pickMedia((url) => {
+    document.getElementById('page-og-image').value = url;
+    readSocialForm();
+  }));
+
   ['page-header-mode', 'page-footer-mode'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => {
       if (!state.page) return;
@@ -580,6 +612,7 @@ async function openPage(id) {
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
   document.getElementById('page-seo').value = state.page.seo_description || '';
+  syncSocialForm();
   state.page.header_mode = state.page.header_mode || 'inherit';
   state.page.footer_mode = state.page.footer_mode || 'inherit';
   state.page.header_html = state.page.header_html || '';
@@ -798,13 +831,18 @@ function outlineItem(node) {
   const ops = document.createElement('div');
   ops.className = 'outline-item__ops';
   [
-    ['↑', () => moveBlock(node.id, -1)],
-    ['↓', () => moveBlock(node.id, 1)],
-    ['✕', () => removeBlock(node.id)],
-  ].forEach(([text, fn]) => {
+    ['↑', () => moveBlock(node.id, -1), 'Move up'],
+    ['↓', () => moveBlock(node.id, 1), 'Move down'],
+    ['⧉', () => duplicateBlock(node.id), 'Duplicate block'],
+    ['✕', () => removeBlock(node.id), 'Remove block'],
+  ].forEach(([text, fn, label]) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = text;
+    if (label) {
+      b.title = label;
+      b.setAttribute('aria-label', label);
+    }
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       fn();
@@ -861,6 +899,30 @@ function moveBlock(id, dir) {
   found.list.splice(next, 0, item);
   markDirty();
   renderOutline();
+}
+
+function cloneBlockNode(node, parentId) {
+  const copy = {
+    ...node,
+    id: state.tempId,
+    parent_id: parentId ?? null,
+    data: JSON.parse(JSON.stringify(node.data || {})),
+  };
+  state.tempId -= 1;
+  copy.children = (node.children || []).map((child) => cloneBlockNode(child, copy.id));
+  return copy;
+}
+
+function duplicateBlock(id) {
+  if (!state.page) return;
+  const found = locate(state.page.blocks || [], id);
+  if (!found) return;
+  const copy = cloneBlockNode(found.node, found.node.parent_id ?? found.parent?.id ?? null);
+  found.list.splice(found.index + 1, 0, copy);
+  state.selectedId = copy.id;
+  markDirty();
+  renderOutline();
+  renderWrite();
 }
 
 function removeBlock(id) {
@@ -1011,6 +1073,10 @@ async function refreshPreview() {
         footer_mode: state.page.footer_mode,
         header_html: state.page.header_html,
         footer_html: state.page.footer_html,
+        og_title: state.page.og_title || '',
+        og_image: state.page.og_image || '',
+        canonical_url: state.page.canonical_url || '',
+        noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
         template: state.templates.find((t) => t.id === state.page.template_id) || null,
@@ -1048,6 +1114,10 @@ async function saveDraft(silent) {
         footer_mode: state.page.footer_mode,
         header_html: state.page.header_html,
         footer_html: state.page.footer_html,
+        og_title: state.page.og_title || '',
+        og_image: state.page.og_image || '',
+        canonical_url: state.page.canonical_url || '',
+        noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
         blocks: state.page.blocks,
@@ -1112,6 +1182,23 @@ async function archiveOrRestorePage() {
   }
 }
 
+async function duplicateCurrentPage() {
+  const page = state.page;
+  if (!page) return;
+  try {
+    if (state.dirty) {
+      await saveDraft(true);
+      if (state.dirty) return;
+    }
+    const copy = (await api(`api/pages/${page.id}/duplicate`, { method: 'POST' })).page;
+    await loadPages();
+    await openPage(copy.id);
+    showStatus(toast, `Duplicated as ${copy.title}`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
 async function deleteCurrentPage() {
   const page = state.page;
   if (!page || isHomePage(page) || !isAdmin()) return;
@@ -1129,19 +1216,67 @@ async function deleteCurrentPage() {
   }
 }
 
+function pageFile(slug) {
+  return !slug || slug === 'index' ? 'index.html' : `${slug}.html`;
+}
+
+/**
+ * When the slug changed since the page was last published, ask what to do with the old
+ * address. Resolves to 'redirect', 'delete', or null when the person closes the dialog.
+ */
+function askOldSlugAction(page) {
+  const from = page?.published_slug;
+  if (!from || from === page.slug) return Promise.resolve('redirect');
+  const dialog = document.getElementById('modal-old-slug');
+  document.getElementById('old-slug-from').textContent = pageFile(from);
+  document.getElementById('old-slug-to').textContent = pageFile(page.slug);
+  return new Promise((resolve) => {
+    let choice = null;
+    const pick = (value) => () => {
+      choice = value;
+      dialog.close();
+    };
+    const redirectBtn = document.getElementById('btn-old-slug-redirect');
+    const deleteBtn = document.getElementById('btn-old-slug-delete');
+    const onRedirect = pick('redirect');
+    const onDelete = pick('delete');
+    redirectBtn.addEventListener('click', onRedirect);
+    deleteBtn.addEventListener('click', onDelete);
+    dialog.addEventListener('close', () => {
+      redirectBtn.removeEventListener('click', onRedirect);
+      deleteBtn.removeEventListener('click', onDelete);
+      resolve(choice);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
+function movedMessage(moved) {
+  if (!moved) return '';
+  if (moved.action === 'redirect') return ` ${moved.from} now redirects here.`;
+  if (moved.action === 'delete') return ` ${moved.from} was removed.`;
+  return ` ${moved.from} now belongs to another page and was left alone.`;
+}
+
 async function publishPage() {
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
+  const oldSlugAction = await askOldSlugAction(state.page);
+  if (!oldSlugAction) return;
   try {
-    const data = await api(`api/pages/${state.page.id}/publish`, { method: 'POST' });
+    const data = await api(`api/pages/${state.page.id}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ old_slug_action: oldSlugAction }),
+    });
     state.page.status = 'published';
     state.page.archived_at = null;
+    state.page.published_slug = data.page?.published_slug ?? state.page.slug;
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
     live.href = data.url;
     live.classList.remove('hidden');
-    showStatus(toast, `Published to ${data.path}`);
+    showStatus(toast, `Published to ${data.path}.${movedMessage(data.moved)}`);
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -1247,12 +1382,17 @@ async function rollBackToSelected() {
     ? `Put the version published ${when} back on the live site and in the editor? Unpublished changes to this page's draft will be replaced.`
     : `Put the version published ${when} back on the live site? This version was published before drafts were saved with each publish, so your draft stays as it is and publishing again replaces this rollback.`;
   if (!window.confirm(question)) return;
+  const oldSlugAction = await askOldSlugAction(state.page);
+  if (!oldSlugAction) return;
   const restoreBtn = document.getElementById('btn-history-restore');
   restoreBtn.disabled = true;
   // A pending autosave would write the old draft back over the restored one.
   if (rev.has_draft) clearTimeout(state.saveTimer);
   try {
-    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/restore`, { method: 'POST' });
+    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ old_slug_action: oldSlugAction }),
+    });
     revisionHistory.revisions = data.revisions || [];
     if (data.draft_restored) {
       // The server replaced the draft, so drop local edits and reload the editor from it.
@@ -1260,6 +1400,7 @@ async function rollBackToSelected() {
       await openPage(revisionHistory.pageId);
     }
     state.page.status = 'published';
+    state.page.published_slug = data.page?.published_slug ?? state.page.slug;
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
@@ -1270,7 +1411,7 @@ async function rollBackToSelected() {
     let message = `Rolled back ${data.path} to the version from ${when}`;
     if (data.draft_restored) message += ', draft included';
     if (data.skipped_blocks) message += ` (${data.skipped_blocks} block${data.skipped_blocks === 1 ? '' : 's'} of a deleted type left out)`;
-    showStatus(toast, message);
+    showStatus(toast, `${message}.${movedMessage(data.moved)}`);
   } catch (e) {
     restoreBtn.disabled = false;
     showStatus(toast, e.message, true);
@@ -1357,6 +1498,23 @@ function renderLibrary(selected = null, kind = null) {
   title.textContent = selected.name;
   form.innerHTML = libraryForm(selected, kind);
   mountLibraryCode(form);
+  form.querySelector('[data-library-duplicate]')?.addEventListener('click', async () => {
+    try {
+      let copy;
+      if (kind === 'template') {
+        copy = (await api(`api/templates/${selected.id}/duplicate`, { method: 'POST' })).template;
+        await loadTemplates();
+      } else {
+        copy = (await api(`api/block-types/${selected.id}/duplicate`, { method: 'POST' })).block_type;
+        await loadTypes();
+      }
+      showStatus(toast, `Duplicated as ${copy.name}`);
+      const list = kind === 'template' ? state.templates : state.blockTypes;
+      renderLibrary(list.find((x) => x.id === copy.id) || copy, kind);
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
   form.querySelector('form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1398,7 +1556,10 @@ function libraryForm(item, kind) {
       <div class="contact-form__field"><label>HTML</label><textarea name="html" rows="10">${escapeHtml(item.html || '')}</textarea></div>
       <div class="contact-form__field"><label>CSS</label><textarea name="css" rows="8">${escapeHtml(item.css || '')}</textarea></div>
       <div class="contact-form__field"><label>JS</label><textarea name="js" rows="6">${escapeHtml(item.js || '')}</textarea></div>
-      <div class="contact-form__actions"><button class="btn btn--primary" type="submit">Save</button></div>
+      <div class="contact-form__actions">
+        <button class="btn btn--primary" type="submit">Save</button>
+        <button class="btn btn--ghost" type="button" data-library-duplicate>Duplicate</button>
+      </div>
     </form>
   `;
 }
@@ -1452,6 +1613,13 @@ async function loadDesign() {
   setCodeValue(footerEl, chrome.footer_html || '');
   bindCodeTextarea(headerEl, 'html');
   bindCodeTextarea(footerEl, 'html');
+  loadChromeEditor(chrome, {
+    pickMedia,
+    onSaved(saved) {
+      state.design.chrome = saved;
+      schedulePreview();
+    },
+  });
 
   renderAssetEditors('stylesheet-list', state.design.stylesheets, 'css', 'stylesheet');
   renderAssetEditors('script-list', state.design.scripts, 'js', 'script');
@@ -1556,23 +1724,6 @@ function bindDesign() {
     }
   });
 
-  document.getElementById('btn-save-chrome')?.addEventListener('click', async () => {
-    try {
-      const data = await api('api/design/chrome', {
-        method: 'PUT',
-        body: JSON.stringify({
-          header_html: document.getElementById('chrome-header').value,
-          footer_html: document.getElementById('chrome-footer').value,
-        }),
-      });
-      state.design.chrome = data.chrome;
-      showStatus(toast, 'Chrome saved');
-      schedulePreview();
-    } catch (e) {
-      showStatus(toast, e.message, true);
-    }
-  });
-
   document.getElementById('btn-add-stylesheet')?.addEventListener('click', async () => {
     try {
       await api('api/design/stylesheets', {
@@ -1607,6 +1758,7 @@ function bindDesign() {
 }
 
 function bindMedia() {
+  document.getElementById('btn-media-delete').addEventListener('click', deleteMediaItem);
   document.getElementById('media-upload').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1643,13 +1795,140 @@ async function fillMediaGrid(grid, picking, items) {
       if (picking && state.mediaPicker) {
         state.mediaPicker(item.path || item.url);
         document.getElementById('modal-media-pick').close();
+      } else if (!picking) {
+        openMediaDetail(item);
       }
     });
     grid.appendChild(div);
   });
 }
 
+let resetPasswordUserId = null;
+
+function bindPasswordForms() {
+  const changeModal = document.getElementById('modal-change-password');
+  const changeForm = document.getElementById('change-password-form');
+  document.getElementById('btn-change-password').addEventListener('click', () => {
+    changeForm.reset();
+    changeModal.showModal();
+  });
+  changeForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = document.getElementById('changed-password').value;
+    if (next !== document.getElementById('changed-password-confirm').value) {
+      showStatus(toast, 'New passwords do not match', true);
+      return;
+    }
+    try {
+      await api('api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: document.getElementById('current-password').value,
+          new_password: next,
+        }),
+      });
+      changeForm.reset();
+      changeModal.close();
+      showStatus(toast, 'Password changed');
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+
+  const resetModal = document.getElementById('modal-reset-password');
+  const resetForm = document.getElementById('reset-password-form');
+  resetForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = document.getElementById('reset-password').value;
+    if (next !== document.getElementById('reset-password-confirm').value) {
+      showStatus(toast, 'Passwords do not match', true);
+      return;
+    }
+    try {
+      await api(`api/users/${resetPasswordUserId}/password`, {
+        method: 'POST',
+        body: JSON.stringify({ password: next }),
+      });
+      resetForm.reset();
+      resetModal.close();
+      showStatus(toast, 'Password reset');
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+}
+
+function openResetPassword(user) {
+  resetPasswordUserId = user.id;
+  document.getElementById('reset-password-form').reset();
+  document.getElementById('reset-password-username').textContent = user.username;
+  document.getElementById('modal-reset-password').showModal();
+}
+
+const mediaDetail = { item: null, usedOn: null, token: 0 };
+
+async function openMediaDetail(item) {
+  const token = ++mediaDetail.token;
+  mediaDetail.item = item;
+  mediaDetail.usedOn = null;
+  document.getElementById('media-detail-name').textContent = item.filename;
+  document.getElementById('media-detail-preview').innerHTML = item.mime?.startsWith('image/')
+    ? `<img src="${escapeAttr(item.url)}" alt="">`
+    : '';
+  document.getElementById('media-detail-meta').textContent =
+    `${item.mime} · ${formatBytes(item.size)} · ${item.published ? 'on the site' : 'not published yet'}`;
+  const usage = document.getElementById('media-detail-usage');
+  usage.innerHTML = '<li class="muted">Checking pages…</li>';
+  const deleteBtn = document.getElementById('btn-media-delete');
+  deleteBtn.disabled = true;
+  document.getElementById('modal-media-detail').showModal();
+  try {
+    const data = await api(`api/media/${item.id}/usage`);
+    if (token !== mediaDetail.token) return;
+    mediaDetail.usedOn = data.used_on || [];
+    renderMediaUsage(usage, mediaDetail.usedOn);
+  } catch (e) {
+    if (token !== mediaDetail.token) return;
+    usage.innerHTML = `<li class="muted">${escapeHtml(e.message)}</li>`;
+  }
+  deleteBtn.disabled = false;
+}
+
+function renderMediaUsage(list, usedOn) {
+  if (!usedOn.length) {
+    list.innerHTML = '<li class="muted">No pages use this file.</li>';
+    return;
+  }
+  list.innerHTML = usedOn.map((page) => {
+    const where = page.live && page.draft ? 'live and in the draft' : page.live ? 'live page only' : 'draft only';
+    return `<li>${escapeHtml(page.title)} <span class="muted">(${escapeHtml(pageFile(page.slug))}, ${where})</span></li>`;
+  }).join('');
+}
+
+async function deleteMediaItem() {
+  const item = mediaDetail.item;
+  if (!item) return;
+  const usedOn = mediaDetail.usedOn;
+  let message = `Delete ${item.filename}? This cannot be undone.`;
+  if (usedOn === null) {
+    message = `Delete ${item.filename}? Sneeze could not check which pages use it. This cannot be undone.`;
+  } else if (usedOn.length) {
+    const titles = usedOn.map((page) => page.title).join(', ');
+    message = `${item.filename} is used on: ${titles}. Deleting it breaks the image or link on those pages, including the live site. Delete it anyway?`;
+  }
+  if (!window.confirm(message)) return;
+  try {
+    await api(`api/media/${item.id}`, { method: 'DELETE', body: JSON.stringify({ force: usedOn === null || usedOn.length > 0 }) });
+    document.getElementById('modal-media-detail').close();
+    showStatus(toast, `Deleted ${item.filename}`);
+    await loadMedia();
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
 function bindUsers() {
+  bindPasswordForms();
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1677,6 +1956,12 @@ async function loadUsers() {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'btn btn--ghost btn--sm';
+      reset.textContent = 'Reset password';
+      reset.addEventListener('click', () => openResetPassword(u));
+      tr.lastChild.appendChild(reset);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--ghost btn--sm';
@@ -1854,7 +2139,8 @@ async function loadPlugins() {
     toggle.textContent = plugin.enabled ? 'Disable' : 'Enable';
     toggle.addEventListener('click', async () => {
       try {
-        await api(`api/plugins/${plugin.id}/${plugin.enabled ? 'disable' : 'enable'}`, { method: 'POST' });
+        const result = await api(`api/plugins/${plugin.id}/${plugin.enabled ? 'disable' : 'enable'}`, { method: 'POST' });
+        if (result?.plugin?.warning) showStatus(toast, result.plugin.warning, true);
         await loadPlugins();
         await mountPlugins(pluginHost());
       } catch (error) {
@@ -1862,24 +2148,43 @@ async function loadPlugins() {
       }
     });
     actions.appendChild(toggle);
-    if (plugin.origin === 'user') {
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn btn--ghost btn--sm';
-      remove.textContent = 'Delete';
-      remove.style.marginLeft = '0.4rem';
-      remove.addEventListener('click', async () => {
-        if (!window.confirm(`Delete ${plugin.name || plugin.id}?`)) return;
+    const label = plugin.name || plugin.id;
+    const isUser = plugin.origin === 'user';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn btn--ghost btn--sm';
+    remove.textContent = isUser ? 'Delete' : 'Remove data';
+    remove.style.marginLeft = '0.4rem';
+    remove.title = isUser
+      ? 'Run the plugin cleanup, remove its settings, and delete its files'
+      : 'Run the plugin cleanup and remove its settings. Bundled files stay.';
+    remove.addEventListener('click', async () => {
+      const question = isUser
+        ? `Delete ${label}? Its cleanup runs first and removes the data and settings it owns. This cannot be undone.`
+        : `Remove all data for ${label}? Its cleanup runs, its settings are cleared, and it is disabled. This cannot be undone.`;
+      if (!window.confirm(question)) return;
+      const run = (force) => (isUser
+        ? api(`api/plugins/${plugin.id}${force ? '?force=1' : ''}`, { method: 'DELETE' })
+        : api(`api/plugins/${plugin.id}/uninstall`, { method: 'POST', body: JSON.stringify({ force }) }));
+      try {
+        let result;
         try {
-          await api(`api/plugins/${plugin.id}`, { method: 'DELETE' });
-          await loadPlugins();
-          await mountPlugins(pluginHost());
+          result = await run(false);
         } catch (error) {
-          showStatus(toast, error.message, true);
+          if (!error.data?.cleanup_failed) throw error;
+          const again = `${error.message}\n\n${isUser ? 'Delete' : 'Remove settings'} anyway? Data the plugin created outside its settings may be left behind.`;
+          if (!window.confirm(again)) return;
+          result = await run(true);
         }
-      });
-      actions.appendChild(remove);
-    }
+        if (result?.warning) showStatus(toast, result.warning, true);
+        else showStatus(toast, isUser ? `${label} deleted` : `${label} data removed`);
+        await loadPlugins();
+        await mountPlugins(pluginHost());
+      } catch (error) {
+        showStatus(toast, error.message, true);
+      }
+    });
+    actions.appendChild(remove);
     head.appendChild(actions);
     card.appendChild(head);
     if (plugin.error) {
@@ -1969,6 +2274,9 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
+          image_optimize: document.getElementById('settings-image-optimize').checked,
+          image_max_width: Number(document.getElementById('settings-image-max-width').value),
         }),
       });
       setVisualEditors(document.getElementById('settings-visual-editors').checked);
@@ -1990,6 +2298,7 @@ function bindSettings() {
     }
   });
   bindGitHubUpdates(toast);
+  bindBackups(toast);
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
     const input = document.getElementById('settings-update-zip');
     const file = input?.files?.[0];
@@ -2051,6 +2360,18 @@ function bindSettings() {
   }
 }
 
+function renderImageSupport(support) {
+  const el = document.getElementById('settings-image-support');
+  if (!el || !support) return;
+  if (!support.gd) {
+    el.textContent = 'This server has no GD extension, so images are published unchanged.';
+  } else if (!support.webp) {
+    el.textContent = 'This server\'s GD has no WebP support, so only resizing and srcset are used.';
+  } else {
+    el.textContent = '';
+  }
+}
+
 async function loadSettings() {
   const data = await api('api/settings');
   const s = data.settings;
@@ -2060,9 +2381,16 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
+  document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
+  document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
+  renderImageSupport(s.image_support);
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
+  loadBackups();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
+  loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
+  loadServerRules().catch((err) => showStatus(toast, err.message, true));
 }
 
 function bindPageCodeEditors() {

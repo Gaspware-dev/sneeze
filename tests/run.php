@@ -176,7 +176,9 @@ expectContains('aria current', $html, 'aria-current="page"');
 expectContains('style in head', $html, '</style>' . "\n</head>");
 expectContains('minified css', $html, ':root{');
 expect('no empty class', str_contains($html, 'class=""'), false);
-expect('no unused js tag', str_contains($html, '<script'), false);
+expectContains('seeded header is a preset', $html, 'class="sz-hd sz-hd--classic sz-hd--dark"');
+expect('only the menu script', substr_count($html, '<script'), 1);
+expectContains('menu toggle script', $html, 'sz-hd--js');
 expect('no css comments', str_contains($html, '/* Theme'), false);
 expectContains('quote figure', $html, '<figure class="quote wrap">');
 expectContains('seeded quote html', $html, 'The live site is just files.');
@@ -232,7 +234,7 @@ $customNav = (new Compiler())->compilePage((int) $home['id'], false);
 expectContains('nav label override', $customNav, '>Start</a>');
 expect('nav override replaces title', str_contains($customNav, '>Home</a>'), false);
 expectContains('nav keeps page title without label', $customNav, '>About</a>');
-expectContains('nav submenu rendered', $customNav, '<ul class="site-nav__sub">');
+expectContains('nav submenu rendered', $customNav, '<ul class="sz-nav__sub">');
 expectContains('nav subitem escaped', $customNav, '>Our &lt;team&gt;</a>');
 expectContains('nav subitem url', $customNav, 'team.html');
 expect('nav hides unlisted page', str_contains($customNav, 'secret.html'), false);
@@ -240,13 +242,13 @@ expectContains('nav current on home', $customNav, 'class="is-current" aria-curre
 $teamNav = (new Compiler())->compilePage((int) $navTeam['id'], false);
 expectContains('nav parent active for subpage', $teamNav, 'class="is-active">About</a>');
 expectContains('nav subitem current', $teamNav, 'aria-current="page">Our &lt;team&gt;</a>');
-expect('nav subitem only one level', substr_count($teamNav, '<ul class="site-nav__sub">'), 1);
+expect('nav subitem only one level', substr_count($teamNav, '<ul class="sz-nav__sub">'), 1);
 
 PageRepository::archive($navAboutId);
 $liftedNav = (new Compiler())->compilePage((int) $home['id'], false);
 expect('nav hides archived parent', str_contains($liftedNav, '>About</a>'), false);
 expectContains('nav lifts children of archived parent', $liftedNav, '>Our &lt;team&gt;</a>');
-expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="site-nav__sub">'), false);
+expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="sz-nav__sub">'), false);
 PageRepository::restore($navAboutId);
 
 // Custom link items
@@ -307,6 +309,7 @@ Database::pdo()->exec('PRAGMA user_version = 8');
 remigrate();
 expect('edited header kept', DesignRepository::chrome()['header_html'], '<header>{{#each pages}}{{title}}{{/each}}</header>');
 Database::pdo()->prepare('UPDATE site_chrome SET header_html = ? WHERE id = 1')->execute([Seed::defaultHeader()]);
+Database::pdo()->exec("UPDATE site_chrome SET layout_json = '' WHERE id = 1");
 $quoted = (new Compiler())->compilePage((int) $home['id'], false, [
     'blocks' => [[
         'block_type_id' => (int) $quoteType['id'],
@@ -367,14 +370,101 @@ if (str_contains($html, 'sneeze-block')) {
 }
 
 $noHeader = (new Compiler())->compilePage((int) $home['id'], false, ['header_mode' => 'none']);
-expect('header none', str_contains($noHeader, '<header class="site-header">'), false);
-expectContains('footer still', $noHeader, '<footer class="site-footer">');
+expect('header none', str_contains($noHeader, 'data-sz-header'), false);
+expectContains('footer still', $noHeader, '<footer class="sz-ft');
+expect('no header css without header', str_contains($noHeader, '.sz-hd__bar'), false);
+expect('no menu script without header', str_contains($noHeader, '<script'), false);
 $customHeader = (new Compiler())->compilePage((int) $home['id'], false, [
     'header_mode' => 'custom',
     'header_html' => '<header class="custom-only">CustomNav</header>',
 ]);
 expectContains('custom header', $customHeader, 'CustomNav');
-expect('custom replaces site header', str_contains($customHeader, '<header class="site-header">'), false);
+expect('custom replaces site header', str_contains($customHeader, 'data-sz-header'), false);
+
+// Header and footer presets.
+$presetChrome = DesignRepository::chrome();
+expect('seeded header uses preset', $presetChrome['layout']['header']['source'], 'preset');
+expect('seeded footer uses preset', $presetChrome['layout']['footer']['source'], 'preset');
+expect('layout normalize drops unknown layout', ChromeLayouts::normalize(['header' => ['layout' => 'bogus']])['header']['layout'], 'classic');
+expect('layout normalize drops js url', ChromeLayouts::normalize(['header' => ['cta' => ['label' => 'x', 'url' => 'javascript:alert(1)']]])['header']['cta']['url'], '');
+$presetLayout = ChromeLayouts::defaults();
+$presetLayout['header'] = array_merge($presetLayout['header'], [
+    'layout' => 'cta',
+    'theme' => 'light',
+    'sticky' => true,
+    'logo_text' => 'Acme <Co>',
+    'cta' => ['label' => 'Get in touch', 'page_id' => $navAboutId, 'url' => ''],
+]);
+$presetLayout['footer'] = array_merge($presetLayout['footer'], [
+    'layout' => 'columns',
+    'theme' => 'dark',
+    'about' => "Small studio.\n\nSecond line",
+    'columns' => [['title' => 'Explore', 'links' => [
+        ['label' => 'About us', 'page_id' => $navAboutId],
+        ['label' => 'Docs', 'url' => 'https://example.com/docs'],
+        ['label' => '', 'url' => 'https://example.com/dropped'],
+    ]]],
+    'links' => [['label' => 'Privacy', 'url' => 'privacy.html']],
+]);
+DesignRepository::saveChrome(['layout' => $presetLayout]);
+$presetHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('preset header classes', $presetHtml, 'class="sz-hd sz-hd--cta sz-hd--light sz-hd--sticky"');
+expectContains('preset logo text escaped', $presetHtml, 'Acme &lt;Co&gt;</a>');
+expectContains('preset cta links to page', $presetHtml, 'class="sz-hd__cta" href="about.html">Get in touch</a>');
+expectContains('preset menu kept', $presetHtml, '<nav class="sz-nav" id="sz-menu" aria-label="Main">');
+expectContains('preset footer columns', $presetHtml, 'class="sz-ft sz-ft--columns sz-ft--dark"');
+expectContains('preset footer heading', $presetHtml, '<p class="sz-ft__heading">Explore</p>');
+expectContains('preset footer page link', $presetHtml, 'href="about.html">About us</a>');
+expectContains('preset footer external link', $presetHtml, 'href="https://example.com/docs" rel="noopener">Docs</a>');
+expect('preset footer drops unlabeled link', str_contains($presetHtml, 'dropped'), false);
+expectContains('preset footer about paragraphs', $presetHtml, '<p>Small studio.</p><p>Second line</p>');
+expectContains('preset footer year', $presetHtml, '© ' . date('Y') . ' ');
+expectContains('preset footer css', $presetHtml, '.sz-ft--dark');
+
+$minimal = $presetLayout;
+$minimal['header']['layout'] = 'minimal';
+$minimal['header']['logo_image'] = 'uploads/logo.png';
+$minimal['header']['logo_text'] = '';
+$minimalHeader = ChromeLayouts::renderHeader($minimal['header']);
+expect('minimal header has no menu', str_contains($minimalHeader, '{{#each nav}}'), false);
+expect('minimal header has no toggle', str_contains($minimalHeader, 'sz-hd__toggle'), false);
+expectContains('logo image alt is site title', $minimalHeader, 'alt="{{site.title}}"');
+DesignRepository::saveChrome(['layout' => $minimal]);
+$minimalHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expect('no menu script without menu', str_contains($minimalHtml, '<script'), false);
+expect('nav warning for menu-less preset', preg_match('/\{\{\s*#each\s+nav\s*\}\}/', DesignRepository::effectiveChrome()['header_html']), 0);
+
+$customPresetPage = (new Compiler())->compilePage((int) $home['id'], false, [
+    'header_mode' => 'custom',
+    'header_html' => '<header>Own</header>',
+]);
+expect('page custom header skips preset css', str_contains($customPresetPage, '.sz-hd__bar'), false);
+
+$htmlOnly = DesignRepository::saveChrome(['header_html' => '<header class="hand">Hand</header>']);
+expect('html save switches header to html', $htmlOnly['layout']['header']['source'], 'html');
+expect('html save leaves footer preset', $htmlOnly['layout']['footer']['source'], 'preset');
+expect('html save keeps footer html', $htmlOnly['footer_html'], $presetChrome['footer_html']);
+$handHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('hand header used', $handHtml, '<header class="hand">Hand</header>');
+expect('no header preset css for html header', str_contains($handHtml, '.sz-hd__bar'), false);
+expectContains('footer preset still used', $handHtml, 'sz-ft--columns');
+
+// Migration: stock HTML moves to presets, edited HTML stays.
+Database::pdo()->prepare('UPDATE site_chrome SET header_html = ?, footer_html = ?, layout_json = ? WHERE id = 1')
+    ->execute([Seed::legacyHeaderV8(), '<footer>Mine</footer>', '']);
+Database::pdo()->exec('PRAGMA user_version = 9');
+remigrate();
+$migrated = DesignRepository::chrome()['layout'];
+expect('stock header migrates to preset', $migrated['header']['source'], 'preset');
+expect('edited footer stays html', $migrated['footer']['source'], 'html');
+expect('migrated header layout', $migrated['header']['layout'], 'classic');
+
+DesignRepository::saveChrome([
+    'header_html' => $presetChrome['header_html'],
+    'footer_html' => $presetChrome['footer_html'],
+    'layout' => ChromeLayouts::defaults(),
+]);
+expect('preset chrome restored', DesignRepository::chrome()['layout'], ChromeLayouts::defaults());
 
 $script = DesignRepository::saveScript([
     'name' => 'Tracker',
@@ -452,7 +542,7 @@ expect('wrote file', is_file($siteRoot . '/index.html'), true);
 $written = file_get_contents($siteRoot . '/index.html') ?: '';
 expectContains('written hero', $written, 'How it works');
 expectContains('published minified', $written, ':root{');
-expect('published no script', str_contains($written, '<script'), false);
+expect('published only menu script', substr_count($written, '<script'), 1);
 expect('sitemap written', is_file($siteRoot . '/sitemap.xml'), true);
 expect('page publish skips feed', is_file($siteRoot . '/feed.xml'), false);
 $sitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
@@ -591,6 +681,92 @@ expectRejected('archive home rejected', $installDir, 'PageRepository::archive(' 
 expectRejected('delete home rejected', $installDir, 'PageRepository::delete(' . (int) $home['id'] . ');', 'Cannot delete the home page');
 expect('home still present', PageRepository::get((int) $home['id'], false)['slug'], 'index');
 
+// Password change (self, current password required) and admin reset.
+$pwAdmin = Auth::createUser('pw-admin', 'admin-pass-1', 'admin');
+$pwEditor = Auth::createUser('pw-editor', 'editor-pass-1', 'editor');
+$_SESSION = [];
+Auth::login('pw-admin', 'admin-pass-1');
+$pwMe = Auth::user();
+expect('auth user is signed-in admin', $pwMe['username'] ?? null, 'pw-admin');
+expect('auth user hides password hash', array_key_exists('password_hash', $pwMe ?? []), false);
+$otherAdminSession = $_SESSION;
+expectRejected(
+    'change password needs current password',
+    $installDir,
+    'Auth::changePassword(' . $pwAdmin['id'] . ", 'wrong-pass', 'admin-pass-2');",
+    'Current password is incorrect'
+);
+expectRejected(
+    'change password enforces length',
+    $installDir,
+    'Auth::changePassword(' . $pwAdmin['id'] . ", 'admin-pass-1', 'short');",
+    'at least 8 characters'
+);
+expectRejected(
+    'change password rejects same password',
+    $installDir,
+    'Auth::changePassword(' . $pwAdmin['id'] . ", 'admin-pass-1', 'admin-pass-1');",
+    'must be different'
+);
+Database::pdo()->exec('DELETE FROM login_attempts');
+Auth::changePassword((int) $pwAdmin['id'], 'admin-pass-1', 'admin-pass-2');
+$pwHash = static function (int $id): string {
+    $stmt = Database::pdo()->prepare('SELECT password_hash FROM users WHERE id = ?');
+    $stmt->execute([$id]);
+    return (string) $stmt->fetchColumn();
+};
+expect('change password stores new hash', password_verify('admin-pass-2', $pwHash((int) $pwAdmin['id'])), true);
+expect('change password drops old hash', password_verify('admin-pass-1', $pwHash((int) $pwAdmin['id'])), false);
+expect('change password keeps own session', Auth::user()['username'] ?? null, 'pw-admin');
+$currentAdminSession = $_SESSION;
+$_SESSION = $otherAdminSession;
+expect('change password ends other sessions', Auth::user(), null);
+expect('ended session is cleared', isset($_SESSION['sneeze_user_id']), false);
+$_SESSION = $currentAdminSession;
+
+expectRejected(
+    'reset password refuses own account',
+    $installDir,
+    'Auth::resetPassword(' . $pwAdmin['id'] . ', ' . $pwAdmin['id'] . ", 'whatever-123');",
+    'Use Change password'
+);
+expectRejected(
+    'reset password unknown user',
+    $installDir,
+    'Auth::resetPassword(' . $pwAdmin['id'] . ", 999999, 'whatever-123');",
+    'Not found'
+);
+expectRejected(
+    'reset password enforces length',
+    $installDir,
+    'Auth::resetPassword(' . $pwAdmin['id'] . ', ' . $pwEditor['id'] . ", 'short');",
+    'at least 8 characters'
+);
+$_SESSION = [];
+Auth::login('pw-editor', 'editor-pass-1');
+$editorSession = $_SESSION;
+$_SESSION = $currentAdminSession;
+$resetTarget = Auth::resetPassword((int) $pwAdmin['id'], (int) $pwEditor['id'], 'editor-pass-2');
+expect('reset password returns target', $resetTarget['username'], 'pw-editor');
+expect('reset password stores new hash', password_verify('editor-pass-2', $pwHash((int) $pwEditor['id'])), true);
+expect('reset password keeps admin session', Auth::user()['username'] ?? null, 'pw-admin');
+$_SESSION = $editorSession;
+expect('reset password signs target out', Auth::user(), null);
+Auth::login('pw-editor', 'editor-pass-2');
+expect('reset password allows new login', Auth::user()['username'] ?? null, 'pw-editor');
+$_SESSION = [];
+Database::pdo()->exec('DELETE FROM login_attempts');
+
+$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset_password'] as $route => $action) {
+    $start = strpos($apiSource, $route);
+    $chunk = $start === false ? '' : substr($apiSource, $start, 700);
+    expectContains("password route {$action} checks csrf", $chunk, 'Auth::verifyCsrf();');
+    expectContains("password route {$action} is audited", $chunk, "'{$action}'");
+}
+$resetChunk = substr($apiSource, (int) strpos($apiSource, "/password\$#'"), 400);
+expectContains('reset password route requires admin', $resetChunk, 'Auth::requireAdmin();');
+
 $hidden = PageRepository::create([
     'title' => 'Hidden',
     'slug' => 'hidden',
@@ -607,6 +783,244 @@ expectRejected(
     'Restore this page before publishing'
 );
 expect('archived publish wrote nothing', is_file($siteRoot . '/hidden.html'), false);
+
+// Duplicate pages, templates and block types
+$typeIdBySlug = array_column(BlockTypeRepository::all(), 'id', 'slug');
+$dupSource = PageRepository::create([
+    'title' => 'Dup source',
+    'slug' => 'dup-source',
+    'template_id' => $home['template_id'],
+    'custom_css' => '.dup{color:red}',
+    'header_mode' => 'none',
+]);
+PageRepository::update((int) $dupSource['id'], ['blocks' => [
+    ['block_type_id' => $typeIdBySlug['heading'], 'data' => ['text' => 'Dup heading']],
+    ['block_type_id' => $typeIdBySlug['columns'], 'data' => [], 'children' => [
+        ['block_type_id' => $typeIdBySlug['richtext'], 'slot' => 'left', 'data' => ['body' => '<p>Left side</p>']],
+        ['block_type_id' => $typeIdBySlug['richtext'], 'slot' => 'right', 'data' => ['body' => '<p>Right side</p>']],
+    ]],
+]]);
+(new Publisher())->publishPage((int) $dupSource['id']);
+$dupSource = PageRepository::get((int) $dupSource['id']);
+$dupCopy = PageRepository::duplicate((int) $dupSource['id']);
+expect('duplicate new id', $dupCopy['id'] !== $dupSource['id'], true);
+expect('duplicate title', $dupCopy['title'], 'Dup source (copy)');
+expect('duplicate slug', $dupCopy['slug'], 'dup-source-copy');
+expect('duplicate is draft', $dupCopy['status'], 'draft');
+expect('duplicate not archived', $dupCopy['archived_at'], null);
+expect('duplicate keeps css', $dupCopy['custom_css'], '.dup{color:red}');
+expect('duplicate keeps header mode', $dupCopy['header_mode'], 'none');
+expect('duplicate has no revisions', PageRepository::revisions((int) $dupCopy['id']), []);
+$stripIds = function (array $nodes) use (&$stripIds): array {
+    return array_map(static function (array $n) use ($stripIds): array {
+        return [$n['block_type_id'], $n['slot'], $n['data'], $stripIds($n['children'])];
+    }, $nodes);
+};
+expect('duplicate copies block tree', $stripIds($dupCopy['blocks']), $stripIds($dupSource['blocks']));
+expect('duplicate nests children', count($dupCopy['blocks'][1]['children'] ?? []), 2);
+expect(
+    'duplicate blocks are new rows',
+    $dupCopy['blocks'][1]['children'][0]['id'] !== $dupSource['blocks'][1]['children'][0]['id'],
+    true
+);
+expect('duplicate source untouched', count(PageRepository::get((int) $dupSource['id'])['blocks']), 2);
+expect('second duplicate slug', PageRepository::duplicate((int) $dupSource['id'])['slug'], 'dup-source-copy-2');
+expect('duplicate home slug', PageRepository::duplicate((int) $home['id'])['slug'], 'index-copy');
+$dupTpl = TemplateRepository::duplicate((int) $home['template_id']);
+$srcTpl = TemplateRepository::get((int) $home['template_id']);
+expect('template duplicate name', $dupTpl['name'], $srcTpl['name'] . ' (copy)');
+expect('template duplicate slug', $dupTpl['slug'], $srcTpl['slug'] . '-copy');
+expect('template duplicate html', $dupTpl['html'], $srcTpl['html']);
+$dupType = BlockTypeRepository::duplicate((int) $typeIdBySlug['columns']);
+$srcType = BlockTypeRepository::get((int) $typeIdBySlug['columns']);
+expect('block type duplicate slug', $dupType['slug'], 'columns-copy');
+expect('block type duplicate is custom', $dupType['is_system'], 0);
+expect('block type duplicate schema', $dupType['schema'], $srcType['schema']);
+expect('block type duplicate html', $dupType['html'], $srcType['html']);
+expect('block type duplicate slug again', BlockTypeRepository::duplicate((int) $typeIdBySlug['columns'])['slug'], 'columns-copy-2');
+PageRepository::update((int) $dupSource['id'], [
+    'og_title' => 'Dup social',
+    'og_image' => 'https://example.test/dup.png',
+    'canonical_url' => 'https://example.test/dup-source.html',
+    'noindex' => true,
+]);
+$dupSocial = PageRepository::duplicate((int) $dupSource['id']);
+expect('duplicate keeps social title', $dupSocial['og_title'], 'Dup social');
+expect('duplicate keeps social image', $dupSocial['og_image'], 'https://example.test/dup.png');
+expect('duplicate keeps hide from search', $dupSocial['noindex'], true);
+expect('duplicate drops canonical url', $dupSocial['canonical_url'], '');
+expect('duplicate has no published slug', $dupSocial['published_slug'], null);
+
+// robots.txt, llms.txt, AI crawler settings and the custom 404 page
+$sfPublisher = new Publisher();
+expect('site url normalized', SiteFiles::normalizeSiteUrl('HTTPS://Example.com:8443/blog/?x=1'), 'https://example.com:8443');
+expect('site url rejects other schemes', SiteFiles::normalizeSiteUrl('ftp://example.com'), '');
+expect('site url rejects credentials', SiteFiles::normalizeSiteUrl('https://a:b@example.com'), '');
+$sfDefault = SiteFiles::settings();
+expect('robots default mode', $sfDefault['robots_mode'], 'generated');
+expect('ai bots default none', $sfDefault['ai_blocked_bots'], []);
+expect('llms default off', $sfDefault['llms_enabled'], false);
+(new Publisher())->publishPage((int) $home['id']);
+$robots = file_get_contents($siteRoot . '/robots.txt') ?: '';
+expect('robots generated on publish', str_starts_with($robots, SiteFiles::MARKER), true);
+expectContains('robots allows all', $robots, "User-agent: *\nAllow: /");
+expect('robots no sitemap without site url', str_contains($robots, 'Sitemap:'), false);
+expect('llms not written by default', is_file($siteRoot . '/llms.txt'), false);
+
+$sfReport = SiteFiles::save([
+    'site_url' => 'https://example.test/',
+    'ai_blocked_bots' => ['gptbot', 'ClaudeBot', 'NotARealBot', 'CCBot'],
+    'llms_enabled' => true,
+    'llms_summary' => "A test site.\nSecond line.",
+], $sfPublisher);
+expect('save reports robots written', $sfReport['robots.txt'], 'written');
+expect('save reports llms written', $sfReport['llms.txt'], 'written');
+expect('ai bots normalized', SiteFiles::settings()['ai_blocked_bots'], ['GPTBot', 'ClaudeBot', 'CCBot']);
+$robots = file_get_contents($siteRoot . '/robots.txt') ?: '';
+expectContains('robots blocks ai group', $robots, "User-agent: GPTBot\nUser-agent: ClaudeBot\nUser-agent: CCBot\nDisallow: /\n");
+expect('robots skips unknown bot', str_contains($robots, 'NotARealBot'), false);
+expectContains('robots sitemap absolute', $robots, 'Sitemap: https://example.test/sitemap.xml');
+$llms = file_get_contents($siteRoot . '/llms.txt') ?: '';
+expect('llms starts with title', str_starts_with($llms, '# Sneeze Admin'), true);
+expectContains('llms summary quoted', $llms, "> A test site.\n> Second line.");
+expectContains('llms lists home', $llms, '](https://example.test/index.html)');
+$llmsHidden = PageRepository::create(['title' => 'Hidden from llms', 'slug' => 'llms-hidden', 'template_id' => $home['template_id']]);
+PageRepository::update((int) $llmsHidden['id'], ['noindex' => true]);
+(new Publisher())->publishPage((int) $llmsHidden['id']);
+expect('llms skips page hidden from search', str_contains(SiteFiles::llmsTxt(), 'llms-hidden'), false);
+$hostApi->deletePage((int) $llmsHidden['id']);
+(new Publisher())->publishPage((int) $home['id']);
+expectContains('sitemap absolute with site url', file_get_contents($siteRoot . '/sitemap.xml') ?: '', '<loc>https://example.test/index.html</loc>');
+expect('unchanged robots not rewritten', SiteFiles::writeTextFiles($sfPublisher)['robots.txt'], 'unchanged');
+
+file_put_contents($siteRoot . '/robots.txt', "User-agent: *\nDisallow: /private/\n");
+expect('foreign robots kept', str_starts_with(SiteFiles::writeTextFiles($sfPublisher)['robots.txt'], 'skipped'), true);
+expect('foreign robots content kept', file_get_contents($siteRoot . '/robots.txt'), "User-agent: *\nDisallow: /private/\n");
+SiteFiles::save(['robots_mode' => 'custom', 'robots_custom' => "User-agent: *\r\nDisallow: /secret/"], $sfPublisher);
+expect('custom robots written', file_get_contents($siteRoot . '/robots.txt'), "User-agent: *\nDisallow: /secret/\n");
+SiteFiles::save(['robots_mode' => 'generated'], $sfPublisher);
+expect('generated replaces own custom file', str_starts_with(file_get_contents($siteRoot . '/robots.txt') ?: '', SiteFiles::MARKER), true);
+SiteFiles::save(['robots_mode' => 'off'], $sfPublisher);
+expect('off leaves robots alone', str_starts_with(file_get_contents($siteRoot . '/robots.txt') ?: '', SiteFiles::MARKER), true);
+SiteFiles::save(['robots_mode' => 'generated', 'llms_enabled' => false], $sfPublisher);
+expect('llms removed when disabled', is_file($siteRoot . '/llms.txt'), false);
+expectRejected('bad site url rejected', $installDir, 'SiteFiles::save(["site_url" => "javascript:alert(1)"], new Publisher());', 'Site address');
+expectRejected('bad robots mode rejected', $installDir, 'SiteFiles::save(["robots_mode" => "maybe"], new Publisher());', 'Unknown robots.txt mode');
+expectRejected('home as 404 rejected', $installDir, 'SiteFiles::save(["not_found_page_id" => ' . (int) $home['id'] . '], new Publisher());', 'home page cannot');
+
+$missing = PageRepository::create([
+    'title' => 'Not found',
+    'slug' => 'errors/missing',
+    'template_id' => $home['template_id'],
+]);
+$missingId = (int) $missing['id'];
+$sfReport = SiteFiles::save(['not_found_page_id' => $missingId], $sfPublisher);
+expect('404 waits for publish', $sfReport['404.html'], 'publish the page to create 404.html');
+expect('404 not written for draft', is_file($siteRoot . '/404.html'), false);
+(new Publisher())->publishPage($missingId);
+$notFoundHtml = file_get_contents($siteRoot . '/404.html') ?: '';
+expect('404.html written on publish', $notFoundHtml !== '', true);
+expectContains('404 base points at page folder', $notFoundHtml, '<base href="/errors/">');
+expectContains('404 noindex', $notFoundHtml, '<meta name="robots" content="noindex">');
+expect('404 page html still published', is_file($siteRoot . '/errors/missing.html'), true);
+$sfSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expect('sitemap skips 404 page', str_contains($sfSitemap, 'errors/missing'), false);
+expect('nav skips 404 page', in_array('Not found', array_column(NavRepository::build(PageRepository::get((int) $home['id'], false)), 'title'), true), false);
+expect('base not doubled', substr_count(SiteFiles::notFoundHtml('x', '<html><head><base href="/y/"></head></html>'), '<base'), 1);
+expect('404 cleared removes file', SiteFiles::save(['not_found_page_id' => 0], $sfPublisher)['404.html'], 'removed');
+expect('404 file gone', is_file($siteRoot . '/404.html'), false);
+expect('404 set again writes file', SiteFiles::save(['not_found_page_id' => $missingId], $sfPublisher)['404.html'], 'written');
+$hostApi->archivePage($missingId);
+expect('archiving 404 page removes 404.html', is_file($siteRoot . '/404.html'), false);
+expect('archived 404 page not active', SiteFiles::notFoundPageId(), 0);
+$hostApi->restorePage($missingId);
+expect('restored 404 page active again', SiteFiles::notFoundPageId(), $missingId);
+$hostApi->deletePage($missingId);
+expect('deleted 404 page clears choice', SiteFiles::notFoundPageId(), 0);
+SiteFiles::save(['site_url' => ''], $sfPublisher);
+
+// Renamed pages: the old address redirects or is removed on the next publish
+$renamed = PageRepository::create([
+    'title' => 'Moving page',
+    'slug' => 'old-name',
+    'template_id' => $home['template_id'],
+]);
+$renamedId = (int) $renamed['id'];
+expect('new page has no published slug', $renamed['published_slug'], null);
+(new Publisher())->publishPage($renamedId);
+expect('published slug recorded', PageRepository::get($renamedId, false)['published_slug'], 'old-name');
+$afterRename = PageRepository::update($renamedId, ['slug' => 'new-name']);
+expect('rename keeps old file until publish', is_file($siteRoot . '/old-name.html'), true);
+expect('rename keeps published slug', $afterRename['published_slug'], 'old-name');
+$movedPublish = (new Publisher())->publishPage($renamedId);
+expect('renamed page written', is_file($siteRoot . '/new-name.html'), true);
+expect('rename reports redirect', $movedPublish['moved'], ['from' => 'old-name.html', 'action' => 'redirect']);
+$redirectHtml = file_get_contents($siteRoot . '/old-name.html') ?: '';
+expectContains('redirect refreshes to new address', $redirectHtml, 'url=new-name.html');
+expectContains('redirect is noindex', $redirectHtml, '<meta name="robots" content="noindex">');
+expectContains('redirect has canonical', $redirectHtml, 'rel="canonical"');
+expect('redirect is not the old page', str_contains($redirectHtml, 'site-main'), false);
+expect('redirect recorded', Publisher::redirectSlugs($renamedId), ['old-name']);
+expect('published slug follows rename', PageRepository::get($renamedId, false)['published_slug'], 'new-name');
+$samePublish = (new Publisher())->publishPage($renamedId);
+expect('unchanged slug reports nothing', $samePublish['moved'], null);
+
+PageRepository::update($renamedId, ['slug' => 'newest-name']);
+$deletePublish = (new Publisher())->publishPage($renamedId, null, Publisher::OLD_SLUG_DELETE);
+expect('rename reports delete', $deletePublish['moved'], ['from' => 'new-name.html', 'action' => 'delete']);
+expect('delete removes old file', is_file($siteRoot . '/new-name.html'), false);
+expect('deleted old file backed up', count(glob(Config::dataDir() . '/backups/new-name.html/*.html') ?: []) >= 1, true);
+expectContains('older redirect follows to newest address', file_get_contents($siteRoot . '/old-name.html') ?: '', 'url=newest-name.html');
+expect('only old redirect kept', Publisher::redirectSlugs($renamedId), ['old-name']);
+expect('unknown action means redirect', Publisher::oldSlugAction('nonsense'), Publisher::OLD_SLUG_REDIRECT);
+
+$hostApi->archivePage($renamedId);
+expect('archive removes renamed file', is_file($siteRoot . '/newest-name.html'), false);
+expect('archive removes redirect file', is_file($siteRoot . '/old-name.html'), false);
+expect('archive clears published slug', PageRepository::get($renamedId, false)['published_slug'], null);
+expect('archive keeps redirect rows', Publisher::redirectSlugs($renamedId), ['old-name']);
+$hostApi->restorePage($renamedId);
+(new Publisher())->publishPage($renamedId);
+expectContains('republish restores redirect', file_get_contents($siteRoot . '/old-name.html') ?: '', 'url=newest-name.html');
+
+$claimer = PageRepository::create([
+    'title' => 'Claims old address',
+    'slug' => 'old-name',
+    'template_id' => $home['template_id'],
+]);
+(new Publisher())->publishPage((int) $claimer['id']);
+expectContains('new page takes over old address', file_get_contents($siteRoot . '/old-name.html') ?: '', 'Claims old address');
+expect('taken redirect dropped', Publisher::redirectSlugs($renamedId), []);
+(new Publisher())->publishAll(null);
+expectContains('publish all leaves claimed address alone', file_get_contents($siteRoot . '/old-name.html') ?: '', 'Claims old address');
+
+// Page A renamed in draft, page B publishes to A's old address before A republishes.
+$swapA = PageRepository::create(['title' => 'Swap A', 'slug' => 'swap-a', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $swapA['id']);
+PageRepository::update((int) $swapA['id'], ['slug' => 'swap-a2']);
+$swapB = PageRepository::create(['title' => 'Swap B', 'slug' => 'swap-a', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $swapB['id']);
+$swapResult = (new Publisher())->publishPage((int) $swapA['id']);
+expect('taken old address reported', $swapResult['moved'], ['from' => 'swap-a.html', 'action' => 'taken']);
+expectContains('taken old address keeps other page', file_get_contents($siteRoot . '/swap-a.html') ?: '', 'Swap B');
+
+// Unpublishing a page renamed in draft removes the file it is live under, not the new slug.
+$draftRename = PageRepository::create(['title' => 'Draft rename', 'slug' => 'live-here', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $draftRename['id']);
+PageRepository::update((int) $draftRename['id'], ['slug' => 'not-yet']);
+$hostApi->archivePage((int) $draftRename['id']);
+expect('archive removes live file after draft rename', is_file($siteRoot . '/live-here.html'), false);
+
+PageRepository::update($renamedId, ['slug' => 'final-name']);
+(new Publisher())->publishPage($renamedId);
+expect('redirect written before delete', is_file($siteRoot . '/newest-name.html'), true);
+$hostApi->deletePage($renamedId);
+expect('delete removes renamed page file', is_file($siteRoot . '/final-name.html'), false);
+expect('delete removes redirect file', is_file($siteRoot . '/newest-name.html'), false);
+expect('delete drops redirect rows', Publisher::redirectSlugs($renamedId), []);
+foreach ([(int) $claimer['id'], (int) $swapA['id'], (int) $swapB['id'], (int) $draftRename['id']] as $cleanupId) {
+    $hostApi->deletePage($cleanupId);
+}
 
 // Revision browser and rollback
 $rollPage = PageRepository::create([
@@ -732,7 +1146,7 @@ Database::pdo()->exec('PRAGMA user_version = 9');
 remigrate();
 $revCols = array_column(Database::pdo()->query('PRAGMA table_info(page_revisions)')->fetchAll(), 'name');
 expect('upgrade adds snapshot column', in_array('snapshot_json', $revCols, true), true);
-expect('upgrade sets schema version 10', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 10);
+expect('upgrade sets schema version 11', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 11);
 $upgradedRevs = PageRepository::revisions($rollId);
 expect('upgrade keeps revisions', count($upgradedRevs), $revCount);
 expect('upgraded revisions are html only', $upgradedRevs[0]['has_draft'], false);
@@ -837,6 +1251,104 @@ expect('single script tag', substr_count(strtolower($mediaPublish), '<script>'),
 expect('no stylesheet link', preg_match('/<link\b[^>]*stylesheet/i', $mediaPublish) === 1, false);
 expect('no external script', preg_match('/<script\b[^>]*\bsrc=/i', $mediaPublish) === 1, false);
 expect('publish has no studio url', str_contains($mediaPublish, 'api/media/file/'), false);
+
+// Publish-time image optimization: resize, srcset variants, WebP.
+$imgSupport = ImageOptimizer::support();
+expect('gd detected', $imgSupport['gd'], function_exists('imagecreatetruecolor'));
+if ($imgSupport['gd']) {
+    $bigImg = imagecreatetruecolor(2400, 1200);
+    for ($x = 0; $x < 2400; $x += 40) {
+        imagefilledrectangle($bigImg, $x, 0, $x + 39, 1199, imagecolorallocate($bigImg, ($x * 7) % 256, ($x * 3) % 256, 120));
+    }
+    ob_start();
+    imagejpeg($bigImg, null, 90);
+    $bigBytes = (string) ob_get_clean();
+    imagedestroy($bigImg);
+    $bigMedia = addMediaFile($bigBytes, 'wide.jpg', 'image/jpeg');
+    $optTpl = TemplateRepository::get((int) $home['template_id']);
+    $optTpl['html'] = str_replace(
+        '{{slot:content}}',
+        '<img src="' . $bigMedia['path'] . '" alt="wide">'
+        . '<picture><img src="' . $bigMedia['path'] . '" alt="in picture"></picture>'
+        . '<img src="' . $bigMedia['path'] . '" srcset="custom.jpg 1x" alt="own srcset">{{slot:content}}',
+        $optTpl['html']
+    );
+    Config::set('image_optimize', true);
+    Config::set('image_max_width', 2000);
+    $optHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    $bigKey = $bigMedia['storage_key'];
+    $bigStem = substr($bigKey, 0, -4);
+    expect('draft original untouched', getimagesize(MediaStore::draftAbs($bigKey))[0], 2400);
+    expect('published image capped at max width', getimagesize(MediaStore::publishedAbs($bigKey))[0], 2000);
+    expect('published image keeps aspect', getimagesize(MediaStore::publishedAbs($bigKey))[1], 1000);
+    foreach ([480, 960, 1440] as $w) {
+        expect("variant {$w}w written", @getimagesize(MediaStore::publishedAbs($bigStem . '-' . $w . 'w.jpg'))[0] ?? null, $w);
+    }
+    expectContains('img gets srcset', $optHtml, '-480w.jpg 480w, ');
+    expectContains('srcset ends with full size', $optHtml, '.jpg 2000w"');
+    expectContains('img gets sizes', $optHtml, 'sizes="(max-width: 2000px) 100vw, 2000px"');
+    expectContains('own srcset left alone', $optHtml, 'srcset="custom.jpg 1x" alt="own srcset">');
+    if ($imgSupport['webp']) {
+        expect('webp copy written', is_file(MediaStore::publishedAbs($bigStem . '.webp')), true);
+        expect('webp variant written', is_file(MediaStore::publishedAbs($bigStem . '-480w.webp')), true);
+        expectContains('img wrapped in picture', $optHtml, '<picture><source type="image/webp" srcset="');
+        expect('existing picture not double wrapped', substr_count($optHtml, '<picture>'), 2);
+    }
+    $before = filemtime(MediaStore::publishedAbs($bigStem . '-480w.jpg'));
+    clearstatcache();
+    (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    clearstatcache();
+    expect('variants reused when fresh', filemtime(MediaStore::publishedAbs($bigStem . '-480w.jpg')), $before);
+
+    Config::set('image_max_width', 1200);
+    (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    expect('max width change regenerates', getimagesize(MediaStore::publishedAbs($bigKey))[0], 1200);
+
+    Config::set('image_optimize', false);
+    $plainHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    clearstatcache();
+    expect('disabled copies original', getimagesize(MediaStore::publishedAbs($bigKey))[0], 2400);
+    expect('disabled adds no srcset', str_contains($plainHtml, '-480w.jpg'), false);
+    Config::set('image_optimize', true);
+
+    $smallImg = imagecreatetruecolor(300, 200);
+    ob_start();
+    imagepng($smallImg);
+    $smallMedia = addMediaFile((string) ob_get_clean() . str_repeat("\0", 9000), 'small.png', 'image/png');
+    imagedestroy($smallImg);
+    $smallTpl = TemplateRepository::get((int) $home['template_id']);
+    $smallTpl['html'] = str_replace('{{slot:content}}', '<img src="' . $smallMedia['path'] . '" alt="s">{{slot:content}}', $smallTpl['html']);
+    $smallHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $smallTpl]);
+    expect('small image has no srcset variants', str_contains($smallHtml, '-480w'), false);
+    expect('small image still published', is_file(MediaStore::publishedAbs($smallMedia['storage_key'])), true);
+
+    (new MediaStore())->delete((int) $bigMedia['id']);
+    expect('delete removes variants', ImageOptimizer::derivedFiles($bigKey), []);
+}
+expect('max width clamped low', Config::normalizeImageMaxWidth(10), 320);
+expect('max width clamped high', Config::normalizeImageMaxWidth(99999), 8000);
+
+// Media usage: deleting a file pages still use needs confirmation
+$usedFile = addMediaFile($largeBytes, 'used.png', 'image/png');
+$unusedFile = addMediaFile($largeBytes, 'unused.png', 'image/png');
+$usagePage = PageRepository::create(['title' => 'Uses media', 'slug' => 'uses-media', 'template_id' => $home['template_id']]);
+PageRepository::update((int) $usagePage['id'], ['custom_css' => 'body{background:url(' . $usedFile['path'] . ')}']);
+$draftUsage = MediaStore::usage((int) $usedFile['id']);
+expect('usage finds draft page', array_column($draftUsage, 'slug'), ['uses-media']);
+expect('usage draft only before publish', [$draftUsage[0]['draft'], $draftUsage[0]['live']], [true, false]);
+expect('unused file has no usage', MediaStore::usage((int) $unusedFile['id']), []);
+(new Publisher())->publishPage((int) $usagePage['id']);
+expect('usage sees live page', MediaStore::usage((int) $usedFile['id'])[0]['live'] ?? null, true);
+PageRepository::update((int) $usagePage['id'], ['custom_css' => '']);
+$liveOnly = MediaStore::usage((int) $usedFile['id']);
+expect('usage keeps live-only page', [$liveOnly[0]['draft'] ?? null, $liveOnly[0]['live'] ?? null], [false, true]);
+expectRejected('delete used media rejected', $installDir, '(new MediaStore())->delete(' . (int) $usedFile['id'] . ');', 'Used on: Uses media');
+expect('rejected delete keeps published copy', is_file(MediaStore::publishedAbs($usedFile['storage_key'])), true);
+(new MediaStore())->delete((int) $unusedFile['id']);
+expect('unused media deletes without force', (int) Database::pdo()->query('SELECT COUNT(*) FROM media WHERE id = ' . (int) $unusedFile['id'])->fetchColumn(), 0);
+(new MediaStore())->delete((int) $usedFile['id'], true);
+expect('forced delete removes published copy', is_file(MediaStore::publishedAbs($usedFile['storage_key'])), false);
+$hostApi->deletePage((int) $usagePage['id']);
 
 if (class_exists('ZipArchive')) {
     $pkgRoot = $installDir . '/pkg-src';
@@ -1021,7 +1533,12 @@ foreach (array_keys($exampleJson) as $field) {
     expect('example field documented ' . $field, in_array($field, $described, true), true);
 }
 $referenceDoc = Plugins::referencePayload();
-expect('reference api version', $referenceDoc['api_version'], 1);
+expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
+expect('plugin api version is 2', PluginApi::VERSION, 2);
+expect('reference min api version', $referenceDoc['min_api_version'], 1);
+expect('api 1 still supported', PluginApi::supports(1), true);
+expect('api 3 not supported', PluginApi::supports(3), false);
+expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
 expect('reference has notes', count($referenceDoc['notes']) >= 1, true);
 $clientNames = array_column($referenceDoc['client'], 'name');
@@ -1114,6 +1631,12 @@ copyPluginDir($repoPlugins, $installDir . '/plugins/example');
 copyPluginDir($repoPlugins, $installDir . '/data/plugins/example');
 $overrideManifest = json_decode((string) file_get_contents($installDir . '/data/plugins/example/plugin.json'), true);
 $overrideManifest['version'] = '9.9.9';
+// A distinct class name: deleting the override loads its class for cleanup in this same process.
+$overrideManifest['class'] = 'ExampleOverridePlugin';
+file_put_contents(
+    $installDir . '/data/plugins/example/Plugin.php',
+    str_replace('class ExamplePlugin ', 'class ExampleOverridePlugin ', (string) file_get_contents($installDir . '/data/plugins/example/Plugin.php'))
+);
 file_put_contents($installDir . '/data/plugins/example/plugin.json', json_encode($overrideManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
 Plugins::boot();
@@ -1256,6 +1779,133 @@ if (class_exists('ZipArchive')) {
 } else {
     echo "skip plugin zip (ZipArchive missing)\n";
 }
+
+$lifeDir = $installDir . '/data/plugins/lifecycle';
+mkdir($lifeDir, 0755, true);
+file_put_contents($lifeDir . '/Plugin.php', <<<'PHP'
+<?php
+class LifecyclePlugin implements SneezePlugin, SneezePluginLifecycle
+{
+    public static array $calls = [];
+    public static bool $failUninstall = false;
+    public function boot(PluginApi $api): void {}
+    public function onEnable(PluginApi $api): void
+    {
+        self::$calls[] = 'enable';
+        Database::pdo()->exec('CREATE TABLE IF NOT EXISTS lifecycle_rows (id INTEGER PRIMARY KEY)');
+        $api->setOption('seeded', true);
+        @mkdir($api->path('cache'));
+        file_put_contents($api->path('cache/marker.txt'), 'x');
+    }
+    public function onDisable(PluginApi $api): void
+    {
+        self::$calls[] = 'disable';
+    }
+    public function onUninstall(PluginApi $api): void
+    {
+        self::$calls[] = 'uninstall';
+        if (self::$failUninstall) {
+            throw new RuntimeException('table locked');
+        }
+        Database::pdo()->exec('DROP TABLE IF EXISTS lifecycle_rows');
+        @unlink($api->path('cache/marker.txt'));
+    }
+}
+PHP);
+file_put_contents($lifeDir . '/plugin.json', json_encode([
+    'id' => 'lifecycle',
+    'name' => 'Lifecycle',
+    'version' => '1.0.0',
+    'description' => 'Cleanup fixture',
+    'api' => 2,
+    'entry' => 'Plugin.php',
+    'class' => 'LifecyclePlugin',
+    'capabilities' => [],
+]));
+$lifeTable = static fn (): bool => (bool) Database::pdo()->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lifecycle_rows'")->fetchColumn();
+Plugins::reboot();
+$lifeEnabled = Plugins::enable('lifecycle');
+expect('lifecycle enabled', $lifeEnabled['enabled'], true);
+expect('lifecycle flag reported', $lifeEnabled['lifecycle'], true);
+expect('onEnable ran once', LifecyclePlugin::$calls, ['enable']);
+expect('onEnable created table', $lifeTable(), true);
+Plugins::enable('lifecycle');
+expect('re-enable skips onEnable', LifecyclePlugin::$calls, ['enable']);
+$lifeDisabled = Plugins::disable('lifecycle');
+expect('lifecycle disabled', $lifeDisabled['enabled'], false);
+expect('onDisable ran', LifecyclePlugin::$calls, ['enable', 'disable']);
+expect('disable keeps table', $lifeTable(), true);
+Plugins::disable('lifecycle');
+expect('disabling twice skips onDisable', LifecyclePlugin::$calls, ['enable', 'disable']);
+
+Plugins::enable('lifecycle');
+LifecyclePlugin::$calls = [];
+LifecyclePlugin::$failUninstall = true;
+try {
+    Plugins::delete('lifecycle');
+    expect('failing cleanup blocks delete', false, true);
+} catch (PluginCleanupException $e) {
+    expectContains('failing cleanup blocks delete', $e->getMessage(), 'table locked');
+}
+expect('failed cleanup keeps files', is_dir($lifeDir), true);
+expect('failed cleanup keeps options', (PluginApi::forPlugin(['id' => 'lifecycle', 'version' => '1'], $lifeDir))->option('seeded'), true);
+expect('failed cleanup keeps table', $lifeTable(), true);
+
+LifecyclePlugin::$failUninstall = false;
+LifecyclePlugin::$calls = [];
+$wiped = Plugins::uninstall('lifecycle');
+expect('uninstall ran disable then cleanup', LifecyclePlugin::$calls, ['disable', 'uninstall']);
+expect('uninstall cleanup ran', $wiped['cleanup'], 'ran');
+expect('uninstall leaves plugin disabled', $wiped['plugin']['enabled'], false);
+expect('uninstall keeps files', is_file($lifeDir . '/Plugin.php'), true);
+expect('uninstall dropped table', $lifeTable(), false);
+expect('uninstall removed plugin file', is_file($lifeDir . '/cache/marker.txt'), false);
+expect('uninstall cleared options', (PluginApi::forPlugin(['id' => 'lifecycle', 'version' => '1'], $lifeDir))->options(), []);
+
+Plugins::enable('lifecycle');
+LifecyclePlugin::$failUninstall = true;
+LifecyclePlugin::$calls = [];
+$forced = Plugins::delete('lifecycle', true);
+expect('forced delete reports failure', $forced['cleanup'], 'failed');
+expectContains('forced delete warning', (string) $forced['warning'], 'table locked');
+expect('forced delete removed files', is_dir($lifeDir), false);
+expect('forced delete removed record', pluginById(Plugins::listPayload(false)['plugins'], 'lifecycle'), null);
+expect('forced delete cleared options', (PluginApi::forPlugin(['id' => 'lifecycle', 'version' => '1'], $installDir))->options(), []);
+Database::pdo()->exec('DROP TABLE IF EXISTS lifecycle_rows');
+LifecyclePlugin::$failUninstall = false;
+
+$failEnableDir = $installDir . '/data/plugins/badenable';
+mkdir($failEnableDir, 0755, true);
+file_put_contents($failEnableDir . '/Plugin.php', "<?php\nclass BadEnablePlugin implements SneezePlugin, SneezePluginLifecycle { public function boot(PluginApi \$api): void {} public function onEnable(PluginApi \$api): void { throw new RuntimeException('no db'); } public function onDisable(PluginApi \$api): void {} public function onUninstall(PluginApi \$api): void {} }\n");
+file_put_contents($failEnableDir . '/plugin.json', json_encode([
+    'id' => 'badenable',
+    'name' => 'Bad enable',
+    'version' => '1',
+    'description' => '',
+    'api' => 2,
+    'entry' => 'Plugin.php',
+    'class' => 'BadEnablePlugin',
+    'capabilities' => [],
+]));
+Plugins::reboot();
+try {
+    Plugins::enable('badenable');
+    expect('failing onEnable rejected', false, true);
+} catch (PluginException $e) {
+    expectContains('failing onEnable rejected', $e->getMessage(), 'no db');
+}
+expect('failing onEnable leaves plugin disabled', pluginById(Plugins::listPayload(false)['plugins'], 'badenable')['enabled'] ?? true, false);
+$plainUninstall = Plugins::uninstall('example');
+expect('bundled uninstall keeps plugin', $plainUninstall['plugin']['origin'], 'bundled');
+expect('bundled uninstall disables', $plainUninstall['plugin']['enabled'], false);
+try {
+    Plugins::delete('example');
+    expect('bundled delete refused', false, true);
+} catch (PluginException $e) {
+    expectContains('bundled delete refused', $e->getMessage(), 'bundled');
+}
+Plugins::delete('badenable');
+Plugins::enable('example');
 
 $headingType = null;
 foreach (BlockTypeRepository::all() as $type) {
@@ -1510,7 +2160,350 @@ Database::pdo()->exec('PRAGMA user_version = 6');
 remigrate();
 expect('legacy copy skipped', pluginOption('cms', 'posts')[0]['title'] ?? '', 'Legacy post');
 expect('legacy table not dropped', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
-expect('user version 10', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 10);
+expect('user version 11', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 11);
+
+$socialCols = [];
+foreach (Database::pdo()->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+    $socialCols[] = $col['name'];
+}
+expect('social columns after remigrate', array_values(array_intersect(['og_title', 'og_image', 'canonical_url', 'noindex'], $socialCols)), ['og_title', 'og_image', 'canonical_url', 'noindex']);
+
+expectContains('default og title', $written, '<meta property="og:title"');
+expectContains('default twitter card', $written, '<meta name="twitter:card" content="summary">');
+expect('default no robots tag', str_contains($written, 'name="robots"'), false);
+expect('default no canonical', str_contains($written, 'rel="canonical"'), false);
+
+$social = PageRepository::create([
+    'title' => 'Social Page',
+    'slug' => 'social-page',
+    'template_id' => (int) $home['template_id'],
+    'seo_description' => 'Share "me" & more',
+    'og_title' => 'Shared <title>',
+    'og_image' => $large['path'],
+    'canonical_url' => 'https://example.com/social-page.html',
+    'noindex' => true,
+]);
+expect('social og_title stored', $social['og_title'], 'Shared <title>');
+expect('social og_image stored', $social['og_image'], $large['path']);
+expect('social canonical stored', $social['canonical_url'], 'https://example.com/social-page.html');
+expect('social noindex stored', $social['noindex'], true);
+
+$socialResult = (new Publisher())->publishPage((int) $social['id']);
+$socialHtml = file_get_contents($siteRoot . '/' . $socialResult['path']) ?: '';
+expectContains('robots noindex tag', $socialHtml, '<meta name="robots" content="noindex">');
+expectContains('canonical tag', $socialHtml, '<link rel="canonical" href="https://example.com/social-page.html">');
+expectContains('og:title escaped', $socialHtml, '<meta property="og:title" content="Shared &lt;title&gt;">');
+expectContains('og:description escaped', $socialHtml, 'content="Share &quot;me&quot; &amp; more"');
+expectContains('og:url from canonical', $socialHtml, '<meta property="og:url" content="https://example.com/social-page.html">');
+expectContains('og:image absolute site file', $socialHtml, '<meta property="og:image" content="https://example.com/' . MediaStore::publicPath($large['storage_key']) . '">');
+expectContains('twitter large card', $socialHtml, '<meta name="twitter:card" content="summary_large_image">');
+expect('og:image not inlined', str_contains($socialHtml, 'content="data:'), false);
+expect('og:image copied to site', is_file(MediaStore::publishedAbs($large['storage_key'])), true);
+expect('meta tags before style', strpos($socialHtml, 'og:title') < strpos($socialHtml, '<style'), true);
+$socialSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+$socialRev = PageRepository::revisions((int) $social['id'])[0] ?? [];
+$socialSnap = PageRepository::revision((int) $social['id'], (int) ($socialRev['id'] ?? 0))['snapshot']['page'] ?? [];
+expect('snapshot keeps noindex', $socialSnap['noindex'] ?? null, true);
+expect('snapshot keeps canonical', $socialSnap['canonical_url'] ?? null, 'https://example.com/social-page.html');
+expect('noindex page left out of sitemap', str_contains($socialSitemap, 'social-page'), false);
+expectContains('sitemap keeps home', $socialSitemap, 'index.html');
+
+$socialPreview = (new Compiler())->compilePage((int) $social['id'], true);
+expectContains('preview og:image uses studio url', $socialPreview, 'api/media/file/' . $large['id'] . '">');
+
+$socialDraft = (new Compiler())->compilePage((int) $social['id'], true, ['noindex' => false, 'canonical_url' => 'not a url', 'og_image' => 'https://cdn.example.com/x.png']);
+expect('draft noindex off', str_contains($socialDraft, 'name="robots"'), false);
+expect('invalid canonical skipped', str_contains($socialDraft, 'rel="canonical"'), false);
+expectContains('external og:image kept', $socialDraft, '<meta property="og:image" content="https://cdn.example.com/x.png">');
+
+$socialKept = PageRepository::update((int) $social['id'], ['title' => 'Social Page 2']);
+expect('update keeps og_title', $socialKept['og_title'], 'Shared <title>');
+expect('update keeps noindex', $socialKept['noindex'], true);
+$socialOff = PageRepository::update((int) $social['id'], ['noindex' => 'false', 'og_title' => '']);
+expect('update clears noindex', $socialOff['noindex'], false);
+expect('update clears og_title', $socialOff['og_title'], '');
+(new Publisher())->publishPage((int) $social['id']);
+expectContains('indexed page back in sitemap', file_get_contents($siteRoot . '/sitemap.xml') ?: '', 'social-page');
+
+$ownTpl = TemplateRepository::get((int) $home['template_id']);
+$ownTpl['html'] = str_replace('</head>', '<meta property="og:title" content="{{page.og_title}} | custom"><link rel="canonical" href="{{page.canonical}}"></head>', $ownTpl['html']);
+$ownHtml = (new Compiler())->compilePage((int) $social['id'], false, ['template' => $ownTpl]);
+expect('template og:title not duplicated', substr_count($ownHtml, 'property="og:title"'), 1);
+expectContains('template uses og_title context', $ownHtml, 'content="Social Page | custom"');
+expect('template canonical not duplicated', substr_count($ownHtml, 'rel="canonical"'), 1);
+
+// Site backup and restore
+if ((int) Database::pdo()->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn() === 0) {
+    Database::pdo()->prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
+        ->execute(['backup-admin', password_hash('secret-pass', PASSWORD_DEFAULT), 'admin']);
+}
+$backupMedia = addMediaFile('backup-bytes', 'backup.txt', 'text/plain');
+$backupHomeId = (int) Database::pdo()->query("SELECT id FROM pages WHERE slug = 'index'")->fetchColumn();
+Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['Before backup', $backupHomeId]);
+$backupZip = SiteBackup::create();
+$zipCheck = new ZipArchive();
+$zipCheck->open($backupZip);
+$backupManifest = json_decode((string) $zipCheck->getFromName('manifest.json'), true);
+expect('backup manifest format', $backupManifest['format'] ?? null, SiteBackup::FORMAT);
+expect('backup manifest schema', $backupManifest['schema_version'] ?? null, (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn());
+expect('backup has database', $zipCheck->locateName('sneeze.db') !== false, true);
+expect('backup has upload', $zipCheck->getFromName('uploads/' . $backupMedia['storage_key']), 'backup-bytes');
+$zipCheck->close();
+
+$homeTitle = static fn () => (string) Database::pdo()->query("SELECT title FROM pages WHERE id = {$backupHomeId}")->fetchColumn();
+Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['After backup', $backupHomeId]);
+@unlink(MediaStore::draftAbs($backupMedia['storage_key']));
+file_put_contents(Config::draftUploadDir() . '/stray.txt', 'stray');
+
+$restored = SiteBackup::restore($backupZip);
+expect('restore brings back page title', $homeTitle(), 'Before backup');
+expect('restore brings back upload', (string) @file_get_contents(MediaStore::draftAbs($backupMedia['storage_key'])), 'backup-bytes');
+expect('restore replaces uploads folder', is_file(Config::draftUploadDir() . '/stray.txt'), false);
+expect('restore reports pages', $restored['pages'] > 0, true);
+expect('restore logs audit', (int) Database::pdo()->query("SELECT COUNT(*) FROM audit_log WHERE action = 'restore_site_backup'")->fetchColumn(), 1);
+$safety = SiteBackup::safetyBackups();
+expect('safety backup listed', $safety[0]['name'] ?? null, $restored['safety_backup']);
+expect('safety backup path', SiteBackup::safetyPath($restored['safety_backup']) !== null, true);
+expect('safety path rejects traversal', SiteBackup::safetyPath('../sneeze.db'), null);
+$zipCheck->open((string) SiteBackup::safetyPath($restored['safety_backup']));
+expect('safety backup has stray upload', $zipCheck->getFromName('uploads/stray.txt'), 'stray');
+$zipCheck->close();
+expect('no restore leftovers', array_values(array_diff(
+    glob(Config::dataDir() . '/{site-restore-*,site-backup-*,*.pre-restore-*}', GLOB_BRACE) ?: [],
+    [$backupZip]
+)), []);
+
+$badBackup = static function (string $label, callable $mutate) use ($backupZip): string {
+    $copy = Config::dataDir() . '/bad-' . bin2hex(random_bytes(4)) . '.zip';
+    copy($backupZip, $copy);
+    $zip = new ZipArchive();
+    $zip->open($copy);
+    $mutate($zip);
+    $zip->close();
+    try {
+        SiteBackup::restore($copy);
+        $message = '';
+    } catch (RuntimeException $e) {
+        $message = $e->getMessage();
+    } finally {
+        @unlink($copy);
+    }
+    return $message;
+};
+$dbWith = static function (string $sql) use ($backupZip): string {
+    $zip = new ZipArchive();
+    $zip->open($backupZip);
+    $tmp = Config::dataDir() . '/bad-db-' . bin2hex(random_bytes(4)) . '.db';
+    file_put_contents($tmp, (string) $zip->getFromName('sneeze.db'));
+    $zip->close();
+    $pdo = new PDO('sqlite:' . $tmp);
+    $pdo->exec($sql);
+    $pdo = null;
+    $bytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+    return $bytes;
+};
+Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['Live', $backupHomeId]);
+$safetyCount = count(SiteBackup::safetyBackups());
+expectContains('restore rejects missing manifest', $badBackup('manifest', fn ($z) => $z->deleteName('manifest.json')), 'not a Sneeze site backup');
+expectContains('restore rejects traversal', $badBackup('slip', fn ($z) => $z->addFromString('uploads/../../evil.php', 'x')), 'unexpected file');
+expectContains('restore rejects other folders', $badBackup('plugins', fn ($z) => $z->addFromString('plugins/x/plugin.json', '{}')), 'unexpected file');
+expectContains('restore rejects non-sqlite', $badBackup('junk', fn ($z) => $z->addFromString('sneeze.db', 'not a database')), 'not a SQLite file');
+$newer = $dbWith('PRAGMA user_version = 999');
+expectContains('restore rejects newer schema', $badBackup('newer', fn ($z) => $z->addFromString('sneeze.db', $newer)), 'newer than this Sneeze');
+$noAdmin = $dbWith("UPDATE users SET role = 'editor'");
+expectContains('restore rejects no admin', $badBackup('admin', fn ($z) => $z->addFromString('sneeze.db', $noAdmin)), 'no admin user');
+expectContains('restore rejects non-zip', (function (): string {
+    $junk = Config::dataDir() . '/junk.zip';
+    file_put_contents($junk, 'nope');
+    try {
+        SiteBackup::restore($junk);
+        return '';
+    } catch (RuntimeException $e) {
+        return $e->getMessage();
+    } finally {
+        @unlink($junk);
+    }
+})(), 'not a zip');
+expect('rejected restore keeps live data', $homeTitle(), 'Live');
+expect('rejected restore takes no safety backup', count(SiteBackup::safetyBackups()), $safetyCount);
+expect('rejected restore leaves no work dirs', glob(Config::dataDir() . '/site-restore-*'), []);
+@unlink($backupZip);
+
+// ---- Server rules (.htaccess editor, detection, translation) ----
+$serverRoot = $installDir . '/server-site';
+mkdir($serverRoot, 0755, true);
+$savedSiteRoot = Config::get('site_root');
+Config::set('site_root', $serverRoot);
+$_SERVER['HTTP_HOST'] = 'shop.test';
+$_SERVER['SERVER_PORT'] = '8081';
+$offline = static fn (string $url, array $headers): ?array => null;
+ServerConfig::$fetcher = $offline;
+
+$htInfo = ServerConfig::read();
+expect('htaccess missing at first', $htInfo['exists'], false);
+expect('htaccess starter has 404', str_contains($htInfo['starter'], 'ErrorDocument 404 /404.html'), true);
+expect('htaccess starter validates', ServerConfig::validate($htInfo['starter'])['errors'], []);
+
+expect('htaccess unclosed section', ServerConfig::validate("<IfModule mod_rewrite.c>\nRewriteEngine On\n")['errors'], ['Line 1: <IfModule> is never closed.']);
+expect('htaccess mismatched close', ServerConfig::validate("<IfModule x>\n</Files>\n")['errors'], ['Line 2: </Files> closes <IfModule> from line 1.']);
+expect('htaccess stray close', ServerConfig::validate("</IfModule>\n")['errors'], ['Line 1: </IfModule> closes nothing.']);
+expectContains('htaccess refuses Directory', implode(' ', ServerConfig::validate("<Directory /var/www>\n</Directory>\n")['errors']), 'only allowed in the main server config');
+expect('htaccess junk line', ServerConfig::validate("RewriteEngine On\n= nope\n")['errors'], ['Line 2: expected a directive name.']);
+expect('htaccess quoted If ok', ServerConfig::validate("<If \"%{QUERY_STRING} =~ /a>b/\">\nHeader set X 1\n</If>\n")['errors'], []);
+expect('htaccess continuation ok', ServerConfig::validate("Redirect 301 \\\n  /a /b\n")['errors'], []);
+expect('htaccess nul refused', ServerConfig::validate("A\0")['errors'], ['The file contains a NUL byte.']);
+expectContains('htaccess warns rewrite off', implode(' ', ServerConfig::validate("RewriteRule ^a$ b [L]\n")['warnings']), 'RewriteEngine On');
+expectContains('htaccess warns deny all', implode(' ', ServerConfig::validate("Require all denied\n")['warnings']), 'denies every request');
+
+$threw = '';
+try {
+    ServerConfig::save("<IfModule x>\n");
+} catch (InvalidArgumentException $e) {
+    $threw = $e->getMessage();
+}
+expectContains('htaccess save refuses invalid', $threw, 'never closed');
+expect('htaccess invalid not written', is_file($serverRoot . '/.htaccess'), false);
+
+$first = "Redirect 301 /old-page /new-page\r\nErrorDocument 404 /missing.html";
+$saved = ServerConfig::save($first);
+expect('htaccess saved', (string) file_get_contents($serverRoot . '/.htaccess'), "Redirect 301 /old-page /new-page\nErrorDocument 404 /missing.html\n");
+expect('htaccess no backup for new file', count($saved['backups']), 0);
+$saved = ServerConfig::save($first);
+expect('htaccess unchanged skips backup', count($saved['backups']), 0);
+$saved = ServerConfig::save("RewriteEngine On\nRewriteRule ^blog/(.*)$ /news/$1 [R=301,L]\n");
+expect('htaccess backup made', count($saved['backups']), 1);
+expect('htaccess backup holds old', (string) file_get_contents(ServerConfig::backupDir() . '/' . $saved['backups'][0]['name']), "Redirect 301 /old-page /new-page\nErrorDocument 404 /missing.html\n");
+$restored = ServerConfig::restore($saved['backups'][0]['name']);
+expectContains('htaccess restored', $restored['content'], 'Redirect 301 /old-page');
+expect('htaccess restore backs up current', count($restored['backups']), 2);
+$threw = '';
+try {
+    ServerConfig::restore('../config.json');
+} catch (InvalidArgumentException $e) {
+    $threw = $e->getMessage();
+}
+expect('htaccess restore refuses traversal', $threw, 'Unknown backup.');
+
+$beforeBroken = (string) file_get_contents($serverRoot . '/.htaccess');
+ServerConfig::$fetcher = static fn (string $url, array $headers): ?array => ['status' => 500, 'body' => ''];
+$threw = '';
+try {
+    ServerConfig::save("SomeMisspeltDirective on\n");
+} catch (InvalidArgumentException $e) {
+    $threw = $e->getMessage();
+}
+ServerConfig::$fetcher = $offline;
+expectContains('htaccess 500 rolled back message', $threw, 'previous version was put back');
+expect('htaccess 500 rolled back file', (string) file_get_contents($serverRoot . '/.htaccess'), $beforeBroken);
+
+$parsed = ServerConfig::parse(implode("\n", [
+    'Redirect 301 /old-page /new-page',
+    'Redirect gone /retired',
+    'RedirectMatch 302 ^/p/(\d+)$ /posts/$1',
+    'RewriteEngine On',
+    'RewriteRule ^blog/(.*)$ news/$1 [R=301,L]',
+    'RewriteCond %{HTTP_HOST} ^www\. [NC]',
+    'RewriteRule ^(.*)$ https://shop.test/$1 [R=301,L]',
+    'RewriteRule ^(.+?)/?$ $1.html [L]',
+    'ErrorDocument 404 /missing.html',
+]));
+expect('parse redirect count', count($parsed['redirects']), 4);
+expect('parse prefix redirect', $parsed['redirects'][0], ['status' => 301, 'pattern' => '^/old-page(/.*)?$', 'target' => '/new-page$1', 'line' => 1]);
+expect('parse gone', [$parsed['redirects'][1]['status'], $parsed['redirects'][1]['target']], [410, '']);
+expect('parse redirectmatch', [$parsed['redirects'][2]['pattern'], $parsed['redirects'][2]['target']], ['^/p/(\d+)$', '/posts/$1']);
+expect('parse rewrite redirect', [$parsed['redirects'][3]['pattern'], $parsed['redirects'][3]['target']], ['^/blog/(.*)$', '/news/$1']);
+expect('parse skips conditional', count($parsed['skipped']), 1);
+expect('parse 404 page', $parsed['not_found'], '/missing.html');
+
+ServerConfig::save("Redirect 301 /old-page /new-page\nRedirect 410 /retired\n");
+$rules = ServerConfig::rules();
+expect('rules count redirects', $rules['redirects'], 2);
+expectContains('nginx 404', $rules['nginx'], 'error_page 404 /404.html;');
+expectContains('nginx redirect', $rules['nginx'], 'location ~ ^/old-page(/.*)?$ { return 301 /new-page$1; }');
+expectContains('nginx gone', $rules['nginx'], '{ return 410; }');
+expectContains('nginx host', $rules['nginx'], 'server_name shop.test;');
+expectContains('nginx root', $rules['nginx'], 'root ' . realpath($serverRoot) . ';');
+expectContains('nginx clean urls', $rules['nginx'], 'try_files $uri $uri.html $uri/ =404;');
+expectContains('caddy redirect', $rules['caddy'], 'redir @r1 /new-page{re.r1.1} 301');
+expectContains('caddy 404', $rules['caddy'], 'rewrite * /404.html');
+expectContains('caddy gone', $rules['caddy'], 'respond @r2 410');
+expectContains('traefik redirect', $rules['traefik'], "regex: '^https?://[^/]+/old-page(/.*)?$'");
+expectContains('traefik replacement', $rules['traefik'], "replacement: 'https://shop.test/new-page\${1}'");
+expectContains('traefik 404', $rules['traefik'], "query: '/404.html'");
+expectContains('traefik skips gone', $rules['traefik'], '.htaccess line 2 (410)');
+expect('studio path outside site', ServerConfig::studioPath(), '/sneeze/');
+expectContains('nginx studio private', $rules['nginx'], 'location ~ ^/sneeze/(data|lib|views|plugins)/ { deny all; }');
+expectContains('nginx quotes braces', ServerConfig::rules("RedirectMatch 301 ^/x{2}$ /y\n")['nginx'], 'location ~ "^/x{2}$" { return 301 /y; }');
+
+// Detection: simulate servers through the fetcher hook.
+$probeUrls = [];
+$serve = static function (callable $answer) use (&$probeUrls): Closure {
+    return static function (string $url, array $headers) use ($answer, &$probeUrls): ?array {
+        $probeUrls[] = [$url, $headers];
+        return $answer($url);
+    };
+};
+$readFile = static function (string $url) use ($serverRoot): ?array {
+    $path = parse_url($url, PHP_URL_PATH);
+    $file = $serverRoot . $path;
+    return is_file($file) ? ['status' => 200, 'body' => (string) file_get_contents($file)] : ['status' => 404, 'body' => ''];
+};
+ServerConfig::$fetcher = $serve(static function (string $url) use ($readFile): ?array {
+    if (str_ends_with($url, '/a/t.txt')) {
+        return ['status' => 500, 'body' => 'Internal Server Error'];
+    }
+    if (str_ends_with($url, '/b/t.txt')) {
+        return $readFile(str_replace('/b/t.txt', '/b/r.txt', $url));
+    }
+    return ['status' => 403, 'body' => 'Forbidden'];
+});
+$detected = ServerConfig::detect();
+expect('detect apache works', $detected['htaccess'], 'works');
+expect('detect rewrite on', $detected['rewrite'], true);
+expect('detect recommends htaccess', $detected['recommended'], 'htaccess');
+expect('detect probe cleaned', glob($serverRoot . '/sneeze-probe-*'), []);
+expect('detect asks loopback first', [$probeUrls[0][1], str_starts_with($probeUrls[0][0], 'http://127.0.0.1:8081/sneeze-probe-')], [['Host: shop.test'], true]);
+
+ServerConfig::$fetcher = $serve(static function (string $url) use ($readFile): ?array {
+    if (str_ends_with($url, '/a/t.txt')) {
+        return ['status' => 500, 'body' => ''];
+    }
+    return $readFile($url);
+});
+$detected = ServerConfig::detect();
+expect('detect no mod_rewrite', [$detected['htaccess'], $detected['rewrite']], ['works', false]);
+
+$_SERVER['SERVER_SOFTWARE'] = 'Apache/2.4.58';
+ServerConfig::$fetcher = $serve($readFile);
+$detected = ServerConfig::detect();
+expect('detect apache override none', [$detected['htaccess'], $detected['recommended']], ['ignored', 'allowoverride']);
+
+$_SERVER['SERVER_SOFTWARE'] = 'nginx/1.24.0';
+ServerConfig::$fetcher = $serve(static function (string $url) use ($readFile, $installDir): ?array {
+    if (str_ends_with($url, '/data/config.json')) {
+        return ['status' => 200, 'body' => (string) file_get_contents($installDir . '/data/config.json')];
+    }
+    return $readFile($url);
+});
+$detected = ServerConfig::detect();
+expect('detect nginx ignores', [$detected['server'], $detected['htaccess']], ['nginx', 'ignored']);
+expect('detect recommends nginx', $detected['recommended'], 'nginx');
+expect('detect data exposed', $detected['data_exposed'], true);
+
+$probeUrls = [];
+ServerConfig::$fetcher = $serve(static function (string $url): ?array {
+    // loopback refused; public origin answers
+    return str_starts_with($url, 'http://127.0.0.1') ? null : ['status' => 404, 'body' => ''];
+});
+$detected = ServerConfig::detect();
+expect('detect falls back to origin', str_starts_with($probeUrls[1][0] ?? '', 'http://shop.test/'), true);
+expect('detect unknown on odd answers', $detected['htaccess'], 'unknown');
+expect('detect data not exposed', $detected['data_exposed'], false);
+
+ServerConfig::$fetcher = null;
+unset($_SERVER['SERVER_SOFTWARE'], $_SERVER['HTTP_HOST'], $_SERVER['SERVER_PORT']);
+Config::set('site_root', $savedSiteRoot);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

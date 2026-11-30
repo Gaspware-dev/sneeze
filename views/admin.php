@@ -64,6 +64,7 @@ $user = Auth::user();
       <select id="page-select"></select>
     </label>
     <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
     <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
@@ -81,6 +82,7 @@ $user = Auth::user();
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
+      <button type="button" class="btn btn--header btn--sm" id="btn-change-password">Change password</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-logout">Logout</button>
     </div>
   </header>
@@ -138,6 +140,25 @@ $user = Auth::user();
             <label for="page-seo">SEO description</label>
             <textarea id="page-seo" rows="2"></textarea>
           </div>
+          <div class="contact-form__field">
+            <label for="page-og-title">Social title</label>
+            <input type="text" id="page-og-title" placeholder="Uses the page title when empty">
+          </div>
+          <div class="contact-form__field">
+            <label for="page-og-image">Social image</label>
+            <div class="image-field">
+              <input type="text" id="page-og-image" placeholder="uploads/… or https://…">
+              <button type="button" class="btn btn--ghost btn--sm" id="page-og-image-pick">Library</button>
+            </div>
+          </div>
+          <div class="contact-form__field">
+            <label for="page-canonical">Canonical URL</label>
+            <input type="url" id="page-canonical" placeholder="https://example.com/page.html">
+          </div>
+          <label class="toolchain-check" for="page-noindex">
+            <input type="checkbox" id="page-noindex">
+            Hide from search engines
+          </label>
           <div class="contact-form__field">
             <label for="page-header-mode">Header</label>
             <select id="page-header-mode">
@@ -244,20 +265,52 @@ $user = Auth::user();
           <button type="button" class="btn btn--primary" id="btn-save-tokens">Save tokens</button>
         </div>
       </section>
-      <section class="card card--flat">
-        <h3>Site chrome</h3>
-        <p class="muted">Sitewide header and footer injected where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pages can inherit, override, or hide them.</p>
-        <div class="contact-form__field">
-          <label for="chrome-header">Header HTML</label>
-          <textarea id="chrome-header" rows="10" class="code-textarea" spellcheck="false"></textarea>
+      <section class="card card--flat chrome-editor" id="chrome-editor">
+        <h3>Header &amp; footer</h3>
+        <p class="muted">Placed where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pick a layout and fill in the fields, or write your own HTML. Pages can inherit, override, or hide them.</p>
+
+        <div class="chrome-editor__part">
+          <div class="chrome-editor__head">
+            <h4>Header</h4>
+            <fieldset class="chrome-editor__source">
+              <legend class="sr-only">Header source</legend>
+              <label class="toolchain-check"><input type="radio" name="chrome-header-source" value="preset" checked> Layout</label>
+              <label class="toolchain-check"><input type="radio" name="chrome-header-source" value="html"> Custom HTML</label>
+            </fieldset>
+          </div>
+          <div id="chrome-header-preset"></div>
+          <div class="hidden" id="chrome-header-html">
+            <div class="contact-form__field">
+              <label for="chrome-header">Header HTML</label>
+              <textarea id="chrome-header" rows="10" class="code-textarea" spellcheck="false"></textarea>
+            </div>
+            <button type="button" class="btn btn--ghost btn--sm" id="chrome-header-from-layout">Start from the selected layout</button>
+          </div>
         </div>
-        <div class="contact-form__field">
-          <label for="chrome-footer">Footer HTML</label>
-          <textarea id="chrome-footer" rows="8" class="code-textarea" spellcheck="false"></textarea>
+
+        <div class="chrome-editor__part">
+          <div class="chrome-editor__head">
+            <h4>Footer</h4>
+            <fieldset class="chrome-editor__source">
+              <legend class="sr-only">Footer source</legend>
+              <label class="toolchain-check"><input type="radio" name="chrome-footer-source" value="preset" checked> Layout</label>
+              <label class="toolchain-check"><input type="radio" name="chrome-footer-source" value="html"> Custom HTML</label>
+            </fieldset>
+          </div>
+          <div id="chrome-footer-preset"></div>
+          <div class="hidden" id="chrome-footer-html">
+            <div class="contact-form__field">
+              <label for="chrome-footer">Footer HTML</label>
+              <textarea id="chrome-footer" rows="8" class="code-textarea" spellcheck="false"></textarea>
+            </div>
+            <button type="button" class="btn btn--ghost btn--sm" id="chrome-footer-from-layout">Start from the selected layout</button>
+          </div>
         </div>
+
         <div class="contact-form__actions">
-          <button type="button" class="btn btn--primary" id="btn-save-chrome">Save chrome</button>
+          <button type="button" class="btn btn--primary" id="btn-save-chrome">Save header &amp; footer</button>
         </div>
+        <p class="contact-form__status hidden" id="chrome-status" role="status"></p>
       </section>
       <section class="card card--flat">
         <h3>Global CSS</h3>
@@ -373,6 +426,15 @@ $user = Auth::user();
           <input type="number" id="settings-inline-bytes" min="0" max="524288" step="1024">
           <p class="muted" style="margin-top:0.5rem">Images this size or smaller are embedded as base64 data URIs in the published HTML. Larger images, and anything that is not an image, are copied into the asset folder. Set to 0 to never inline. Default 8192 (8 KB). Maximum 524288 (512 KB).</p>
         </div>
+        <label class="toolchain-check" for="settings-image-optimize">
+          <input type="checkbox" id="settings-image-optimize" checked>
+          Optimize images on publish
+        </label>
+        <p class="muted">Scales JPEG, PNG and WebP images down to the max width below, writes smaller sizes for <code>srcset</code>, and adds WebP copies when they are smaller. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
+        <div class="contact-form__field">
+          <label for="settings-image-max-width">Max published image width (px)</label>
+          <input type="number" id="settings-image-max-width" min="320" max="8000" step="10">
+        </div>
         <div class="contact-form__field">
           <label for="settings-title">Admin / site title</label>
           <input type="text" id="settings-title">
@@ -402,7 +464,7 @@ $user = Auth::user();
           Choose pages, custom links, labels and subitems
         </label>
       </fieldset>
-      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not loop over <code>{{#each nav}}</code>, so these settings will not show on the site. Edit the header in Design, or copy the menu markup from the default header.</p>
+      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
       <div class="nav-editor hidden" id="nav-editor">
         <ul class="nav-editor__list" id="nav-items"></ul>
         <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
@@ -424,6 +486,138 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
+    </section>
+    <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
+      <h3>Backup &amp; restore</h3>
+      <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
+      <div class="contact-form__actions">
+        <a class="btn btn--primary" id="backup-download" href="#" download>Download backup</a>
+      </div>
+      <h4 style="margin-top:1.5rem">Restore from a backup</h4>
+      <p class="muted">This replaces everything in the studio with the backup. A safety backup of the current site is saved first and listed below. <span id="backup-upload-limit"></span></p>
+      <div class="contact-form__field">
+        <label for="backup-restore-zip">Backup zip</label>
+        <input type="file" id="backup-restore-zip" accept=".zip,application/zip">
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-backup-restore">Restore backup</button>
+      </div>
+      <p class="contact-form__status hidden" id="backup-status" role="status" aria-live="polite"></p>
+      <div id="backup-safety" hidden>
+        <h4 style="margin-top:1.5rem">Safety backups</h4>
+        <p class="muted">Taken automatically before each restore. The last 5 are kept.</p>
+        <ul class="backup-safety-list" id="backup-safety-list" style="padding-left:1.25rem"></ul>
+      </div>
+    </section>
+    <section class="card card--flat site-files" id="site-files" style="margin-top:1.5rem">
+      <h3>Search engines &amp; AI</h3>
+      <p class="muted">Sneeze writes <code>robots.txt</code>, an optional <code>llms.txt</code> and your 404 page to the publish folder when you save here and every time you publish.</p>
+      <form id="site-files-form">
+        <div class="contact-form__field">
+          <label for="site-url">Site address</label>
+          <input type="url" id="site-url" placeholder="https://example.com" spellcheck="false">
+          <p class="muted" style="margin-top:0.5rem" id="site-url-hint">Used for full links in the sitemap, robots.txt and llms.txt. Leave empty to use the address you open the studio on.</p>
+        </div>
+        <div class="contact-form__field">
+          <label for="site-404">404 page</label>
+          <select id="site-404"></select>
+          <p class="muted" style="margin-top:0.5rem">Published as <code>404.html</code> at the top of the site, left out of the menu and sitemap, and marked noindex. Your web server must still be set to show <code>404.html</code> for missing addresses.</p>
+        </div>
+        <h4>robots.txt</h4>
+        <fieldset class="nav-settings__mode">
+          <legend class="sr-only">robots.txt</legend>
+          <label class="toolchain-check" for="robots-mode-generated">
+            <input type="radio" name="robots-mode" id="robots-mode-generated" value="generated" checked>
+            Generate it (allow search engines, link the sitemap, apply AI choices below)
+          </label>
+          <label class="toolchain-check" for="robots-mode-custom">
+            <input type="radio" name="robots-mode" id="robots-mode-custom" value="custom">
+            Write my own
+          </label>
+          <label class="toolchain-check" for="robots-mode-off">
+            <input type="radio" name="robots-mode" id="robots-mode-off" value="off">
+            Leave robots.txt alone
+          </label>
+        </fieldset>
+        <div class="contact-form__field hidden" id="robots-custom-field">
+          <label for="robots-custom">robots.txt contents</label>
+          <textarea id="robots-custom" class="code-textarea" rows="10" spellcheck="false"></textarea>
+        </div>
+        <p class="contact-form__status contact-form__status--error hidden" id="robots-warning"></p>
+        <div id="ai-bots-field">
+          <h4>AI crawlers and agents</h4>
+          <p class="muted">Ticked bots are told not to visit the site. Training bots collect pages to train models, search bots index pages for AI answers, and assistant agents fetch a page when someone asks about it. Well-behaved bots follow robots.txt; it does not stop the rest.</p>
+          <div class="site-files__presets">
+            <button type="button" class="btn btn--ghost btn--sm" data-ai-preset="none">Allow all</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-ai-preset="training">Block training only</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-ai-preset="all">Block all AI</button>
+          </div>
+          <div id="ai-bot-list" class="site-files__bots"></div>
+        </div>
+        <h4>llms.txt</h4>
+        <label class="toolchain-check" for="llms-enabled">
+          <input type="checkbox" id="llms-enabled">
+          Publish llms.txt, a plain list of your published pages for AI assistants
+        </label>
+        <div class="contact-form__field">
+          <label for="llms-summary">Short site summary</label>
+          <textarea id="llms-summary" rows="3" maxlength="2000"></textarea>
+        </div>
+        <details class="site-files__preview">
+          <summary>Preview robots.txt</summary>
+          <pre id="robots-preview"></pre>
+        </details>
+        <details class="site-files__preview">
+          <summary>Preview llms.txt</summary>
+          <pre id="llms-preview"></pre>
+        </details>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save and write files</button>
+        </div>
+        <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
+      </form>
+    </section>
+    <section class="card card--flat server-rules" id="server-rules" style="margin-top:1.5rem">
+      <h3>Server rules</h3>
+      <p class="muted">The site's <code>.htaccess</code>: redirects, the 404 page and clean URLs. Apache and LiteSpeed read it. Other servers need the equivalent rules in their own config.</p>
+      <div class="server-rules__check">
+        <p id="server-check-summary" aria-live="polite">Not checked yet.</p>
+        <p class="contact-form__status contact-form__status--error hidden" id="server-data-warning">The studio's <code>data/</code> folder can be downloaded from the web. It holds the database and settings. Block it with the server rules below.</p>
+        <button type="button" class="btn btn--ghost btn--sm" id="btn-server-check">Check server</button>
+      </div>
+      <div class="contact-form__field">
+        <label for="htaccess-content">.htaccess in the publish folder</label>
+        <textarea id="htaccess-content" class="code-textarea" rows="14" spellcheck="false" autocomplete="off"></textarea>
+        <p class="muted" id="htaccess-path" style="margin-top:0.5rem"></p>
+      </div>
+      <ul class="server-rules__warnings hidden" id="htaccess-warnings"></ul>
+      <p class="contact-form__status hidden" id="htaccess-status" role="status"></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-htaccess-save">Save .htaccess</button>
+        <button type="button" class="btn btn--ghost" id="btn-htaccess-starter">Insert starter rules</button>
+      </div>
+      <div class="contact-form__field server-rules__backups">
+        <label for="htaccess-backups">Earlier versions</label>
+        <div class="server-rules__row">
+          <select id="htaccess-backups"></select>
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-htaccess-restore" disabled>Restore</button>
+        </div>
+      </div>
+      <details class="server-rules__other" id="server-other">
+        <summary>Rules for nginx, Caddy and Traefik</summary>
+        <p class="muted" id="server-other-note">Generated from the saved .htaccess: redirects, the 404 page (<code>404.html</code>), clean URLs, and blocking the studio's private folders.</p>
+        <div class="server-rules__row" role="tablist" aria-label="Server type">
+          <button type="button" class="btn btn--ghost btn--sm" role="tab" data-server-tab="nginx" aria-selected="true">nginx</button>
+          <button type="button" class="btn btn--ghost btn--sm" role="tab" data-server-tab="caddy" aria-selected="false">Caddy</button>
+          <button type="button" class="btn btn--ghost btn--sm" role="tab" data-server-tab="traefik" aria-selected="false">Traefik</button>
+        </div>
+        <ul class="server-rules__warnings hidden" id="server-skipped"></ul>
+        <label class="sr-only" for="server-rules-output">Generated rules</label>
+        <textarea id="server-rules-output" class="code-textarea" rows="18" readonly spellcheck="false"></textarea>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-server-copy">Copy</button>
+        </div>
+      </details>
     </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
@@ -469,6 +663,52 @@ $user = Auth::user();
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="modal-select-dir" disabled>Select folder</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-change-password">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Change password</h2>
+      <form id="change-password-form">
+        <div class="contact-form__field">
+          <label for="current-password">Current password</label>
+          <input type="password" id="current-password" autocomplete="current-password" required>
+        </div>
+        <div class="contact-form__field">
+          <label for="changed-password">New password</label>
+          <input type="password" id="changed-password" autocomplete="new-password" required minlength="8">
+        </div>
+        <div class="contact-form__field">
+          <label for="changed-password-confirm">Confirm new password</label>
+          <input type="password" id="changed-password-confirm" autocomplete="new-password" required minlength="8">
+        </div>
+        <p class="muted">Other signed-in sessions for your account will be signed out.</p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Change password</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-reset-password">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Reset password for <span id="reset-password-username"></span></h2>
+      <form id="reset-password-form">
+        <div class="contact-form__field">
+          <label for="reset-password">New password</label>
+          <input type="password" id="reset-password" autocomplete="new-password" required minlength="8">
+        </div>
+        <div class="contact-form__field">
+          <label for="reset-password-confirm">Confirm new password</label>
+          <input type="password" id="reset-password-confirm" autocomplete="new-password" required minlength="8">
+        </div>
+        <p class="muted">This signs the user out everywhere. Share the new password with them securely.</p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Reset password</button>
+        </div>
+      </form>
     </div>
   </dialog>
 
@@ -532,6 +772,33 @@ $user = Auth::user();
       </div>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="btn-history-restore" disabled>Roll back to this version</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-old-slug">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">This page has a new address</h2>
+      <p class="contact-modal__lead">It is live at <code id="old-slug-from"></code> and will now publish to <code id="old-slug-to"></code>. What should happen to the old address?</p>
+      <p class="muted">A redirect keeps old links and bookmarks working and sends visitors to the new address. Removing it makes the old address show your server's not found page.</p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-old-slug-delete">Remove the old page</button>
+        <button type="button" class="btn btn--primary" id="btn-old-slug-redirect">Leave a redirect</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-media-detail">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title" id="media-detail-name"></h2>
+      <div class="media-detail__preview" id="media-detail-preview"></div>
+      <p class="muted" id="media-detail-meta"></p>
+      <h3 class="media-detail__heading">Used on</h3>
+      <ul class="media-detail__usage" id="media-detail-usage"></ul>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-media-delete">Delete file</button>
       </div>
     </div>
   </dialog>

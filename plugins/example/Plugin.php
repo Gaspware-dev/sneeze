@@ -5,9 +5,31 @@ declare(strict_types=1);
 /**
  * Specimen plugin. It stays disabled until an admin enables it.
  * Copy this folder to data/plugins/example or use it as the shape of a new addon.
+ * It implements SneezePluginLifecycle (API 2) to show the enable, disable, and uninstall hooks.
  */
-class ExamplePlugin implements SneezePlugin
+class ExamplePlugin implements SneezePlugin, SneezePluginLifecycle
 {
+    public function onEnable(PluginApi $api): void
+    {
+        if ($api->option('enabled_at') === null) {
+            $api->setOption('enabled_at', gmdate('c'));
+        }
+    }
+
+    public function onDisable(PluginApi $api): void
+    {
+        // Nothing runs in the background, so there is nothing to stop. Keep data.
+    }
+
+    public function onUninstall(PluginApi $api): void
+    {
+        // A real plugin drops its tables and removes files it wrote here.
+        // Core deletes this plugin's options afterwards, so this is only a demonstration.
+        foreach (array_keys($api->options()) as $key) {
+            $api->setOption($key, null);
+        }
+    }
+
     public function boot(PluginApi $api): void
     {
         $api->toolbarItem([

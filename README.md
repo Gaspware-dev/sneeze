@@ -126,20 +126,24 @@ return true;
 - **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
 - **Page archive & delete** — archive or permanently remove studio pages from the Pages workspace
 - **Templates & blocks** — stored in SQLite, including HTML/CSS/JS for each definition
-- **Site chrome** — sitewide header/footer in Design; pages can inherit, override, or hide them
+- **Header & footer** — pick a layout (logo, menu, button, footer columns and links, mobile menu) and fill in plain fields, or write custom HTML; pages can inherit, override, or hide them
 - **Design tokens** — JSON tokens compile to `:root` CSS variables and are inlined on publish
 - **Global CSS/JS** — Design stylesheets and scripts, with per-page excludes
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
 - **Backup on publish** — previous files copied to `sneeze/data/backups/`
-- **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder
+- **Site backup & restore** — Settings → Backup & restore downloads one zip with a consistent snapshot of `sneeze.db` plus studio uploads and thumbnails. Restoring validates the zip (allowed paths only, SQLite integrity check, schema not newer than this install, at least one admin), saves a safety backup of the current site to `sneeze/data/site-backups/` (last 5 kept), swaps the files in, runs migrations, and signs you out. Published HTML, plugin code and `config.json` are not included: run Publish all after restoring
+- **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder. Click a file to see which pages use it; deleting a file that live or draft pages use asks for confirmation first
+- **Renamed pages** — after changing a published page's slug, the next publish asks whether to leave a small redirect page at the old address (the default, and what Publish all does) or remove the old file
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
-- **SEO** — each published page includes its title and meta description
+- **SEO** — each published page includes its title and meta description, plus Open Graph and Twitter card tags. Pages can set a social title, a social image, a canonical URL, and "Hide from search engines" (adds `<meta name="robots" content="noindex">` and leaves the page out of `sitemap.xml`). Templates that already output one of these tags keep theirs, and can use `{{page.og_title}}`, `{{page.og_image}}`, `{{page.canonical}}`, and `{{page.robots}}`.
+- **Search engines & AI** — Settings → Search engines & AI generates `robots.txt` (sitemap link, studio folder hidden) or takes your own, blocks chosen AI crawlers and agents (GPTBot, ClaudeBot, Google-Extended, CCBot, PerplexityBot and more), optionally publishes `llms.txt`, and sets a site address for absolute sitemap URLs
+- **Custom 404 page** — mark any page as the 404 page and it is also published as `404.html` (noindex, left out of the menu and sitemap). Point your web server's error page at `/404.html`
 - **CMS plugin** — posts and remote sources are a separate plugin with id `cms`. It publishes static files. Visitors never call a CMS
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
-- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 1
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 2 (loads API 1 plugins)
 
 ## Plugins
 
@@ -150,6 +154,8 @@ Each plugin has a `plugin.json` and a class that implements `SneezePlugin`. The 
 The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
 
 Plugins with the `studio` capability can add a sidebar workspace (`section` is `content`, `site`, `system`, or `plugins`), a side tab, a Write panel, a Media panel, a Settings panel, and a top-bar item. Core catalog hooks require `compile`. A listener that throws is skipped.
+
+Admins can disable a plugin, remove its data, or delete it from the Plugins workspace. A plugin class can also implement `SneezePluginLifecycle` (Plugin API 2) to take part: `onEnable` runs after it is enabled, `onDisable` runs before it is disabled, and `onUninstall` runs before its data is removed or it is deleted, enabled or not, so it can drop its tables and remove files it wrote. Core then deletes the plugin's options. `POST /api/plugins/{id}/uninstall` removes the data and keeps the files; `DELETE /api/plugins/{id}` also deletes `data/plugins/{id}`. If cleanup throws, nothing is removed and the request answers 409; the studio then offers to force it. Plugins written for API 1 still load unchanged.
 
 `GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
 
@@ -182,7 +188,7 @@ The product version lives in the root `VERSION` file (no leading `v`):
 
 `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
 
-Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate and stays at 1.
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate (currently 2; API 1 plugins still load).
 
 ## Publish pipeline
 
@@ -191,15 +197,19 @@ On **Publish**, Sneeze concatenates design tokens, global CSS/JS, template CSS/J
 - One minified `<style>` in `<head>` (only CSS for blocks actually on the page). No external stylesheets.
 - One minified `<script>` at the end of `<body>` (inline scripts cannot use `defer` without `src`). No external scripts.
 - Images at or under **Settings → Inline images** (default `8192` bytes) are embedded as `data:image/...;base64,...`, including CSS `url(...)`. Set the threshold to `0` to never inline. The maximum is 512 KB.
+- Larger JPEG, PNG and WebP images are optimized when **Settings → Optimize images on publish** is on (default) and PHP has GD: images wider than the max width (default 2000 px) are scaled down, 480/960/1440 px variants are written for `srcset`, and WebP copies are added when GD can encode WebP and they come out smaller (`<img>` is wrapped in `<picture>` with a WebP `<source>`). Studio originals are never changed. GIF, SVG and AVIF, and any image on a server without GD, are copied unchanged.
 - Larger images, and files that are not images (PDF, video, fonts), are copied into the published asset folder and referenced by a relative path such as `uploads/2026/ab12.png`.
 - Markup normalized so the file can pass [validator.w3.org](https://validator.w3.org/)
 - TypeScript compiled to JS; Tailwind utilities generated from the page’s classes
+- `sitemap.xml`, `robots.txt` and (when turned on) `llms.txt` are rewritten after every publish. A generated `robots.txt` or `llms.txt` never replaces a file Sneeze did not write
 
 Preview uses the same compiler without minifying, plus selection chrome, and keeps media on authenticated studio URLs so drafts are not written to the public folder. Optional: install `esbuild` and `tailwindcss` on the server PATH (or in `sneeze/node_modules`) for the official compilers.
 
 ## Data
 
 SQLite file: `sneeze/data/sneeze.db`. It holds users, pages, blocks, templates, design tokens, global CSS/JS, media metadata, CMS cache, audit log, and settings (publish folder, asset folder, inline threshold, site title). The file is created on first request. `data/config.json` is a bootstrap copy updated whenever settings are saved; after startup the database wins.
+
+To back the studio up, use Settings → Backup & restore rather than copying `sneeze.db` while Sneeze is running.
 
 ## Tests
 
@@ -223,6 +233,8 @@ Delete the `sneeze/` folder. Your last published HTML files and the published as
 ## Apache configuration
 
 If rewrite rules do not work, ensure `AllowOverride All` is set for the directory. The included `.htaccess` routes all requests through `index.php`.
+
+**Settings → Server rules** edits the published site's `.htaccess` (redirects, the `404.html` page, clean URLs). Saving checks the file for mistakes that would take the site down and keeps earlier versions under `data/backups/htaccess/`. **Check server** asks the live server whether it reads `.htaccess` and whether the studio's `data/` folder is publicly downloadable. On nginx, Caddy, or behind Traefik, the same screen shows equivalent rules generated from the `.htaccess`.
 
 ## nginx snippet
 

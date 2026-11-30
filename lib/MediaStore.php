@@ -80,13 +80,66 @@ class MediaStore
         return Database::pdo()->query('SELECT * FROM media ORDER BY id')->fetchAll() ?: [];
     }
 
-    public function delete(int $id): void
+    /**
+     * Pages that use a media file. "draft" means the page's current content (template, chrome,
+     * blocks, custom CSS) references it, so the next publish needs the file. "live" means the
+     * page's published HTML on disk references the copy in the site asset folder.
+     *
+     * @return list<array{id: int, title: string, slug: string, draft: bool, live: bool}>
+     */
+    public static function usage(int $id): array
     {
-        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
-        if (!$row) {
-            Response::error('Not found', 404);
+        $row = self::row($id);
+        $key = self::storageKey((string) $row['path']);
+        if ($key === '') {
+            return [];
+        }
+        $root = rtrim(Config::siteRoot(), '/\\');
+        $used = [];
+        foreach (PageRepository::active() as $page) {
+            $pageId = (int) $page['id'];
+            try {
+                $preview = (new Compiler())->compilePage($pageId, true);
+            } catch (Throwable) {
+                // A page that cannot compile right now cannot be checked. Its live file still is.
+                $preview = '';
+            }
+            $draft = str_contains($preview, 'api/media/file/' . $id) || str_contains($preview, $key);
+
+            $live = false;
+            $liveSlug = (string) ($page['published_slug'] ?? '');
+            if ($liveSlug !== '' && $root !== '') {
+                $file = $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, Compiler::outputPath($liveSlug));
+                $html = is_file($file) ? (string) file_get_contents($file) : '';
+                $live = $html !== '' && str_contains($html, $key);
+            }
+            if ($draft || $live) {
+                $used[] = [
+                    'id' => $pageId,
+                    'title' => (string) $page['title'],
+                    'slug' => (string) $page['slug'],
+                    'draft' => $draft,
+                    'live' => $live,
+                ];
+            }
+        }
+        return $used;
+    }
+
+    /**
+     * Delete a media file, its published copy, and its thumbnail. Unless $force is set, a file
+     * that pages still use is refused with 409 and the list of pages under "used_on", so the
+     * studio can show them and ask before breaking images on the live site.
+     */
+    public function delete(int $id, bool $force = false): void
+    {
+        $row = self::row($id);
+        if (!$force) {
+            $usedOn = self::usage($id);
+            if ($usedOn !== []) {
+                $titles = implode(', ', array_column($usedOn, 'title'));
+                Response::error('Used on: ' . $titles . '. Confirm to delete it anyway.', 409, ['used_on' => $usedOn]);
+            }
         }
 
         $key = self::storageKey((string) $row['path']);
@@ -97,6 +150,9 @@ class MediaStore
         $published = self::publishedAbs($key);
         if (is_file($published)) {
             @unlink($published);
+        }
+        foreach (ImageOptimizer::derivedFiles($key) as $derived) {
+            @unlink($derived);
         }
         $thumb = Config::dataDir() . '/thumbs/' . $id . '.jpg';
         if (is_file($thumb)) {
@@ -110,6 +166,20 @@ class MediaStore
             'path' => self::publicPath((string) $row['path']),
             'user_id' => $user ? (int) $user['id'] : null,
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function row(int $id): array
+    {
+        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            Response::error('Not found', 404);
+        }
+        return $row;
     }
 
     public function stream(int $id): void
@@ -181,6 +251,7 @@ class MediaStore
             if (!$used) {
                 continue;
             }
+            $optimized = null;
             if ($preview) {
                 $target = self::fileUrl($id);
             } else {
@@ -188,14 +259,53 @@ class MediaStore
                 if ($inline !== null) {
                     $target = $inline;
                 } else {
-                    self::copyToSite($row);
+                    $optimized = ImageOptimizer::publish($row);
+                    if ($optimized === null) {
+                        self::copyToSite($row);
+                    }
                     $target = Publisher::relativeUrlTo(Compiler::outputPath($slug), self::publicPath($key));
                 }
             }
             $html = self::replaceRefs($html, $id, $key, $target);
+            if ($optimized !== null) {
+                $html = ImageOptimizer::rewriteImgTags($html, $target, $optimized, Compiler::outputPath($slug));
+            }
         }
 
         return $html;
+    }
+
+    /**
+     * URL for a share image (og:image). Library media is never inlined: on publish the file is copied
+     * into the site and the site path is returned, prefixed with $origin when one is known. Absolute
+     * URLs and anything that is not in the library pass through unchanged.
+     */
+    public static function shareUrl(string $ref, bool $preview, string $origin = ''): string
+    {
+        $ref = trim($ref);
+        if ($ref === '' || preg_match('#^(https?:)?//#i', $ref) || str_starts_with($ref, 'data:')) {
+            return $ref;
+        }
+        $path = ltrim(str_replace('\\', '/', $ref), '/');
+        $web = trim(Config::siteWebBase(), '/');
+        if ($web !== '' && str_starts_with($path, $web . '/')) {
+            $path = substr($path, strlen($web) + 1);
+        }
+        $fileId = preg_match('#api/media/file/(\d+)$#', $path, $m) ? (int) $m[1] : 0;
+        $key = self::storageKey($path);
+        foreach (self::allRows() as $row) {
+            $rowKey = self::storageKey((string) $row['path']);
+            if ($rowKey === '' || ((int) $row['id'] !== $fileId && $rowKey !== $key)) {
+                continue;
+            }
+            if ($preview) {
+                return self::fileUrl((int) $row['id']);
+            }
+            self::copyToSite($row);
+            return rtrim($origin, '/') . Compiler::absoluteUrl(self::publicPath($rowKey));
+        }
+        $url = str_starts_with($ref, '/') ? $ref : Compiler::absoluteUrl($path);
+        return rtrim($origin, '/') . $url;
     }
 
     /**

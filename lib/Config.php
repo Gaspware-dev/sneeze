@@ -52,6 +52,10 @@ class Config
             // Images at or under this size are embedded as data URIs on publish.
             // 0 disables inlining. Capped at 512 KiB.
             'inline_image_max_bytes' => 8192,
+            // On publish, scale JPEG/PNG/WebP wider than image_max_width down and write
+            // srcset variants (plus WebP copies when GD supports it). Needs GD.
+            'image_optimize' => true,
+            'image_max_width' => 2000,
         ];
     }
 
@@ -180,6 +184,24 @@ class Config
             $n = 0;
         }
         return min($n, 524288);
+    }
+
+    public static function imageOptimize(): bool
+    {
+        return (bool) self::get('image_optimize', true);
+    }
+
+    public static function imageMaxWidth(): int
+    {
+        return self::normalizeImageMaxWidth(self::get('image_max_width', 2000));
+    }
+
+    /**
+     * Published images are capped between 320 and 8000 px wide.
+     */
+    public static function normalizeImageMaxWidth(mixed $width): int
+    {
+        return max(320, min(8000, (int) $width));
     }
 
     public static function save(): void

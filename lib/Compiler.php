@@ -6,6 +6,12 @@ class Compiler
 {
     private Interpolator $interpolator;
 
+    /** @var list<string> Preset header/footer CSS used by the page being compiled. */
+    private array $chromeCss = [];
+
+    /** @var list<string> Preset header/footer JS used by the page being compiled. */
+    private array $chromeJs = [];
+
     public function __construct(?Interpolator $interpolator = null)
     {
         $this->interpolator = $interpolator ?? new Interpolator();
@@ -47,6 +53,7 @@ class Compiler
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
                 'header_mode', 'footer_mode', 'header_html', 'footer_html',
                 'disabled_stylesheet_ids', 'disabled_script_ids',
+                'og_title', 'og_image', 'canonical_url', 'noindex',
             ] as $key) {
                 if (array_key_exists($key, $draft)) {
                     $page[$key] = $draft[$key];
@@ -79,7 +86,7 @@ class Compiler
         $assets = $this->collectAssets($template, $blocks, $page);
         $assets = $this->compileLanguages($html, $assets);
 
-        return $this->sealDocument($html, $page, $assets, $preview, $preview);
+        return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
     }
 
     public function compileDraft(array $page, array $template, array $blocks, bool $preview = true): string
@@ -100,7 +107,7 @@ class Compiler
         $html = $this->injectChrome($html, $page, $context);
         $assets = $this->collectAssets($template, $blocks, $page);
         $assets = $this->compileLanguages($html, $assets);
-        return $this->sealDocument($html, $page, $assets, $preview, $preview);
+        return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
     }
 
     /**
@@ -211,13 +218,15 @@ class Compiler
      */
     private function injectChrome(string $html, array $page, array $context): string
     {
+        $this->chromeCss = [];
+        $this->chromeJs = [];
         $hasHeader = str_contains($html, '<!-- sneeze:header -->');
         $hasFooter = str_contains($html, '<!-- sneeze:footer -->');
         if (!$hasHeader && !$hasFooter) {
             return $html;
         }
 
-        $chrome = DesignRepository::chrome();
+        $chrome = DesignRepository::effectiveChrome();
         $header = $this->resolveChromePiece(
             (string) ($page['header_mode'] ?? 'inherit'),
             (string) ($page['header_html'] ?? ''),
@@ -229,13 +238,23 @@ class Compiler
             (string) ($chrome['footer_html'] ?? '')
         );
 
+        $inherits = static fn (string $mode): bool => PageRepository::normalizeMode($mode) === 'inherit';
         if ($hasHeader) {
             $rendered = $header !== '' ? $this->interpolator->render($header, $context) : '';
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);
+            if ($rendered !== '' && $chrome['header_preset'] && $inherits((string) ($page['header_mode'] ?? 'inherit'))) {
+                $this->chromeCss[] = "/* header preset */\n" . ChromeLayouts::headerCss();
+                if (str_contains($rendered, 'sz-hd__toggle')) {
+                    $this->chromeJs[] = "/* header preset */\n" . ChromeLayouts::headerJs();
+                }
+            }
         }
         if ($hasFooter) {
             $rendered = $footer !== '' ? $this->interpolator->render($footer, $context) : '';
             $html = str_replace('<!-- sneeze:footer -->', $rendered, $html);
+            if ($rendered !== '' && $chrome['footer_preset'] && $inherits((string) ($page['footer_mode'] ?? 'inherit'))) {
+                $this->chromeCss[] = "/* footer preset */\n" . ChromeLayouts::footerCss();
+            }
         }
         return $html;
     }
@@ -303,12 +322,15 @@ class Compiler
         $title = (string) ($page['title'] ?? '');
         $seoTitle = trim((string) ($page['seo_title'] ?? '')) ?: $title;
         $siteTitle = (string) Config::get('site_title', 'Sneeze');
+        $ogTitle = trim((string) ($page['og_title'] ?? '')) ?: $seoTitle;
+        $noindex = PageRepository::flag($page['noindex'] ?? false);
 
         return [
             'site' => [
                 'title' => $siteTitle,
                 'home_url' => $home,
                 'web_base' => $webBase,
+                'year' => date('Y'),
             ],
             'page' => [
                 'id' => $page['id'] ?? null,
@@ -317,6 +339,11 @@ class Compiler
                 'seo_title' => $seoTitle,
                 'seo_description' => (string) ($page['seo_description'] ?? ''),
                 'url' => self::pageUrl((string) ($page['slug'] ?? 'index'), $webBase),
+                'og_title' => $ogTitle,
+                'og_image' => trim((string) ($page['og_image'] ?? '')),
+                'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
+                'noindex' => $noindex,
+                'robots' => $noindex ? 'noindex' : '',
             ],
             'pages' => $pages,
             'nav' => NavRepository::build($page, $webBase),
@@ -612,6 +639,11 @@ class Compiler
         };
         $walk($blocks);
 
+        // Preset header/footer styles go after template and block CSS so
+        // page CSS can still override them.
+        array_push($cssParts, ...$this->chromeCss);
+        array_push($jsFoot, ...$this->chromeJs);
+
         if (trim((string) ($page['custom_css'] ?? '')) !== '') {
             $cssParts[] = "/* page */\n" . $page['custom_css'];
         }
@@ -658,8 +690,18 @@ class Compiler
      * @param array<string, mixed> $page
      * @param array{css: string, jsHead: string, jsFoot: string} $assets
      */
-    private function sealDocument(string $html, array $page, array $assets, bool $preview, bool $previewChrome): string
-    {
+    /**
+     * @param array<string, mixed>|null $meta interpolated page context; when given, social and indexing
+     *        tags the template does not already contain are added to <head>
+     */
+    private function sealDocument(
+        string $html,
+        array $page,
+        array $assets,
+        bool $preview,
+        bool $previewChrome,
+        ?array $meta = null
+    ): string {
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
         if (
@@ -673,11 +715,79 @@ class Compiler
         }
         $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview);
         $html = MediaStore::applyToDocument($html, $preview, (string) ($page['slug'] ?? 'index'));
+        if ($meta !== null) {
+            $html = $this->injectHeadMeta($html, $meta, $preview);
+        }
         if ($previewChrome) {
             $html = $this->injectPreviewChrome($html);
         }
         $next = PluginHooks::filter(PluginHooks::COMPILE_HTML, $html, $base);
         return is_string($next) ? $next : $html;
+    }
+
+    /**
+     * Add robots, canonical, Open Graph and Twitter tags to <head>. Runs after the media rewrite so
+     * og:image is never inlined as a data URI. A tag the template already outputs is left alone.
+     *
+     * @param array<string, mixed> $meta
+     */
+    private function injectHeadMeta(string $html, array $meta, bool $preview): string
+    {
+        if (stripos($html, '</head>') === false) {
+            return $html;
+        }
+        $has = static fn (string $attr, string $value): bool => preg_match(
+            '/<(?:meta|link)\b[^>]*\b' . $attr . '\s*=\s*["\']?' . preg_quote($value, '/') . '["\'\s>]/i',
+            $html
+        ) === 1;
+        $esc = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+
+        $canonical = (string) ($meta['canonical'] ?? '');
+        $origin = preg_match('#^(https?://[^/?\#]+)#i', $canonical, $m) ? $m[1] : '';
+        $title = (string) ($meta['og_title'] ?? '');
+        $description = trim((string) ($meta['seo_description'] ?? ''));
+        $image = MediaStore::shareUrl((string) ($meta['og_image'] ?? ''), $preview, $origin);
+
+        $tags = [];
+        if (!empty($meta['noindex']) && !$has('name', 'robots')) {
+            $tags[] = '<meta name="robots" content="noindex">';
+        }
+        if ($canonical !== '' && !$has('rel', 'canonical')) {
+            $tags[] = '<link rel="canonical" href="' . $esc($canonical) . '">';
+        }
+        $og = [
+            'og:type' => 'website',
+            'og:title' => $title,
+            'og:description' => $description,
+            'og:url' => $canonical,
+            'og:image' => $image,
+        ];
+        foreach ($og as $property => $value) {
+            if ($value !== '' && !$has('property', $property)) {
+                $tags[] = '<meta property="' . $property . '" content="' . $esc($value) . '">';
+            }
+        }
+        $twitter = [
+            'twitter:card' => $image !== '' ? 'summary_large_image' : 'summary',
+            'twitter:title' => $title,
+            'twitter:description' => $description,
+            'twitter:image' => $image,
+        ];
+        foreach ($twitter as $name => $value) {
+            if ($value !== '' && !$has('name', $name)) {
+                $tags[] = '<meta name="' . $name . '" content="' . $esc($value) . '">';
+            }
+        }
+        if ($tags === []) {
+            return $html;
+        }
+        // Before the first inline <style>/<script> in <head>, so styles stay last in the head.
+        $headEnd = (int) stripos($html, '</head>');
+        $at = $headEnd;
+        if (preg_match('/<(?:style|script)\b/i', $html, $m, PREG_OFFSET_CAPTURE) && $m[0][1] < $headEnd) {
+            $at = (int) $m[0][1];
+        }
+        return substr($html, 0, $at) . implode("\n", $tags) . "\n" . substr($html, $at);
     }
 
     /**

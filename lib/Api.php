@@ -72,6 +72,18 @@ class Api
 
         $user = Auth::requireAuth();
 
+        if ($uri === '/api/auth/password' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $changed = Auth::changePassword(
+                (int) $user['id'],
+                (string) ($body['current_password'] ?? ''),
+                (string) ($body['new_password'] ?? '')
+            );
+            Auth::audit((int) $user['id'], 'change_password', $changed['username']);
+            Response::json(['ok' => true]);
+        }
+
         if ($uri === '/api/plugins' && $method === 'GET') {
             Response::json(Plugins::listPayload($user['role'] === 'admin'));
         }
@@ -119,16 +131,34 @@ class Api
             Response::json(['settings' => $settings]);
         }
 
+        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/uninstall$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            try {
+                $result = Plugins::uninstall($m[1], !empty($body['force']));
+            } catch (PluginCleanupException $e) {
+                Response::error($e->getMessage(), 409, ['cleanup_failed' => true]);
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'uninstall_plugin', $m[1]);
+            Response::json($result);
+        }
+
         if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
+            $force = in_array((string) ($_GET['force'] ?? ''), ['1', 'true'], true);
             try {
-                Plugins::delete($m[1]);
+                $result = Plugins::delete($m[1], $force);
+            } catch (PluginCleanupException $e) {
+                Response::error($e->getMessage(), 409, ['cleanup_failed' => true]);
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
             Auth::audit((int) $user['id'], 'delete_plugin', $m[1]);
-            Response::json(['ok' => true]);
+            Response::json(['ok' => true] + $result);
         }
 
         if (str_starts_with($uri, '/api/plugin/')) {
@@ -157,6 +187,13 @@ class Api
             (new Publisher())->unpublishPage($page);
             Auth::audit((int) $user['id'], 'archive_page', $page['slug']);
             Response::json(['page' => PageRepository::get($id, false)]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $page = PageRepository::duplicate((int) $m[1]);
+            Auth::audit((int) $user['id'], 'duplicate_page', $page['slug']);
+            Response::json(['page' => $page]);
         }
 
         if (preg_match('#^/api/pages/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
@@ -202,7 +239,8 @@ class Api
 
         if (preg_match('#^/api/pages/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
-            Response::json((new Publisher())->publishPage((int) $m[1], (int) $user['id']));
+            $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
+            Response::json((new Publisher())->publishPage((int) $m[1], (int) $user['id'], $oldSlugAction));
         }
 
         if (preg_match('#^/api/pages/(\d+)/revisions$#', $uri, $m) && $method === 'GET') {
@@ -215,7 +253,8 @@ class Api
 
         if (preg_match('#^/api/pages/(\d+)/revisions/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
-            Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id']));
+            $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
+            Response::json((new Publisher())->restoreRevision((int) $m[1], (int) $m[2], (int) $user['id'], $oldSlugAction));
         }
 
         if ($uri === '/api/publish-all' && $method === 'POST') {
@@ -232,6 +271,12 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             Response::json(['template' => TemplateRepository::save(self::jsonBody())]);
+        }
+
+        if (preg_match('#^/api/templates/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Response::json(['template' => TemplateRepository::duplicate((int) $m[1])]);
         }
 
         if (preg_match('#^/api/templates/(\d+)$#', $uri, $m)) {
@@ -261,6 +306,12 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             Response::json(['block_type' => BlockTypeRepository::save(self::jsonBody())]);
+        }
+
+        if (preg_match('#^/api/block-types/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Response::json(['block_type' => BlockTypeRepository::duplicate((int) $m[1])]);
         }
 
         if (preg_match('#^/api/block-types/(\d+)$#', $uri, $m)) {
@@ -314,6 +365,17 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             Response::json(['chrome' => DesignRepository::saveChrome(self::jsonBody())]);
+        }
+
+        if ($uri === '/api/design/chrome/render' && $method === 'POST') {
+            // Preset settings as editable HTML, for "Switch to custom HTML".
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $layout = ChromeLayouts::normalize(self::jsonBody()['layout'] ?? []);
+            Response::json([
+                'header_html' => ChromeLayouts::renderHeader($layout['header']),
+                'footer_html' => ChromeLayouts::renderFooter($layout['footer']),
+            ]);
         }
 
         if ($uri === '/api/design/tokens' && $method === 'PUT') {
@@ -387,9 +449,13 @@ class Api
             Response::json(['item' => $item]);
         }
 
+        if (preg_match('#^/api/media/(\d+)/usage$#', $uri, $m) && $method === 'GET') {
+            Response::json(['used_on' => MediaStore::usage((int) $m[1])]);
+        }
+
         if (preg_match('#^/api/media/(\d+)$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
-            $media->delete((int) $m[1]);
+            $media->delete((int) $m[1], (bool) (self::jsonBody()['force'] ?? false));
             Auth::audit((int) $user['id'], 'delete_media', $m[1]);
             Response::json(['ok' => true]);
         }
@@ -471,6 +537,15 @@ class Api
             Response::json(['user' => $newUser]);
         }
 
+        if (preg_match('#^/api/users/(\d+)/password$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $target = Auth::resetPassword((int) $user['id'], (int) $m[1], (string) ($body['password'] ?? ''));
+            Auth::audit((int) $user['id'], 'reset_password', $target['username']);
+            Response::json(['ok' => true]);
+        }
+
         if (preg_match('#^/api/users/(\d+)$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -492,11 +567,29 @@ class Api
             Response::json(['ok' => true]);
         }
 
+        if (str_starts_with($uri, '/api/server')) {
+            self::handleServer($method, $uri, $user);
+        }
+
         if ($uri === '/api/settings' && $method === 'GET') {
             Auth::requireAdmin();
             $settings = Config::all();
             $settings['version'] = Version::current();
+            $settings['image_support'] = ImageOptimizer::support();
             Response::json(['settings' => $settings]);
+        }
+
+        if ($uri === '/api/site-files' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(SiteFiles::payload());
+        }
+
+        if ($uri === '/api/site-files' && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $report = SiteFiles::save(self::jsonBody(), new Publisher());
+            Auth::audit((int) $user['id'], 'site_files', implode(', ', array_keys(array_filter($report, static fn ($r) => $r === 'written' || $r === 'removed'))));
+            Response::json(SiteFiles::payload($report));
         }
 
         if ($uri === '/api/settings/browse' && $method === 'GET') {
@@ -548,6 +641,59 @@ class Api
             Response::json($result);
         }
 
+        if ($uri === '/api/backup' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json([
+                'safety_backups' => SiteBackup::safetyBackups(),
+                'max_upload_bytes' => SiteBackup::maxUploadBytes(),
+                'zip_available' => class_exists('ZipArchive'),
+            ]);
+        }
+
+        if ($uri === '/api/backup/download' && $method === 'GET') {
+            Auth::requireAdmin();
+            try {
+                $zipPath = SiteBackup::create();
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage(), 500);
+            }
+            Auth::audit((int) $user['id'], 'download_site_backup');
+            SiteBackup::send($zipPath, SiteBackup::downloadName(), true);
+        }
+
+        if (preg_match('#^/api/backup/safety/([A-Za-z0-9.-]+)$#', $uri, $m) && $method === 'GET') {
+            Auth::requireAdmin();
+            $path = SiteBackup::safetyPath($m[1]);
+            if ($path === null) {
+                Response::error('Not found', 404);
+            }
+            SiteBackup::send($path, $m[1], false);
+        }
+
+        if ($uri === '/api/backup/restore' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $file = $_FILES['file'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                $code = is_array($file) ? (int) ($file['error'] ?? 0) : UPLOAD_ERR_NO_FILE;
+                Response::error(in_array($code, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                    ? 'Backup is larger than this server accepts (PHP upload_max_filesize / post_max_size)'
+                    : 'Choose a backup zip to upload');
+            }
+            if (($_POST['confirm'] ?? '') !== 'restore') {
+                Response::error('Restore not confirmed');
+            }
+            @set_time_limit(0);
+            try {
+                $result = SiteBackup::restore((string) $file['tmp_name']);
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            // User ids in the restored database may belong to someone else: sign in again.
+            Auth::logout();
+            Response::json(['ok' => true, 'relogin' => true] + $result);
+        }
+
         if ($uri === '/api/settings' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -571,10 +717,63 @@ class Api
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
             }
+            if (isset($body['inline_image_max_bytes'])) {
+                Config::set('inline_image_max_bytes', Config::normalizeInlineImageMaxBytes($body['inline_image_max_bytes']));
+            }
+            if (array_key_exists('image_optimize', $body)) {
+                Config::set('image_optimize', (bool) $body['image_optimize']);
+            }
+            if (isset($body['image_max_width'])) {
+                Config::set('image_max_width', Config::normalizeImageMaxWidth($body['image_max_width']));
+            }
             Config::save();
             $settings = Config::all();
             $settings['version'] = Version::current();
+            $settings['image_support'] = ImageOptimizer::support();
             Response::json(['settings' => $settings]);
+        }
+
+        Response::error('Not found', 404);
+    }
+
+    /** Settings → Server rules: the site's .htaccess and its nginx/Caddy/Traefik equivalents. */
+    private static function handleServer(string $method, string $uri, array $user): void
+    {
+        Auth::requireAdmin();
+
+        if ($uri === '/api/server' && $method === 'GET') {
+            Response::json([
+                'htaccess' => ServerConfig::read(),
+                'server' => ServerConfig::serverInfo(),
+                'rules' => ServerConfig::rules(),
+            ]);
+        }
+
+        if ($uri === '/api/server/check' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Response::json(['detection' => ServerConfig::detect()]);
+        }
+
+        if ($uri === '/api/server/rules' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            Response::json(['rules' => ServerConfig::rules((string) ($body['content'] ?? ''))]);
+        }
+
+        $isSave = $uri === '/api/server/htaccess' && $method === 'PUT';
+        $isRestore = $uri === '/api/server/htaccess/restore' && $method === 'POST';
+        if ($isSave || $isRestore) {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            try {
+                $htaccess = $isSave
+                    ? ServerConfig::save((string) ($body['content'] ?? ''))
+                    : ServerConfig::restore((string) ($body['backup'] ?? ''));
+            } catch (InvalidArgumentException | RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], $isSave ? 'save_htaccess' : 'restore_htaccess', $isSave ? '' : (string) ($body['backup'] ?? ''));
+            Response::json(['htaccess' => $htaccess, 'rules' => ServerConfig::rules()]);
         }
 
         Response::error('Not found', 404);
@@ -589,7 +788,7 @@ class Api
 
     private static function navigationPayload(): array
     {
-        $header = DesignRepository::chrome()['header_html'];
+        $header = DesignRepository::effectiveChrome()['header_html'];
         return [
             'navigation' => NavRepository::settings(),
             // The header must loop over {{#each nav}} for these settings to show on the site.

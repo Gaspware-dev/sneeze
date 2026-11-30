@@ -55,7 +55,8 @@ All creative artifacts live in SQLite (`data/sneeze.db`).
 
 - **templates** — full HTML document with `{{slot:content}}`, plus template CSS/JS.
 - **block_types** — reusable definitions: JSON field schema, HTML snippet, optional CSS/JS, slots for children.
-- **pages** — title, slug, template, SEO, page-level CSS/JS, draft/published.
+- **pages** — title, slug, template, SEO, page-level CSS/JS, draft/published. `published_slug` is the slug the live file was written under.
+- **page_redirects** — old slugs of renamed pages that hold a redirect page to the page's current address.
 - **page_blocks** — instances on a page: type, parent, slot, sort order, JSON field data; optional CMS binding.
 - **stylesheets** / **scripts** — global assets concatenated at compile time. Scripts compile as TypeScript.
 - **design_tokens** — JSON map flattened to CSS custom properties.
@@ -84,7 +85,7 @@ On preview and on publish, `Compiler` builds one document:
 8. Inject **one** minified `<script>` immediately before `</body>`. Inline scripts cannot use `defer`/`async` (invalid without `src`), so they never go in `<head>` — including scripts marked “head”, which still run first in the footer bundle.
 9. Normalize markup for [the W3C HTML checker](https://validator.w3.org/): strip empty `class`/`id`/`style`, ensure `alt` on images, require `<!DOCTYPE html>`, drop empty style/script tags.
 10. Rewrite media references. Images at or under the configured byte threshold become `data:` URIs (including CSS `url()`). Larger images and non-images are copied into the asset folder and referenced with a path relative to the HTML file.
-11. **Publish** writes `{slug}.html` (`index` → `index.html`) into the configured site root, atomically, with a backup of the previous file.
+11. **Publish** writes `{slug}.html` (`index` → `index.html`) into the configured site root, atomically, with a backup of the previous file. If the slug changed since the last publish, the old file becomes a `noindex` redirect page to the new address, or is removed when the editor chooses that. Redirects follow later renames, and a page that publishes to an old address takes it over.
 
 Preview skips minification so the iframe stays readable; published files are minified.
 
@@ -96,6 +97,8 @@ Template language (intentionally small, no Composer):
 - `{{slot:name}}` child blocks
 
 Header and footer context also has `pages` (every page that is not archived) and `nav` (the site menu from **Settings → Navigation**). Each `nav` item has `title` (the label override, or the page title), `url`, `current`, `active` (current page or one of its subitems), `has_children`, and `children` (one level of subitems with the same keys). With navigation set to "Show all pages automatically", `nav` lists the same pages as `pages`. Navigation changes reach the live site on the next publish.
+
+The sitewide header and footer are edited in **Design → Header & footer**. Each is either a layout preset or custom HTML. A preset (header: classic, centered, with button, minimal; footer: simple, columns, centered) is rendered by `ChromeLayouts` into the same kind of template, using `{{#each nav}}` for the menu, and its scoped CSS (`sz-hd`, `sz-ft`, `sz-nav` classes) and mobile menu script are added only to pages that show it. Settings live in `site_chrome.layout_json`. Footer text can use `{{site.title}}` and `{{site.year}}`. "Start from the selected layout" copies a preset into the HTML editor as a starting point.
 
 ---
 

@@ -254,7 +254,15 @@ SQL);
         if ($version < 10) {
             self::migrateToV10($pdo);
             $pdo->exec('PRAGMA user_version = 10');
+            $version = 10;
         }
+        if ($version < 11) {
+            self::migrateToV11($pdo);
+            $pdo->exec('PRAGMA user_version = 11');
+        }
+        self::ensurePageSocialColumns($pdo);
+        // Not tied to a user_version step, so it applies whatever order other schema steps land in.
+        self::ensurePublishedSlugs($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
@@ -505,6 +513,85 @@ SQL);
         }
     }
 
+    /**
+     * Header and footer layout presets. Sites still on the stock header or
+     * footer move to the matching preset; edited HTML stays in HTML mode.
+     * Layout settings already saved are kept.
+     */
+    private static function migrateToV11(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(site_chrome)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['layout_json'])) {
+            $pdo->exec("ALTER TABLE site_chrome ADD COLUMN layout_json TEXT NOT NULL DEFAULT ''");
+        }
+
+        $row = $pdo->query('SELECT header_html, footer_html, layout_json FROM site_chrome WHERE id = 1')->fetch();
+        if (!$row || trim((string) $row['layout_json']) !== '') {
+            return;
+        }
+        $header = trim((string) $row['header_html']);
+        $footer = trim((string) $row['footer_html']);
+        $layout = ChromeLayouts::defaults();
+        $stockHeaders = [trim(Seed::defaultHeader()), trim(Seed::legacyHeaderV8())];
+        $layout['header']['source'] = in_array($header, $stockHeaders, true) ? 'preset' : 'html';
+        $layout['footer']['source'] = $footer === trim(Seed::defaultFooter()) ? 'preset' : 'html';
+        $pdo->prepare('UPDATE site_chrome SET layout_json = ? WHERE id = 1')->execute([Json::encode($layout)]);
+    }
+
+    /**
+     * Per-page social and indexing fields. Added by column check rather than a
+     * user_version step, so it is safe to run on every connect and does not
+     * compete with other schema versions.
+     */
+    private static function ensurePageSocialColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        $alters = [
+            'og_title' => "ALTER TABLE pages ADD COLUMN og_title TEXT NOT NULL DEFAULT ''",
+            'og_image' => "ALTER TABLE pages ADD COLUMN og_image TEXT NOT NULL DEFAULT ''",
+            'canonical_url' => "ALTER TABLE pages ADD COLUMN canonical_url TEXT NOT NULL DEFAULT ''",
+            'noindex' => 'ALTER TABLE pages ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
+        ];
+        foreach ($alters as $name => $sql) {
+            if (!isset($cols[$name])) {
+                $pdo->exec($sql);
+            }
+        }
+    }
+
+    /**
+     * pages.published_slug records which slug the live HTML file was written under, so a
+     * renamed page can clean up its old file on the next publish. page_redirects holds old
+     * slugs that keep a small redirect page pointing at the page's current address.
+     * page_id has no foreign key on purpose: unpublishing a deleted page still needs the rows
+     * to remove its redirect files, and Publisher drops them afterwards.
+     */
+    private static function ensurePublishedSlugs(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS page_redirects (
+    slug TEXT PRIMARY KEY,
+    page_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['published_slug'])) {
+            $pdo->exec('ALTER TABLE pages ADD COLUMN published_slug TEXT');
+            // Pages published before this column existed were written under their current slug.
+            $pdo->exec('UPDATE pages SET published_slug = slug WHERE published_at IS NOT NULL AND archived_at IS NULL');
+        }
+    }
+
     private static function tableExists(PDO $pdo, string $table): bool
     {
         $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
@@ -526,6 +613,14 @@ SQL);
             'INSERT INTO plugin_options (plugin_id, option_key, value_json) VALUES (?, ?, ?)
              ON CONFLICT(plugin_id, option_key) DO UPDATE SET value_json = excluded.value_json'
         )->execute([$pluginId, $key, Json::encode($value)]);
+    }
+
+    /**
+     * Drop the shared connection so the database file can be replaced (site restore).
+     */
+    public static function disconnect(): void
+    {
+        self::$pdo = null;
     }
 
     public static function pdo(): PDO
