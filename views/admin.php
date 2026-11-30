@@ -420,6 +420,27 @@ $user = Auth::user();
     </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
+      <h4>From GitHub</h4>
+      <p class="muted">Check GitHub for a newer version and install it here. Nothing installs until you press Install. Runtime data (<code>data/</code>) is preserved.</p>
+      <div class="contact-form__field">
+        <label for="settings-update-channel">Get</label>
+        <select id="settings-update-channel">
+          <option value="stable">Latest stable release</option>
+          <option value="prerelease">Latest release, prereleases included</option>
+          <option value="tag">A specific tag</option>
+        </select>
+      </div>
+      <div class="contact-form__field" id="settings-update-tag-field" hidden>
+        <label for="settings-update-tag">Tag</label>
+        <input type="text" id="settings-update-tag" list="settings-update-tags" placeholder="v2.0.0" autocomplete="off">
+        <datalist id="settings-update-tags"></datalist>
+      </div>
+      <p class="muted" id="settings-update-status" aria-live="polite"></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-update-check">Check for updates</button>
+        <button type="button" class="btn btn--primary" id="btn-update-github" disabled>Install from GitHub</button>
+      </div>
+      <h4 style="margin-top:1.5rem">From a zip</h4>
       <p class="muted">Upload the zip from GitHub <strong>Code → Download ZIP</strong>. Runtime data (<code>data/</code>, database, uploads, backups) is preserved. Requires the PHP <code>zip</code> extension.</p>
       <div class="contact-form__field">
         <label for="settings-update-zip">Package zip</label>

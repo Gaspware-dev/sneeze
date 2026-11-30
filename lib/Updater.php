@@ -36,6 +36,21 @@ class Updater
             Response::error('Zip size out of range');
         }
 
+        return self::applyZip($tmp);
+    }
+
+    /**
+     * Apply a Sneeze package zip already on disk (an upload or a GitHub download).
+     * Preserves data/ entirely and refuses downgrades.
+     *
+     * @return array{version: string, previous_version: string, files_updated: int}
+     */
+    public static function applyZip(string $zipPath): array
+    {
+        if (!class_exists('ZipArchive')) {
+            Response::error('PHP zip extension is required to update Sneeze. Install php-zip.', 500);
+        }
+
         $dataDir = Config::dataDir();
         if (!is_dir($dataDir)) {
             mkdir($dataDir, 0750, true);
@@ -47,7 +62,7 @@ class Updater
 
         try {
             $zip = new ZipArchive();
-            $open = $zip->open($tmp);
+            $open = $zip->open($zipPath);
             if ($open !== true) {
                 Response::error('Could not open zip archive');
             }
