@@ -18,22 +18,61 @@ class DesignRepository
     public static function chrome(): array
     {
         self::ensureChrome();
-        $row = Database::pdo()->query('SELECT header_html, footer_html, updated_at FROM site_chrome WHERE id = 1')->fetch();
+        $row = Database::pdo()->query('SELECT header_html, footer_html, layout_json, updated_at FROM site_chrome WHERE id = 1')->fetch();
+        $layout = ChromeLayouts::normalize(Json::object((string) ($row['layout_json'] ?? '')));
         return [
             'header_html' => (string) ($row['header_html'] ?? ''),
             'footer_html' => (string) ($row['footer_html'] ?? ''),
+            'layout' => $layout,
             'updated_at' => $row['updated_at'] ?? null,
         ];
     }
 
+    /**
+     * The header and footer templates the site actually uses: the preset's
+     * rendering when a piece is in preset mode, otherwise the stored HTML.
+     *
+     * @return array{header_html: string, footer_html: string, header_preset: bool, footer_preset: bool}
+     */
+    public static function effectiveChrome(): array
+    {
+        $chrome = self::chrome();
+        $layout = $chrome['layout'];
+        $headerPreset = $layout['header']['source'] === 'preset';
+        $footerPreset = $layout['footer']['source'] === 'preset';
+        return [
+            'header_html' => $headerPreset ? ChromeLayouts::renderHeader($layout['header']) : $chrome['header_html'],
+            'footer_html' => $footerPreset ? ChromeLayouts::renderFooter($layout['footer']) : $chrome['footer_html'],
+            'header_preset' => $headerPreset,
+            'footer_preset' => $footerPreset,
+        ];
+    }
+
+    /**
+     * Save any of header_html, footer_html and layout. Keys left out keep
+     * their stored value. Writing HTML without a layout switches that piece
+     * to HTML mode, so callers that only know about HTML keep working.
+     */
     public static function saveChrome(array $body): array
     {
-        self::ensureChrome();
+        $current = self::chrome();
+        $layout = array_key_exists('layout', $body)
+            ? ChromeLayouts::normalize($body['layout'])
+            : $current['layout'];
+        if (!array_key_exists('layout', $body)) {
+            if (array_key_exists('header_html', $body)) {
+                $layout['header']['source'] = 'html';
+            }
+            if (array_key_exists('footer_html', $body)) {
+                $layout['footer']['source'] = 'html';
+            }
+        }
         Database::pdo()->prepare(
-            'UPDATE site_chrome SET header_html = ?, footer_html = ?, updated_at = datetime(\'now\') WHERE id = 1'
+            'UPDATE site_chrome SET header_html = ?, footer_html = ?, layout_json = ?, updated_at = datetime(\'now\') WHERE id = 1'
         )->execute([
-            (string) ($body['header_html'] ?? ''),
-            (string) ($body['footer_html'] ?? ''),
+            array_key_exists('header_html', $body) ? (string) $body['header_html'] : $current['header_html'],
+            array_key_exists('footer_html', $body) ? (string) $body['footer_html'] : $current['footer_html'],
+            Json::encode($layout),
         ]);
         return self::chrome();
     }
@@ -52,10 +91,14 @@ class DesignRepository
         if ($nextHeader === $current['header_html'] && $nextFooter === $current['footer_html']) {
             return;
         }
-        self::saveChrome([
-            'header_html' => $nextHeader,
-            'footer_html' => $nextFooter,
-        ]);
+        $save = [];
+        if ($nextHeader !== $current['header_html']) {
+            $save['header_html'] = $nextHeader;
+        }
+        if ($nextFooter !== $current['footer_html']) {
+            $save['footer_html'] = $nextFooter;
+        }
+        self::saveChrome($save);
     }
 
     public static function tokens(): array

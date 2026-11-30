@@ -97,6 +97,8 @@ Template language (intentionally small, no Composer):
 
 Header and footer context also has `pages` (every page that is not archived) and `nav` (the site menu from **Settings → Navigation**). Each `nav` item has `title` (the label override, or the page title), `url`, `current`, `active` (current page or one of its subitems), `has_children`, and `children` (one level of subitems with the same keys). With navigation set to "Show all pages automatically", `nav` lists the same pages as `pages`. Navigation changes reach the live site on the next publish.
 
+The sitewide header and footer are edited in **Design → Header & footer**. Each is either a layout preset or custom HTML. A preset (header: classic, centered, with button, minimal; footer: simple, columns, centered) is rendered by `ChromeLayouts` into the same kind of template, using `{{#each nav}}` for the menu, and its scoped CSS (`sz-hd`, `sz-ft`, `sz-nav` classes) and mobile menu script are added only to pages that show it. Settings live in `site_chrome.layout_json`. Footer text can use `{{site.title}}` and `{{site.year}}`. "Start from the selected layout" copies a preset into the HTML editor as a starting point.
+
 ---
 
 ## Headless CMS (cached)

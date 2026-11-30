@@ -254,6 +254,11 @@ SQL);
         if ($version < 10) {
             self::migrateToV10($pdo);
             $pdo->exec('PRAGMA user_version = 10');
+            $version = 10;
+        }
+        if ($version < 11) {
+            self::migrateToV11($pdo);
+            $pdo->exec('PRAGMA user_version = 11');
         }
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
@@ -503,6 +508,34 @@ SQL);
                     ->execute([str_replace($legacy, Seed::navCss(), $css), $row['id']]);
             }
         }
+    }
+
+    /**
+     * Header and footer layout presets. Sites still on the stock header or
+     * footer move to the matching preset; edited HTML stays in HTML mode.
+     * Layout settings already saved are kept.
+     */
+    private static function migrateToV11(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(site_chrome)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['layout_json'])) {
+            $pdo->exec("ALTER TABLE site_chrome ADD COLUMN layout_json TEXT NOT NULL DEFAULT ''");
+        }
+
+        $row = $pdo->query('SELECT header_html, footer_html, layout_json FROM site_chrome WHERE id = 1')->fetch();
+        if (!$row || trim((string) $row['layout_json']) !== '') {
+            return;
+        }
+        $header = trim((string) $row['header_html']);
+        $footer = trim((string) $row['footer_html']);
+        $layout = ChromeLayouts::defaults();
+        $stockHeaders = [trim(Seed::defaultHeader()), trim(Seed::legacyHeaderV8())];
+        $layout['header']['source'] = in_array($header, $stockHeaders, true) ? 'preset' : 'html';
+        $layout['footer']['source'] = $footer === trim(Seed::defaultFooter()) ? 'preset' : 'html';
+        $pdo->prepare('UPDATE site_chrome SET layout_json = ? WHERE id = 1')->execute([Json::encode($layout)]);
     }
 
     private static function tableExists(PDO $pdo, string $table): bool

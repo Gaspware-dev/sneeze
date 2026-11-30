@@ -6,6 +6,12 @@ class Compiler
 {
     private Interpolator $interpolator;
 
+    /** @var list<string> Preset header/footer CSS used by the page being compiled. */
+    private array $chromeCss = [];
+
+    /** @var list<string> Preset header/footer JS used by the page being compiled. */
+    private array $chromeJs = [];
+
     public function __construct(?Interpolator $interpolator = null)
     {
         $this->interpolator = $interpolator ?? new Interpolator();
@@ -211,13 +217,15 @@ class Compiler
      */
     private function injectChrome(string $html, array $page, array $context): string
     {
+        $this->chromeCss = [];
+        $this->chromeJs = [];
         $hasHeader = str_contains($html, '<!-- sneeze:header -->');
         $hasFooter = str_contains($html, '<!-- sneeze:footer -->');
         if (!$hasHeader && !$hasFooter) {
             return $html;
         }
 
-        $chrome = DesignRepository::chrome();
+        $chrome = DesignRepository::effectiveChrome();
         $header = $this->resolveChromePiece(
             (string) ($page['header_mode'] ?? 'inherit'),
             (string) ($page['header_html'] ?? ''),
@@ -229,13 +237,23 @@ class Compiler
             (string) ($chrome['footer_html'] ?? '')
         );
 
+        $inherits = static fn (string $mode): bool => PageRepository::normalizeMode($mode) === 'inherit';
         if ($hasHeader) {
             $rendered = $header !== '' ? $this->interpolator->render($header, $context) : '';
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);
+            if ($rendered !== '' && $chrome['header_preset'] && $inherits((string) ($page['header_mode'] ?? 'inherit'))) {
+                $this->chromeCss[] = "/* header preset */\n" . ChromeLayouts::headerCss();
+                if (str_contains($rendered, 'sz-hd__toggle')) {
+                    $this->chromeJs[] = "/* header preset */\n" . ChromeLayouts::headerJs();
+                }
+            }
         }
         if ($hasFooter) {
             $rendered = $footer !== '' ? $this->interpolator->render($footer, $context) : '';
             $html = str_replace('<!-- sneeze:footer -->', $rendered, $html);
+            if ($rendered !== '' && $chrome['footer_preset'] && $inherits((string) ($page['footer_mode'] ?? 'inherit'))) {
+                $this->chromeCss[] = "/* footer preset */\n" . ChromeLayouts::footerCss();
+            }
         }
         return $html;
     }
@@ -309,6 +327,7 @@ class Compiler
                 'title' => $siteTitle,
                 'home_url' => $home,
                 'web_base' => $webBase,
+                'year' => date('Y'),
             ],
             'page' => [
                 'id' => $page['id'] ?? null,
@@ -611,6 +630,11 @@ class Compiler
             }
         };
         $walk($blocks);
+
+        // Preset header/footer styles go after template and block CSS so
+        // page CSS can still override them.
+        array_push($cssParts, ...$this->chromeCss);
+        array_push($jsFoot, ...$this->chromeJs);
 
         if (trim((string) ($page['custom_css'] ?? '')) !== '') {
             $cssParts[] = "/* page */\n" . $page['custom_css'];
