@@ -8,6 +8,8 @@ class Publisher
     public const OLD_SLUG_REDIRECT = 'redirect';
     /** A renamed page removes the file at its old address. */
     public const OLD_SLUG_DELETE = 'delete';
+    /** Most entries listSiteFiles() returns before it asks for a narrower folder. */
+    public const MAX_LISTED = 20000;
 
     public static function oldSlugAction(mixed $value): string
     {
@@ -214,6 +216,15 @@ class Publisher
         return Deployer::auto('publish', $userId);
     }
 
+    /**
+     * Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json from the current site,
+     * running their plugin hooks. For plugins that publish content outside the page tree.
+     */
+    public function refreshSiteFiles(): void
+    {
+        $this->writeSitemap('refresh');
+    }
+
     private function writeSitemap(string $scope): void
     {
         $entries = [];
@@ -411,6 +422,74 @@ class Publisher
         $this->backup($relativePath, $full);
         if (!unlink($full)) {
             Response::error('Failed to remove published file', 500);
+        }
+    }
+
+    /**
+     * Files and folders directly under a folder of the site root (or all below it when
+     * $recursive). Skips dotfiles and symlinks. A folder that does not exist is empty.
+     *
+     * @return list<array{path: string, name: string, type: 'file'|'dir', size: int|null, modified: int}>
+     */
+    public function listSiteFiles(string $relativePath = '', bool $recursive = false): array
+    {
+        $root = realpath(Config::siteRoot());
+        if ($root === false) {
+            throw new PluginException('Invalid path');
+        }
+        $relative = trim(str_replace('\\', '/', $relativePath), '/');
+        $dir = $root;
+        if ($relative !== '') {
+            $full = $this->siteFile($relative);
+            if ($full === null || is_link($full) || !is_dir($full)) {
+                return [];
+            }
+            $dir = realpath($full);
+            if ($dir === false || ($dir !== $root && !str_starts_with($dir, $root . DIRECTORY_SEPARATOR))) {
+                throw new PluginException('Path traversal denied');
+            }
+        }
+        $out = [];
+        $this->collectSiteFiles($dir, $relative, $recursive, $out);
+        usort($out, static fn (array $a, array $b): int => strcmp($a['path'], $b['path']));
+        return $out;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $out
+     */
+    private function collectSiteFiles(string $dir, string $relative, bool $recursive, array &$out): void
+    {
+        $names = scandir($dir);
+        if ($names === false) {
+            return;
+        }
+        foreach ($names as $name) {
+            if ($name === '.' || $name === '..' || $name[0] === '.') {
+                continue;
+            }
+            $full = $dir . DIRECTORY_SEPARATOR . $name;
+            if (is_link($full)) {
+                continue;
+            }
+            $path = $relative === '' ? $name : $relative . '/' . $name;
+            $isDir = is_dir($full);
+            if (!$isDir && !is_file($full)) {
+                continue;
+            }
+            if (count($out) >= self::MAX_LISTED) {
+                throw new PluginException('Too many files to list; list a narrower folder');
+            }
+            $out[] = [
+                'path' => $path,
+                'name' => $name,
+                'type' => $isDir ? 'dir' : 'file',
+                'size' => $isDir ? null : (int) filesize($full),
+                'modified' => (int) filemtime($full),
+            ];
+            if ($isDir && $recursive) {
+                $this->collectSiteFiles($full, $path, true, $out);
+            }
         }
     }
 
