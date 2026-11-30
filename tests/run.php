@@ -489,6 +489,75 @@ expectRejected(
 );
 expect('archived publish wrote nothing', is_file($siteRoot . '/hidden.html'), false);
 
+// Revision browser and rollback
+$rollPage = PageRepository::create([
+    'title' => 'Rollback v1',
+    'slug' => 'rollback-test',
+    'template_id' => $home['template_id'],
+]);
+$rollId = (int) $rollPage['id'];
+expect('no revisions before publish', PageRepository::revisions($rollId), []);
+(new Publisher())->publishPage($rollId);
+$firstLive = file_get_contents($siteRoot . '/rollback-test.html') ?: '';
+expectContains('rollback v1 live', $firstLive, 'Rollback v1');
+PageRepository::update($rollId, ['title' => 'Rollback v2']);
+(new Publisher())->publishPage($rollId);
+$secondLive = file_get_contents($siteRoot . '/rollback-test.html') ?: '';
+expectContains('rollback v2 live', $secondLive, 'Rollback v2');
+
+$revs = PageRepository::revisions($rollId);
+expect('two revisions listed', count($revs), 2);
+expect('revisions newest first', $revs[0]['id'] > $revs[1]['id'], true);
+expect('revision list omits html', array_key_exists('html', $revs[0]), false);
+expect('revision bytes', $revs[0]['bytes'], strlen($secondLive));
+expect('revision page id', $revs[1]['page_id'], $rollId);
+$oldRev = PageRepository::revision($rollId, $revs[1]['id']);
+expect('revision html matches first publish', $oldRev['html'], $firstLive);
+
+$rolled = (new Publisher())->restoreRevision($rollId, $revs[1]['id'], null);
+expect('rollback ok', $rolled['ok'], true);
+expect('rollback path', $rolled['path'], 'rollback-test.html');
+expect('rollback restored id', $rolled['restored_revision'], $revs[1]['id']);
+expect('rollback writes snapshot', file_get_contents($siteRoot . '/rollback-test.html'), $firstLive);
+expect('rollback adds a revision', count($rolled['revisions']), 3);
+expect('rollback revision is newest', PageRepository::revision($rollId, $rolled['revisions'][0]['id'])['html'], $firstLive);
+expect('rollback keeps draft', PageRepository::get($rollId, false)['title'], 'Rollback v2');
+expect('rollback marks published', $rolled['page']['status'], 'published');
+$rollBackups = glob(Config::dataDir() . '/backups/rollback-test.html/*.html') ?: [];
+expect('rollback keeps a backup', count($rollBackups) >= 1, true);
+$auditStmt = Database::pdo()->prepare("SELECT target_path FROM audit_log WHERE action = 'rollback' ORDER BY id DESC LIMIT 1");
+$auditStmt->execute();
+expect('rollback audited', $auditStmt->fetchColumn(), 'rollback-test.html#' . $revs[1]['id']);
+$auditStmt->closeCursor();
+unset($auditStmt);
+
+$undo = (new Publisher())->restoreRevision($rollId, $revs[0]['id'], null);
+expect('rollback can be undone', file_get_contents($siteRoot . '/rollback-test.html'), $secondLive);
+expect('undo adds a revision', count($undo['revisions']), 4);
+
+expectRejected(
+    'revision from another page rejected',
+    $installDir,
+    'PageRepository::revision(' . (int) $home['id'] . ', ' . (int) $revs[0]['id'] . ');',
+    'Revision not found'
+);
+expectRejected(
+    'rollback to another page revision rejected',
+    $installDir,
+    '(new Publisher())->restoreRevision(' . (int) $home['id'] . ', ' . (int) $revs[0]['id'] . ');',
+    'Revision not found'
+);
+expect('foreign rollback left home alone', str_contains(file_get_contents($siteRoot . '/index.html') ?: '', 'Rollback v'), false);
+expectRejected(
+    'rollback archived rejected',
+    $installDir,
+    '(new Publisher())->restoreRevision(' . (int) $hidden['id'] . ', ' . (int) $revs[0]['id'] . ');',
+    'Restore this page before rolling back'
+);
+expectRejected('revisions missing page', $installDir, 'PageRepository::revisions(999999);', 'Page not found');
+$hostApi->deletePage($rollId);
+expect('delete drops revisions', (int) Database::pdo()->query('SELECT COUNT(*) FROM page_revisions WHERE page_id = ' . $rollId)->fetchColumn(), 0);
+
 $withJs = (new Compiler())->compilePage((int) $home['id'], false, [
     'custom_js' => "const greet = (name: string): string => `ok`;\nconsole.log(greet('a'));\n",
 ]);
