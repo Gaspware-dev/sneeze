@@ -3,6 +3,7 @@ import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fie
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
+import { bindBackups, loadBackups } from './backup.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -1990,6 +1991,7 @@ function bindSettings() {
     }
   });
   bindGitHubUpdates(toast);
+  bindBackups(toast);
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
     const input = document.getElementById('settings-update-zip');
     const file = input?.files?.[0];
@@ -2062,6 +2064,7 @@ async function loadSettings() {
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
+  loadBackups();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
 }
 

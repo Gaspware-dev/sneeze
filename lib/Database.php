@@ -528,6 +528,14 @@ SQL);
         )->execute([$pluginId, $key, Json::encode($value)]);
     }
 
+    /**
+     * Drop the shared connection so the database file can be replaced (site restore).
+     */
+    public static function disconnect(): void
+    {
+        self::$pdo = null;
+    }
+
     public static function pdo(): PDO
     {
         if (self::$pdo === null) {

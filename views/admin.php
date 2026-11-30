@@ -425,6 +425,28 @@ $user = Auth::user();
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
     </section>
+    <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
+      <h3>Backup &amp; restore</h3>
+      <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
+      <div class="contact-form__actions">
+        <a class="btn btn--primary" id="backup-download" href="#" download>Download backup</a>
+      </div>
+      <h4 style="margin-top:1.5rem">Restore from a backup</h4>
+      <p class="muted">This replaces everything in the studio with the backup. A safety backup of the current site is saved first and listed below. <span id="backup-upload-limit"></span></p>
+      <div class="contact-form__field">
+        <label for="backup-restore-zip">Backup zip</label>
+        <input type="file" id="backup-restore-zip" accept=".zip,application/zip">
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-backup-restore">Restore backup</button>
+      </div>
+      <p class="contact-form__status hidden" id="backup-status" role="status" aria-live="polite"></p>
+      <div id="backup-safety" hidden>
+        <h4 style="margin-top:1.5rem">Safety backups</h4>
+        <p class="muted">Taken automatically before each restore. The last 5 are kept.</p>
+        <ul class="backup-safety-list" id="backup-safety-list" style="padding-left:1.25rem"></ul>
+      </div>
+    </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>

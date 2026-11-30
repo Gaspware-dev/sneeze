@@ -548,6 +548,59 @@ class Api
             Response::json($result);
         }
 
+        if ($uri === '/api/backup' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json([
+                'safety_backups' => SiteBackup::safetyBackups(),
+                'max_upload_bytes' => SiteBackup::maxUploadBytes(),
+                'zip_available' => class_exists('ZipArchive'),
+            ]);
+        }
+
+        if ($uri === '/api/backup/download' && $method === 'GET') {
+            Auth::requireAdmin();
+            try {
+                $zipPath = SiteBackup::create();
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage(), 500);
+            }
+            Auth::audit((int) $user['id'], 'download_site_backup');
+            SiteBackup::send($zipPath, SiteBackup::downloadName(), true);
+        }
+
+        if (preg_match('#^/api/backup/safety/([A-Za-z0-9.-]+)$#', $uri, $m) && $method === 'GET') {
+            Auth::requireAdmin();
+            $path = SiteBackup::safetyPath($m[1]);
+            if ($path === null) {
+                Response::error('Not found', 404);
+            }
+            SiteBackup::send($path, $m[1], false);
+        }
+
+        if ($uri === '/api/backup/restore' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $file = $_FILES['file'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                $code = is_array($file) ? (int) ($file['error'] ?? 0) : UPLOAD_ERR_NO_FILE;
+                Response::error(in_array($code, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                    ? 'Backup is larger than this server accepts (PHP upload_max_filesize / post_max_size)'
+                    : 'Choose a backup zip to upload');
+            }
+            if (($_POST['confirm'] ?? '') !== 'restore') {
+                Response::error('Restore not confirmed');
+            }
+            @set_time_limit(0);
+            try {
+                $result = SiteBackup::restore((string) $file['tmp_name']);
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            // User ids in the restored database may belong to someone else: sign in again.
+            Auth::logout();
+            Response::json(['ok' => true, 'relogin' => true] + $result);
+        }
+
         if ($uri === '/api/settings' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
