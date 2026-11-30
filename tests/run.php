@@ -709,7 +709,23 @@ expect('no revisions before publish', PageRepository::revisions($rollId), []);
 (new Publisher())->publishPage($rollId);
 $firstLive = file_get_contents($siteRoot . '/rollback-test.html') ?: '';
 expectContains('rollback v1 live', $firstLive, 'Rollback v1');
-PageRepository::update($rollId, ['title' => 'Rollback v2']);
+$quoteNode = fn (string $text): array => [
+    'block_type_id' => (int) $quoteType['id'],
+    'slot' => 'content',
+    'data' => ['quote' => $text],
+    'children' => [],
+];
+PageRepository::update($rollId, ['blocks' => [$quoteNode('<p>First words</p>')]]);
+(new Publisher())->publishPage($rollId);
+// Re-read the v1 file after the block was added.
+$firstLive = file_get_contents($siteRoot . '/rollback-test.html') ?: '';
+expectContains('rollback v1 has block', $firstLive, 'First words');
+Database::pdo()->exec("DELETE FROM page_revisions WHERE page_id = $rollId AND id < (SELECT MAX(id) FROM page_revisions WHERE page_id = $rollId)");
+PageRepository::update($rollId, [
+    'title' => 'Rollback v2',
+    'seo_description' => 'Second description',
+    'blocks' => [$quoteNode('<p>Second words</p>'), $quoteNode('<p>Extra block</p>')],
+]);
 (new Publisher())->publishPage($rollId);
 $secondLive = file_get_contents($siteRoot . '/rollback-test.html') ?: '';
 expectContains('rollback v2 live', $secondLive, 'Rollback v2');
@@ -722,6 +738,11 @@ expect('revision bytes', $revs[0]['bytes'], strlen($secondLive));
 expect('revision page id', $revs[1]['page_id'], $rollId);
 $oldRev = PageRepository::revision($rollId, $revs[1]['id']);
 expect('revision html matches first publish', $oldRev['html'], $firstLive);
+expect('revision lists saved draft', $revs[1]['has_draft'], true);
+expect('revision snapshot title', $oldRev['snapshot']['page']['title'] ?? null, 'Rollback v1');
+expect('revision snapshot blocks', count($oldRev['snapshot']['blocks'] ?? []), 1);
+expect('revision snapshot has no block ids', array_key_exists('id', $oldRev['snapshot']['blocks'][0] ?? []), false);
+expect('revision snapshot keeps no slug', array_key_exists('slug', $oldRev['snapshot']['page'] ?? []), false);
 
 $rolled = (new Publisher())->restoreRevision($rollId, $revs[1]['id'], null);
 expect('rollback ok', $rolled['ok'], true);
@@ -730,7 +751,15 @@ expect('rollback restored id', $rolled['restored_revision'], $revs[1]['id']);
 expect('rollback writes snapshot', file_get_contents($siteRoot . '/rollback-test.html'), $firstLive);
 expect('rollback adds a revision', count($rolled['revisions']), 3);
 expect('rollback revision is newest', PageRepository::revision($rollId, $rolled['revisions'][0]['id'])['html'], $firstLive);
-expect('rollback keeps draft', PageRepository::get($rollId, false)['title'], 'Rollback v2');
+expect('rollback reports draft restored', $rolled['draft_restored'], true);
+expect('rollback skipped nothing', $rolled['skipped_blocks'], 0);
+$rolledPage = PageRepository::get($rollId);
+expect('rollback restores draft title', $rolledPage['title'], 'Rollback v1');
+expect('rollback restores draft settings', $rolledPage['seo_description'], '');
+expect('rollback restores block count', count($rolledPage['blocks']), 1);
+expectContains('rollback restores block data', $rolledPage['blocks'][0]['data']['quote'] ?? '', 'First words');
+expect('rollback keeps slug', $rolledPage['slug'], 'rollback-test');
+expect('rollback revision keeps draft', PageRepository::revisions($rollId)[0]['has_draft'], true);
 expect('rollback marks published', $rolled['page']['status'], 'published');
 $rollBackups = glob(Config::dataDir() . '/backups/rollback-test.html/*.html') ?: [];
 expect('rollback keeps a backup', count($rollBackups) >= 1, true);
@@ -743,6 +772,60 @@ unset($auditStmt);
 $undo = (new Publisher())->restoreRevision($rollId, $revs[0]['id'], null);
 expect('rollback can be undone', file_get_contents($siteRoot . '/rollback-test.html'), $secondLive);
 expect('undo adds a revision', count($undo['revisions']), 4);
+expect('undo restores newer draft', PageRepository::get($rollId, false)['title'], 'Rollback v2');
+expect('undo restores newer blocks', count(PageRepository::get($rollId)['blocks']), 2);
+
+// Publishing after a rollback keeps the rolled-back content instead of the old draft.
+(new Publisher())->restoreRevision($rollId, $revs[1]['id'], null);
+(new Publisher())->publishPage($rollId);
+$republished = file_get_contents($siteRoot . '/rollback-test.html') ?: '';
+expectContains('republish keeps rollback', $republished, 'First words');
+expect('republish drops newer block', str_contains($republished, 'Extra block'), false);
+
+// Revisions from before drafts were saved only restore the live HTML.
+$legacyId = (int) PageRepository::revisions($rollId)[2]['id'];
+Database::pdo()->exec("UPDATE page_revisions SET snapshot_json = NULL WHERE id = $legacyId");
+expect('legacy revision has no draft', PageRepository::revision($rollId, $legacyId)['has_draft'], false);
+expect('legacy revision snapshot null', PageRepository::revision($rollId, $legacyId)['snapshot'], null);
+$legacyHtml = PageRepository::revision($rollId, $legacyId)['html'];
+$legacyRoll = (new Publisher())->restoreRevision($rollId, $legacyId, null);
+expect('legacy rollback leaves draft', $legacyRoll['draft_restored'], false);
+expect('legacy rollback writes html', file_get_contents($siteRoot . '/rollback-test.html'), $legacyHtml);
+expect('legacy rollback keeps draft title', PageRepository::get($rollId, false)['title'], 'Rollback v1');
+expect('legacy rollback revision has no draft', $legacyRoll['revisions'][0]['has_draft'], false);
+
+// Blocks whose type was deleted after publishing are left out of the restored draft.
+$tempType = BlockTypeRepository::save([
+    'name' => 'Rollback temp',
+    'slug' => 'rollback-temp',
+    'schema' => ['fields' => [['name' => 'text', 'type' => 'text']]],
+    'html' => '<p class="temp">{{text}}</p>',
+]);
+PageRepository::update($rollId, ['blocks' => [
+    $quoteNode('<p>Kept quote</p>'),
+    ['block_type_id' => (int) $tempType['id'], 'slot' => 'content', 'data' => ['text' => 'Gone'], 'children' => []],
+]]);
+(new Publisher())->publishPage($rollId);
+$tempRevId = (int) PageRepository::revisions($rollId)[0]['id'];
+PageRepository::update($rollId, ['blocks' => [$quoteNode('<p>Later</p>')]]);
+BlockTypeRepository::delete((int) $tempType['id']);
+$skipRoll = (new Publisher())->restoreRevision($rollId, $tempRevId, null);
+expect('deleted type reported', $skipRoll['skipped_blocks'], 1);
+$skipBlocks = PageRepository::get($rollId)['blocks'];
+expect('deleted type block left out', count($skipBlocks), 1);
+expectContains('other blocks restored', $skipBlocks[0]['data']['quote'] ?? '', 'Kept quote');
+
+// Upgrading a v9 database adds the snapshot column and keeps existing revisions as HTML-only.
+$revCount = count(PageRepository::revisions($rollId));
+Database::pdo()->exec('ALTER TABLE page_revisions DROP COLUMN snapshot_json');
+Database::pdo()->exec('PRAGMA user_version = 9');
+remigrate();
+$revCols = array_column(Database::pdo()->query('PRAGMA table_info(page_revisions)')->fetchAll(), 'name');
+expect('upgrade adds snapshot column', in_array('snapshot_json', $revCols, true), true);
+expect('upgrade sets schema version 10', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 10);
+$upgradedRevs = PageRepository::revisions($rollId);
+expect('upgrade keeps revisions', count($upgradedRevs), $revCount);
+expect('upgraded revisions are html only', $upgradedRevs[0]['has_draft'], false);
 
 expectRejected(
     'revision from another page rejected',
@@ -951,6 +1034,33 @@ $repoPlugins = dirname(__DIR__) . '/plugins/example';
 $parsedExample = PluginManifest::parse($repoPlugins);
 expect('plugin asset uri kept', Plugins::normalizeUri('/plugin-assets/example/panel.js', '/plugin-assets/example/panel.js'), '/plugin-assets/example/panel.js');
 expect('subdir api uri stripped', Plugins::normalizeUri('/sneeze/api/plugins', '/sneeze/index.php'), '/api/plugins');
+
+// Admin URLs must never start with "//" (a protocol-relative URL to host "login").
+$savedScript = $_SERVER['SCRIPT_NAME'] ?? null;
+foreach ([
+    'root index' => ['/index.php', '', '/login', '/', '/assets'],
+    'root router' => ['/router.php', '', '/login', '/', '/assets'],
+    'relative script' => ['index.php', '', '/login', '/', '/assets'],
+    'windows root' => ['\\index.php', '', '/login', '/', '/assets'],
+    'windows subfolder' => ['\\sneeze\\index.php', '/sneeze', '/sneeze/login', '/sneeze/', '/sneeze/assets'],
+    'subfolder' => ['/sneeze/index.php', '/sneeze', '/sneeze/login', '/sneeze/', '/sneeze/assets'],
+    'nested subfolder' => ['/site/sneeze/index.php', '/site/sneeze', '/site/sneeze/login', '/site/sneeze/', '/site/sneeze/assets'],
+] as $auCase => [$auScript, $auBase, $auLogin, $auHome, $auAssets]) {
+    $_SERVER['SCRIPT_NAME'] = $auScript;
+    expect("admin base path {$auCase}", Config::sneezeBasePath(), $auBase);
+    expect("admin login url {$auCase}", Config::adminUrl('login'), $auLogin);
+    expect("admin login url leading slash {$auCase}", Config::adminUrl('/login'), $auLogin);
+    expect("admin home url {$auCase}", Config::adminUrl(), $auHome);
+    expect("admin asset base {$auCase}", Config::adminUrl('assets'), $auAssets);
+    expect("admin url not protocol-relative {$auCase}", str_starts_with(Config::adminUrl('login'), '//'), false);
+}
+unset($auScript, $auBase, $auLogin, $auHome, $auAssets, $auCase);
+if ($savedScript === null) {
+    unset($_SERVER['SCRIPT_NAME']);
+} else {
+    $_SERVER['SCRIPT_NAME'] = $savedScript;
+}
+expect('index.php has no hand-built base joins', str_contains((string) file_get_contents(dirname(__DIR__) . '/index.php'), "?: '/') . '/"), false);
 expect('example manifest id', $parsedExample['id'], 'example');
 expect('example manifest api', $parsedExample['api'], PluginApi::VERSION);
 $exampleTone = null;

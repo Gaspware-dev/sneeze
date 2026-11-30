@@ -60,8 +60,7 @@ if (str_starts_with($uri, '/api/')) {
     exit;
 }
 
-$base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
-$assetBase = ($base === '' ? '' : $base) . '/assets';
+$assetBase = Config::adminUrl('assets');
 $title = Config::get('site_title', 'Sneeze Admin');
 
 if (!Config::isSetupComplete()) {
@@ -71,7 +70,7 @@ if (!Config::isSetupComplete()) {
 
 if ($uri === '/login') {
     if (Auth::user()) {
-        header('Location: ' . ($base ?: '/') . '/');
+        header('Location: ' . Config::adminUrl());
         exit;
     }
     require __DIR__ . '/views/login.php';
@@ -79,7 +78,7 @@ if ($uri === '/login') {
 }
 
 if (!Auth::user()) {
-    header('Location: ' . ($base ?: '/') . '/login');
+    header('Location: ' . Config::adminUrl('login'));
     exit;
 }
 

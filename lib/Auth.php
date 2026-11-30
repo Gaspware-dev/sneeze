@@ -34,7 +34,7 @@ class Auth
     private static function cookiePath(): string
     {
         $script = $_SERVER['SCRIPT_NAME'] ?? '/index.php';
-        $dir = str_replace('\\', '/', dirname($script));
+        $dir = dirname(str_replace('\\', '/', $script));
         if ($dir === '/' || $dir === '.') {
             return '/';
         }

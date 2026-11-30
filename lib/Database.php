@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS page_revisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
     html TEXT NOT NULL,
+    snapshot_json TEXT,
     created_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )
@@ -445,6 +446,21 @@ SQL);
         self::putPluginOption($pdo, 'cms', 'entries', $entries);
         self::putPluginOption($pdo, 'cms', 'next_post_id', $maxPostId > 0 ? $maxPostId + 1 : 1);
         self::putPluginOption($pdo, 'cms', 'next_source_id', $maxSourceId > 0 ? $maxSourceId + 1 : 1);
+    }
+
+    /**
+     * Publish snapshots also keep the page's draft (settings and block tree) so a
+     * rollback can restore it. Older revisions keep a NULL snapshot.
+     */
+    private static function migrateToV10(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(page_revisions)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['snapshot_json'])) {
+            $pdo->exec('ALTER TABLE page_revisions ADD COLUMN snapshot_json TEXT');
+        }
     }
 
     private static function migrateToV8(PDO $pdo): void

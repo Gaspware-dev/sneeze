@@ -30,9 +30,10 @@ class Publisher
     }
 
     /**
-     * Roll a page's live file back to an earlier published snapshot. The snapshot HTML is
-     * written as-is (no recompile), and a new revision records the rollback so it can be undone.
-     * The page's draft blocks are left untouched.
+     * Roll a page back to an earlier published snapshot. The snapshot HTML is written as-is
+     * (no recompile), and a new revision records the rollback so it can be undone. When the
+     * revision kept its draft, the page settings and block tree are restored too, so the next
+     * publish keeps the rollback; older revisions without one leave the draft untouched.
      */
     public function restoreRevision(int $pageId, int $revisionId, ?int $userId = null): array
     {
@@ -41,9 +42,15 @@ class Publisher
             Response::error('Restore this page before rolling back');
         }
         $revision = PageRepository::revision($pageId, $revisionId);
+        $snapshot = $revision['snapshot'];
+        $skipped = 0;
+        if (is_array($snapshot)) {
+            $skipped = PageRepository::restoreDraft($pageId, $snapshot);
+            $snapshot = PageRepository::draftSnapshot($pageId);
+        }
         $relative = Compiler::outputPath((string) $page['slug']);
         $this->writeSiteFile($relative, $revision['html']);
-        PageRepository::addRevision($pageId, $revision['html'], $userId);
+        PageRepository::addRevision($pageId, $revision['html'], $userId, $snapshot);
         PageRepository::markPublished($pageId);
         $this->writeSitemap('rollback');
         Auth::audit($userId ?? 0, 'rollback', $relative . '#' . $revisionId);
@@ -52,6 +59,8 @@ class Publisher
             'path' => $relative,
             'url' => Compiler::pageUrl((string) $page['slug']),
             'restored_revision' => $revisionId,
+            'draft_restored' => $snapshot !== null,
+            'skipped_blocks' => $skipped,
             'page' => PageRepository::get($pageId, false),
             'revisions' => PageRepository::revisions($pageId),
         ];
@@ -121,7 +130,7 @@ class Publisher
         $html = (new Compiler())->compilePage($pageId, false);
         $relative = Compiler::outputPath((string) $page['slug']);
         $this->writeSiteFile($relative, $html);
-        PageRepository::addRevision($pageId, $html, $userId);
+        PageRepository::addRevision($pageId, $html, $userId, PageRepository::draftSnapshot($pageId));
         PageRepository::markPublished($pageId);
         Auth::audit($userId ?? 0, 'publish', $relative);
         $result = [

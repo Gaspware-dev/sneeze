@@ -455,11 +455,24 @@ class PageRepository
         )->execute([$id]);
     }
 
-    public static function addRevision(int $pageId, string $html, ?int $userId): void
+    /** Page settings a publish snapshot keeps. The slug is left out: a rollback writes to the current path. */
+    private const SNAPSHOT_FIELDS = [
+        'title', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
+        'header_mode', 'footer_mode', 'header_html', 'footer_html',
+        'disabled_stylesheet_ids', 'disabled_script_ids',
+    ];
+
+    /**
+     * Record a published version. $snapshot is the draft that produced the HTML (see draftSnapshot());
+     * null means the revision can only restore the live HTML.
+     *
+     * @param array<string, mixed>|null $snapshot
+     */
+    public static function addRevision(int $pageId, string $html, ?int $userId, ?array $snapshot = null): void
     {
         Database::pdo()->prepare(
-            'INSERT INTO page_revisions (page_id, html, created_by) VALUES (?, ?, ?)'
-        )->execute([$pageId, $html, $userId]);
+            'INSERT INTO page_revisions (page_id, html, snapshot_json, created_by) VALUES (?, ?, ?, ?)'
+        )->execute([$pageId, $html, $snapshot === null ? null : Json::encode($snapshot), $userId]);
 
         $keep = Database::pdo()->prepare(
             'SELECT id FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 30'
@@ -477,6 +490,93 @@ class PageRepository
     }
 
     /**
+     * The page's current draft: its settings and block tree, without database ids.
+     *
+     * @return array{version: int, page: array<string, mixed>, blocks: list<array<string, mixed>>}
+     */
+    public static function draftSnapshot(int $pageId): array
+    {
+        $page = self::get($pageId, true);
+        $fields = [];
+        foreach (self::SNAPSHOT_FIELDS as $field) {
+            $fields[$field] = $page[$field] ?? null;
+        }
+        $strip = function (array $nodes) use (&$strip): array {
+            $out = [];
+            foreach ($nodes as $node) {
+                $out[] = [
+                    'block_type_id' => (int) $node['block_type_id'],
+                    'slot' => (string) $node['slot'],
+                    'data' => $node['data'],
+                    'children' => $strip($node['children'] ?? []),
+                ];
+            }
+            return $out;
+        };
+        return ['version' => 1, 'page' => $fields, 'blocks' => $strip($page['blocks'] ?? [])];
+    }
+
+    /**
+     * Replace the page's draft with a snapshot from draftSnapshot(). Blocks whose type has since
+     * been deleted are dropped with their children, and a deleted template keeps the current one.
+     *
+     * @param array<string, mixed> $snapshot
+     * @return int number of blocks that could not be restored
+     */
+    public static function restoreDraft(int $pageId, array $snapshot): int
+    {
+        $typeIds = array_map('intval', Database::pdo()->query('SELECT id FROM block_types')->fetchAll(PDO::FETCH_COLUMN));
+        $known = array_flip($typeIds);
+        $skipped = 0;
+        $count = function (array $nodes) use (&$count): int {
+            $n = 0;
+            foreach ($nodes as $node) {
+                $n += 1 + (is_array($node['children'] ?? null) ? $count($node['children']) : 0);
+            }
+            return $n;
+        };
+        $filter = function (array $nodes) use (&$filter, &$skipped, $known, $count): array {
+            $out = [];
+            foreach ($nodes as $node) {
+                if (!is_array($node)) {
+                    continue;
+                }
+                $children = is_array($node['children'] ?? null) ? $node['children'] : [];
+                if (!isset($known[(int) ($node['block_type_id'] ?? 0)])) {
+                    $skipped += 1 + $count($children);
+                    continue;
+                }
+                $out[] = [
+                    'block_type_id' => (int) $node['block_type_id'],
+                    'slot' => (string) ($node['slot'] ?? 'content'),
+                    'data' => is_array($node['data'] ?? null) ? $node['data'] : [],
+                    'children' => $filter($children),
+                ];
+            }
+            return $out;
+        };
+        $blocks = $filter(is_array($snapshot['blocks'] ?? null) ? $snapshot['blocks'] : []);
+
+        $fields = is_array($snapshot['page'] ?? null) ? $snapshot['page'] : [];
+        $body = [];
+        foreach (self::SNAPSHOT_FIELDS as $field) {
+            if (array_key_exists($field, $fields) && $fields[$field] !== null) {
+                $body[$field] = $fields[$field];
+            }
+        }
+        if (isset($body['template_id'])) {
+            $tpl = Database::pdo()->prepare('SELECT id FROM templates WHERE id = ?');
+            $tpl->execute([(int) $body['template_id']]);
+            if (!$tpl->fetch()) {
+                unset($body['template_id']);
+            }
+        }
+        $body['blocks'] = $blocks;
+        self::update($pageId, $body);
+        return $skipped;
+    }
+
+    /**
      * Published snapshots for a page, newest first, without their HTML.
      *
      * @return list<array<string, mixed>>
@@ -485,7 +585,8 @@ class PageRepository
     {
         self::get($pageId, false);
         $stmt = Database::pdo()->prepare(
-            'SELECT r.id, r.page_id, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes, u.username AS created_by_name
+            'SELECT r.id, r.page_id, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes,
+                    r.snapshot_json IS NOT NULL AS has_draft, u.username AS created_by_name
              FROM page_revisions r
              LEFT JOIN users u ON u.id = r.created_by
              WHERE r.page_id = ?
@@ -500,14 +601,15 @@ class PageRepository
     }
 
     /**
-     * One published snapshot, including its HTML. 404 when it does not belong to the page.
+     * One published snapshot, including its HTML and saved draft (null for older revisions). 404 when it does not belong to the page.
      *
      * @return array<string, mixed>
      */
     public static function revision(int $pageId, int $revisionId): array
     {
         $stmt = Database::pdo()->prepare(
-            'SELECT r.id, r.page_id, r.html, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes, u.username AS created_by_name
+            'SELECT r.id, r.page_id, r.html, r.snapshot_json, r.created_by, r.created_at, LENGTH(CAST(r.html AS BLOB)) AS bytes,
+                    r.snapshot_json IS NOT NULL AS has_draft, u.username AS created_by_name
              FROM page_revisions r
              LEFT JOIN users u ON u.id = r.created_by
              WHERE r.id = ? AND r.page_id = ?'
@@ -519,6 +621,7 @@ class PageRepository
         }
         $revision = self::formatRevision($row);
         $revision['html'] = (string) $row['html'];
+        $revision['snapshot'] = $row['snapshot_json'] !== null ? Json::object($row['snapshot_json']) : null;
         return $revision;
     }
 
@@ -535,6 +638,7 @@ class PageRepository
             'created_by_name' => $row['created_by_name'] !== null ? (string) $row['created_by_name'] : null,
             'created_at' => (string) $row['created_at'],
             'bytes' => (int) $row['bytes'],
+            'has_draft' => (bool) $row['has_draft'],
         ];
     }
 }
