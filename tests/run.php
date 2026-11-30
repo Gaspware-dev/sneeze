@@ -608,6 +608,89 @@ expectRejected(
 );
 expect('archived publish wrote nothing', is_file($siteRoot . '/hidden.html'), false);
 
+// Renamed pages: the old address redirects or is removed on the next publish
+$renamed = PageRepository::create([
+    'title' => 'Moving page',
+    'slug' => 'old-name',
+    'template_id' => $home['template_id'],
+]);
+$renamedId = (int) $renamed['id'];
+expect('new page has no published slug', $renamed['published_slug'], null);
+(new Publisher())->publishPage($renamedId);
+expect('published slug recorded', PageRepository::get($renamedId, false)['published_slug'], 'old-name');
+$afterRename = PageRepository::update($renamedId, ['slug' => 'new-name']);
+expect('rename keeps old file until publish', is_file($siteRoot . '/old-name.html'), true);
+expect('rename keeps published slug', $afterRename['published_slug'], 'old-name');
+$movedPublish = (new Publisher())->publishPage($renamedId);
+expect('renamed page written', is_file($siteRoot . '/new-name.html'), true);
+expect('rename reports redirect', $movedPublish['moved'], ['from' => 'old-name.html', 'action' => 'redirect']);
+$redirectHtml = file_get_contents($siteRoot . '/old-name.html') ?: '';
+expectContains('redirect refreshes to new address', $redirectHtml, 'url=new-name.html');
+expectContains('redirect is noindex', $redirectHtml, '<meta name="robots" content="noindex">');
+expectContains('redirect has canonical', $redirectHtml, 'rel="canonical"');
+expect('redirect is not the old page', str_contains($redirectHtml, 'site-main'), false);
+expect('redirect recorded', Publisher::redirectSlugs($renamedId), ['old-name']);
+expect('published slug follows rename', PageRepository::get($renamedId, false)['published_slug'], 'new-name');
+$samePublish = (new Publisher())->publishPage($renamedId);
+expect('unchanged slug reports nothing', $samePublish['moved'], null);
+
+PageRepository::update($renamedId, ['slug' => 'newest-name']);
+$deletePublish = (new Publisher())->publishPage($renamedId, null, Publisher::OLD_SLUG_DELETE);
+expect('rename reports delete', $deletePublish['moved'], ['from' => 'new-name.html', 'action' => 'delete']);
+expect('delete removes old file', is_file($siteRoot . '/new-name.html'), false);
+expect('deleted old file backed up', count(glob(Config::dataDir() . '/backups/new-name.html/*.html') ?: []) >= 1, true);
+expectContains('older redirect follows to newest address', file_get_contents($siteRoot . '/old-name.html') ?: '', 'url=newest-name.html');
+expect('only old redirect kept', Publisher::redirectSlugs($renamedId), ['old-name']);
+expect('unknown action means redirect', Publisher::oldSlugAction('nonsense'), Publisher::OLD_SLUG_REDIRECT);
+
+$hostApi->archivePage($renamedId);
+expect('archive removes renamed file', is_file($siteRoot . '/newest-name.html'), false);
+expect('archive removes redirect file', is_file($siteRoot . '/old-name.html'), false);
+expect('archive clears published slug', PageRepository::get($renamedId, false)['published_slug'], null);
+expect('archive keeps redirect rows', Publisher::redirectSlugs($renamedId), ['old-name']);
+$hostApi->restorePage($renamedId);
+(new Publisher())->publishPage($renamedId);
+expectContains('republish restores redirect', file_get_contents($siteRoot . '/old-name.html') ?: '', 'url=newest-name.html');
+
+$claimer = PageRepository::create([
+    'title' => 'Claims old address',
+    'slug' => 'old-name',
+    'template_id' => $home['template_id'],
+]);
+(new Publisher())->publishPage((int) $claimer['id']);
+expectContains('new page takes over old address', file_get_contents($siteRoot . '/old-name.html') ?: '', 'Claims old address');
+expect('taken redirect dropped', Publisher::redirectSlugs($renamedId), []);
+(new Publisher())->publishAll(null);
+expectContains('publish all leaves claimed address alone', file_get_contents($siteRoot . '/old-name.html') ?: '', 'Claims old address');
+
+// Page A renamed in draft, page B publishes to A's old address before A republishes.
+$swapA = PageRepository::create(['title' => 'Swap A', 'slug' => 'swap-a', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $swapA['id']);
+PageRepository::update((int) $swapA['id'], ['slug' => 'swap-a2']);
+$swapB = PageRepository::create(['title' => 'Swap B', 'slug' => 'swap-a', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $swapB['id']);
+$swapResult = (new Publisher())->publishPage((int) $swapA['id']);
+expect('taken old address reported', $swapResult['moved'], ['from' => 'swap-a.html', 'action' => 'taken']);
+expectContains('taken old address keeps other page', file_get_contents($siteRoot . '/swap-a.html') ?: '', 'Swap B');
+
+// Unpublishing a page renamed in draft removes the file it is live under, not the new slug.
+$draftRename = PageRepository::create(['title' => 'Draft rename', 'slug' => 'live-here', 'template_id' => $home['template_id']]);
+(new Publisher())->publishPage((int) $draftRename['id']);
+PageRepository::update((int) $draftRename['id'], ['slug' => 'not-yet']);
+$hostApi->archivePage((int) $draftRename['id']);
+expect('archive removes live file after draft rename', is_file($siteRoot . '/live-here.html'), false);
+
+PageRepository::update($renamedId, ['slug' => 'final-name']);
+(new Publisher())->publishPage($renamedId);
+expect('redirect written before delete', is_file($siteRoot . '/newest-name.html'), true);
+$hostApi->deletePage($renamedId);
+expect('delete removes renamed page file', is_file($siteRoot . '/final-name.html'), false);
+expect('delete removes redirect file', is_file($siteRoot . '/newest-name.html'), false);
+expect('delete drops redirect rows', Publisher::redirectSlugs($renamedId), []);
+foreach ([(int) $claimer['id'], (int) $swapA['id'], (int) $swapB['id'], (int) $draftRename['id']] as $cleanupId) {
+    $hostApi->deletePage($cleanupId);
+}
+
 // Revision browser and rollback
 $rollPage = PageRepository::create([
     'title' => 'Rollback v1',
@@ -837,6 +920,28 @@ expect('single script tag', substr_count(strtolower($mediaPublish), '<script>'),
 expect('no stylesheet link', preg_match('/<link\b[^>]*stylesheet/i', $mediaPublish) === 1, false);
 expect('no external script', preg_match('/<script\b[^>]*\bsrc=/i', $mediaPublish) === 1, false);
 expect('publish has no studio url', str_contains($mediaPublish, 'api/media/file/'), false);
+
+// Media usage: deleting a file pages still use needs confirmation
+$usedFile = addMediaFile($largeBytes, 'used.png', 'image/png');
+$unusedFile = addMediaFile($largeBytes, 'unused.png', 'image/png');
+$usagePage = PageRepository::create(['title' => 'Uses media', 'slug' => 'uses-media', 'template_id' => $home['template_id']]);
+PageRepository::update((int) $usagePage['id'], ['custom_css' => 'body{background:url(' . $usedFile['path'] . ')}']);
+$draftUsage = MediaStore::usage((int) $usedFile['id']);
+expect('usage finds draft page', array_column($draftUsage, 'slug'), ['uses-media']);
+expect('usage draft only before publish', [$draftUsage[0]['draft'], $draftUsage[0]['live']], [true, false]);
+expect('unused file has no usage', MediaStore::usage((int) $unusedFile['id']), []);
+(new Publisher())->publishPage((int) $usagePage['id']);
+expect('usage sees live page', MediaStore::usage((int) $usedFile['id'])[0]['live'] ?? null, true);
+PageRepository::update((int) $usagePage['id'], ['custom_css' => '']);
+$liveOnly = MediaStore::usage((int) $usedFile['id']);
+expect('usage keeps live-only page', [$liveOnly[0]['draft'] ?? null, $liveOnly[0]['live'] ?? null], [false, true]);
+expectRejected('delete used media rejected', $installDir, '(new MediaStore())->delete(' . (int) $usedFile['id'] . ');', 'Used on: Uses media');
+expect('rejected delete keeps published copy', is_file(MediaStore::publishedAbs($usedFile['storage_key'])), true);
+(new MediaStore())->delete((int) $unusedFile['id']);
+expect('unused media deletes without force', (int) Database::pdo()->query('SELECT COUNT(*) FROM media WHERE id = ' . (int) $unusedFile['id'])->fetchColumn(), 0);
+(new MediaStore())->delete((int) $usedFile['id'], true);
+expect('forced delete removes published copy', is_file(MediaStore::publishedAbs($usedFile['storage_key'])), false);
+$hostApi->deletePage((int) $usagePage['id']);
 
 if (class_exists('ZipArchive')) {
     $pkgRoot = $installDir . '/pkg-src';

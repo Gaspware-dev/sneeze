@@ -255,6 +255,8 @@ SQL);
             self::migrateToV10($pdo);
             $pdo->exec('PRAGMA user_version = 10');
         }
+        // Not tied to a user_version step, so it applies whatever order other schema steps land in.
+        self::ensurePublishedSlugs($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
@@ -502,6 +504,33 @@ SQL);
                 $pdo->prepare('UPDATE templates SET css = ? WHERE id = ?')
                     ->execute([str_replace($legacy, Seed::navCss(), $css), $row['id']]);
             }
+        }
+    }
+
+    /**
+     * pages.published_slug records which slug the live HTML file was written under, so a
+     * renamed page can clean up its old file on the next publish. page_redirects holds old
+     * slugs that keep a small redirect page pointing at the page's current address.
+     * page_id has no foreign key on purpose: unpublishing a deleted page still needs the rows
+     * to remove its redirect files, and Publisher drops them afterwards.
+     */
+    private static function ensurePublishedSlugs(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS page_redirects (
+    slug TEXT PRIMARY KEY,
+    page_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)
+SQL);
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['published_slug'])) {
+            $pdo->exec('ALTER TABLE pages ADD COLUMN published_slug TEXT');
+            // Pages published before this column existed were written under their current slug.
+            $pdo->exec('UPDATE pages SET published_slug = slug WHERE published_at IS NOT NULL AND archived_at IS NULL');
         }
     }
 

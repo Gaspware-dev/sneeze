@@ -131,7 +131,8 @@ return true;
 - **Global CSS/JS** — Design stylesheets and scripts, with per-page excludes
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
 - **Backup on publish** — previous files copied to `sneeze/data/backups/`
-- **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder
+- **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder. Click a file to see which pages use it; deleting a file that live or draft pages use asks for confirmation first
+- **Renamed pages** — after changing a published page's slug, the next publish asks whether to leave a small redirect page at the old address (the default, and what Publish all does) or remove the old file
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
 - **SEO** — each published page includes its title and meta description

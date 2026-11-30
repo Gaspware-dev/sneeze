@@ -536,6 +536,33 @@ $user = Auth::user();
     </div>
   </dialog>
 
+  <dialog class="contact-modal" id="modal-old-slug">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">This page has a new address</h2>
+      <p class="contact-modal__lead">It is live at <code id="old-slug-from"></code> and will now publish to <code id="old-slug-to"></code>. What should happen to the old address?</p>
+      <p class="muted">A redirect keeps old links and bookmarks working and sends visitors to the new address. Removing it makes the old address show your server's not found page.</p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-old-slug-delete">Remove the old page</button>
+        <button type="button" class="btn btn--primary" id="btn-old-slug-redirect">Leave a redirect</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-media-detail">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title" id="media-detail-name"></h2>
+      <div class="media-detail__preview" id="media-detail-preview"></div>
+      <p class="muted" id="media-detail-meta"></p>
+      <h3 class="media-detail__heading">Used on</h3>
+      <ul class="media-detail__usage" id="media-detail-usage"></ul>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-media-delete">Delete file</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog class="contact-modal contact-modal--wide" id="modal-media-pick">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>

@@ -57,6 +57,8 @@ class PageRepository
         $row['footer_html'] = (string) ($row['footer_html'] ?? '');
         $row['disabled_stylesheet_ids'] = self::idList($row['disabled_stylesheet_ids'] ?? '[]');
         $row['disabled_script_ids'] = self::idList($row['disabled_script_ids'] ?? '[]');
+        $publishedSlug = $row['published_slug'] ?? null;
+        $row['published_slug'] = ($publishedSlug === null || $publishedSlug === '') ? null : (string) $publishedSlug;
         $archived = $row['archived_at'] ?? null;
         $row['archived_at'] = ($archived === null || $archived === '') ? null : (string) $archived;
         return $row;

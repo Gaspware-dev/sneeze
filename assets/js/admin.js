@@ -1129,19 +1129,67 @@ async function deleteCurrentPage() {
   }
 }
 
+function pageFile(slug) {
+  return !slug || slug === 'index' ? 'index.html' : `${slug}.html`;
+}
+
+/**
+ * When the slug changed since the page was last published, ask what to do with the old
+ * address. Resolves to 'redirect', 'delete', or null when the person closes the dialog.
+ */
+function askOldSlugAction(page) {
+  const from = page?.published_slug;
+  if (!from || from === page.slug) return Promise.resolve('redirect');
+  const dialog = document.getElementById('modal-old-slug');
+  document.getElementById('old-slug-from').textContent = pageFile(from);
+  document.getElementById('old-slug-to').textContent = pageFile(page.slug);
+  return new Promise((resolve) => {
+    let choice = null;
+    const pick = (value) => () => {
+      choice = value;
+      dialog.close();
+    };
+    const redirectBtn = document.getElementById('btn-old-slug-redirect');
+    const deleteBtn = document.getElementById('btn-old-slug-delete');
+    const onRedirect = pick('redirect');
+    const onDelete = pick('delete');
+    redirectBtn.addEventListener('click', onRedirect);
+    deleteBtn.addEventListener('click', onDelete);
+    dialog.addEventListener('close', () => {
+      redirectBtn.removeEventListener('click', onRedirect);
+      deleteBtn.removeEventListener('click', onDelete);
+      resolve(choice);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
+function movedMessage(moved) {
+  if (!moved) return '';
+  if (moved.action === 'redirect') return ` ${moved.from} now redirects here.`;
+  if (moved.action === 'delete') return ` ${moved.from} was removed.`;
+  return ` ${moved.from} now belongs to another page and was left alone.`;
+}
+
 async function publishPage() {
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
+  const oldSlugAction = await askOldSlugAction(state.page);
+  if (!oldSlugAction) return;
   try {
-    const data = await api(`api/pages/${state.page.id}/publish`, { method: 'POST' });
+    const data = await api(`api/pages/${state.page.id}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ old_slug_action: oldSlugAction }),
+    });
     state.page.status = 'published';
     state.page.archived_at = null;
+    state.page.published_slug = data.page?.published_slug ?? state.page.slug;
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
     live.href = data.url;
     live.classList.remove('hidden');
-    showStatus(toast, `Published to ${data.path}`);
+    showStatus(toast, `Published to ${data.path}.${movedMessage(data.moved)}`);
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -1247,12 +1295,17 @@ async function rollBackToSelected() {
     ? `Put the version published ${when} back on the live site and in the editor? Unpublished changes to this page's draft will be replaced.`
     : `Put the version published ${when} back on the live site? This version was published before drafts were saved with each publish, so your draft stays as it is and publishing again replaces this rollback.`;
   if (!window.confirm(question)) return;
+  const oldSlugAction = await askOldSlugAction(state.page);
+  if (!oldSlugAction) return;
   const restoreBtn = document.getElementById('btn-history-restore');
   restoreBtn.disabled = true;
   // A pending autosave would write the old draft back over the restored one.
   if (rev.has_draft) clearTimeout(state.saveTimer);
   try {
-    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/restore`, { method: 'POST' });
+    const data = await api(`api/pages/${revisionHistory.pageId}/revisions/${id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ old_slug_action: oldSlugAction }),
+    });
     revisionHistory.revisions = data.revisions || [];
     if (data.draft_restored) {
       // The server replaced the draft, so drop local edits and reload the editor from it.
@@ -1260,6 +1313,7 @@ async function rollBackToSelected() {
       await openPage(revisionHistory.pageId);
     }
     state.page.status = 'published';
+    state.page.published_slug = data.page?.published_slug ?? state.page.slug;
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
@@ -1270,7 +1324,7 @@ async function rollBackToSelected() {
     let message = `Rolled back ${data.path} to the version from ${when}`;
     if (data.draft_restored) message += ', draft included';
     if (data.skipped_blocks) message += ` (${data.skipped_blocks} block${data.skipped_blocks === 1 ? '' : 's'} of a deleted type left out)`;
-    showStatus(toast, message);
+    showStatus(toast, `${message}.${movedMessage(data.moved)}`);
   } catch (e) {
     restoreBtn.disabled = false;
     showStatus(toast, e.message, true);
@@ -1607,6 +1661,7 @@ function bindDesign() {
 }
 
 function bindMedia() {
+  document.getElementById('btn-media-delete').addEventListener('click', deleteMediaItem);
   document.getElementById('media-upload').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1643,10 +1698,74 @@ async function fillMediaGrid(grid, picking, items) {
       if (picking && state.mediaPicker) {
         state.mediaPicker(item.path || item.url);
         document.getElementById('modal-media-pick').close();
+      } else if (!picking) {
+        openMediaDetail(item);
       }
     });
     grid.appendChild(div);
   });
+}
+
+const mediaDetail = { item: null, usedOn: null, token: 0 };
+
+async function openMediaDetail(item) {
+  const token = ++mediaDetail.token;
+  mediaDetail.item = item;
+  mediaDetail.usedOn = null;
+  document.getElementById('media-detail-name').textContent = item.filename;
+  document.getElementById('media-detail-preview').innerHTML = item.mime?.startsWith('image/')
+    ? `<img src="${escapeAttr(item.url)}" alt="">`
+    : '';
+  document.getElementById('media-detail-meta').textContent =
+    `${item.mime} · ${formatBytes(item.size)} · ${item.published ? 'on the site' : 'not published yet'}`;
+  const usage = document.getElementById('media-detail-usage');
+  usage.innerHTML = '<li class="muted">Checking pages…</li>';
+  const deleteBtn = document.getElementById('btn-media-delete');
+  deleteBtn.disabled = true;
+  document.getElementById('modal-media-detail').showModal();
+  try {
+    const data = await api(`api/media/${item.id}/usage`);
+    if (token !== mediaDetail.token) return;
+    mediaDetail.usedOn = data.used_on || [];
+    renderMediaUsage(usage, mediaDetail.usedOn);
+  } catch (e) {
+    if (token !== mediaDetail.token) return;
+    usage.innerHTML = `<li class="muted">${escapeHtml(e.message)}</li>`;
+  }
+  deleteBtn.disabled = false;
+}
+
+function renderMediaUsage(list, usedOn) {
+  if (!usedOn.length) {
+    list.innerHTML = '<li class="muted">No pages use this file.</li>';
+    return;
+  }
+  list.innerHTML = usedOn.map((page) => {
+    const where = page.live && page.draft ? 'live and in the draft' : page.live ? 'live page only' : 'draft only';
+    return `<li>${escapeHtml(page.title)} <span class="muted">(${escapeHtml(pageFile(page.slug))}, ${where})</span></li>`;
+  }).join('');
+}
+
+async function deleteMediaItem() {
+  const item = mediaDetail.item;
+  if (!item) return;
+  const usedOn = mediaDetail.usedOn;
+  let message = `Delete ${item.filename}? This cannot be undone.`;
+  if (usedOn === null) {
+    message = `Delete ${item.filename}? Sneeze could not check which pages use it. This cannot be undone.`;
+  } else if (usedOn.length) {
+    const titles = usedOn.map((page) => page.title).join(', ');
+    message = `${item.filename} is used on: ${titles}. Deleting it breaks the image or link on those pages, including the live site. Delete it anyway?`;
+  }
+  if (!window.confirm(message)) return;
+  try {
+    await api(`api/media/${item.id}`, { method: 'DELETE', body: JSON.stringify({ force: usedOn === null || usedOn.length > 0 }) });
+    document.getElementById('modal-media-detail').close();
+    showStatus(toast, `Deleted ${item.filename}`);
+    await loadMedia();
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
 }
 
 function bindUsers() {
