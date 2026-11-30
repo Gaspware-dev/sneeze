@@ -140,7 +140,7 @@ async function init() {
     ]);
     if (state.pages[0]) await openPage(state.pages[0].id);
   } catch (e) {
-    window.location.href = 'login';
+    window.location.href = apiUrl('login');
   }
 }
 
@@ -174,7 +174,7 @@ function bindShell() {
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
     await api('api/auth/logout', { method: 'POST' });
-    window.location.href = 'login';
+    window.location.href = apiUrl('login');
   });
 
   document.getElementById('workspace-nav').addEventListener('click', (e) => {

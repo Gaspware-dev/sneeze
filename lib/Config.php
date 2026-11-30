@@ -131,11 +131,21 @@ class Config
     public static function sneezeBasePath(): string
     {
         $script = $_SERVER['SCRIPT_NAME'] ?? '/sneeze/index.php';
-        $dir = str_replace('\\', '/', dirname($script));
+        $dir = dirname(str_replace('\\', '/', $script));
         if ($dir === '/' || $dir === '.' || $dir === '') {
             return '';
         }
         return rtrim($dir, '/');
+    }
+
+    /**
+     * URL path to a page of the Sneeze app itself, e.g. adminUrl('login').
+     * Always a single leading slash, so the app at the site root yields
+     * "/login" and never "//login" (which browsers read as a host name).
+     */
+    public static function adminUrl(string $path = ''): string
+    {
+        return self::sneezeBasePath() . '/' . ltrim($path, '/');
     }
 
     public static function sneezeOrigin(): string
@@ -190,7 +200,7 @@ class Config
     public static function detectWebBase(): string
     {
         $script = $_SERVER['SCRIPT_NAME'] ?? '/sneeze/index.php';
-        $dir = str_replace('\\', '/', dirname($script));
+        $dir = dirname(str_replace('\\', '/', $script));
         $dir = rtrim($dir, '/');
         if (str_ends_with($dir, '/sneeze')) {
             $base = substr($dir, 0, -strlen('/sneeze'));

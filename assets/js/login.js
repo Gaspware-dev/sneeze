@@ -1,4 +1,4 @@
-import { api, setCsrf, showStatus } from './api.js';
+import { api, apiUrl, setCsrf, showStatus } from './api.js';
 
 const form = document.getElementById('login-form');
 const statusEl = document.getElementById('login-status');
@@ -15,7 +15,7 @@ form.addEventListener('submit', async (e) => {
       }),
     });
     setCsrf(data.csrf);
-    window.location.href = '.';
+    window.location.href = apiUrl('');
   } catch (err) {
     showStatus(statusEl, err.message, true);
   }
