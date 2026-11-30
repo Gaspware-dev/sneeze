@@ -1551,6 +1551,10 @@ expect('og:image not inlined', str_contains($socialHtml, 'content="data:'), fals
 expect('og:image copied to site', is_file(MediaStore::publishedAbs($large['storage_key'])), true);
 expect('meta tags before style', strpos($socialHtml, 'og:title') < strpos($socialHtml, '<style'), true);
 $socialSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+$socialRev = PageRepository::revisions((int) $social['id'])[0] ?? [];
+$socialSnap = PageRepository::revision((int) $social['id'], (int) ($socialRev['id'] ?? 0))['snapshot']['page'] ?? [];
+expect('snapshot keeps noindex', $socialSnap['noindex'] ?? null, true);
+expect('snapshot keeps canonical', $socialSnap['canonical_url'] ?? null, 'https://example.com/social-page.html');
 expect('noindex page left out of sitemap', str_contains($socialSitemap, 'social-page'), false);
 expectContains('sitemap keeps home', $socialSitemap, 'index.html');
 

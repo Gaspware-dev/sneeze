@@ -503,6 +503,7 @@ class PageRepository
         'title', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
         'header_mode', 'footer_mode', 'header_html', 'footer_html',
         'disabled_stylesheet_ids', 'disabled_script_ids',
+        'og_title', 'og_image', 'canonical_url', 'noindex',
     ];
 
     /**
