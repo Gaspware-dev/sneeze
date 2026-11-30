@@ -131,6 +131,7 @@ return true;
 - **Global CSS/JS** — Design stylesheets and scripts, with per-page excludes
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
 - **Backup on publish** — previous files copied to `sneeze/data/backups/`
+- **Site backup & restore** — Settings → Backup & restore downloads one zip with a consistent snapshot of `sneeze.db` plus studio uploads and thumbnails. Restoring validates the zip (allowed paths only, SQLite integrity check, schema not newer than this install, at least one admin), saves a safety backup of the current site to `sneeze/data/site-backups/` (last 5 kept), swaps the files in, runs migrations, and signs you out. Published HTML, plugin code and `config.json` are not included: run Publish all after restoring
 - **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
@@ -203,6 +204,8 @@ Preview uses the same compiler without minifying, plus selection chrome, and kee
 ## Data
 
 SQLite file: `sneeze/data/sneeze.db`. It holds users, pages, blocks, templates, design tokens, global CSS/JS, media metadata, CMS cache, audit log, and settings (publish folder, asset folder, inline threshold, site title). The file is created on first request. `data/config.json` is a bootstrap copy updated whenever settings are saved; after startup the database wins.
+
+To back the studio up, use Settings → Backup & restore rather than copying `sneeze.db` while Sneeze is running.
 
 ## Tests
 

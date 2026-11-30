@@ -2027,6 +2027,104 @@ expect('template og:title not duplicated', substr_count($ownHtml, 'property="og:
 expectContains('template uses og_title context', $ownHtml, 'content="Social Page | custom"');
 expect('template canonical not duplicated', substr_count($ownHtml, 'rel="canonical"'), 1);
 
+// Site backup and restore
+if ((int) Database::pdo()->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn() === 0) {
+    Database::pdo()->prepare('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)')
+        ->execute(['backup-admin', password_hash('secret-pass', PASSWORD_DEFAULT), 'admin']);
+}
+$backupMedia = addMediaFile('backup-bytes', 'backup.txt', 'text/plain');
+$backupHomeId = (int) Database::pdo()->query("SELECT id FROM pages WHERE slug = 'index'")->fetchColumn();
+Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['Before backup', $backupHomeId]);
+$backupZip = SiteBackup::create();
+$zipCheck = new ZipArchive();
+$zipCheck->open($backupZip);
+$backupManifest = json_decode((string) $zipCheck->getFromName('manifest.json'), true);
+expect('backup manifest format', $backupManifest['format'] ?? null, SiteBackup::FORMAT);
+expect('backup manifest schema', $backupManifest['schema_version'] ?? null, (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn());
+expect('backup has database', $zipCheck->locateName('sneeze.db') !== false, true);
+expect('backup has upload', $zipCheck->getFromName('uploads/' . $backupMedia['storage_key']), 'backup-bytes');
+$zipCheck->close();
+
+$homeTitle = static fn () => (string) Database::pdo()->query("SELECT title FROM pages WHERE id = {$backupHomeId}")->fetchColumn();
+Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['After backup', $backupHomeId]);
+@unlink(MediaStore::draftAbs($backupMedia['storage_key']));
+file_put_contents(Config::draftUploadDir() . '/stray.txt', 'stray');
+
+$restored = SiteBackup::restore($backupZip);
+expect('restore brings back page title', $homeTitle(), 'Before backup');
+expect('restore brings back upload', (string) @file_get_contents(MediaStore::draftAbs($backupMedia['storage_key'])), 'backup-bytes');
+expect('restore replaces uploads folder', is_file(Config::draftUploadDir() . '/stray.txt'), false);
+expect('restore reports pages', $restored['pages'] > 0, true);
+expect('restore logs audit', (int) Database::pdo()->query("SELECT COUNT(*) FROM audit_log WHERE action = 'restore_site_backup'")->fetchColumn(), 1);
+$safety = SiteBackup::safetyBackups();
+expect('safety backup listed', $safety[0]['name'] ?? null, $restored['safety_backup']);
+expect('safety backup path', SiteBackup::safetyPath($restored['safety_backup']) !== null, true);
+expect('safety path rejects traversal', SiteBackup::safetyPath('../sneeze.db'), null);
+$zipCheck->open((string) SiteBackup::safetyPath($restored['safety_backup']));
+expect('safety backup has stray upload', $zipCheck->getFromName('uploads/stray.txt'), 'stray');
+$zipCheck->close();
+expect('no restore leftovers', array_values(array_diff(
+    glob(Config::dataDir() . '/{site-restore-*,site-backup-*,*.pre-restore-*}', GLOB_BRACE) ?: [],
+    [$backupZip]
+)), []);
+
+$badBackup = static function (string $label, callable $mutate) use ($backupZip): string {
+    $copy = Config::dataDir() . '/bad-' . bin2hex(random_bytes(4)) . '.zip';
+    copy($backupZip, $copy);
+    $zip = new ZipArchive();
+    $zip->open($copy);
+    $mutate($zip);
+    $zip->close();
+    try {
+        SiteBackup::restore($copy);
+        $message = '';
+    } catch (RuntimeException $e) {
+        $message = $e->getMessage();
+    } finally {
+        @unlink($copy);
+    }
+    return $message;
+};
+$dbWith = static function (string $sql) use ($backupZip): string {
+    $zip = new ZipArchive();
+    $zip->open($backupZip);
+    $tmp = Config::dataDir() . '/bad-db-' . bin2hex(random_bytes(4)) . '.db';
+    file_put_contents($tmp, (string) $zip->getFromName('sneeze.db'));
+    $zip->close();
+    $pdo = new PDO('sqlite:' . $tmp);
+    $pdo->exec($sql);
+    $pdo = null;
+    $bytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+    return $bytes;
+};
+Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['Live', $backupHomeId]);
+$safetyCount = count(SiteBackup::safetyBackups());
+expectContains('restore rejects missing manifest', $badBackup('manifest', fn ($z) => $z->deleteName('manifest.json')), 'not a Sneeze site backup');
+expectContains('restore rejects traversal', $badBackup('slip', fn ($z) => $z->addFromString('uploads/../../evil.php', 'x')), 'unexpected file');
+expectContains('restore rejects other folders', $badBackup('plugins', fn ($z) => $z->addFromString('plugins/x/plugin.json', '{}')), 'unexpected file');
+expectContains('restore rejects non-sqlite', $badBackup('junk', fn ($z) => $z->addFromString('sneeze.db', 'not a database')), 'not a SQLite file');
+$newer = $dbWith('PRAGMA user_version = 999');
+expectContains('restore rejects newer schema', $badBackup('newer', fn ($z) => $z->addFromString('sneeze.db', $newer)), 'newer than this Sneeze');
+$noAdmin = $dbWith("UPDATE users SET role = 'editor'");
+expectContains('restore rejects no admin', $badBackup('admin', fn ($z) => $z->addFromString('sneeze.db', $noAdmin)), 'no admin user');
+expectContains('restore rejects non-zip', (function (): string {
+    $junk = Config::dataDir() . '/junk.zip';
+    file_put_contents($junk, 'nope');
+    try {
+        SiteBackup::restore($junk);
+        return '';
+    } catch (RuntimeException $e) {
+        return $e->getMessage();
+    } finally {
+        @unlink($junk);
+    }
+})(), 'not a zip');
+expect('rejected restore keeps live data', $homeTitle(), 'Live');
+expect('rejected restore takes no safety backup', count(SiteBackup::safetyBackups()), $safetyCount);
+expect('rejected restore leaves no work dirs', glob(Config::dataDir() . '/site-restore-*'), []);
+@unlink($backupZip);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
