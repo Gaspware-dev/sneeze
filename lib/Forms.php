@@ -133,7 +133,7 @@ SQL);
         }
 
         $formId = FormBlock::formId((string) ($post['form_id'] ?? ''));
-        $verdict = PluginHooks::filter('forms.spam_check', true, ['form_id' => $formId, 'fields' => $fields, 'ip' => $ip]);
+        $verdict = PluginHooks::filter(PluginHooks::FORMS_SPAM_CHECK, true, ['form_id' => $formId, 'fields' => $fields, 'ip' => $ip]);
         if ($verdict === false) {
             return ['status' => 422, 'body' => ['error' => 'Your message could not be sent.']];
         }

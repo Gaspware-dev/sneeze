@@ -332,8 +332,8 @@ class PageRepository
             $pdo->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
                     header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
-                    og_title, og_image, noindex, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
+                    og_title, og_image, noindex, lang, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
             )->execute([
                 $title,
                 $slug,
@@ -352,6 +352,9 @@ class PageRepository
                 $source['og_title'],
                 $source['og_image'],
                 $source['noindex'] ? 1 : 0,
+                // The copy stays in the source's language (its slug keeps the language folder) but
+                // starts its own translation group, and a schedule is never copied.
+                (string) ($source['lang'] ?? ''),
             ]);
             $newId = (int) $pdo->lastInsertId();
 

@@ -31,6 +31,7 @@ class PluginHooks
     public const MEDIA_REPLACED = 'media.replaced';
     public const DEPLOY_FILES = 'deploy.files';
     public const DEPLOY_FINISHED = 'deploy.finished';
+    public const FORMS_SPAM_CHECK = 'forms.spam_check';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -66,6 +67,7 @@ class PluginHooks
             self::MEDIA_REPLACED,
             self::DEPLOY_FILES,
             self::DEPLOY_FINISHED,
+            self::FORMS_SPAM_CHECK,
         ];
     }
 
@@ -174,7 +176,7 @@ class PluginHooks
             [
                 'name' => self::DEPLOY_FILES,
                 'kind' => 'filter',
-                'summary' => 'Paths relative to the site root that a deploy sends to every target. The default list is the published pages and redirect pages, sitemap.xml, robots.txt, llms.txt, 404.html and the media folder. Add paths for files a plugin writes with writeSiteFile(). Missing files, dotfiles and paths outside the site root are dropped afterwards.',
+                'summary' => 'Paths relative to the site root that a deploy sends to every target. The default list is the published pages and redirect pages, sitemap.xml, robots.txt, llms.txt, 404.html, search-index.json and the media folder. Add paths for files a plugin writes with writeSiteFile(). Missing files, dotfiles and paths outside the site root are dropped afterwards.',
                 'arguments' => 'value: list<string> paths; context: {}',
             ],
             [
@@ -182,6 +184,12 @@ class PluginHooks
                 'kind' => 'action',
                 'summary' => 'Runs after a deploy to one target finishes, whether it worked or not. Runs once per target.',
                 'arguments' => 'context: {log_id: int, target_id: int, name: string, type: string, status: "ok"|"partial"|"failed", trigger: string, uploaded: int, deleted: int, skipped: int, failed: int, message: string, user_id: int|null}',
+            ],
+            [
+                'name' => self::FORMS_SPAM_CHECK,
+                'kind' => 'filter',
+                'summary' => 'Runs on every submission to the Form block endpoint after the honeypot, minimum fill time, rate limit and captcha checks passed, and before the submission is stored. Return false to reject it as spam; any other value accepts it. The default value is true.',
+                'arguments' => 'value: bool; context: {form_id: string, fields: array<string, string>, ip: string}',
             ],
         ];
     }

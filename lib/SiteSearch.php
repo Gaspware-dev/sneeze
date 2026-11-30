@@ -16,12 +16,13 @@ class SiteSearch
     private const SKIP = ['script', 'style', 'noscript', 'template', 'svg', 'nav', 'header', 'footer', 'form', 'button', 'select', 'textarea'];
 
     /**
-     * @return list<array{t: string, u: string, d: string, x: string}>
+     * @return list<array{t: string, u: string, d: string, x: string, l?: string}>
      */
     public static function entries(): array
     {
         $notFound = SiteFiles::notFoundPageId();
         $entries = [];
+        $multilingual = Languages::enabled();
         foreach (PageRepository::active() as $page) {
             $published = (string) ($page['published_slug'] ?? '');
             if ($published === '' || !empty($page['noindex']) || (int) $page['id'] === $notFound) {
@@ -31,12 +32,18 @@ class SiteSearch
             if ($html === null) {
                 continue;
             }
-            $entries[] = [
+            $entry = [
                 't' => (string) $page['title'],
                 'u' => Compiler::pageUrl($published),
                 'd' => trim((string) ($page['seo_description'] ?? '')),
                 'x' => self::text($html),
             ];
+            // On a multilingual site each entry carries its language so the search box
+            // only offers pages in the language of the page it sits on.
+            if ($multilingual) {
+                $entry['l'] = Languages::pageLang($page);
+            }
+            $entries[] = $entry;
         }
         return $entries;
     }
@@ -131,6 +138,7 @@ document.querySelectorAll("[data-sz-search]").forEach(function (form) {
   var input = form.querySelector("input");
   var list = form.querySelector(".sz-search__results");
   var pages = null, loading = null;
+  var lang = (document.documentElement.lang || "").toLowerCase();
   form.hidden = false;
   function load() {
     if (!loading) {
@@ -160,7 +168,7 @@ document.querySelectorAll("[data-sz-search]").forEach(function (form) {
     list.textContent = "";
     if (!ts.length) { list.hidden = true; return; }
     var hits = pages.map(function (p) { return { p: p, s: score(p, ts) }; })
-      .filter(function (h) { return h.s > 0; })
+      .filter(function (h) { return h.s > 0 && (!h.p.l || !lang || h.p.l.toLowerCase() === lang); })
       .sort(function (a, b) { return b.s - a.s; }).slice(0, 8);
     if (!hits.length) {
       var none = document.createElement("li");

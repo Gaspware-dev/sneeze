@@ -33,7 +33,7 @@ final class Deployer
         foreach ($pdo->query('SELECT slug FROM page_redirects')->fetchAll(PDO::FETCH_COLUMN) as $slug) {
             $paths[] = Compiler::outputPath((string) $slug);
         }
-        array_push($paths, 'sitemap.xml', 'robots.txt', 'llms.txt', '404.html');
+        array_push($paths, 'sitemap.xml', 'robots.txt', 'llms.txt', '404.html', SiteSearch::FILE);
         $uploads = $root . '/' . Config::uploadDir();
         if (is_dir($uploads)) {
             $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploads, FilesystemIterator::SKIP_DOTS));

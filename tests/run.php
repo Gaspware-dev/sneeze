@@ -3101,7 +3101,9 @@ PageRepository::update((int) $aboutPage['id'], ['title' => 'Deploy about changed
 $deployCalls = [];
 $deployPublisher->publishPage((int) $aboutPage['id'], 1);
 $changed = array_values(array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'PUT'));
-expect('only the changed page is uploaded', array_map(static fn (array $r): string => basename(strtok($r['url'], '?')), $changed), ['deploy-about.html']);
+$changedNames = array_map(static fn (array $r): string => basename(strtok($r['url'], '?')), $changed);
+sort($changedNames);
+expect('only the changed page and the search index are uploaded', $changedNames, ['deploy-about.html', SiteSearch::FILE]);
 
 // Unpublishing removes the file remotely.
 $deployCalls = [];
@@ -3492,6 +3494,68 @@ expect('auto menu lists translated pages', in_array('no/ml-om-oss', $mlMenu($mlO
 $mlCustom = ['mode' => 'custom', 'items' => [['type' => 'page', 'page_id' => $mlAbout['id'], 'children' => []]]];
 expect('custom menu swaps in the translation', array_column(NavRepository::build($mlOm, '/', $mlCustom), 'slug'), ['no/ml-om-oss']);
 expect('custom menu skips untranslated pages', NavRepository::build($mlNoHome, '/', ['mode' => 'custom', 'items' => [['type' => 'page', 'page_id' => $mlEn['id'], 'children' => []]]]), []);
+
+// Cross-feature seams: search, duplicate, link check, scheduling and deploy on a multilingual site
+$seamPublisher = new Publisher();
+$seamPublisher->publishPage((int) $mlAbout['id'], 1);
+$seamPublisher->publishPage((int) $mlOm['id'], 1);
+$seamLangs = [];
+foreach (SiteSearch::entries() as $entry) {
+    $seamLangs[$entry['u']] = $entry['l'] ?? null;
+}
+expect('search entry knows its language', $seamLangs[Compiler::pageUrl('no/ml-om-oss')] ?? null, 'no');
+expect('search entry follows the default language', $seamLangs[Compiler::pageUrl('ml-about')] ?? null, 'en');
+expectContains('search box filters by page language', SiteSearch::js(), 'document.documentElement.lang');
+Config::set('languages', []);
+Config::save();
+expect('search entries have no language when off', array_filter(SiteSearch::entries(), static fn (array $e): bool => isset($e['l'])), []);
+Config::set('languages', $mlSettings);
+Config::save();
+
+$mlCopy = PageRepository::duplicate((int) $mlOm['id']);
+expect('duplicate stays in the page language', [$mlCopy['lang'], $mlCopy['slug']], ['no', 'no/ml-om-oss-copy']);
+expect('duplicate starts without a translation group', $mlCopy['translation_group'], null);
+expect('duplicate sits under the language folder when published', Languages::pageLang($mlCopy), 'no');
+PageRepository::update((int) $mlOm['id'], ['publish_at' => '2031-01-01T00:00:00Z']);
+expect('duplicate never copies a schedule', PageRepository::duplicate((int) $mlOm['id'])['publish_at'], null);
+PageRepository::update((int) $mlOm['id'], ['publish_at' => '']);
+
+$mlLinks = new LinkChecker();
+expect('link check finds a language page', $mlLinks->checkHtml('<a href="/no/ml-om-oss.html">x</a><a href="no/ml-om-oss.html">y</a>', 'index'), []);
+expect('link check resolves up from a language page', $mlLinks->checkHtml('<a href="../ml-about.html">x</a><a href="ml-om-oss.html">y</a>', 'no/ml-om-oss'), []);
+expect('link check finds a missing language page', array_column($mlLinks->checkHtml('<a href="/no/ml-finnes-ikke.html">x</a>', 'ml-about'), 'type'), [LinkChecker::MISSING_PAGE]);
+
+$seamCalls = [];
+DeployHttp::$handler = static function (array $req) use (&$seamCalls): array {
+    $seamCalls[] = $req;
+    return ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+};
+$seamTarget = Deploy::save([
+    'type' => 's3', 'name' => 'Seam bucket', 'auto' => true,
+    'config' => ['bucket' => 'seam-site', 'region' => 'eu-north-1', 'access_key' => 'AKIASEAM', 'secret_key' => 'seam-secret', 'prefix' => 'www'],
+], null);
+$mlSched = PageRepository::create(['title' => 'Planlagt', 'slug' => 'ml-planlagt', 'lang' => 'no', 'template_id' => (int) $home['template_id']]);
+PageRepository::update((int) $mlSched['id'], ['publish_at' => '2032-01-01T10:00:00Z']);
+$seamRun = Scheduler::run('test', new DateTimeImmutable('2032-01-01 10:00:01', new DateTimeZone('UTC')));
+expect('scheduled language page publishes', $seamRun['published'], [(int) $mlSched['id']]);
+$seamPuts = array_map(static fn (array $r): string => strtok($r['url'], '?'), array_values(array_filter($seamCalls, static fn (array $r): bool => $r['method'] === 'PUT')));
+expect('scheduled publish deploys the page', in_array('https://seam-site.s3.eu-north-1.amazonaws.com/www/no/ml-planlagt.html', $seamPuts, true), true);
+expect('scheduled publish deploys the search index', in_array('https://seam-site.s3.eu-north-1.amazonaws.com/www/' . SiteSearch::FILE, $seamPuts, true), true);
+$seamCalls = [];
+Scheduler::run('test', new DateTimeImmutable('2032-01-02 00:00:00', new DateTimeZone('UTC')));
+PageRepository::update((int) $mlSched['id'], ['unpublish_at' => '2032-01-03T00:00:00Z']);
+Scheduler::run('test', new DateTimeImmutable('2032-01-03 00:00:01', new DateTimeZone('UTC')));
+$seamDeletes = array_map(static fn (array $r): string => strtok($r['url'], '?'), array_values(array_filter($seamCalls, static fn (array $r): bool => $r['method'] === 'DELETE')));
+expect('scheduled unpublish removes the remote file', in_array('https://seam-site.s3.eu-north-1.amazonaws.com/www/no/ml-planlagt.html', $seamDeletes, true), true);
+Deploy::remove($seamTarget['id']);
+DeployHttp::$handler = null;
+
+// A backup carries every table the features added
+$seamTables = Database::pdo()->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
+foreach (['media_folders', 'media_tags', 'form_submissions', 'deploy_targets', 'page_redirects'] as $seamTable) {
+    expect("schema has {$seamTable}", in_array($seamTable, $seamTables, true), true);
+}
+expect('schedule columns live in pages', count(array_intersect(['publish_at', 'unpublish_at', 'lang', 'translation_group'], array_column(Database::pdo()->query('PRAGMA table_info(pages)')->fetchAll(), 'name'))), 4);
 
 // Two versions in one language are refused, and a language in use cannot be removed
 expectRejected('same language link refused', $installDir, 'Languages::link(' . (int) $mlAbout['id'] . ', ' . (int) $mlEn['id'] . ');', 'Both pages are written in English');
