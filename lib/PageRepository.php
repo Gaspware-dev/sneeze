@@ -6,10 +6,22 @@ class PageRepository
 {
     public static function all(): array
     {
+        return self::queryPages('');
+    }
+
+    /** Pages that are not archived. Navigation, sitemap, and publish-all use this list. */
+    public static function active(): array
+    {
+        return self::queryPages('WHERE p.archived_at IS NULL');
+    }
+
+    private static function queryPages(string $where): array
+    {
         $rows = Database::pdo()->query(
             'SELECT p.*, t.name AS template_name, t.slug AS template_slug
              FROM pages p
              LEFT JOIN templates t ON t.id = p.template_id
+             ' . $where . '
              ORDER BY CASE p.slug WHEN \'index\' THEN 0 ELSE 1 END, p.title'
         )->fetchAll();
         return array_map([self::class, 'formatPage'], $rows);
@@ -39,7 +51,42 @@ class PageRepository
     {
         $row['id'] = (int) $row['id'];
         $row['template_id'] = $row['template_id'] !== null ? (int) $row['template_id'] : null;
+        $row['header_mode'] = self::normalizeMode($row['header_mode'] ?? 'inherit');
+        $row['footer_mode'] = self::normalizeMode($row['footer_mode'] ?? 'inherit');
+        $row['header_html'] = (string) ($row['header_html'] ?? '');
+        $row['footer_html'] = (string) ($row['footer_html'] ?? '');
+        $row['disabled_stylesheet_ids'] = self::idList($row['disabled_stylesheet_ids'] ?? '[]');
+        $row['disabled_script_ids'] = self::idList($row['disabled_script_ids'] ?? '[]');
+        $archived = $row['archived_at'] ?? null;
+        $row['archived_at'] = ($archived === null || $archived === '') ? null : (string) $archived;
         return $row;
+    }
+
+    public static function normalizeMode(mixed $mode): string
+    {
+        $mode = (string) $mode;
+        return in_array($mode, ['inherit', 'custom', 'none'], true) ? $mode : 'inherit';
+    }
+
+    /**
+     * @return list<int>
+     */
+    public static function idList(mixed $value): array
+    {
+        if (is_array($value)) {
+            $raw = $value;
+        } else {
+            $decoded = json_decode((string) $value, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+        $ids = [];
+        foreach ($raw as $item) {
+            $id = (int) $item;
+            if ($id > 0) {
+                $ids[] = $id;
+            }
+        }
+        return array_values(array_unique($ids));
     }
 
     public static function create(array $body): array
@@ -60,8 +107,9 @@ class PageRepository
 
         try {
             Database::pdo()->prepare(
-                'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)'
+                'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
+                    header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
                 $title,
                 $slug,
@@ -70,12 +118,20 @@ class PageRepository
                 (string) ($body['seo_description'] ?? ''),
                 (string) ($body['custom_css'] ?? ''),
                 (string) ($body['custom_js'] ?? ''),
+                self::normalizeMode($body['header_mode'] ?? 'inherit'),
+                self::normalizeMode($body['footer_mode'] ?? 'inherit'),
+                (string) ($body['header_html'] ?? ''),
+                (string) ($body['footer_html'] ?? ''),
+                Json::encode(self::idList($body['disabled_stylesheet_ids'] ?? [])),
+                Json::encode(self::idList($body['disabled_script_ids'] ?? [])),
             ]);
         } catch (PDOException $e) {
             Response::error('Page slug already exists', 409);
         }
 
-        return self::get((int) Database::pdo()->lastInsertId());
+        $page = self::get((int) Database::pdo()->lastInsertId());
+        self::notifySaved($page, true);
+        return $page;
     }
 
     public static function update(int $id, array $body): array
@@ -88,11 +144,30 @@ class PageRepository
         if ($seoTitle === '') {
             $seoTitle = $title;
         }
+        $headerMode = array_key_exists('header_mode', $body)
+            ? self::normalizeMode($body['header_mode'])
+            : $page['header_mode'];
+        $footerMode = array_key_exists('footer_mode', $body)
+            ? self::normalizeMode($body['footer_mode'])
+            : $page['footer_mode'];
+        $headerHtml = array_key_exists('header_html', $body)
+            ? (string) $body['header_html']
+            : $page['header_html'];
+        $footerHtml = array_key_exists('footer_html', $body)
+            ? (string) $body['footer_html']
+            : $page['footer_html'];
+        $disabledSheets = array_key_exists('disabled_stylesheet_ids', $body)
+            ? self::idList($body['disabled_stylesheet_ids'])
+            : $page['disabled_stylesheet_ids'];
+        $disabledScripts = array_key_exists('disabled_script_ids', $body)
+            ? self::idList($body['disabled_script_ids'])
+            : $page['disabled_script_ids'];
 
         try {
             Database::pdo()->prepare(
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
-                    custom_css = ?, custom_js = ?, updated_at = datetime(\'now\')
+                    custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
+                    disabled_stylesheet_ids = ?, disabled_script_ids = ?, updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
                 $title,
@@ -102,6 +177,12 @@ class PageRepository
                 (string) ($body['seo_description'] ?? $page['seo_description']),
                 (string) ($body['custom_css'] ?? $page['custom_css']),
                 (string) ($body['custom_js'] ?? $page['custom_js']),
+                $headerMode,
+                $footerMode,
+                $headerHtml,
+                $footerHtml,
+                Json::encode($disabledSheets),
+                Json::encode($disabledScripts),
                 $id,
             ]);
         } catch (PDOException $e) {
@@ -112,7 +193,9 @@ class PageRepository
             self::saveTree($id, $body['blocks']);
         }
 
-        return self::get($id);
+        $page = self::get($id);
+        self::notifySaved($page, false);
+        return $page;
     }
 
     public static function delete(int $id): void
@@ -121,7 +204,53 @@ class PageRepository
         if ($page['slug'] === 'index') {
             Response::error('Cannot delete the home page');
         }
+        $pageId = (int) $page['id'];
+        $slug = (string) $page['slug'];
         Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$id]);
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::PAGE_DELETED, [
+            'page_id' => $pageId,
+            'slug' => $slug,
+            'user_id' => $user ? (int) $user['id'] : null,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $page
+     */
+    private static function notifySaved(array $page, bool $created): void
+    {
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::PAGE_SAVED, [
+            'page_id' => (int) $page['id'],
+            'slug' => (string) $page['slug'],
+            'created' => $created,
+            'user_id' => $user ? (int) $user['id'] : null,
+        ]);
+    }
+
+    public static function archive(int $id): array
+    {
+        $page = self::get($id, false);
+        if ($page['slug'] === 'index') {
+            Response::error('Cannot archive the home page');
+        }
+        Database::pdo()->prepare(
+            'UPDATE pages SET archived_at = datetime(\'now\'), status = \'draft\', updated_at = datetime(\'now\') WHERE id = ?'
+        )->execute([$id]);
+        return self::get($id, false);
+    }
+
+    public static function restore(int $id): array
+    {
+        $page = self::get($id, false);
+        if ($page['slug'] === 'index' || ($page['archived_at'] ?? null) === null) {
+            return $page;
+        }
+        Database::pdo()->prepare(
+            'UPDATE pages SET archived_at = NULL, status = \'draft\', updated_at = datetime(\'now\') WHERE id = ?'
+        )->execute([$id]);
+        return self::get($id, false);
     }
 
     public static function tree(int $pageId): array
@@ -167,8 +296,6 @@ class PageRepository
             'slot' => $row['slot'] ?: 'content',
             'sort_order' => (int) $row['sort_order'],
             'data' => Json::object($row['data_json'] ?? '{}'),
-            'cms_source_id' => $row['cms_source_id'] !== null ? (int) $row['cms_source_id'] : null,
-            'cms_entry_key' => $row['cms_entry_key'],
             'children' => [],
             'block_type' => [
                 'id' => (int) $row['block_type_id'],
@@ -205,13 +332,6 @@ class PageRepository
                     $data = [];
                 }
                 $data = self::sanitizeData($typeId, $data);
-                $cmsSource = isset($node['cms_source_id']) && $node['cms_source_id'] !== '' && $node['cms_source_id'] !== null
-                    ? (int) $node['cms_source_id']
-                    : null;
-                $cmsKey = isset($node['cms_entry_key']) ? trim((string) $node['cms_entry_key']) : null;
-                if ($cmsKey === '') {
-                    $cmsKey = null;
-                }
 
                 $id = (int) ($node['id'] ?? 0);
                 $exists = false;
@@ -224,14 +344,14 @@ class PageRepository
                 if ($exists) {
                     $pdo->prepare(
                         'UPDATE page_blocks SET block_type_id = ?, parent_id = ?, slot = ?, sort_order = ?, data_json = ?,
-                            cms_source_id = ?, cms_entry_key = ?, updated_at = datetime(\'now\')
+                            updated_at = datetime(\'now\')
                          WHERE id = ?'
-                    )->execute([$typeId, $parentId, $slot, $index, Json::encode($data), $cmsSource, $cmsKey, $id]);
+                    )->execute([$typeId, $parentId, $slot, $index, Json::encode($data), $id]);
                 } else {
                     $pdo->prepare(
-                        'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json, cms_source_id, cms_entry_key)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-                    )->execute([$pageId, $typeId, $parentId, $slot, $index, Json::encode($data), $cmsSource, $cmsKey]);
+                        'INSERT INTO page_blocks (page_id, block_type_id, parent_id, slot, sort_order, data_json)
+                         VALUES (?, ?, ?, ?, ?, ?)'
+                    )->execute([$pageId, $typeId, $parentId, $slot, $index, Json::encode($data)]);
                     $id = (int) $pdo->lastInsertId();
                 }
 
@@ -297,13 +417,22 @@ class PageRepository
             }
             $value = $data[$name] ?? '';
             $kind = $field['type'] ?? 'text';
-            if ($kind === 'richtext' || $kind === 'code') {
-                $allowed[$name] = $kind === 'richtext' ? (new Sanitizer())->clean((string) $value) : (string) $value;
+            if ($kind === 'richtext' || $kind === 'textarea' || $kind === 'code') {
+                $allowed[$name] = ($kind === 'richtext' || $kind === 'textarea')
+                    ? (new Sanitizer())->clean((string) $value)
+                    : (string) $value;
             } elseif ($kind === 'number') {
                 $allowed[$name] = is_numeric($value) ? (0 + $value) : 0;
             } else {
                 $allowed[$name] = is_scalar($value) ? (string) $value : '';
             }
+        }
+        if (isset($data['_cms']) && is_array($data['_cms'])) {
+            $entryKey = $data['_cms']['entry_key'] ?? null;
+            $allowed['_cms'] = [
+                'source_id' => (int) ($data['_cms']['source_id'] ?? 0),
+                'entry_key' => ($entryKey === null || $entryKey === '') ? null : (string) $entryKey,
+            ];
         }
         return $allowed;
     }

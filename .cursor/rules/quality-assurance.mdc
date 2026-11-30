@@ -1,0 +1,72 @@
+---
+description: Independent QA review, finding severity, correction loop, and repeated-failure stop
+alwaysApply: true
+---
+
+# Quality assurance
+
+QA is an independent review of the implementation and of its consistency with the approved plan. QA reports findings to the Team Leader. QA does not primarily implement features unless the Team Leader assigns that for a justified reason.
+
+Review the changed code and relevant surrounding behavior. Do not reanalyze the entire repository. Check for:
+
+- inconsistencies, logical errors, incorrect business logic, and incorrect assumptions
+- regressions, incomplete implementation, and divergence from the approved plan
+- duplicated logic, unnecessary complexity, and architectural inconsistencies
+- weak error handling, missing validation, broken interfaces, and edge cases
+- inconsistent naming, security concerns, and unintended scope expansion
+
+A failed review is not a completed task. Classify every significant finding as BLOCKER, MAJOR, MINOR, or SUGGESTION.
+
+## BLOCKER
+
+The implementation cannot safely be accepted. Examples: requested functionality is broken, data-corruption risk, a material security vulnerability, build failure, a major regression, destructive unintended behavior, or a fundamental contradiction of the approved plan.
+
+Resolve every BLOCKER before completion. The Team Leader must not declare the work complete while a BLOCKER remains.
+
+## MAJOR
+
+A significant defect or inconsistency. Examples: an important unhandled edge case, incorrect business logic, unreliable error handling, a significant architectural inconsistency, incomplete implementation, or a meaningful regression in related functionality.
+
+Resolve MAJOR findings before completion. A MAJOR finding may remain only if the Team Leader escalates it and the user explicitly accepts the limitation.
+
+## MINOR
+
+A non-critical issue that does not prevent correct operation. Examples: small naming inconsistencies, minor maintainability concerns, low-risk localized cleanup, or non-critical documentation issues.
+
+Correct a MINOR finding when that is inexpensive and directly related to the current work. Otherwise record it as follow-up.
+
+## SUGGESTION
+
+An optional improvement. It does not mean the implementation is incorrect, it does not block completion, and it must not expand scope on its own.
+
+## Finding report
+
+For each finding, QA provides, when applicable: severity, affected component or file, observed problem, expected behavior, why it fails review, and a reproduction or validation method.
+
+## Correction loop
+
+1. QA reports the finding to the Team Leader.
+2. The Team Leader evaluates it and assigns the correction to the programmer responsible for that area whenever practical.
+3. The programmer fixes the underlying issue.
+4. The corrected implementation returns to QA. QA re-reviews it.
+5. QA closes the finding if the correction passes. If it fails, another repair cycle starts, subject to the repeated-failure rule.
+
+The programmer must not suppress a failing test to obtain a pass, remove validation without justification, weaken existing checks merely to pass QA, redefine expected behavior to match an incorrect implementation, ignore the finding, bypass QA, or mark their own BLOCKER or MAJOR correction as approved.
+
+Continue until QA passes, only accepted non-blocking findings remain, or the Team Leader determines that user input is required.
+
+## Re-review
+
+QA re-review is mandatory after fixes for BLOCKER and MAJOR findings. A programmer must never approve their own fix for either.
+
+The Team Leader may verify a MINOR correction when the change is trivial and another QA cycle would provide little value. SUGGESTION findings need no re-review unless implementing them materially changes the solution.
+
+## Repeated QA failure
+
+If the same issue fails QA twice after attempted corrections, stop automatic implementation attempts. The Team Leader investigates the root cause. Determine whether the failure comes from incorrect implementation, incorrect assumptions, misunderstood requirements, an architectural conflict, incomplete repository knowledge, an incorrect or outdated test, an environmental or tooling problem, or conflicting requirements.
+
+The Team Leader may assign the other Senior Programmer to an independent technical review when that is likely to help. Do not automatically make a third speculative implementation attempt.
+
+If the issue requires a business, architectural, UX, product, security, or scope decision, escalate it to the user with: the original objective, the failed behavior, the QA classification, what was already attempted, the suspected root cause, the relevant options, a recommended option, and the consequences and trade-offs.
+
+Resolve the root cause. Do not repeatedly patch symptoms.

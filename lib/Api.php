@@ -72,6 +72,73 @@ class Api
 
         $user = Auth::requireAuth();
 
+        if ($uri === '/api/plugins' && $method === 'GET') {
+            Response::json(Plugins::listPayload($user['role'] === 'admin'));
+        }
+
+        if ($uri === '/api/plugins/reference' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(Plugins::referencePayload());
+        }
+
+        if ($uri === '/api/plugins/upload' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            if (!isset($_FILES['file'])) {
+                Response::error('file required');
+            }
+            try {
+                $installed = Plugins::installZip($_FILES['file']);
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'install_plugin', (string) ($installed['id'] ?? ''));
+            Response::json(['plugin' => $installed]);
+        }
+
+        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/(enable|disable)$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            try {
+                $plugin = $m[2] === 'enable' ? Plugins::enable($m[1]) : Plugins::disable($m[1]);
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], $m[2] . '_plugin', $m[1]);
+            Response::json(['plugin' => $plugin]);
+        }
+
+        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/settings$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            try {
+                $settings = Plugins::saveSettings($m[1], self::jsonBody());
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Response::json(['settings' => $settings]);
+        }
+
+        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})$#', $uri, $m) && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            try {
+                Plugins::delete($m[1]);
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'delete_plugin', $m[1]);
+            Response::json(['ok' => true]);
+        }
+
+        if (str_starts_with($uri, '/api/plugin/')) {
+            $verb = strtoupper($method);
+            if (!in_array($verb, ['GET', 'HEAD'], true)) {
+                Auth::verifyCsrf();
+            }
+            Plugins::dispatch($method, $uri);
+        }
+
         if ($uri === '/api/pages' && $method === 'GET') {
             Response::json(['pages' => PageRepository::all()]);
         }
@@ -80,6 +147,23 @@ class Api
             Auth::verifyCsrf();
             $page = PageRepository::create(self::jsonBody());
             Auth::audit((int) $user['id'], 'create_page', $page['slug']);
+            Response::json(['page' => $page]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/archive$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $id = (int) $m[1];
+            $page = PageRepository::archive($id);
+            (new Publisher())->unpublishPage($page);
+            Auth::audit((int) $user['id'], 'archive_page', $page['slug']);
+            Response::json(['page' => PageRepository::get($id, false)]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $id = (int) $m[1];
+            $page = PageRepository::restore($id);
+            Auth::audit((int) $user['id'], 'restore_page', $page['slug']);
             Response::json(['page' => $page]);
         }
 
@@ -99,6 +183,7 @@ class Api
                 Auth::requireAdmin();
                 $page = PageRepository::get($id, false);
                 PageRepository::delete($id);
+                (new Publisher())->unpublishPage($page);
                 Auth::audit((int) $user['id'], 'delete_page', $page['slug']);
                 Response::json(['ok' => true]);
             }
@@ -190,8 +275,20 @@ class Api
                 'tokens' => DesignRepository::tokens(),
                 'stylesheets' => DesignRepository::stylesheets(),
                 'scripts' => DesignRepository::scripts(),
+                'chrome' => DesignRepository::chrome(),
                 'toolchain' => ToolchainRepository::settings(),
             ]);
+        }
+
+        if ($uri === '/api/design/chrome' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['chrome' => DesignRepository::chrome()]);
+        }
+
+        if ($uri === '/api/design/chrome' && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Response::json(['chrome' => DesignRepository::saveChrome(self::jsonBody())]);
         }
 
         if ($uri === '/api/design/tokens' && $method === 'PUT') {
@@ -335,53 +432,6 @@ class Api
             Response::json($result);
         }
 
-        if ($uri === '/api/cms/sources' && $method === 'GET') {
-            Response::json(['sources' => CmsRepository::sources()]);
-        }
-
-        if ($uri === '/api/cms/sources' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            Response::json(['source' => CmsRepository::save(self::jsonBody())]);
-        }
-
-        if (preg_match('#^/api/cms/sources/(\d+)$#', $uri, $m)) {
-            Auth::requireAdmin();
-            $id = (int) $m[1];
-            if ($method === 'GET') {
-                Response::json([
-                    'source' => CmsRepository::get($id),
-                    'entries' => CmsRepository::entries($id),
-                ]);
-            }
-            if ($method === 'PUT' || $method === 'POST') {
-                Auth::verifyCsrf();
-                $body = self::jsonBody();
-                $body['id'] = $id;
-                Response::json(['source' => CmsRepository::save($body)]);
-            }
-            if ($method === 'DELETE') {
-                Auth::verifyCsrf();
-                CmsRepository::delete($id);
-                Response::json(['ok' => true]);
-            }
-        }
-
-        if (preg_match('#^/api/cms/sources/(\d+)/sync$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            $source = CmsRepository::get((int) $m[1]);
-            try {
-                Response::json((new CmsAdapter())->sync($source));
-            } catch (Throwable $e) {
-                if ($e instanceof RuntimeException) {
-                    throw $e;
-                }
-                CmsRepository::markSynced((int) $m[1], $e->getMessage());
-                Response::error('Sync failed: ' . $e->getMessage(), 502);
-            }
-        }
-
         if ($uri === '/api/users' && $method === 'GET') {
             Auth::requireAdmin();
             $stmt = Database::pdo()->query('SELECT id, username, role, created_at FROM users ORDER BY username');
@@ -419,12 +469,25 @@ class Api
 
         if ($uri === '/api/settings' && $method === 'GET') {
             Auth::requireAdmin();
-            Response::json(['settings' => Config::all()]);
+            $settings = Config::all();
+            $settings['version'] = Version::current();
+            Response::json(['settings' => $settings]);
         }
 
         if ($uri === '/api/settings/browse' && $method === 'GET') {
             Auth::requireAdmin();
             Response::json($pathBrowser->browse($_GET['path'] ?? null));
+        }
+
+        if ($uri === '/api/settings/update' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            if (!isset($_FILES['file'])) {
+                Response::error('file required');
+            }
+            $result = Updater::applyUpload($_FILES['file']);
+            Auth::audit((int) $user['id'], 'update_sneeze', $result['version']);
+            Response::json($result);
         }
 
         if ($uri === '/api/settings' && $method === 'POST') {
@@ -447,14 +510,13 @@ class Api
             if (isset($body['site_title'])) {
                 Config::set('site_title', $body['site_title']);
             }
-            if (isset($body['inline_image_max_bytes'])) {
-                Config::set(
-                    'inline_image_max_bytes',
-                    Config::normalizeInlineImageMaxBytes($body['inline_image_max_bytes'])
-                );
+            if (array_key_exists('visual_editors', $body)) {
+                Config::set('visual_editors', (bool) $body['visual_editors']);
             }
             Config::save();
-            Response::json(['settings' => Config::all()]);
+            $settings = Config::all();
+            $settings['version'] = Version::current();
+            Response::json(['settings' => $settings]);
         }
 
         Response::error('Not found', 404);
@@ -474,7 +536,8 @@ class Api
             'site_web_base' => Config::siteWebBase(),
             'upload_dir' => Config::uploadDir(),
             'draft_upload_dir' => 'sneeze/data/uploads',
-            'inline_image_max_bytes' => Config::inlineImageMaxBytes(),
+            'visual_editors' => Config::get('visual_editors', true) !== false,
+            'version' => Version::current(),
         ];
     }
 }

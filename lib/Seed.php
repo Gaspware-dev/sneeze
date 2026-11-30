@@ -17,6 +17,10 @@ class Seed
         )->execute(['Theme', self::themeCss()]);
 
         $pdo->prepare(
+            'INSERT INTO site_chrome (id, header_html, footer_html, updated_at) VALUES (1, ?, ?, ?)'
+        )->execute([self::defaultHeader(), self::defaultFooter(), $now]);
+
+        $pdo->prepare(
             'INSERT INTO templates (name, slug, html, css, js, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
         )->execute([
             'Base',
@@ -70,7 +74,7 @@ class Seed
 
         self::insertBlock($pdo, $homeId, $types['hero'], null, 'content', 0, [
             'title' => 'Design in the studio. Publish a file.',
-            'subtitle' => 'Sneeze stores templates, blocks, CSS and JS in a database, then merges them into a single HTML file when you publish.',
+            'subtitle' => '<p>Sneeze stores templates, blocks, CSS and JS in a database, then merges them into a single HTML file when you publish.</p>',
             'button_label' => 'Read the idea',
             'button_url' => 'about.html',
             'image' => '',
@@ -87,13 +91,13 @@ class Seed
         ]);
 
         self::insertBlock($pdo, $homeId, $types['quote'], null, 'content', 2, [
-            'quote' => 'The live site is just files. The studio is where the site is designed.',
+            'quote' => '<p>The live site is just files. The studio is where the site is designed.</p>',
             'cite' => 'Sneeze',
         ]);
 
         self::insertBlock($pdo, $homeId, $types['cta'], null, 'content', 3, [
             'heading' => 'Ready when you are',
-            'text' => 'Save drafts as you work. Publish writes index.html into your site folder.',
+            'text' => '<p>Save drafts as you work. Publish writes index.html into your site folder.</p>',
             'button_label' => 'Open about',
             'button_url' => 'about.html',
         ]);
@@ -103,7 +107,7 @@ class Seed
             'level' => 'h1',
         ]);
         self::insertBlock($pdo, $aboutId, $types['richtext'], null, 'content', 1, [
-            'body' => '<p>Copy the Sneeze folder into an existing site. Design in the admin. When you publish, Sneeze merges templates, blocks, CSS and JavaScript into ordinary HTML at your site root.</p><p>Headless CMS content is fetched from the admin and cached. Page views never call the CMS — they only receive the last published file.</p>',
+            'body' => '<p>Copy the Sneeze folder into an existing site. Design in the admin. When you publish, Sneeze merges templates, blocks, CSS and JavaScript into ordinary HTML at your site root.</p><p>Visitors only receive the last published file. Nothing is compiled when someone opens the page.</p>',
         ]);
         self::insertBlock($pdo, $aboutId, $types['html'], null, 'content', 2, [
             'html' => '<div class="wrap"><p class="lede">This block is raw HTML. Edit it in the Code tab.</p></div>',
@@ -253,6 +257,33 @@ CSS;
 CSS;
     }
 
+    public static function defaultHeader(): string
+    {
+        return <<<'HTML'
+<header class="site-header">
+  <div class="wrap">
+    <a class="site-logo" href="{{site.home_url}}">{{site.title}}</a>
+    <nav class="site-nav">
+      {{#each pages}}
+      <a href="{{url}}"{{#if current}} class="is-current" aria-current="page"{{/if}}>{{title}}</a>
+      {{/each}}
+    </nav>
+  </div>
+</header>
+HTML;
+    }
+
+    public static function defaultFooter(): string
+    {
+        return <<<'HTML'
+<footer class="site-footer">
+  <div class="wrap">
+    <p>© {{site.title}}</p>
+  </div>
+</footer>
+HTML;
+    }
+
     public static function baseTemplate(): string
     {
         return <<<'HTML'
@@ -266,24 +297,11 @@ CSS;
   <!-- sneeze:css -->
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap">
-      <a class="site-logo" href="{{site.home_url}}">{{site.title}}</a>
-      <nav class="site-nav">
-        {{#each pages}}
-        <a href="{{url}}"{{#if current}} class="is-current" aria-current="page"{{/if}}>{{title}}</a>
-        {{/each}}
-      </nav>
-    </div>
-  </header>
+  <!-- sneeze:header -->
   <main class="site-main">
     {{slot:content}}
   </main>
-  <footer class="site-footer">
-    <div class="wrap">
-      <p>© {{site.title}}</p>
-    </div>
-  </footer>
+  <!-- sneeze:footer -->
   <!-- sneeze:js -->
 </body>
 </html>
@@ -313,7 +331,7 @@ HTML;
   {{#if image}}<div class="hero__media"><img src="{{image}}" alt="" decoding="async"></div>{{/if}}
   <div class="hero__inner wrap">
     <h1>{{title}}</h1>
-    {{#if subtitle}}<p class="lede">{{subtitle}}</p>{{/if}}
+    {{#if subtitle}}<div class="lede">{{{subtitle}}}</div>{{/if}}
     {{#if button_label}}<a class="btn" href="{{button_url}}">{{button_label}}</a>{{/if}}
   </div>
 </section>
@@ -422,7 +440,7 @@ CSS,
                 'html' => <<<'HTML'
 <figure class="quote wrap">
   <blockquote>
-    <p>{{quote}}</p>
+    {{{quote}}}
   </blockquote>
   {{#if cite}}<figcaption>{{cite}}</figcaption>{{/if}}
 </figure>
@@ -452,7 +470,7 @@ CSS,
 <section class="cta">
   <div class="wrap cta__inner">
     <h2>{{heading}}</h2>
-    {{#if text}}<p>{{text}}</p>{{/if}}
+    {{#if text}}{{{text}}}{{/if}}
     {{#if button_label}}<a class="btn" href="{{button_url}}">{{button_label}}</a>{{/if}}
   </div>
 </section>

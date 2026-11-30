@@ -8,6 +8,7 @@ See [PLAN.md](PLAN.md) for the redesign architecture.
 ## Requirements
 
 - PHP 8.2+ with **PDO SQLite** (`php-sqlite3` / `pdo_sqlite`), DOM, JSON, fileinfo
+- Optional for self-update: **zip** (`php-zip` / `ZipArchive`) — required only when using **Update Sneeze**
 - Apache with `mod_rewrite` (or nginx equivalent), or PHP built-in server for local dev
 - PHP write access to the folder where published HTML should land (and the published asset folder)
 
@@ -41,13 +42,34 @@ You can **import a preexisting HTML file** from the studio (or Library): Sneeze 
 | `pdo_sqlite` | `php8.3-sqlite3` |
 | `dom` (DOMDocument) | `php8.3-xml` |
 | `fileinfo` | usually bundled with PHP |
+| `zip` (optional) | `php8.3-zip` |
 
 ```bash
-sudo apt install php8.3-sqlite3 php8.3-xml
-php -m | grep -iE 'sqlite|dom'
+sudo apt install php8.3-sqlite3 php8.3-xml php8.3-zip
+php -m | grep -iE 'sqlite|dom|zip'
 ```
 
 Optional: `php8.3-gd` for upload thumbnails.
+
+## Docker (rapid testing)
+
+The included `Dockerfile` copies Sneeze into `/sneeze/` under Apache’s document root so the public site is served from `/` and the studio from `/sneeze/` — the same drop-in layout as a real install.
+
+```bash
+docker compose up --build
+# Studio:  http://localhost:8080/sneeze/
+# Site:    http://localhost:8080/  (after Publish)
+```
+
+During setup, choose site folder `/var/www/html`, public URL path `/`, and asset folder `uploads`. `docker compose` bind-mounts the repo over `/var/www/html/sneeze` so code changes apply without rebuilding.
+
+### Coolify
+
+`docker-compose.coolify.yml` is that same layout for a Coolify Docker Compose application. Set **Docker Compose Location** to `/docker-compose.coolify.yml`. Coolify's proxy routes the generated domain to Apache port 80 (`SERVICE_URL_SNEEZE_80`), with no published host port.
+
+The public site is `https://<domain>/`. The studio is `https://<domain>/sneeze/`. A volume on `/var/www/html` keeps published HTML, uploads, and `sneeze/data` across redeploys; startup refreshes the `/sneeze` app files and leaves `sneeze/data` in place.
+
+Use the same setup paths: site folder `/var/www/html`, public URL path `/`, asset folder `uploads`.
 
 ## Local development
 
@@ -98,18 +120,59 @@ return true;
 ## Features
 
 - **Drop-in subfolder** — does not take over site serving
+- **Versioned updates** — Settings → Update Sneeze accepts a GitHub **Code → Download ZIP**; `data/` is preserved
 - **Studio** — live preview on the left; blocks, writing, and code on the right
+- **Preview DnD & inline edit** — drag blocks in the iframe; edit text fields in place
+- **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
+- **Page archive & delete** — archive or permanently remove studio pages from the Pages workspace
 - **Templates & blocks** — stored in SQLite, including HTML/CSS/JS for each definition
+- **Site chrome** — sitewide header/footer in Design; pages can inherit, override, or hide them
 - **Design tokens** — JSON tokens compile to `:root` CSS variables and are inlined on publish
+- **Global CSS/JS** — Design stylesheets and scripts, with per-page excludes
 - **Draft vs publish** — save to the database; publish merges one HTML file per page
 - **Backup on publish** — previous files copied to `sneeze/data/backups/`
 - **Media library** — studio uploads stay in `sneeze/data/uploads`. On publish, images at or under a configurable size (default 8 KB) are inlined as base64; larger files are copied into the site asset folder
 - **Page builder** — drag blocks from the palette onto the outline or the live preview, reorder with the drag handle, and undo/redo edits (toolbar or Ctrl+Z / Ctrl+Shift+Z)
 - **HTML import** — turn an existing page into a template + HTML block
-- **CMS cache** — fetch JSON from a headless CMS in the admin; visitors never call it
+- **SEO** — each published page includes its title and meta description
+- **CMS plugin** — posts and remote sources are a separate plugin with id `cms`. It publishes static files. Visitors never call a CMS
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 1
+
+## Plugins
+
+Addons are PHP packages an admin enables. They survive **Update Sneeze** because they live in `data/plugins/{id}`. A copy there overrides a bundled plugin with the same id (`plugins/example` is a disabled reference).
+
+Each plugin has a `plugin.json` and a class that implements `SneezePlugin`. The only host object it receives is `PluginApi`. Capabilities in the manifest (`site.read`, `site.write`, `studio`, `routes`, `compile`) are the contract for that object.
+
+The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it and publishes static files only. Visitors never call a CMS. That plugin can sanitize HTML, read the site title and public URLs, compile a document from a template and slot HTML, and write files under the site root. After a page publish or a full publish, core fires `publish.finished`. Core also fires `page.saved`, `page.deleted`, `unpublish.after`, `media.saved`, and `media.deleted`, and filters `sitemap.urls` before writing `sitemap.xml`. Core does not write `feed.xml` and does not know about posts.
+
+Plugins with the `studio` capability can add a sidebar workspace (`section` is `content`, `site`, `system`, or `plugins`), a side tab, a Write panel, a Media panel, a Settings panel, and a top-bar item. Core catalog hooks require `compile`. A listener that throws is skipped.
+
+`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
+
+A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
+
+`insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMediaBytes` and `importMediaFromUrl` add files to the media library. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
+
+## Updating Sneeze
+
+1. On GitHub, open the repo → **Code** → **Download ZIP** (or use a release zip with the same layout).
+2. In the studio, open **Settings → Update Sneeze** and upload that zip.
+3. Sneeze extracts the package (including GitHub’s nested `owner-repo-sha/` folder), overlays app files, and leaves `sneeze/data/` alone (config, SQLite, uploads, backups).
+4. Downgrades are refused when the package `VERSION` is older than the installed version.
+
+Current version is shown in Settings (this release: **v2.0.0-rc.1**).
+
+## Versioning
+
+The product version lives in the root `VERSION` file (no leading `v`):
+
+`MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
+
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate and stays at 1.
 
 ## Publish pipeline
 

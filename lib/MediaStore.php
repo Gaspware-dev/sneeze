@@ -104,6 +104,12 @@ class MediaStore
         }
 
         Database::pdo()->prepare('DELETE FROM media WHERE id = ?')->execute([$id]);
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::MEDIA_DELETED, [
+            'id' => $id,
+            'path' => self::publicPath((string) $row['path']),
+            'user_id' => $user ? (int) $user['id'] : null,
+        ]);
     }
 
     public function stream(int $id): void
@@ -305,7 +311,7 @@ class MediaStore
         $id = (int) Database::pdo()->lastInsertId();
         $this->maybeThumbnail($dest, $id, $mime);
 
-        return $this->formatMedia([
+        $item = $this->formatMedia([
             'id' => $id,
             'filename' => $filename !== '' ? $filename : $basename,
             'path' => $storageKey,
@@ -313,6 +319,14 @@ class MediaStore
             'size' => (int) filesize($dest),
             'created_at' => date('c'),
         ]);
+        $user = Auth::user();
+        PluginHooks::action(PluginHooks::MEDIA_SAVED, [
+            'id' => (int) $item['id'],
+            'path' => (string) $item['path'],
+            'filename' => (string) $item['filename'],
+            'user_id' => $user ? (int) $user['id'] : ($userId > 0 ? $userId : null),
+        ]);
+        return $item;
     }
 
     /**

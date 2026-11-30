@@ -97,6 +97,16 @@ expect('asset folder rejects traversal', Config::sanitizeUploadDir('../etc', fal
 expect('inline cap', Config::normalizeInlineImageMaxBytes(9000000), 524288);
 expect('inline disabled floor', Config::normalizeInlineImageMaxBytes(-4), 0);
 
+expect('version compare equal', Version::compare('2.0.0-alpha1', '2.0.0-alpha1'), 0);
+expect('version compare alpha order', Version::compare('2.0.0-alpha1', '2.0.0-alpha2') < 0, true);
+expect('version compare release after alpha', Version::compare('2.0.0', '2.0.0-alpha1') > 0, true);
+expect('version alpha.1 < alpha.2', Version::compare('2.0.0-alpha.1', '2.0.0-alpha.2') < 0, true);
+expect('version alpha.2 < beta.1', Version::compare('2.0.0-alpha.2', '2.0.0-beta.1') < 0, true);
+expect('version beta.1 < rc.1', Version::compare('2.0.0-beta.1', '2.0.0-rc.1') < 0, true);
+expect('version rc.1 < release', Version::compare('2.0.0-rc.1', '2.0.0') < 0, true);
+expect('version leading v equals', Version::compare('v2.0.0-alpha.1', '2.0.0-alpha.1'), 0);
+expect('version legacy glued equals dotted', Version::compare('2.0.0-alpha1', '2.0.0-alpha.1'), 0);
+
 $doc = <<<'HTML'
 <!DOCTYPE html>
 <html lang="en">
@@ -119,6 +129,10 @@ expect('import title', $parsed['title'], 'Landing');
 expect('import description', $parsed['description'], 'Old site');
 expectContains('import slot', $parsed['template_html'], '{{slot:content}}');
 expectContains('import title token', $parsed['template_html'], '{{page.seo_title}}');
+expectContains('import header marker', $parsed['template_html'], '<!-- sneeze:header -->');
+expectContains('import footer marker', $parsed['template_html'], '<!-- sneeze:footer -->');
+expectContains('import header extracted', $parsed['header_html'], '<header>');
+expectContains('import footer extracted', $parsed['footer_html'], '<footer>');
 expectContains('import content', $parsed['content'], 'Hello imported');
 expect('import content not in chrome', str_contains($parsed['template_html'], 'Hello imported'), false);
 expectContains('import css extracted', $parsed['css'], 'color: red');
@@ -126,11 +140,29 @@ $frag = (new HtmlImporter())->parse('<section class="hero">Fragment</section>');
 expect('fragment not document', $frag['is_document'], false);
 expectContains('fragment body', $frag['content'], 'Fragment');
 
+Config::init(dirname(__DIR__));
+expect('version current tree', Version::current(), '2.0.0-rc.1');
+
+file_put_contents($installDir . '/VERSION', "2.0.0-alpha1\n");
+file_put_contents($installDir . '/index.php', "<?php\n// sneeze stub\n");
 Config::init($installDir);
+expect('version current', Version::current(), '2.0.0-alpha1');
+expect('visual editors default on', Config::get('visual_editors'), true);
+$dataDir = Config::dataDir();
+if (!is_dir($dataDir)) {
+    mkdir($dataDir, 0750, true);
+}
+file_put_contents($dataDir . '/config.json', json_encode(['setup_complete' => false]));
+Config::init($installDir);
+expect('visual editors missing key stays on', Config::get('visual_editors'), true);
 Database::connect(Config::dataDir());
 
 $home = PageRepository::all()[0] ?? null;
 expect('seeded home', $home['slug'] ?? null, 'index');
+
+$chrome = DesignRepository::chrome();
+expectContains('seeded header', $chrome['header_html'], 'site-header');
+expectContains('seeded footer', $chrome['footer_html'], 'site-footer');
 
 $html = (new Compiler())->compilePage((int) $home['id'], false);
 expectContains('doctype', $html, '<!DOCTYPE html>');
@@ -147,6 +179,66 @@ expect('no empty class', str_contains($html, 'class=""'), false);
 expect('no unused js tag', str_contains($html, '<script'), false);
 expect('no css comments', str_contains($html, '/* Theme'), false);
 expectContains('quote figure', $html, '<figure class="quote wrap">');
+expectContains('seeded quote html', $html, 'The live site is just files.');
+$quoteType = null;
+foreach (BlockTypeRepository::all() as $type) {
+    if (($type['slug'] ?? '') === 'quote') {
+        $quoteType = $type;
+        break;
+    }
+}
+expect('quote type seeded', $quoteType !== null, true);
+$quoted = (new Compiler())->compilePage((int) $home['id'], false, [
+    'blocks' => [[
+        'block_type_id' => (int) $quoteType['id'],
+        'block_type' => [
+            'id' => (int) $quoteType['id'],
+            'slug' => 'quote',
+            'html' => '<figure class="quote wrap"><blockquote>{{quote}}</blockquote></figure>',
+            'schema' => $quoteType['schema'],
+            'css' => '',
+            'js' => '',
+        ],
+        'slot' => 'content',
+        'data' => ['quote' => '<p>Keep <em>this</em></p>', 'cite' => ''],
+        'children' => [],
+    ]],
+]);
+expectContains('textarea html published', $quoted, '<em>this</em>');
+expect('textarea html not escaped', str_contains($quoted, '&lt;em&gt;'), false);
+
+$withQuote = function (array $nodes, string $value) use (&$withQuote): array {
+    foreach ($nodes as $i => $node) {
+        if (($node['block_type']['slug'] ?? '') === 'quote') {
+            $node['data']['quote'] = $value;
+        }
+        if (is_array($node['children'] ?? null) && $node['children'] !== []) {
+            $node['children'] = $withQuote($node['children'], $value);
+        }
+        $nodes[$i] = $node;
+    }
+    return $nodes;
+};
+$stored = PageRepository::get((int) $home['id']);
+PageRepository::update((int) $home['id'], [
+    'blocks' => $withQuote($stored['blocks'], '<p>Keep <em>this</em></p><script>nope</script>'),
+]);
+$savedQuote = '';
+$findQuote = function (array $nodes) use (&$findQuote, &$savedQuote): void {
+    foreach ($nodes as $node) {
+        if (($node['block_type']['slug'] ?? '') === 'quote') {
+            $savedQuote = (string) ($node['data']['quote'] ?? '');
+        }
+        if (is_array($node['children'] ?? null)) {
+            $findQuote($node['children']);
+        }
+    }
+};
+$findQuote(PageRepository::get((int) $home['id'])['blocks']);
+expect('textarea script stripped', str_contains($savedQuote, '<script'), false);
+expectContains('textarea emphasis kept', $savedQuote, '<em>this</em>');
+PageRepository::update((int) $home['id'], ['blocks' => $stored['blocks']]);
+expect('markers replaced', str_contains($html, 'sneeze:header'), false);
 if (str_contains($html, 'sneeze-block')) {
     $failed++;
     fwrite(STDERR, "FAIL publish html should not include preview chrome\n");
@@ -155,8 +247,37 @@ if (str_contains($html, 'sneeze-block')) {
     echo "ok  no preview chrome on publish\n";
 }
 
+$noHeader = (new Compiler())->compilePage((int) $home['id'], false, ['header_mode' => 'none']);
+expect('header none', str_contains($noHeader, '<header class="site-header">'), false);
+expectContains('footer still', $noHeader, '<footer class="site-footer">');
+$customHeader = (new Compiler())->compilePage((int) $home['id'], false, [
+    'header_mode' => 'custom',
+    'header_html' => '<header class="custom-only">CustomNav</header>',
+]);
+expectContains('custom header', $customHeader, 'CustomNav');
+expect('custom replaces site header', str_contains($customHeader, '<header class="site-header">'), false);
+
+$script = DesignRepository::saveScript([
+    'name' => 'Tracker',
+    'js' => 'window.__sneezeTracker = 1;',
+    'placement' => 'footer',
+    'enabled' => true,
+]);
+$withScript = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('global script included', $withScript, '__sneezeTracker');
+$withoutScript = (new Compiler())->compilePage((int) $home['id'], false, [
+    'disabled_script_ids' => [(int) $script['id']],
+]);
+expect('global script excluded', str_contains($withoutScript, '__sneezeTracker'), false);
+DesignRepository::deleteScript((int) $script['id']);
+
 $preview = (new Compiler())->compilePage((int) $home['id'], true);
 expectContains('preview chrome', $preview, 'data-sneeze-block');
+expectContains('preview draggable', $preview, 'draggable="true"');
+expectContains('preview dropzone', $preview, 'sneeze-dropzone');
+expectContains('preview drop message', $preview, 'sneeze:drop');
+expectContains('preview edit message', $preview, 'sneeze:edit');
+expectContains('preview editable field', $preview, 'sneeze-editable');
 
 $siteRoot = $installDir . '/site';
 mkdir($siteRoot, 0755, true);
@@ -164,6 +285,48 @@ Config::set('site_root', $siteRoot);
 Config::set('setup_complete', true);
 Config::save();
 
+$hostApi = PluginApi::forPlugin([
+    'id' => 'host',
+    'name' => 'Host',
+    'version' => '1',
+    'capabilities' => ['site.read', 'site.write', 'compile'],
+], $installDir);
+$cleaned = $hostApi->cleanHtml('<p>Hi</p><script>alert(1)</script>');
+expect('cleanHtml strips script', str_contains(strtolower($cleaned), '<script'), false);
+expectContains('cleanHtml keeps paragraph', $cleaned, 'Hi');
+$siteInfo = $hostApi->site();
+expect('site title', $siteInfo['title'], 'Sneeze Admin');
+expect('site home url', $siteInfo['home_url'], 'index.html');
+expect('page path', $hostApi->pagePath('about'), 'about.html');
+expect('public path', $hostApi->publicPath('sitemap.xml'), '/sitemap.xml');
+$compiledDoc = $hostApi->compileDocument([
+    'template_id' => (int) $home['template_id'],
+    'page' => [
+        'title' => 'Note',
+        'slug' => 'note',
+        'header_mode' => 'none',
+        'footer_mode' => 'none',
+    ],
+    'content' => '<p id="slot-marker">Hello from the slot</p>',
+    'extra_css' => '.slot-marker { color: #112233; }',
+]);
+expectContains('compileDocument slot', $compiledDoc, 'Hello from the slot');
+expectContains('compileDocument template', $compiledDoc, '<main class="site-main">');
+expectContains('compileDocument extra css', $compiledDoc, '.slot-marker');
+expect('compileDocument no preview chrome', str_contains($compiledDoc, 'sneeze-block'), false);
+expect('compileDocument minified', str_contains($compiledDoc, ':root{'), true);
+try {
+    $hostApi->writeSiteFile('../nope.html', 'no');
+    expect('writeSiteFile rejects dotdot', false, true);
+} catch (PluginException $e) {
+    expectContains('writeSiteFile rejects dotdot', $e->getMessage(), 'Invalid path');
+}
+expect('writeSiteFile did not escape', is_file(dirname($siteRoot) . '/nope.html'), false);
+
+$finished = null;
+PluginHooks::listen(PluginHooks::PUBLISH_FINISHED, static function (array $context) use (&$finished): void {
+    $finished = $context;
+}, 10, 'finish-test', 'action');
 $published = (new Publisher())->publishPage((int) $home['id']);
 expect('publish path', $published['path'], 'index.html');
 expect('wrote file', is_file($siteRoot . '/index.html'), true);
@@ -171,6 +334,160 @@ $written = file_get_contents($siteRoot . '/index.html') ?: '';
 expectContains('written hero', $written, 'How it works');
 expectContains('published minified', $written, ':root{');
 expect('published no script', str_contains($written, '<script'), false);
+expect('sitemap written', is_file($siteRoot . '/sitemap.xml'), true);
+expect('page publish skips feed', is_file($siteRoot . '/feed.xml'), false);
+$sitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expectContains('sitemap has home', $sitemap, 'index.html');
+expect('sitemap has no posts path', str_contains($sitemap, 'posts/'), false);
+expect('publish.finished scope', $finished['scope'] ?? '', 'page');
+expect('publish.finished user', array_key_exists('user_id', is_array($finished) ? $finished : []) ? $finished['user_id'] : 'missing', null);
+expect('publish.finished pages', $finished['page_ids'] ?? null, [(int) $home['id']]);
+PluginHooks::forget('finish-test');
+
+$savedEvents = [];
+PluginHooks::listen(PluginHooks::PAGE_SAVED, static function (array $context) use (&$savedEvents): void {
+    $savedEvents[] = $context;
+}, 10, 'page-saved-test', 'action');
+$hookPage = PageRepository::create([
+    'title' => 'Hook Page',
+    'slug' => 'hook-page',
+    'template_id' => (int) $home['template_id'],
+]);
+expect('page.saved created', $savedEvents[0]['created'] ?? null, true);
+expect('page.saved slug', $savedEvents[0]['slug'] ?? '', 'hook-page');
+expect('page.saved id', $savedEvents[0]['page_id'] ?? 0, (int) $hookPage['id']);
+PageRepository::update((int) $hookPage['id'], ['title' => 'Hook Page Updated']);
+expect('page.saved updated', $savedEvents[1]['created'] ?? null, false);
+expect('page.saved update id', $savedEvents[1]['page_id'] ?? 0, (int) $hookPage['id']);
+
+$deletedPage = null;
+PluginHooks::listen(PluginHooks::PAGE_DELETED, static function (array $context) use (&$deletedPage): void {
+    $deletedPage = $context;
+}, 10, 'page-deleted-test', 'action');
+$unpublished = null;
+PluginHooks::listen(PluginHooks::UNPUBLISH_AFTER, static function (array $context) use (&$unpublished): void {
+    $unpublished = $context;
+}, 10, 'unpublish-test', 'action');
+(new Publisher())->publishPage((int) $hookPage['id']);
+PageRepository::delete((int) $hookPage['id']);
+(new Publisher())->unpublishPage($hookPage);
+expect('page.deleted slug', $deletedPage['slug'] ?? '', 'hook-page');
+expect('page.deleted id', $deletedPage['page_id'] ?? 0, (int) $hookPage['id']);
+expect('unpublish.after path', $unpublished['path'] ?? '', 'hook-page.html');
+expect('unpublish.after slug', $unpublished['slug'] ?? '', 'hook-page');
+
+$sitemapScope = null;
+PluginHooks::listen(PluginHooks::SITEMAP_URLS, static function (array $entries, array $context) use (&$sitemapScope): array {
+    $entries[] = ['loc' => 'https://example.test/extra & page', 'lastmod' => '2026-01-02'];
+    $entries[] = ['loc' => '', 'lastmod' => 'skip'];
+    $entries[] = 'not-an-entry';
+    $sitemapScope = $context['scope'] ?? null;
+    return $entries;
+}, 10, 'sitemap-test', 'filter');
+(new Publisher())->publishPage((int) $home['id']);
+$hookSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expectContains('sitemap hook url escaped', $hookSitemap, 'https://example.test/extra &amp; page');
+expect('sitemap hook drops empty loc', str_contains($hookSitemap, '<lastmod>skip</lastmod>'), false);
+expect('sitemap hook scope', $sitemapScope, 'page');
+expect('sitemap hook has no posts path', str_contains($hookSitemap, 'posts/'), false);
+expectContains('sitemap hook keeps home', $hookSitemap, 'index.html');
+
+$mediaSaved = null;
+PluginHooks::listen(PluginHooks::MEDIA_SAVED, static function (array $context) use (&$mediaSaved): void {
+    $mediaSaved = $context;
+}, 10, 'media-saved-test', 'action');
+$mediaDeleted = null;
+PluginHooks::listen(PluginHooks::MEDIA_DELETED, static function (array $context) use (&$mediaDeleted): void {
+    $mediaDeleted = $context;
+}, 10, 'media-deleted-test', 'action');
+$hookPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==');
+$hookPngPath = $installDir . '/hook-dot.png';
+file_put_contents($hookPngPath, $hookPng);
+$hookMedia = (new MediaStore())->ingest($hookPngPath, 'hook-dot.png', 0);
+expect('media.saved filename', $mediaSaved['filename'] ?? '', 'hook-dot.png');
+expect('media.saved id', $mediaSaved['id'] ?? 0, (int) ($hookMedia['id'] ?? 0));
+expect('media.saved path', $mediaSaved['path'] ?? '', (string) ($hookMedia['path'] ?? ''));
+(new MediaStore())->delete((int) $hookMedia['id']);
+expect('media.deleted id', $mediaDeleted['id'] ?? 0, (int) $hookMedia['id']);
+expect('media.deleted path', $mediaDeleted['path'] ?? '', (string) ($mediaSaved['path'] ?? ''));
+
+PluginHooks::forget('page-saved-test');
+PluginHooks::forget('page-deleted-test');
+PluginHooks::forget('unpublish-test');
+PluginHooks::forget('sitemap-test');
+PluginHooks::forget('media-saved-test');
+PluginHooks::forget('media-deleted-test');
+
+$about = null;
+foreach (PageRepository::all() as $candidate) {
+    if (($candidate['slug'] ?? '') === 'about') {
+        $about = $candidate;
+    }
+}
+expect('seeded about', $about['slug'] ?? null, 'about');
+(new Publisher())->publishPage((int) $about['id']);
+expect('about file published', is_file($siteRoot . '/about.html'), true);
+$archivedAbout = $hostApi->archivePage((int) $about['id']);
+expect('archive sets draft', $archivedAbout['status'], 'draft');
+expect('archive sets timestamp', is_string($archivedAbout['archived_at'] ?? null) && $archivedAbout['archived_at'] !== '', true);
+expect('archive removes html', is_file($siteRoot . '/about.html'), false);
+$archivedSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expect('sitemap drops archived', str_contains($archivedSitemap, 'about.html'), false);
+expectContains('sitemap keeps home after archive', $archivedSitemap, 'index.html');
+expect('active omits archived', in_array('about', array_column(PageRepository::active(), 'slug'), true), false);
+expect('all keeps archived', in_array('about', array_column(PageRepository::all(), 'slug'), true), true);
+$navAfterArchive = (new Compiler())->compilePage((int) $home['id'], false);
+expect('nav omits archived', str_contains($navAfterArchive, '>About</a>'), false);
+$backups = glob(Config::dataDir() . '/backups/about.html/*.html') ?: [];
+expect('archive keeps a backup', count($backups) >= 1, true);
+
+$restoredAbout = $hostApi->restorePage((int) $about['id']);
+expect('restore is draft', $restoredAbout['status'], 'draft');
+expect('restore clears archive', $restoredAbout['archived_at'], null);
+expect('restore does not write html', is_file($siteRoot . '/about.html'), false);
+
+$hostApi->archivePage((int) $about['id']);
+(new Publisher())->publishAll(null);
+expect('publish all skips archived html', is_file($siteRoot . '/about.html'), false);
+$allSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expect('publish all sitemap skips archived', str_contains($allSitemap, 'about.html'), false);
+expectContains('publish all sitemap keeps home', $allSitemap, 'index.html');
+
+$hostApi->restorePage((int) $about['id']);
+(new Publisher())->publishPage((int) $about['id']);
+expect('about republished for delete', is_file($siteRoot . '/about.html'), true);
+$hostApi->deletePage((int) $about['id']);
+expect('delete removes html', is_file($siteRoot . '/about.html'), false);
+$aboutStillThere = false;
+foreach (PageRepository::all() as $candidate) {
+    if ((int) $candidate['id'] === (int) $about['id']) {
+        $aboutStillThere = true;
+    }
+}
+expect('delete removes row', $aboutStillThere, false);
+$deleteSitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
+expect('sitemap drops deleted', str_contains($deleteSitemap, 'about.html'), false);
+
+expectRejected('archive home rejected', $installDir, 'PageRepository::archive(' . (int) $home['id'] . ');', 'Cannot archive the home page');
+expectRejected('delete home rejected', $installDir, 'PageRepository::delete(' . (int) $home['id'] . ');', 'Cannot delete the home page');
+expect('home still present', PageRepository::get((int) $home['id'], false)['slug'], 'index');
+
+$hidden = PageRepository::create([
+    'title' => 'Hidden',
+    'slug' => 'hidden',
+    'template_id' => $home['template_id'],
+]);
+$hostApi->archivePage((int) $hidden['id']);
+$hiddenSaved = PageRepository::update((int) $hidden['id'], ['title' => 'Hidden still']);
+expect('save keeps archive', ($hiddenSaved['archived_at'] ?? null) !== null, true);
+expect('save keeps draft', $hiddenSaved['status'], 'draft');
+expectRejected(
+    'publish archived rejected',
+    $installDir,
+    '(new Publisher())->publishPage(' . (int) $hidden['id'] . ');',
+    'Restore this page before publishing'
+);
+expect('archived publish wrote nothing', is_file($siteRoot . '/hidden.html'), false);
 
 $withJs = (new Compiler())->compilePage((int) $home['id'], false, [
     'custom_js' => "const greet = (name: string): string => `ok`;\nconsole.log(greet('a'));\n",
@@ -249,34 +566,588 @@ expect('single script tag', substr_count(strtolower($mediaPublish), '<script>'),
 expect('no stylesheet link', preg_match('/<link\b[^>]*stylesheet/i', $mediaPublish) === 1, false);
 expect('no external script', preg_match('/<script\b[^>]*\bsrc=/i', $mediaPublish) === 1, false);
 expect('publish has no studio url', str_contains($mediaPublish, 'api/media/file/'), false);
-expect('publish has no preview chrome', str_contains($mediaPublish, 'sneeze-block'), false);
 
-Config::set('inline_image_max_bytes', strlen($png));
-$atThreshold = (new Compiler())->compilePage((int) $home['id'], false, $exportDraft);
-expectContains('exact threshold inlines', $atThreshold, $smallUri);
+if (class_exists('ZipArchive')) {
+    $pkgRoot = $installDir . '/pkg-src';
+    mkdir($pkgRoot . '/lib', 0755, true);
+    file_put_contents($pkgRoot . '/index.php', "<?php\necho 'updated';\n");
+    file_put_contents($pkgRoot . '/VERSION', "2.0.0-rc.2\n");
+    file_put_contents($pkgRoot . '/lib/Hello.php', "<?php\nclass Hello {}\n");
+    file_put_contents($installDir . '/data/keep-me.txt', 'preserve');
+    $nested = $installDir . '/zip-nested/andreherberth-sneeze-abc123';
+    mkdir($nested . '/lib', 0755, true);
+    foreach (['index.php', 'VERSION'] as $f) {
+        copy($pkgRoot . '/' . $f, $nested . '/' . $f);
+    }
+    copy($pkgRoot . '/lib/Hello.php', $nested . '/lib/Hello.php');
+    $zipPath = $installDir . '/update.zip';
+    $zip = new ZipArchive();
+    $zip->open($zipPath, ZipArchive::CREATE);
+    $zipBase = 'andreherberth-sneeze-abc123';
+    $zip->addFile($nested . '/index.php', $zipBase . '/index.php');
+    $zip->addFile($nested . '/VERSION', $zipBase . '/VERSION');
+    $zip->addFile($nested . '/lib/Hello.php', $zipBase . '/lib/Hello.php');
+    $zip->close();
+    $result = Updater::applyUpload([
+        'name' => 'update.zip',
+        'tmp_name' => $zipPath,
+        'error' => UPLOAD_ERR_OK,
+        'size' => filesize($zipPath),
+        'type' => 'application/zip',
+    ]);
+    expect('update version', $result['version'], '2.0.0-rc.2');
+    expect('update files', $result['files_updated'] > 0, true);
+    expectContains('update wrote index', (string) file_get_contents($installDir . '/index.php'), 'updated');
+    expect('update preserved data', is_file($installDir . '/data/keep-me.txt'), true);
+    expect('update preserved db', is_file($installDir . '/data/sneeze.db'), true);
+} else {
+    echo "skip updater (ZipArchive missing)\n";
+}
 
-Config::set('inline_image_max_bytes', max(0, strlen($png) - 1));
-$below = (new Compiler())->compilePage((int) $home['id'], false, $exportDraft);
-expectContains('below threshold stays a file', $below, $media['path']);
-expect('below threshold copied', is_file(MediaStore::publishedAbs($media['storage_key'])), true);
-expect('below threshold not inlined', str_contains($below, $smallUri), false);
+$repoPlugins = dirname(__DIR__) . '/plugins/example';
+$parsedExample = PluginManifest::parse($repoPlugins);
+expect('plugin asset uri kept', Plugins::normalizeUri('/plugin-assets/example/panel.js', '/plugin-assets/example/panel.js'), '/plugin-assets/example/panel.js');
+expect('subdir api uri stripped', Plugins::normalizeUri('/sneeze/api/plugins', '/sneeze/index.php'), '/api/plugins');
+expect('example manifest id', $parsedExample['id'], 'example');
+expect('example manifest api', $parsedExample['api'], PluginApi::VERSION);
+$exampleTone = null;
+foreach ($parsedExample['settings'] as $setting) {
+    if (($setting['key'] ?? '') === 'tone') {
+        $exampleTone = $setting;
+    }
+}
+expect('example tone type', $exampleTone['type'] ?? '', 'select');
+expect('example tone option', $exampleTone['options'][0]['value'] ?? '', 'plain');
+expect('example tone label', $exampleTone['options'][0]['label'] ?? '', 'plain');
 
-Config::set('inline_image_max_bytes', 0);
-$disabled = (new Compiler())->compilePage((int) $home['id'], false, $exportDraft);
-expect('zero disables inlining', str_contains($disabled, 'data:image/'), false);
-expectContains('disabled still emits css', $disabled, '.export-marker{color:#123456}');
-expectContains('disabled still emits js', $disabled, "function ping(){return'pong';}");
+$publicMethods = [];
+foreach ((new ReflectionClass(PluginApi::class))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+    if ($method->getDeclaringClass()->getName() !== 'PluginApi') {
+        continue;
+    }
+    $publicMethods[] = $method->getName();
+}
+$catalogued = array_column(PluginApi::reference(), 'method');
+sort($publicMethods);
+$sortedCatalog = $catalogued;
+sort($sortedCatalog);
+expect('api catalog matches methods', $sortedCatalog, $publicMethods);
+expect('api catalog unique', count($catalogued) === count(array_unique($catalogued)), true);
 
-Config::set('site_title', 'SQLite Settings');
-Config::set('inline_image_max_bytes', 4096);
-Config::save();
-$stored = Database::pdo()->query("SELECT value FROM settings WHERE key = 'inline_image_max_bytes'")->fetchColumn();
-expect('settings live in sqlite', json_decode((string) $stored, true), 4096);
-$titleRow = Database::pdo()->query("SELECT value FROM settings WHERE key = 'site_title'")->fetchColumn();
-expect('site title stored in sqlite', json_decode((string) $titleRow, true), 'SQLite Settings');
-Database::pdo()->prepare('UPDATE settings SET value = ? WHERE key = ?')->execute([json_encode('From SQLite'), 'site_title']);
-Config::hydrateFromDatabase(Database::pdo());
-expect('sqlite settings are authoritative', Config::get('site_title'), 'From SQLite');
+$hookNames = array_column(PluginHooks::catalog(), 'name');
+$hookConstants = [];
+foreach ((new ReflectionClass(PluginHooks::class))->getReflectionConstants() as $constant) {
+    if ($constant->getDeclaringClass()->getName() !== 'PluginHooks') {
+        continue;
+    }
+    if (is_string($constant->getValue())) {
+        $hookConstants[] = $constant->getValue();
+    }
+}
+sort($hookNames);
+sort($hookConstants);
+expect('hook catalog matches constants', $hookNames, $hookConstants);
+foreach (PluginHooks::catalog() as $hook) {
+    expect('hook kind ' . $hook['name'], in_array($hook['kind'], ['filter', 'action'], true), true);
+}
+
+$described = array_column(PluginManifest::describe(), 'name');
+expect('manifest describe covers fields', $described, array_keys(PluginManifest::FIELDS));
+$exampleJson = json_decode((string) file_get_contents($repoPlugins . '/plugin.json'), true);
+foreach (array_keys($exampleJson) as $field) {
+    expect('example field documented ' . $field, in_array($field, $described, true), true);
+}
+$referenceDoc = Plugins::referencePayload();
+expect('reference api version', $referenceDoc['api_version'], 1);
+expect('reference has client', count($referenceDoc['client']) >= 8, true);
+expect('reference has notes', count($referenceDoc['notes']) >= 1, true);
+$clientNames = array_column($referenceDoc['client'], 'name');
+foreach (['sneeze.stream', 'sneeze.studio.patchBlockData', 'sneeze.studio.undoCheckpoint', 'sneeze.studio.openWorkspace', 'sneeze.studio.openSideTab'] as $clientName) {
+    expect('client documents ' . $clientName, in_array($clientName, $clientNames, true), true);
+}
+$noteText = implode("\n", $referenceDoc['notes']);
+expectContains('reference mentions execution time', $noteText, 'max_execution_time');
+expectContains('reference mentions stream', $noteText, 'sneeze.stream');
+
+$fixture = $installDir . '/manifest-fixtures';
+mkdir($fixture . '/escape', 0755, true);
+file_put_contents($fixture . '/escape/plugin.json', json_encode([
+    'id' => 'escape',
+    'name' => 'Escape',
+    'version' => '1',
+    'description' => '',
+    'api' => 1,
+    'entry' => '../index.php',
+    'class' => 'EscapePlugin',
+    'capabilities' => [],
+]));
+try {
+    PluginManifest::parse($fixture . '/escape');
+    expect('manifest rejects traversal', false, true);
+} catch (PluginException $e) {
+    expectContains('manifest rejects traversal', $e->getMessage(), 'escapes');
+}
+
+mkdir($fixture . '/bad-api', 0755, true);
+file_put_contents($fixture . '/bad-api/Plugin.php', "<?php\nclass BadApiPlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+file_put_contents($fixture . '/bad-api/plugin.json', json_encode([
+    'id' => 'bad-api',
+    'name' => 'Bad',
+    'version' => '1',
+    'description' => '',
+    'api' => '1',
+    'entry' => 'Plugin.php',
+    'class' => 'BadApiPlugin',
+    'capabilities' => [],
+]));
+try {
+    PluginManifest::parse($fixture . '/bad-api');
+    expect('manifest rejects string api', false, true);
+} catch (PluginException $e) {
+    expectContains('manifest rejects string api', $e->getMessage(), 'integer');
+}
+
+$reader = PluginApi::forPlugin([
+    'id' => 'reader',
+    'name' => 'Reader',
+    'version' => '1',
+    'capabilities' => ['site.read'],
+], $installDir);
+$pageCount = count(PageRepository::all());
+try {
+    $reader->createPage(['title' => 'Nope']);
+    expect('capability denied', false, true);
+} catch (PluginException $e) {
+    expectContains('capability denied', $e->getMessage(), 'site.write');
+}
+expect('capability wrote nothing', count(PageRepository::all()), $pageCount);
+$reader->setOption('label', 'kept');
+expect('option roundtrip', $reader->option('label'), 'kept');
+expect('options map', $reader->options()['label'] ?? null, 'kept');
+$reader->setOption('label', null);
+expect('option deleted', $reader->option('label', 'gone'), 'gone');
+try {
+    $reader->path('../index.php');
+    expect('path rejects traversal', false, true);
+} catch (PluginException $e) {
+    expectContains('path rejects traversal', $e->getMessage(), 'escapes');
+}
+expect('path stays inside', str_starts_with($reader->path(''), realpath($installDir)), true);
+
+$oldDir = $installDir . '/plugins/oldapi';
+mkdir($oldDir, 0755, true);
+file_put_contents($oldDir . '/Plugin.php', "<?php\nclass OldApiPlugin implements SneezePlugin { public function boot(PluginApi \$api): void { \$api->setOption('booted', true); } }\n");
+file_put_contents($oldDir . '/plugin.json', json_encode([
+    'id' => 'oldapi',
+    'name' => 'Old',
+    'version' => '0',
+    'description' => 'Wrong API',
+    'api' => 99,
+    'entry' => 'Plugin.php',
+    'class' => 'OldApiPlugin',
+    'capabilities' => ['compile'],
+]));
+copyPluginDir($repoPlugins, $installDir . '/plugins/example');
+copyPluginDir($repoPlugins, $installDir . '/data/plugins/example');
+$overrideManifest = json_decode((string) file_get_contents($installDir . '/data/plugins/example/plugin.json'), true);
+$overrideManifest['version'] = '9.9.9';
+file_put_contents($installDir . '/data/plugins/example/plugin.json', json_encode($overrideManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+Plugins::boot();
+$listed = Plugins::listPayload(true)['plugins'];
+$old = pluginById($listed, 'oldapi');
+expect('old api not enabled', $old['enabled'] ?? true, false);
+expectContains('old api error', (string) ($old['error'] ?? ''), 'not supported');
+expect('old api class not loaded', class_exists('OldApiPlugin', false), false);
+$override = pluginById($listed, 'example');
+expect('user plugin overrides bundled', $override['origin'] ?? '', 'user');
+expect('user plugin version', $override['version'] ?? '', '9.9.9');
+expect('override stays disabled', $override['enabled'] ?? true, false);
+expect('disabled plugin has no route', Plugins::accessFor('GET', '/api/plugin/example/ping'), null);
+
+Plugins::delete('example');
+$afterDelete = pluginById(Plugins::listPayload(false)['plugins'], 'example');
+expect('bundled remains after user delete', $afterDelete['origin'] ?? '', 'bundled');
+expect('bundled version restored', $afterDelete['version'] ?? '', '1.0.0');
+expect('user copy removed', is_dir($installDir . '/data/plugins/example'), false);
+
+$enabled = Plugins::enable('example');
+expect('example enabled', $enabled['enabled'], true);
+expect('example booted tab', count($enabled['contributions']['side_tabs'] ?? []) === 1, true);
+expect('example write panel', count($enabled['contributions']['write_panels'] ?? []) === 1, true);
+expect('example toolbar item', count($enabled['contributions']['toolbar_items'] ?? []) === 1, true);
+expect('example media slot empty', count($enabled['contributions']['media_panels'] ?? []) === 0, true);
+$slotApi = PluginApi::forPlugin(
+    PluginManifest::parse($installDir . '/plugins/example'),
+    $installDir . '/plugins/example'
+);
+$slotApi->workspace([
+    'id' => 'misplaced',
+    'label' => 'Misplaced',
+    'section' => 'not-a-section',
+    'order' => 7,
+]);
+$placed = $slotApi->contributions()['workspaces'][0] ?? [];
+expect('bad section falls back', $placed['section'] ?? '', 'plugins');
+expect('workspace order kept', $placed['order'] ?? null, 7);
+expect('example class loaded', class_exists('ExamplePlugin', false), true);
+$getAccess = Plugins::accessFor('GET', '/api/plugin/example/ping');
+expect('route requires auth', $getAccess['auth'] ?? false, true);
+expect('get skips csrf', $getAccess['csrf'] ?? true, false);
+expect('get is not admin', $getAccess['admin'] ?? true, false);
+$postAccess = Plugins::accessFor('POST', '/api/plugin/example/echo');
+expect('post requires csrf', $postAccess['csrf'] ?? false, true);
+expect('post requires auth', $postAccess['auth'] ?? false, true);
+$adminAccess = Plugins::accessFor('GET', '/api/plugin/example/admin-ping');
+expect('admin route flagged', $adminAccess['admin'] ?? false, true);
+$pong = Plugins::invoke('GET', '/api/plugin/example/ping');
+expect('ping ok', $pong['ok'] ?? false, true);
+expect('ping id', $pong['plugin'] ?? '', 'example');
+expect('asset traversal blocked', Plugins::resolveAsset('example', '../Plugin.php'), null);
+expect('asset served from assets dir', is_file((string) Plugins::resolveAsset('example', 'panel.js')), true);
+expect('disabled old api asset hidden', Plugins::resolveAsset('oldapi', 'Plugin.php'), null);
+
+$exampleApi = PluginApi::forPlugin(
+    PluginManifest::parse($installDir . '/plugins/example'),
+    $installDir . '/plugins/example'
+);
+$exampleApi->setOption('note', 'hello');
+$noted = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('compile hook note', $noted, '<!-- example:hello -->');
+$previewNoted = (new Compiler())->compilePage((int) $home['id'], true);
+expect('compile hook skips preview', str_contains($previewNoted, 'example:hello'), false);
+
+PluginHooks::listen(PluginHooks::COMPILE_HTML, static function (): void {
+    throw new RuntimeException('boom');
+}, 5, 'bad', 'filter');
+$isolated = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('throwing listener isolated', $isolated, '<!-- example:hello -->');
+expectContains('listener error recorded', PluginHooks::errors()['bad'] ?? '', 'boom');
+PluginHooks::forget('bad');
+
+PluginHooks::listen(PluginHooks::PUBLISH_BEFORE, static function (): void {
+    throw new RuntimeException('publish-boom');
+}, 10, 'pub', 'action');
+$republish = (new Publisher())->publishPage((int) $home['id']);
+expect('publish survived listener', $republish['ok'] ?? false, true);
+expectContains('publish listener error', PluginHooks::errors()['pub'] ?? '', 'publish-boom');
+PluginHooks::forget('pub');
+$exampleApi->setOption('note', null);
+
+if (class_exists('ZipArchive')) {
+    $slip = $installDir . '/slip.zip';
+    $slipZip = new ZipArchive();
+    $slipZip->open($slip, ZipArchive::CREATE);
+    $slipZip->addFromString('../evil.php', '<?php echo 1;');
+    $slipZip->addFromString('plugin.json', '{}');
+    $slipZip->close();
+    try {
+        Plugins::installZip([
+            'name' => 'slip.zip',
+            'tmp_name' => $slip,
+            'error' => UPLOAD_ERR_OK,
+            'size' => filesize($slip),
+        ]);
+        expect('zip slip rejected', false, true);
+    } catch (PluginException $e) {
+        expectContains('zip slip rejected', $e->getMessage(), 'unsafe');
+    }
+    expect('zip slip did not escape', is_file($installDir . '/evil.php') || is_file($installDir . '/data/evil.php'), false);
+
+    $noteSrc = $installDir . '/note-src';
+    mkdir($noteSrc, 0755, true);
+    file_put_contents($noteSrc . '/Plugin.php', "<?php\nclass NotePlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+    file_put_contents($noteSrc . '/plugin.json', json_encode([
+        'id' => 'note',
+        'name' => 'Note',
+        'version' => '0.1.0',
+        'description' => 'Installed from zip',
+        'api' => 1,
+        'entry' => 'Plugin.php',
+        'class' => 'NotePlugin',
+        'capabilities' => [],
+    ]));
+    $noteZipPath = $installDir . '/note.zip';
+    $noteZip = new ZipArchive();
+    $noteZip->open($noteZipPath, ZipArchive::CREATE);
+    $noteZip->addFile($noteSrc . '/plugin.json', 'wrapped/plugin.json');
+    $noteZip->addFile($noteSrc . '/Plugin.php', 'wrapped/Plugin.php');
+    $noteZip->close();
+    $installed = Plugins::installZip([
+        'name' => 'note.zip',
+        'tmp_name' => $noteZipPath,
+        'error' => UPLOAD_ERR_OK,
+        'size' => filesize($noteZipPath),
+    ]);
+    expect('zip install id', $installed['id'], 'note');
+    expect('zip install disabled', $installed['enabled'], false);
+    expect('zip install origin', $installed['origin'], 'user');
+    expect('zip class not loaded yet', class_exists('NotePlugin', false), false);
+    expect('example still enabled after install', pluginById(Plugins::listPayload(false)['plugins'], 'example')['enabled'] ?? false, true);
+    $noteEnabled = Plugins::enable('note');
+    expect('zip plugin enabled', $noteEnabled['enabled'], true);
+    expect('zip class loaded', class_exists('NotePlugin', false), true);
+    Plugins::delete('note');
+    expect('zip plugin removed', pluginById(Plugins::listPayload(false)['plugins'], 'note'), null);
+    expect('zip files removed', is_dir($installDir . '/data/plugins/note'), false);
+} else {
+    echo "skip plugin zip (ZipArchive missing)\n";
+}
+
+$headingType = null;
+foreach (BlockTypeRepository::all() as $type) {
+    if (($type['slug'] ?? '') === 'heading') {
+        $headingType = $type;
+    }
+}
+expect('heading type seeded', $headingType !== null, true);
+$draftTree = [
+    [
+        'id' => 1,
+        'block_type_id' => (int) $headingType['id'],
+        'slot' => 'content',
+        'data' => ['text' => 'A', 'level' => 'h2'],
+        'children' => [],
+    ],
+    [
+        'id' => 2,
+        'block_type_id' => (int) $headingType['id'],
+        'slot' => 'content',
+        'data' => ['text' => 'B', 'level' => 'h2'],
+        'children' => [
+            [
+                'id' => 3,
+                'slot' => 'content',
+                'data' => ['text' => 'C', 'level' => 'h3'],
+                'children' => [],
+            ],
+        ],
+    ],
+];
+$patchedTree = PluginDraft::patchBlockData($draftTree, 1, ['text' => 'A2']);
+expect('patch changes target', $patchedTree[0]['data']['text'], 'A2');
+expect('patch keeps other keys', $patchedTree[0]['data']['level'], 'h2');
+expect('patch leaves sibling', $patchedTree[1]['data']['text'], 'B');
+expect('patch leaves child', $patchedTree[1]['children'][0]['data']['text'], 'C');
+expect('patch leaves source', $draftTree[0]['data']['text'], 'A');
+$replacedTree = PluginDraft::updateBlockData($draftTree, 2, ['text' => 'only']);
+expect('update replaces data', $replacedTree[1]['data'], ['text' => 'only']);
+expect('update leaves sibling', $replacedTree[0]['data']['text'], 'A');
+$removedTree = PluginDraft::removeBlock($draftTree, 2);
+expect('remove drops block', count($removedTree), 1);
+expect('remove keeps sibling', $removedTree[0]['id'], 1);
+$insertedTree = PluginDraft::insertBlock($draftTree, [
+    'slug' => 'heading',
+    'index' => 0,
+    'data' => ['text' => 'New'],
+]);
+expect('insert at index', $insertedTree[0]['data']['text'], 'New');
+expect('insert uses negative id', $insertedTree[0]['id'] < 0, true);
+expect('insert shifts sibling', $insertedTree[1]['id'], 1);
+expect('insert keeps following', $insertedTree[2]['id'], 2);
+expect('insert leaves source count', count($draftTree), 2);
+$childTree = PluginDraft::insertBlock($draftTree, [
+    'type_id' => (int) $headingType['id'],
+    'parent_id' => 2,
+    'index' => 0,
+    'data' => ['text' => 'Child'],
+]);
+expect('insert under parent', $childTree[1]['children'][0]['data']['text'], 'Child');
+expect('insert keeps previous child', $childTree[1]['children'][1]['id'], 3);
+$writer = PluginApi::forPlugin([
+    'id' => 'writer',
+    'name' => 'Writer',
+    'version' => '1',
+    'capabilities' => ['site.write'],
+], $installDir);
+expect('api patch matches helper', $writer->patchBlockData($draftTree, 1, ['text' => 'A2'])[0]['data']['text'], 'A2');
+try {
+    PluginDraft::removeBlock($draftTree, 99);
+    expect('missing block rejected', false, true);
+} catch (PluginException $e) {
+    expectContains('missing block rejected', $e->getMessage(), 'not found');
+}
+try {
+    PluginDraft::insertBlock($draftTree, ['slug' => 'heading', 'parent_id' => 99]);
+    expect('missing parent rejected', false, true);
+} catch (PluginException $e) {
+    expectContains('missing parent rejected', $e->getMessage(), 'Parent');
+}
+
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+$imported = $writer->importMediaBytes('pixel.png', $png);
+expect('media bytes mime', $imported['mime'] ?? '', 'image/png');
+expect('media bytes stored', is_file(Config::dataDir() . '/uploads/' . ($imported['storage_key'] ?? '')), true);
+try {
+    $writer->importMediaFromUrl('file:///etc/passwd');
+    expect('media url rejects file scheme', false, true);
+} catch (PluginException $e) {
+    expectContains('media url rejects file scheme', $e->getMessage(), 'http');
+}
+try {
+    $writer->importMediaFromUrl('ftp://example.com/a.png');
+    expect('media url rejects ftp', false, true);
+} catch (PluginException $e) {
+    expectContains('media url rejects ftp', $e->getMessage(), 'http');
+}
+$toolchainOff = $writer->saveToolchain(['typescript' => false]);
+expect('toolchain saved off', $toolchainOff['typescript'] ?? true, false);
+$toolchainOn = $writer->saveToolchain(['typescript' => true]);
+expect('toolchain saved on', $toolchainOn['typescript'] ?? false, true);
+
+$selectDir = $installDir . '/plugins/selectdemo';
+mkdir($selectDir, 0755, true);
+file_put_contents($selectDir . '/Plugin.php', "<?php\nclass SelectDemoPlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+file_put_contents($selectDir . '/plugin.json', json_encode([
+    'id' => 'selectdemo',
+    'name' => 'Select demo',
+    'version' => '1',
+    'description' => '',
+    'api' => 1,
+    'entry' => 'Plugin.php',
+    'class' => 'SelectDemoPlugin',
+    'capabilities' => [],
+    'settings' => [[
+        'key' => 'provider',
+        'label' => 'Provider',
+        'type' => 'select',
+        'options' => ['openai', ['value' => 'mistral', 'label' => 'Mistral']],
+    ]],
+]));
+$selectManifest = PluginManifest::parse($selectDir);
+expect('select string option', $selectManifest['settings'][0]['options'][0], ['value' => 'openai', 'label' => 'openai']);
+expect('select pair option', $selectManifest['settings'][0]['options'][1], ['value' => 'mistral', 'label' => 'Mistral']);
+$badSelect = $selectDir . '-bad';
+mkdir($badSelect, 0755, true);
+copy($selectDir . '/Plugin.php', $badSelect . '/Plugin.php');
+$badJson = json_decode((string) file_get_contents($selectDir . '/plugin.json'), true);
+$badJson['id'] = 'selectdemo-bad';
+$badJson['class'] = 'SelectDemoPlugin';
+$badJson['settings'][0]['options'] = [];
+file_put_contents($badSelect . '/plugin.json', json_encode($badJson));
+try {
+    PluginManifest::parse($badSelect);
+    expect('select requires options', false, true);
+} catch (PluginException $e) {
+    expectContains('select requires options', $e->getMessage(), 'options');
+}
+Plugins::reboot();
+Plugins::enable('selectdemo');
+$selectSaved = Plugins::saveSettings('selectdemo', ['provider' => 'mistral']);
+$providerRow = null;
+foreach ($selectSaved as $row) {
+    if (($row['key'] ?? '') === 'provider') {
+        $providerRow = $row;
+    }
+}
+expect('select setting saved', $providerRow['value'] ?? '', 'mistral');
+try {
+    Plugins::saveSettings('selectdemo', ['provider' => 'nope']);
+    expect('select rejects unknown', false, true);
+} catch (PluginException $e) {
+    expectContains('select rejects unknown', $e->getMessage(), 'listed');
+}
+expect('select keeps previous', PluginApi::forPlugin($selectManifest, $selectDir)->option('provider'), 'mistral');
+
+expect('slow route streams', Plugins::routeStreams('GET', '/api/plugin/example/slow'), true);
+expect('ping route is json', Plugins::routeStreams('GET', '/api/plugin/example/ping'), false);
+$slow = Plugins::invoke('GET', '/api/plugin/example/slow');
+expect('slow returns generator', $slow instanceof Generator, true);
+$slowEvents = [];
+foreach ($slow as $event) {
+    $slowEvents[] = $event;
+}
+expect('slow event count', count($slowEvents), 2);
+expect('slow event done', $slowEvents[1]['done'] ?? false, true);
+$encoded = Plugins::encodeEvent($slowEvents[0]) . Plugins::encodeEvent($slowEvents[1]);
+expectContains('sse data line', $encoded, 'data: {"step":1}');
+expect('sse frames', substr_count($encoded, "\n\n"), 2);
+
+$legacyPdo = Database::pdo();
+$legacyPdo->prepare(
+    'INSERT INTO cms_sources (name, adapter, config_json, last_error) VALUES (?, ?, ?, ?)'
+)->execute(['Legacy source', 'http_json', '{"url":"https://example.com/items"}', null]);
+$legacySourceId = (int) $legacyPdo->lastInsertId();
+$legacyPdo->prepare(
+    'INSERT INTO cms_posts (
+        title, slug, body_markdown, body_html, excerpt, featured_image, author_name, author_url,
+        categories_json, tags_json, status, published_at, seo_title, seo_description, og_image,
+        canonical_url, robots
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+)->execute([
+    'Legacy post',
+    'legacy-post',
+    '# Hi',
+    '<h1>Hi</h1>',
+    'An excerpt',
+    'uploads/legacy.jpg',
+    'Ada',
+    'https://example.com/ada',
+    '["news"]',
+    '["seo"]',
+    'published',
+    '2026-01-02 03:04:05',
+    'Legacy SEO',
+    'Legacy description',
+    'uploads/og.jpg',
+    'https://example.com/legacy-post',
+    'index,follow',
+]);
+$legacyPostId = (int) $legacyPdo->lastInsertId();
+$legacyPdo->prepare(
+    'INSERT INTO cms_entries (source_id, external_id, data_json) VALUES (?, ?, ?)'
+)->execute([$legacySourceId, 'ext-1', '{"title":"Remote"}']);
+$headingId = (int) $headingType['id'];
+$legacyPdo->prepare(
+    'INSERT INTO page_blocks (page_id, block_type_id, slot, sort_order, data_json, cms_source_id, cms_entry_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?)'
+)->execute([
+    (int) $home['id'],
+    $headingId,
+    'content',
+    50,
+    '{"text":"Bound","level":"h2"}',
+    $legacySourceId,
+    'ext-1',
+]);
+$legacyBlockId = (int) $legacyPdo->lastInsertId();
+$legacyPdo->exec('PRAGMA user_version = 6');
+unset($legacyPdo);
+remigrate();
+$copiedPosts = pluginOption('cms', 'posts');
+expect('legacy post count', is_array($copiedPosts) ? count($copiedPosts) : 0, 1);
+expect('legacy post slug', $copiedPosts[0]['slug'] ?? '', 'legacy-post');
+expect('legacy post id', $copiedPosts[0]['id'] ?? 0, $legacyPostId);
+expect('legacy post categories', $copiedPosts[0]['categories'] ?? null, ['news']);
+expect('legacy post tags', $copiedPosts[0]['tags'] ?? null, ['seo']);
+expect('legacy post markdown', $copiedPosts[0]['body_markdown'] ?? '', '# Hi');
+expect('legacy post html', $copiedPosts[0]['body_html'] ?? '', '<h1>Hi</h1>');
+expect('legacy post published at', $copiedPosts[0]['published_at'] ?? '', '2026-01-02 03:04:05');
+expect('legacy next post id', pluginOption('cms', 'next_post_id'), $legacyPostId + 1);
+$copiedSources = pluginOption('cms', 'sources');
+expect('legacy source adapter', $copiedSources[0]['adapter'] ?? '', 'http_json');
+expect('legacy source config url', $copiedSources[0]['config']['url'] ?? '', 'https://example.com/items');
+expect('legacy next source id', pluginOption('cms', 'next_source_id'), $legacySourceId + 1);
+$copiedEntries = pluginOption('cms', 'entries');
+expect('legacy entry id', $copiedEntries[0]['external_id'] ?? '', 'ext-1');
+expect('legacy entry title', $copiedEntries[0]['data']['title'] ?? '', 'Remote');
+$bound = Database::pdo()->prepare('SELECT data_json, cms_source_id FROM page_blocks WHERE id = ?');
+$bound->execute([$legacyBlockId]);
+$boundRow = $bound->fetch();
+$boundData = json_decode((string) ($boundRow['data_json'] ?? ''), true);
+expect('legacy binding source', $boundData['_cms']['source_id'] ?? null, $legacySourceId);
+expect('legacy binding key', $boundData['_cms']['entry_key'] ?? null, 'ext-1');
+expect('legacy binding keeps text', $boundData['text'] ?? '', 'Bound');
+expect('legacy column kept', $boundRow['cms_source_id'] !== null, true);
+expect('legacy posts table kept', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
+
+unset($bound);
+Database::pdo()->prepare('UPDATE cms_posts SET title = ? WHERE id = ?')->execute(['Changed', $legacyPostId]);
+Database::pdo()->exec('PRAGMA user_version = 6');
+remigrate();
+expect('legacy copy skipped', pluginOption('cms', 'posts')[0]['title'] ?? '', 'Legacy post');
+expect('legacy table not dropped', (int) Database::pdo()->query('SELECT COUNT(*) FROM cms_posts')->fetchColumn(), 1);
+expect('user version 8', (int) Database::pdo()->query('PRAGMA user_version')->fetchColumn(), 8);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
@@ -290,7 +1161,7 @@ function addMediaFile(string $bytes, string $filename, string $mime): array
     $key = '2026/' . bin2hex(random_bytes(4)) . '.' . $ext;
     $dest = MediaStore::draftAbs($key);
     if (!is_dir(dirname($dest))) {
-        mkdir(dirname($dest), 0750, true);
+        mkdir(dirname($dest), 0755, true);
     }
     file_put_contents($dest, $bytes);
     Database::pdo()->prepare(
@@ -304,6 +1175,93 @@ function addMediaFile(string $bytes, string $filename, string $mime): array
         'mime' => $mime,
         'size' => strlen($bytes),
     ];
+}
+
+function copyPluginDir(string $from, string $to): void
+{
+    if (!is_dir($to) && !mkdir($to, 0755, true) && !is_dir($to)) {
+        throw new RuntimeException('Could not copy plugin directory');
+    }
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($from, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($iterator as $item) {
+        $dest = $to . '/' . $iterator->getSubPathname();
+        if ($item->isDir()) {
+            if (!is_dir($dest)) {
+                mkdir($dest, 0755, true);
+            }
+            continue;
+        }
+        $parent = dirname($dest);
+        if (!is_dir($parent)) {
+            mkdir($parent, 0755, true);
+        }
+        copy($item->getPathname(), $dest);
+    }
+}
+
+function remigrate(): void
+{
+    $prop = new ReflectionProperty(Database::class, 'pdo');
+    $prop->setValue(null, null);
+    Database::connect(Config::dataDir());
+}
+
+function pluginOption(string $pluginId, string $key): mixed
+{
+    $stmt = Database::pdo()->prepare(
+        'SELECT value_json FROM plugin_options WHERE plugin_id = ? AND option_key = ?'
+    );
+    $stmt->execute([$pluginId, $key]);
+    $json = $stmt->fetchColumn();
+    return json_decode((string) $json, true);
+}
+
+function pluginById(array $plugins, string $id): ?array
+{
+    foreach ($plugins as $plugin) {
+        if (($plugin['id'] ?? '') === $id) {
+            return $plugin;
+        }
+    }
+    return null;
+}
+
+function expectRejected(string $label, string $installDir, string $call, string $needle): void
+{
+    $repo = dirname(__DIR__);
+    $script = $installDir . '/reject-' . bin2hex(random_bytes(4)) . '.php';
+    $source = "<?php\ndeclare(strict_types=1);\n"
+        . '$repo = ' . var_export($repo, true) . ";\n"
+        . '$install = ' . var_export($installDir, true) . ";\n"
+        . <<<'PHP'
+spl_autoload_register(function (string $class) use ($repo): void {
+    $file = $repo . '/lib/' . $class . '.php';
+    if (is_file($file)) {
+        require $file;
+    }
+});
+Config::init($install);
+Database::connect(Config::dataDir());
+PHP
+        . "\n" . $call . "\n";
+    file_put_contents($script, $source);
+    $pipes = [];
+    $proc = proc_open([PHP_BINARY, $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    @unlink($script);
+    $data = json_decode((string) $stdout, true);
+    $message = is_array($data) ? (string) ($data['error'] ?? '') : '';
+    if ($message === '') {
+        fwrite(STDERR, "reject helper {$label}\nstderr: {$stderr}\nstdout: {$stdout}\n");
+    }
+    expectContains($label, $message, $needle);
 }
 
 function w3cErrors(string $html): array

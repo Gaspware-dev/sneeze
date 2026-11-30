@@ -16,9 +16,44 @@ $user = Auth::user();
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/admin.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/studio.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
 </head>
 <body class="studio-app">
+  <div class="studio-shell">
+    <aside class="studio-sidebar" id="studio-sidebar">
+      <nav class="studio-nav" id="workspace-nav" aria-label="Workspaces">
+        <div class="studio-nav-section" data-nav-section="content">
+          <p class="studio-nav-section__label">Content</p>
+          <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
+            <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
+          </div>
+        </div>
+        <div class="studio-nav-section" data-nav-section="site">
+          <p class="studio-nav-section__label">Site</p>
+          <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="design">Design</button>
+          </div>
+        </div>
+        <div class="studio-nav-section" data-nav-section="system">
+          <p class="studio-nav-section__label">System</p>
+          <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="plugins">Plugins</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings">Settings</button>
+          </div>
+        </div>
+        <div class="studio-nav-section hidden" data-nav-section="plugins">
+          <p class="studio-nav-section__label">Plugins</p>
+          <div class="studio-nav-section__links"></div>
+        </div>
+      </nav>
+    </aside>
+
+    <div class="studio-main" id="studio-main">
   <header class="studio-top">
+    <button type="button" class="btn btn--header btn--sm" id="btn-nav-toggle" aria-controls="studio-sidebar" aria-expanded="true">Menu</button>
     <div class="studio-top__brand">
       <img src="<?= htmlspecialchars($assetBase) ?>/img/favicon.png" alt="" class="brand-logo brand-logo--icon" width="32" height="32">
       <span id="app-title"><?= htmlspecialchars($title) ?></span>
@@ -29,23 +64,19 @@ $user = Auth::user();
       <select id="page-select"></select>
     </label>
     <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
+    <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
     <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-import-html">Import HTML</button>
 
-    <nav class="studio-workspaces" id="workspace-nav">
-      <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="library">Library</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="design">Design</button>
-      <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="cms">CMS</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
-      <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings">Settings</button>
-    </nav>
+    <div class="studio-top__spacer"></div>
 
     <div class="studio-top__status">
       <span id="save-state" class="save-state">Ready</span>
       <button type="button" class="btn btn--header btn--sm" id="btn-save-draft">Save draft</button>
       <button type="button" class="btn btn--primary btn--sm" id="btn-publish">Publish</button>
     </div>
+
+    <div id="toolbar-plugin-slots" class="studio-toolbar-slots"></div>
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
@@ -106,10 +137,39 @@ $user = Auth::user();
             <label for="page-seo">SEO description</label>
             <textarea id="page-seo" rows="2"></textarea>
           </div>
+          <div class="contact-form__field">
+            <label for="page-header-mode">Header</label>
+            <select id="page-header-mode">
+              <option value="inherit">Sitewide</option>
+              <option value="custom">Custom</option>
+              <option value="none">None</option>
+            </select>
+          </div>
+          <div class="contact-form__field hidden" id="page-header-wrap">
+            <label for="page-header-html">Custom header HTML</label>
+            <textarea id="page-header-html" rows="6" class="code-textarea" spellcheck="false"></textarea>
+          </div>
+          <div class="contact-form__field">
+            <label for="page-footer-mode">Footer</label>
+            <select id="page-footer-mode">
+              <option value="inherit">Sitewide</option>
+              <option value="custom">Custom</option>
+              <option value="none">None</option>
+            </select>
+          </div>
+          <div class="contact-form__field hidden" id="page-footer-wrap">
+            <label for="page-footer-html">Custom footer HTML</label>
+            <textarea id="page-footer-html" rows="5" class="code-textarea" spellcheck="false"></textarea>
+          </div>
+          <div class="contact-form__field">
+            <span class="field-label">Global assets on this page</span>
+            <div id="page-asset-excludes" class="page-asset-excludes muted">Load Design assets to choose exclusions.</div>
+          </div>
         </form>
         <div id="write-fields" class="write-fields">
           <p class="muted">Select a block in the outline or preview.</p>
         </div>
+        <div id="write-plugin-slots" class="plugin-slots"></div>
       </div>
 
       <div class="side-tab" id="tab-code">
@@ -184,13 +244,34 @@ $user = Auth::user();
         </div>
       </section>
       <section class="card card--flat">
+        <h3>Site chrome</h3>
+        <p class="muted">Sitewide header and footer injected where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pages can inherit, override, or hide them.</p>
+        <div class="contact-form__field">
+          <label for="chrome-header">Header HTML</label>
+          <textarea id="chrome-header" rows="10" class="code-textarea" spellcheck="false"></textarea>
+        </div>
+        <div class="contact-form__field">
+          <label for="chrome-footer">Footer HTML</label>
+          <textarea id="chrome-footer" rows="8" class="code-textarea" spellcheck="false"></textarea>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="btn-save-chrome">Save chrome</button>
+        </div>
+      </section>
+      <section class="card card--flat">
         <h3>Global CSS</h3>
-        <p class="muted">Inlined as one minified <code>&lt;style&gt;</code> in <code>&lt;head&gt;</code> on publish. Unused block CSS is omitted.</p>
+        <p class="muted">Inlined as one minified <code>&lt;style&gt;</code> in <code>&lt;head&gt;</code> on publish. Unused block CSS is omitted. Pages can exclude individual sheets.</p>
+        <div class="contact-form__actions" style="margin-bottom:0.75rem">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-add-stylesheet">Add stylesheet</button>
+        </div>
         <div id="stylesheet-list"></div>
       </section>
       <section class="card card--flat">
         <h3>Global JS</h3>
-        <p class="muted">Inlined as one minified <code>&lt;script&gt;</code> at the end of <code>&lt;body&gt;</code> so it does not block first paint. Empty scripts are not emitted.</p>
+        <p class="muted">Inlined as one minified <code>&lt;script&gt;</code> at the end of <code>&lt;body&gt;</code> so it does not block first paint. Empty scripts are not emitted. Pages can exclude individual scripts.</p>
+        <div class="contact-form__actions" style="margin-bottom:0.75rem">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-add-script">Add script</button>
+        </div>
         <div id="script-list"></div>
       </section>
     </div>
@@ -209,44 +290,7 @@ $user = Auth::user();
       <p class="muted">Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
       <div class="media-grid" id="media-grid"></div>
     </section>
-  </div>
-
-  <!-- CMS -->
-  <div class="workspace workspace--scroll" id="workspace-cms">
-    <section class="card card--flat">
-      <h3>Headless CMS cache</h3>
-      <p class="muted">Fetch remote JSON from the admin. Entries are stored in SQLite and can bind to block fields. Visitors only ever see published HTML — they never call the CMS.</p>
-      <form id="cms-form" class="meta-form">
-        <input type="hidden" id="cms-id">
-        <div class="contact-form__field">
-          <label for="cms-name">Source name</label>
-          <input type="text" id="cms-name" required>
-        </div>
-        <div class="contact-form__field">
-          <label for="cms-url">JSON URL</label>
-          <input type="url" id="cms-url" placeholder="https://example.com/api/posts">
-        </div>
-        <div class="contact-form__field">
-          <label for="cms-list-path">List path</label>
-          <input type="text" id="cms-list-path" placeholder="data.items (blank if the root is an array)">
-        </div>
-        <div class="contact-form__field">
-          <label for="cms-id-path">ID path</label>
-          <input type="text" id="cms-id-path" value="id">
-        </div>
-        <div class="contact-form__field">
-          <label for="cms-mapping">Field mapping (JSON)</label>
-          <textarea id="cms-mapping" rows="6" placeholder='{"title":"title","body":"content.html"}'></textarea>
-        </div>
-        <div class="contact-form__actions">
-          <button type="submit" class="btn btn--primary">Save source</button>
-          <button type="button" class="btn btn--ghost" id="btn-cms-sync">Sync now</button>
-        </div>
-      </form>
-      <ul class="events-list" id="cms-source-list"></ul>
-      <h3 style="margin-top:1.5rem">Cached entries</h3>
-      <pre class="cms-entries" id="cms-entries">No source selected.</pre>
-    </section>
+    <div id="media-plugin-slots" class="plugin-slots"></div>
   </div>
 
   <!-- Users -->
@@ -281,10 +325,28 @@ $user = Auth::user();
     </section>
   </div>
 
+  <!-- Plugins -->
+  <div class="workspace workspace--scroll" id="workspace-plugins">
+    <section class="card card--flat">
+      <h3>Plugins</h3>
+      <p class="muted" id="plugins-api">Plugin API</p>
+      <p class="muted">Drop a folder in <code>data/plugins/{id}</code> or upload a zip. Installed plugins survive Update Sneeze. Enable a plugin to load it.</p>
+      <div class="contact-form__field">
+        <label for="plugin-zip">Plugin zip</label>
+        <input type="file" id="plugin-zip" accept=".zip,application/zip">
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary btn--sm" id="btn-install-plugin">Install</button>
+      </div>
+      <div id="plugin-list" class="plugin-list"></div>
+    </section>
+  </div>
+
   <!-- Settings -->
   <div class="workspace workspace--scroll" id="workspace-settings">
     <section class="card card--flat">
       <h3>Settings</h3>
+      <p class="muted" id="settings-version">Sneeze</p>
       <form id="settings-form">
         <div class="contact-form__field">
           <label for="settings-site-root">Publish folder (filesystem)</label>
@@ -314,12 +376,29 @@ $user = Auth::user();
           <label for="settings-title">Admin / site title</label>
           <input type="text" id="settings-title">
         </div>
+        <label class="toolchain-check" for="settings-visual-editors">
+          <input type="checkbox" id="settings-visual-editors" checked>
+          Visual editors
+        </label>
+        <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
           <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>
         </div>
       </form>
     </section>
+    <section class="card card--flat" style="margin-top:1.5rem">
+      <h3>Update Sneeze</h3>
+      <p class="muted">Upload the zip from GitHub <strong>Code → Download ZIP</strong>. Runtime data (<code>data/</code>, database, uploads, backups) is preserved. Requires the PHP <code>zip</code> extension.</p>
+      <div class="contact-form__field">
+        <label for="settings-update-zip">Package zip</label>
+        <input type="file" id="settings-update-zip" accept=".zip,application/zip">
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
+      </div>
+    </section>
+    <div id="settings-plugin-slots" class="plugin-slots"></div>
   </div>
 
   <dialog class="contact-modal" id="modal-browse">
@@ -388,11 +467,15 @@ $user = Auth::user();
     </div>
   </dialog>
 
+    </div>
+  </div>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.js"></script>
   <script type="module" src="<?= htmlspecialchars($assetBase) ?>/js/admin.js"></script>
 </body>
 </html>
