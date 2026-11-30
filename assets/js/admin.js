@@ -226,6 +226,8 @@ function bindShell() {
 
   document.getElementById('btn-save-draft').addEventListener('click', () => saveDraft(false));
   document.getElementById('btn-publish').addEventListener('click', publishPage);
+  document.getElementById('forms-filter').addEventListener('change', loadForms);
+  document.getElementById('forms-settings-form').addEventListener('submit', saveFormsSettings);
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => btn.closest('dialog')?.close());
@@ -242,6 +244,7 @@ function switchWorkspace(name) {
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
   if (name === 'media') media.load();
+  if (name === 'forms') loadForms();
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
@@ -1899,6 +1902,74 @@ function bindUsers() {
       showStatus(toast, err.message, true);
     }
   });
+}
+
+async function loadForms() {
+  const filter = document.getElementById('forms-filter');
+  const wanted = filter.value;
+  const data = await api(`api/forms/submissions${wanted ? `?form=${encodeURIComponent(wanted)}` : ''}`);
+  if (!wanted) {
+    filter.innerHTML = '<option value="">All forms</option>';
+    (data.forms || []).forEach((f) => {
+      const opt = document.createElement('option');
+      opt.value = f.form_id;
+      opt.textContent = `${f.form_id} (${f.n})`;
+      filter.appendChild(opt);
+    });
+  }
+  const list = document.getElementById('forms-list');
+  list.innerHTML = '';
+  document.getElementById('forms-empty').classList.toggle('hidden', data.submissions.length > 0);
+  data.submissions.forEach((sub) => {
+    const card = document.createElement('details');
+    card.className = 'site-files__preview';
+    const rows = Object.entries(sub.data).map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v).replace(/\n/g, '<br>')}</td></tr>`).join('');
+    const first = Object.values(sub.data)[0] || '';
+    card.innerHTML = `<summary>${sub.read ? '' : '● '}${escapeHtml(sub.created_at)} · ${escapeHtml(sub.form_id)} · ${escapeHtml(String(first).slice(0, 60))}</summary><table class="users-table"><tbody>${rows}</tbody></table>${sub.page_url ? `<p class="muted">From ${escapeHtml(sub.page_url)}</p>` : ''}`;
+    card.addEventListener('toggle', () => {
+      if (card.open && !sub.read) {
+        sub.read = true;
+        api(`api/forms/submissions/${sub.id}`, { method: 'POST' }).catch(() => {});
+      }
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn btn--ghost btn--sm';
+    del.textContent = 'Delete';
+    del.addEventListener('click', async () => {
+      await api(`api/forms/submissions/${sub.id}`, { method: 'DELETE' });
+      await loadForms();
+    });
+    card.appendChild(del);
+    list.appendChild(card);
+  });
+  if (isAdmin()) {
+    const { settings } = await api('api/forms/settings');
+    document.getElementById('forms-notify').value = settings.notify_email;
+    document.getElementById('forms-min-seconds').value = settings.min_seconds;
+    document.getElementById('forms-captcha').value = settings.captcha_provider;
+    document.getElementById('forms-captcha-secret').placeholder = settings.captcha_configured ? 'Saved. Leave empty to keep it' : '';
+  }
+}
+
+async function saveFormsSettings(e) {
+  e.preventDefault();
+  const status = document.getElementById('forms-settings-status');
+  try {
+    await api('api/forms/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        notify_email: document.getElementById('forms-notify').value,
+        min_seconds: Number(document.getElementById('forms-min-seconds').value || 0),
+        captcha_provider: document.getElementById('forms-captcha').value,
+        captcha_secret: document.getElementById('forms-captcha-secret').value,
+      }),
+    });
+    document.getElementById('forms-captcha-secret').value = '';
+    showStatus(status, 'Saved.');
+  } catch (err) {
+    showStatus(status, err.message, true);
+  }
 }
 
 async function loadUsers() {

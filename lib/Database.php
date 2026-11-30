@@ -282,12 +282,14 @@ SQL);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
+        Forms::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
             Seed::run($pdo);
         }
         self::ensureSearchBlock($pdo);
+        Seed::ensureFormBlockType($pdo);
 
         DesignRepository::ensureChrome();
         ToolchainRepository::ensure();

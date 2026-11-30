@@ -3214,6 +3214,80 @@ Config::set('cron_token', '');
 $tok = Scheduler::token();
 expect('cron token generated', [strlen($tok), Scheduler::checkToken($tok), Scheduler::checkToken('nope'), Scheduler::checkToken('')], [48, true, false, false]);
 
+// Form block
+$formType = null;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'form') {
+        $formType = $bt;
+    }
+}
+expect('form block seeded', $formType !== null, true);
+Database::pdo()->exec("DELETE FROM block_types WHERE slug = 'form'");
+remigrate();
+expect('form block added on existing install', Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'form'")->fetchColumn() > 0, true);
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'form') {
+        $formType = $bt;
+    }
+}
+
+$parsed = FormBlock::parseFields("Your name | text | required\nEmail | email | required\nTopic | select:Sales/Support\nAgree | checkbox | required\n | text\nName | text");
+expect('form field count', count($parsed), 5);
+expect('form field name slug', $parsed[0]['name'], 'your_name');
+expect('form select options', $parsed[2]['options'], ['Sales', 'Support']);
+expect('form duplicate label renamed', $parsed[4]['name'], 'name');
+expect('form default fields', count(FormBlock::parseFields('')), 3);
+
+$ctx = FormBlock::context(['destination' => 'External URL', 'endpoint' => 'https://formspree.io/f/abc', 'captcha' => 'turnstile', 'captcha_site_key' => 'KEY']);
+expect('form external action', $ctx['f_action'], 'https://formspree.io/f/abc');
+expect('form external trap', $ctx['f_trap'], '_gotcha');
+expectContains('form captcha widget', $ctx['f_captcha_html'], 'cf-turnstile');
+expect('form bad external url flagged', FormBlock::context(['destination' => 'External URL', 'endpoint' => 'javascript:alert(1)'])['f_action'], '');
+expectContains('form sneeze action', FormBlock::context([])['f_action'], 'api/forms/submit');
+
+$formHtml = (new Compiler())->compilePage((int) $home['id'], false, [
+    'blocks' => [[
+        'block_type_id' => (int) $formType['id'],
+        'block_type' => $formType,
+        'slot' => 'content',
+        'data' => ['heading' => 'Contact us', 'form_id' => 'Contact Page'],
+        'children' => [],
+    ]],
+]);
+expectContains('form renders heading', $formHtml, '<h2>Contact us</h2>');
+expectContains('form renders email field', $formHtml, 'type="email"');
+expectContains('form renders honeypot', $formHtml, 'name="website"');
+expectContains('form carries form id', $formHtml, 'name="form_id" value="contact-page"');
+
+Config::set('forms_notify_email', '');
+Config::set('forms_captcha_provider', 'none');
+Config::set('forms_min_seconds', 3);
+$ok = Forms::submit(['form_id' => 'contact', 'name' => 'Ann', 'message' => 'Hi', '_elapsed' => '5000'], '10.0.0.1', 'https://example.com/contact');
+expect('form submit accepted', $ok['status'], 200);
+$fast = Forms::submit(['name' => 'Bot', '_elapsed' => '200'], '10.0.0.2');
+expect('form too fast rejected', $fast['status'], 422);
+$trapped = Forms::submit(['name' => 'Bot', 'website' => 'x', '_elapsed' => '9000'], '10.0.0.3');
+expect('form honeypot looks ok', $trapped['status'], 200);
+expect('form honeypot not stored', count(Forms::list()['submissions']), 1);
+expect('form empty rejected', Forms::submit(['form_id' => 'contact', '_elapsed' => '9000'], '10.0.0.4')['status'], 422);
+for ($n = 0; $n < 5; $n++) {
+    Forms::submit(['name' => "N{$n}", '_elapsed' => '9000'], '10.0.0.9');
+}
+expect('form rate limited', Forms::submit(['name' => 'X', '_elapsed' => '9000'], '10.0.0.9')['status'], 429);
+$stored = Forms::list('contact')['submissions'];
+expect('form stored fields', $stored[count($stored) - 1]['data'], ['name' => 'Ann', 'message' => 'Hi']);
+expect('form stored page url', $stored[count($stored) - 1]['page_url'], 'https://example.com/contact');
+Forms::markRead($stored[0]['id']);
+expect('form marked read', Forms::list('contact')['submissions'][0]['read'], true);
+Forms::delete($stored[0]['id']);
+expect('form deleted', count(Forms::list('contact')['submissions']), count($stored) - 1);
+
+Config::set('forms_captcha_provider', 'turnstile');
+Config::set('forms_captcha_secret', 's');
+expect('form captcha token required', Forms::submit(['name' => 'A', '_elapsed' => '9000'], '10.0.0.5')['status'], 422);
+Config::set('forms_captcha_provider', 'none');
+Config::set('forms_captcha_secret', '');
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

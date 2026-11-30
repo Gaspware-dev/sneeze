@@ -83,8 +83,41 @@ class Api
             Response::error('Setup required', 503);
         }
 
+        if ($uri === '/api/forms/submit' && in_array($method, ['POST', 'OPTIONS'], true)) {
+            Forms::handleSubmit();
+        }
+
         $user = Auth::requireAuth();
         Scheduler::maybeRun();
+
+        if ($uri === '/api/forms/submissions' && $method === 'GET') {
+            Response::json(Forms::list(isset($_GET['form']) ? (string) $_GET['form'] : null));
+        }
+
+        if (preg_match('#^/api/forms/submissions/(\d+)$#', $uri, $m)) {
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                Forms::markRead((int) $m[1]);
+                Response::json(['ok' => true]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                Forms::delete((int) $m[1]);
+                Auth::audit((int) $user['id'], 'delete_form_submission', (string) $m[1]);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if ($uri === '/api/forms/settings') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(['settings' => Forms::settings()]);
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                Response::json(['settings' => Forms::saveSettings(self::jsonBody())]);
+            }
+        }
 
         if ($uri === '/api/auth/password' && $method === 'POST') {
             Auth::verifyCsrf();

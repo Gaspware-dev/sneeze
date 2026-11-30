@@ -389,6 +389,103 @@ HTML;
         ];
     }
 
+    /**
+     * Insert the Form block on installs created before it existed.
+     */
+    public static function ensureFormBlockType(PDO $pdo): void
+    {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM block_types WHERE slug = ?');
+        $stmt->execute(['form']);
+        if ((int) $stmt->fetchColumn() > 0) {
+            return;
+        }
+        $type = self::formBlockType();
+        $pdo->prepare(
+            'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)'
+        )->execute([
+            $type['name'], $type['slug'], $type['category'], $type['icon'],
+            Json::encode($type['schema']), $type['html'], $type['css'], $type['js'],
+        ]);
+    }
+
+    public static function formBlockType(): array
+    {
+        return [
+            'name' => 'Form',
+            'slug' => 'form',
+            'category' => 'sections',
+            'icon' => '✉',
+            'schema' => [
+                'fields' => [
+                    ['name' => 'heading', 'label' => 'Heading', 'type' => 'text'],
+                    ['name' => 'intro', 'label' => 'Intro text', 'type' => 'textarea'],
+                    ['name' => 'fields', 'label' => 'Fields (one per line: Label | type | required)', 'type' => 'code', 'mode' => 'text'],
+                    ['name' => 'submit_label', 'label' => 'Button label', 'type' => 'text'],
+                    ['name' => 'success_message', 'label' => 'Success message', 'type' => 'text'],
+                    ['name' => 'destination', 'label' => 'Send submissions to', 'type' => 'select', 'options' => ['Sneeze', 'External URL']],
+                    ['name' => 'form_id', 'label' => 'Form name (groups submissions in Sneeze)', 'type' => 'text'],
+                    ['name' => 'endpoint', 'label' => 'External URL (e.g. a Formspree endpoint)', 'type' => 'url'],
+                    ['name' => 'captcha', 'label' => 'Captcha', 'type' => 'select', 'options' => ['none', 'turnstile', 'hcaptcha', 'recaptcha']],
+                    ['name' => 'captcha_site_key', 'label' => 'Captcha site key', 'type' => 'text'],
+                ],
+                'slots' => [],
+            ],
+            'html' => <<<'HTML'
+<section class="sneeze-form wrap">
+  {{#if heading}}<h2>{{heading}}</h2>{{/if}}
+  {{#if intro}}<div class="sneeze-form__intro">{{{intro}}}</div>{{/if}}
+  <form class="sneeze-form__form" method="post" action="{{f_action}}" data-mode="{{f_mode}}" data-success="{{f_success}}" data-min-seconds="3" data-trap="{{f_trap}}">
+    {{{f_fields_html}}}
+    <div class="sneeze-form__trap" aria-hidden="true"><label>Leave this field empty <input type="text" name="{{f_trap}}" tabindex="-1" autocomplete="off"></label></div>
+    {{{f_captcha_html}}}
+    <button class="btn" type="submit">{{f_submit}}</button>
+    <p class="sneeze-form__status" role="status" aria-live="polite"></p>
+    <noscript><p>Please enable JavaScript to send this form.</p></noscript>
+  </form>
+</section>
+HTML,
+            'css' => <<<'CSS'
+.sneeze-form { padding: 2rem 0; max-width: 40rem; }
+.sneeze-form__field { margin-bottom: 1rem; }
+.sneeze-form__field label { display: block; margin-bottom: .25rem; font-weight: 600; }
+.sneeze-form__field--check label { font-weight: 400; }
+.sneeze-form__field input:not([type=checkbox]), .sneeze-form__field textarea, .sneeze-form__field select { width: 100%; padding: .6rem .75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); font: inherit; }
+.sneeze-form__trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.sneeze-form__status { margin-top: 1rem; }
+.sneeze-form__status.is-error { color: #b00020; }
+.sneeze-form__status.is-ok { color: #1b6e2d; }
+CSS,
+            'js' => <<<'JS'
+(function () {
+  var loaded = Date.now();
+  document.querySelectorAll('.sneeze-form__form').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var status = form.querySelector('.sneeze-form__status');
+      var btn = form.querySelector('button[type=submit]');
+      var set = function (msg, cls) { status.textContent = msg; status.className = 'sneeze-form__status ' + cls; };
+      var elapsed = Date.now() - loaded;
+      if (!form.getAttribute('action')) { set('This form has no destination yet.', 'is-error'); return; }
+      if (elapsed < Number(form.dataset.minSeconds || 3) * 1000) { set('Please take a moment to fill in the form.', 'is-error'); return; }
+      var data = new FormData(form);
+      if (form.dataset.mode === 'sneeze') data.append('_elapsed', String(elapsed));
+      btn.disabled = true;
+      fetch(form.action, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && !j.error, j: j }; }); })
+        .then(function (res) {
+          if (res.ok) { form.reset(); set(form.dataset.success, 'is-ok'); }
+          else { set(res.j.error || res.j.message || 'Sorry, that did not send. Please try again.', 'is-error'); }
+        })
+        .catch(function () { set('Network error. Please try again.', 'is-error'); })
+        .then(function () { btn.disabled = false; });
+    });
+  });
+})();
+JS,
+        ];
+    }
+
     public static function blockTypes(): array
     {
         return [
@@ -592,6 +689,7 @@ CSS,
                 'html' => '{{{html}}}',
                 'css' => '',
             ],
+            self::formBlockType(),
         ];
     }
 }
