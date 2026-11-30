@@ -3675,6 +3675,34 @@ Config::set('languages', []);
 Config::save();
 expect('languages off again', Languages::enabled(), false);
 
+// Block variants: schema.variants + data._variants -> variant_class on the block
+$vStored = PageRepository::get((int) $home['id']);
+$vHero = null;
+foreach ($vStored['blocks'] as $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vHero = $vNode;
+    }
+}
+expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 2);
+expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered"');
+$vBlocks = $vStored['blocks'];
+foreach ($vBlocks as $vi => $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vBlocks[$vi]['data']['_variants'] = ['style' => 'dark', 'align' => 'bogus', 'extra' => 'x'];
+    }
+}
+PageRepository::update((int) $home['id'], ['blocks' => $vBlocks]);
+$vSaved = null;
+foreach (PageRepository::get((int) $home['id'])['blocks'] as $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vSaved = $vNode['data']['_variants'] ?? null;
+    }
+}
+expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered']);
+expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered"');
+expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
+PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

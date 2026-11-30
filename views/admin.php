@@ -157,6 +157,7 @@ $user = Auth::user();
       <div class="preview-stage" id="preview-stage">
         <iframe id="preview-frame" title="Live preview" sandbox="allow-scripts allow-same-origin"></iframe>
       </div>
+      <nav class="canvas-crumbs pro-only" id="canvas-crumbs" aria-label="Selected block path"></nav>
     </section>
 
     <aside class="side-pane">
@@ -942,6 +943,14 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Reset password</button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-add-section">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Add a section</h2>
+      <div class="add-section__grid" id="add-section-grid"></div>
     </div>
   </dialog>
 

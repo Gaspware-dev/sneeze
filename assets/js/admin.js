@@ -569,6 +569,18 @@ function bindStudio() {
     }
     if (e.data?.type === 'sneeze:add') {
       addBlockAt(Number(e.data.typeId), e.data.parentId, e.data.slot, e.data.index);
+      return;
+    }
+    if (e.data?.type === 'sneeze:add-menu') {
+      openAddSection(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:variant') {
+      setBlockVariant(e.data.id, e.data.name, e.data.value);
+      return;
+    }
+    if (e.data?.type === 'sneeze:action') {
+      blockAction(e.data);
     }
   });
 
@@ -929,6 +941,7 @@ function applyInlineEdit(id, field, value) {
 function renderOutline() {
   const root = document.getElementById('block-outline');
   root.innerHTML = '';
+  renderCrumbs();
   const label = document.getElementById('selected-label');
   const selected = findBlock(state.selectedId);
   label.textContent = selected ? selected.block_type?.name || '' : '';
@@ -1024,6 +1037,84 @@ function outlineItem(node, parentId = null, slotName = 'content') {
     wrap.appendChild(kids);
   }
   return wrap;
+}
+
+/** Floating "+ Add section" on the canvas: pick a section, insert it at that gap. */
+function openAddSection({ parentId, slot, index }) {
+  const grid = document.getElementById('add-section-grid');
+  grid.innerHTML = '';
+  state.blockTypes
+    .filter((t) => SECTION_CATEGORIES.includes(t.category))
+    .forEach((type) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'add-section__card';
+      btn.innerHTML = '<span class="palette__icon"></span><span></span>';
+      btn.firstChild.textContent = type.icon || '■';
+      btn.lastChild.textContent = type.name;
+      btn.addEventListener('click', () => {
+        document.getElementById('modal-add-section').close();
+        addBlockAt(type.id, parentId, slot || 'content', index);
+      });
+      grid.appendChild(btn);
+    });
+  document.getElementById('modal-add-section').showModal();
+}
+
+function setBlockVariant(id, name, value) {
+  const node = findBlock(id);
+  if (!node) return;
+  node.data = node.data || {};
+  node.data._variants = { ...(node.data._variants || {}), [name]: value };
+  markDirty();
+}
+
+function blockAction({ id, action, src }) {
+  if (action === 'up') moveBlock(id, -1);
+  else if (action === 'down') moveBlock(id, 1);
+  else if (action === 'duplicate') duplicateBlock(id);
+  else if (action === 'remove') removeBlock(id);
+  else if (action === 'image') changeBlockImage(id, src);
+}
+
+/** Swap an image: pick the field whose value matches the clicked src, else the first image field. */
+function changeBlockImage(id, src) {
+  const node = findBlock(id);
+  const fields = (node?.block_type?.schema?.fields || []).filter((f) => f.type === 'image');
+  if (!node || !fields.length) return;
+  const base = (v) => String(v || '').split('?')[0].split('/').pop();
+  const field = fields.find((f) => src && base(node.data?.[f.name]) === base(src)) || fields[0];
+  pickMedia((url) => {
+    applyInlineEdit(node.id, field.name, url);
+    renderWrite();
+  });
+}
+
+function blockPath(id) {
+  const walk = (nodes, trail) => {
+    for (const n of nodes) {
+      const next = [...trail, n];
+      if (String(n.id) === String(id)) return next;
+      const hit = walk(n.children || [], next);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(state.page?.blocks || [], []) || [];
+}
+
+function renderCrumbs() {
+  const root = document.getElementById('canvas-crumbs');
+  if (!root) return;
+  root.innerHTML = '';
+  blockPath(state.selectedId).forEach((node, i) => {
+    if (i) root.append(' › ');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = node.block_type?.name || 'Block';
+    b.addEventListener('click', () => selectBlock(node.id));
+    root.appendChild(b);
+  });
 }
 
 function clearOutlineDrop() {

@@ -496,6 +496,14 @@ class Compiler
         }
 
         $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+        $variants = self::variantChoices($type, $data);
+        foreach ($variants as $group) {
+            $data['variant_' . $group['name']] = $group['value'];
+        }
+        $data['variant_class'] = implode(' ', array_map(
+            static fn(array $g): string => 'v-' . $g['name'] . '-' . $g['value'],
+            $variants
+        ));
         $data = $this->prepareData($type, $data, $preview);
         $data['_slots'] = $slots;
 
@@ -520,11 +528,58 @@ class Compiler
         $slug = htmlspecialchars((string) ($type['slug'] ?? ''), ENT_QUOTES, 'UTF-8');
         $parentAttr = htmlspecialchars((string) $parentId, ENT_QUOTES, 'UTF-8');
         $slotAttr = htmlspecialchars($slot, ENT_QUOTES, 'UTF-8');
+        $tools = ['variants' => $variants, 'image' => false];
+        foreach ($type['schema']['fields'] ?? [] as $field) {
+            if (($field['type'] ?? '') === 'image') {
+                $tools['image'] = true;
+                break;
+            }
+        }
+        $toolsAttr = htmlspecialchars((string) json_encode($tools, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
         return '<div class="sneeze-block" draggable="true" data-sneeze-block="' . $id
+            . '" data-sneeze-tools="' . $toolsAttr
             . '" data-sneeze-type="' . $slug
             . '" data-sneeze-parent="' . $parentAttr
             . '" data-sneeze-slot="' . $slotAttr
             . '" data-sneeze-index="' . $index . '">' . $inner . '</div>';
+    }
+
+    /**
+     * Variant groups a block type offers (schema.variants) with the value chosen for this
+     * block (data._variants), falling back to the first option. A stale or unknown choice
+     * also falls back, so removing an option never breaks a page.
+     *
+     * @return list<array{name: string, label: string, value: string, options: list<array{value: string, label: string}>}>
+     */
+    public static function variantChoices(array $type, array $data): array
+    {
+        $chosen = is_array($data['_variants'] ?? null) ? $data['_variants'] : [];
+        $out = [];
+        foreach ($type['schema']['variants'] ?? [] as $group) {
+            $name = (string) ($group['name'] ?? '');
+            if (!preg_match('/^[a-z0-9_-]+$/i', $name) || !is_array($group['options'] ?? null)) {
+                continue;
+            }
+            $options = [];
+            foreach ($group['options'] as $option) {
+                $value = (string) ($option['value'] ?? '');
+                if (preg_match('/^[a-z0-9_-]+$/i', $value)) {
+                    $options[] = ['value' => $value, 'label' => (string) ($option['label'] ?? $value)];
+                }
+            }
+            if ($options === []) {
+                continue;
+            }
+            $values = array_column($options, 'value');
+            $value = (string) ($chosen[$name] ?? '');
+            $out[] = [
+                'name' => $name,
+                'label' => (string) ($group['label'] ?? $name),
+                'value' => in_array($value, $values, true) ? $value : $values[0],
+                'options' => $options,
+            ];
+        }
+        return $out;
     }
 
     private function prepareData(array $type, array $data, bool $preview = false): array
@@ -985,6 +1040,27 @@ class Compiler
   background: rgba(208,76,76,.06);
 }
 .sneeze-editable--rich { display: block; }
+.sneeze-bar {
+  position: absolute; top: 6px; right: 6px; z-index: 50;
+  display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
+  padding: 4px; border-radius: 10px; background: #2a2438; color: #fff;
+  font: 600 12px system-ui, sans-serif; cursor: default; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+}
+.sneeze-bar select, .sneeze-bar button {
+  font: inherit; color: #fff; background: rgba(255,255,255,.12); border: 0;
+  border-radius: 6px; padding: 4px 8px; cursor: pointer;
+}
+.sneeze-bar select option { color: #2a2438; }
+.sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
+.sneeze-dropzone--slim[data-sneeze-parent="0"] { position: relative; }
+.sneeze-dropzone--slim[data-sneeze-parent="0"]::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+.sneeze-add {
+  display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60;
+  white-space: nowrap; border: 0; border-radius: 999px; padding: 5px 14px; cursor: pointer;
+  font: 600 12px system-ui, sans-serif; color: #fff; background: #d04c4c; box-shadow: 0 2px 10px rgba(0,0,0,.25);
+}
+.sneeze-dropzone--slim:hover .sneeze-add, .sneeze-add:focus { display: block; }
+.sneeze-dropzone:not(.sneeze-dropzone--slim) .sneeze-add { display: inline-block; position: static; transform: none; margin-left: .5rem; }
 </style>
 <script>
 (function () {
@@ -993,13 +1069,105 @@ class Compiler
     document.querySelectorAll(".sneeze-block.is-selected").forEach(function (el) {
       el.classList.remove("is-selected");
     });
+    removeBar();
     if (!id) return;
     var target = document.querySelector('[data-sneeze-block="' + id + '"]');
     if (target) {
       target.classList.add("is-selected");
+      buildBar(target);
       target.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   }
+  var bar = null;
+  var barBlock = null;
+  function post(msg) { parent.postMessage(msg, "*"); }
+  function removeBar() {
+    if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+    bar = null;
+    barBlock = null;
+  }
+  function buildBar(block) {
+    removeBar();
+    var tools = {};
+    try { tools = JSON.parse(block.getAttribute("data-sneeze-tools") || "{}"); } catch (x) { tools = {}; }
+    var id = block.getAttribute("data-sneeze-block");
+    bar = document.createElement("div");
+    bar.className = "sneeze-bar";
+    bar.setAttribute("contenteditable", "false");
+    (tools.variants || []).forEach(function (group) {
+      var sel = document.createElement("select");
+      sel.title = group.label;
+      sel.setAttribute("aria-label", group.label);
+      group.options.forEach(function (o) {
+        var opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = group.label + ": " + o.label;
+        if (o.value === group.value) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", function () {
+        post({ type: "sneeze:variant", id: id, name: group.name, value: sel.value });
+      });
+      bar.appendChild(sel);
+    });
+    [
+      tools.image ? ["Image", "image", "Change image"] : null,
+      ["\u2191", "up", "Move up"],
+      ["\u2193", "down", "Move down"],
+      ["\u29C9", "duplicate", "Duplicate"],
+      ["\u2715", "remove", "Remove"]
+    ].forEach(function (def) {
+      if (!def) return;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = def[0];
+      b.title = def[2];
+      b.setAttribute("aria-label", def[2]);
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        post({ type: "sneeze:action", id: id, action: def[1] });
+      });
+      bar.appendChild(b);
+    });
+    bar.addEventListener("mousedown", function () {
+      block.setAttribute("draggable", "false");
+    });
+    document.addEventListener("mouseup", function () {
+      block.setAttribute("draggable", "true");
+    }, { once: true });
+    block.appendChild(bar);
+    barBlock = block;
+  }
+  document.querySelectorAll('.sneeze-dropzone[data-sneeze-parent="0"]').forEach(function (zone) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sneeze-add";
+    btn.textContent = "+ Add section";
+    btn.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      post({
+        type: "sneeze:add-menu",
+        parentId: "0",
+        slot: zone.getAttribute("data-sneeze-slot") || "content",
+        index: Number(zone.getAttribute("data-sneeze-index") || "0")
+      });
+    });
+    zone.appendChild(btn);
+  });
+  var wasSelected = false;
+  document.addEventListener("mousedown", function (e) {
+    var blk = e.target.closest && e.target.closest("[data-sneeze-block]");
+    wasSelected = !!(blk && blk.classList.contains("is-selected"));
+  }, true);
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest(".sneeze-bar, .sneeze-add")) return;
+    var img = e.target.closest && e.target.closest("img");
+    var blk = img && img.closest("[data-sneeze-block]");
+    if (blk && wasSelected) {
+      post({ type: "sneeze:action", id: blk.getAttribute("data-sneeze-block"), action: "image", src: img.getAttribute("src") || "" });
+    }
+  }, true);
   function clearOver() {
     document.querySelectorAll(".sneeze-dropzone.is-over").forEach(function (el) {
       el.classList.remove("is-over");
@@ -1017,6 +1185,7 @@ class Compiler
     }, "*");
   }
   document.addEventListener("click", function (e) {
+    if (e.target.closest(".sneeze-bar, .sneeze-add")) return;
     var field = e.target.closest(".sneeze-editable");
     if (field) {
       e.stopPropagation();
