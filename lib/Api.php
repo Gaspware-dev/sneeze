@@ -496,6 +496,7 @@ class Api
             Auth::requireAdmin();
             $settings = Config::all();
             $settings['version'] = Version::current();
+            $settings['image_support'] = ImageOptimizer::support();
             Response::json(['settings' => $settings]);
         }
 
@@ -571,9 +572,19 @@ class Api
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
             }
+            if (isset($body['inline_image_max_bytes'])) {
+                Config::set('inline_image_max_bytes', Config::normalizeInlineImageMaxBytes($body['inline_image_max_bytes']));
+            }
+            if (array_key_exists('image_optimize', $body)) {
+                Config::set('image_optimize', (bool) $body['image_optimize']);
+            }
+            if (isset($body['image_max_width'])) {
+                Config::set('image_max_width', Config::normalizeImageMaxWidth($body['image_max_width']));
+            }
             Config::save();
             $settings = Config::all();
             $settings['version'] = Version::current();
+            $settings['image_support'] = ImageOptimizer::support();
             Response::json(['settings' => $settings]);
         }
 

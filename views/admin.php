@@ -373,6 +373,15 @@ $user = Auth::user();
           <input type="number" id="settings-inline-bytes" min="0" max="524288" step="1024">
           <p class="muted" style="margin-top:0.5rem">Images this size or smaller are embedded as base64 data URIs in the published HTML. Larger images, and anything that is not an image, are copied into the asset folder. Set to 0 to never inline. Default 8192 (8 KB). Maximum 524288 (512 KB).</p>
         </div>
+        <label class="toolchain-check" for="settings-image-optimize">
+          <input type="checkbox" id="settings-image-optimize" checked>
+          Optimize images on publish
+        </label>
+        <p class="muted">Scales JPEG, PNG and WebP images down to the max width below, writes smaller sizes for <code>srcset</code>, and adds WebP copies when they are smaller. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
+        <div class="contact-form__field">
+          <label for="settings-image-max-width">Max published image width (px)</label>
+          <input type="number" id="settings-image-max-width" min="320" max="8000" step="10">
+        </div>
         <div class="contact-form__field">
           <label for="settings-title">Admin / site title</label>
           <input type="text" id="settings-title">

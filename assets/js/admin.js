@@ -1969,6 +1969,9 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
+          image_optimize: document.getElementById('settings-image-optimize').checked,
+          image_max_width: Number(document.getElementById('settings-image-max-width').value),
         }),
       });
       setVisualEditors(document.getElementById('settings-visual-editors').checked);
@@ -2051,6 +2054,18 @@ function bindSettings() {
   }
 }
 
+function renderImageSupport(support) {
+  const el = document.getElementById('settings-image-support');
+  if (!el || !support) return;
+  if (!support.gd) {
+    el.textContent = 'This server has no GD extension, so images are published unchanged.';
+  } else if (!support.webp) {
+    el.textContent = 'This server\'s GD has no WebP support, so only resizing and srcset are used.';
+  } else {
+    el.textContent = '';
+  }
+}
+
 async function loadSettings() {
   const data = await api('api/settings');
   const s = data.settings;
@@ -2060,6 +2075,10 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
+  document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
+  document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
+  renderImageSupport(s.image_support);
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));

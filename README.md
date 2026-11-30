@@ -191,6 +191,7 @@ On **Publish**, Sneeze concatenates design tokens, global CSS/JS, template CSS/J
 - One minified `<style>` in `<head>` (only CSS for blocks actually on the page). No external stylesheets.
 - One minified `<script>` at the end of `<body>` (inline scripts cannot use `defer` without `src`). No external scripts.
 - Images at or under **Settings → Inline images** (default `8192` bytes) are embedded as `data:image/...;base64,...`, including CSS `url(...)`. Set the threshold to `0` to never inline. The maximum is 512 KB.
+- Larger JPEG, PNG and WebP images are optimized when **Settings → Optimize images on publish** is on (default) and PHP has GD: images wider than the max width (default 2000 px) are scaled down, 480/960/1440 px variants are written for `srcset`, and WebP copies are added when GD can encode WebP and they come out smaller (`<img>` is wrapped in `<picture>` with a WebP `<source>`). Studio originals are never changed. GIF, SVG and AVIF, and any image on a server without GD, are copied unchanged.
 - Larger images, and files that are not images (PDF, video, fonts), are copied into the published asset folder and referenced by a relative path such as `uploads/2026/ab12.png`.
 - Markup normalized so the file can pass [validator.w3.org](https://validator.w3.org/)
 - TypeScript compiled to JS; Tailwind utilities generated from the page’s classes
