@@ -139,7 +139,7 @@ expect('fragment not document', $frag['is_document'], false);
 expectContains('fragment body', $frag['content'], 'Fragment');
 
 Config::init(dirname(__DIR__));
-expect('version current tree', Version::current(), '2.0.0-alpha.2');
+expect('version current tree', Version::current(), '2.0.0-rc.1');
 
 file_put_contents($installDir . '/VERSION', "2.0.0-alpha1\n");
 file_put_contents($installDir . '/index.php', "<?php\n// sneeze stub\n");
@@ -532,7 +532,7 @@ if (class_exists('ZipArchive')) {
     $pkgRoot = $installDir . '/pkg-src';
     mkdir($pkgRoot . '/lib', 0755, true);
     file_put_contents($pkgRoot . '/index.php', "<?php\necho 'updated';\n");
-    file_put_contents($pkgRoot . '/VERSION', "2.0.0-alpha2\n");
+    file_put_contents($pkgRoot . '/VERSION', "2.0.0-rc.2\n");
     file_put_contents($pkgRoot . '/lib/Hello.php', "<?php\nclass Hello {}\n");
     file_put_contents($installDir . '/data/keep-me.txt', 'preserve');
     $nested = $installDir . '/zip-nested/andreherberth-sneeze-abc123';
@@ -556,7 +556,7 @@ if (class_exists('ZipArchive')) {
         'size' => filesize($zipPath),
         'type' => 'application/zip',
     ]);
-    expect('update version', $result['version'], '2.0.0-alpha2');
+    expect('update version', $result['version'], '2.0.0-rc.2');
     expect('update files', $result['files_updated'] > 0, true);
     expectContains('update wrote index', (string) file_get_contents($installDir . '/index.php'), 'updated');
     expect('update preserved data', is_file($installDir . '/data/keep-me.txt'), true);

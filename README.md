@@ -123,6 +123,8 @@ return true;
 - **Versioned updates** — Settings → Update Sneeze accepts a GitHub **Code → Download ZIP**; `data/` is preserved
 - **Studio** — live preview on the left; blocks, writing, and code on the right
 - **Preview DnD & inline edit** — drag blocks in the iframe; edit text fields in place
+- **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
+- **Page archive & delete** — archive or permanently remove studio pages from the Pages workspace
 - **Templates & blocks** — stored in SQLite, including HTML/CSS/JS for each definition
 - **Site chrome** — sitewide header/footer in Design; pages can inherit, override, or hide them
 - **Design tokens** — JSON tokens compile to `:root` CSS variables and are inlined on publish
@@ -137,7 +139,7 @@ return true;
 - **Users** — admin and editor roles
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
-- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace). Plugin API version 1
+- **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 1
 
 ## Plugins
 
@@ -149,7 +151,7 @@ The CMS is not built into Sneeze. A separate plugin with id `cms` replaces it an
 
 Plugins with the `studio` capability can add a sidebar workspace (`section` is `content`, `site`, `system`, or `plugins`), a side tab, a Write panel, a Media panel, a Settings panel, and a top-bar item. Core catalog hooks require `compile`. A listener that throws is skipped.
 
-`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin API: CMS-Split](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-CMS-Split).
+`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
 
 A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
 
@@ -162,7 +164,7 @@ A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). 
 3. Sneeze extracts the package (including GitHub’s nested `owner-repo-sha/` folder), overlays app files, and leaves `sneeze/data/` alone (config, SQLite, uploads, backups).
 4. Downgrades are refused when the package `VERSION` is older than the installed version.
 
-Current version is shown in Settings (starts at **v2.0.0-alpha.1**).
+Current version is shown in Settings (this release: **v2.0.0-rc.1**).
 
 ## Versioning
 
@@ -170,7 +172,7 @@ The product version lives in the root `VERSION` file (no leading `v`):
 
 `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`
 
-Example: `2.0.0-alpha.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-alpha.1`). The stored prerelease form is dotted (`2.0.0-alpha.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-alpha1` compares equal to `2.0.0-alpha.1`. Plugin API version is separate and stays at 1.
+Example: `2.0.0-rc.1`. Git tags, Settings, and the updater show that string with a `v` prefix (`v2.0.0-rc.1`). The stored prerelease form is dotted (`2.0.0-rc.1`). `Version::compare` still accepts the legacy glued form, so `2.0.0-rc1` compares equal to `2.0.0-rc.1`. Plugin API version is separate and stays at 1.
 
 ## Publish pipeline
 

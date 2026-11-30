@@ -1,5 +1,7 @@
 # Sneeze Rework — Architecture Plan
 
+> **Note (v2.0.0-rc.1):** Headless CMS posts, sync, and the CMS studio workspace live in the separate **`cms` plugin**, not in core. See [README.md](README.md) Plugins section.
+
 Sneeze becomes a **drop-in static site studio**: the database is the source of truth. Editors design templates and blocks, write content, and **publish** compiled output as ordinary HTML files. The live site stays a flat-file website with no runtime PHP.
 
 This document is the plan for the `/rework` branch. It replaces the previous “edit existing HTML files on disk” model.
