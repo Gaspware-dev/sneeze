@@ -132,6 +132,17 @@ export function renderBlockSettings(root, node, { changed }) {
         oninput: (e) => patch({ anchor: e.target.value.trim() }),
       })),
       el('p', { class: 'muted', text: 'Link to this section with #anchor. Letters, digits, - and _.' })),
+    accordion('Layout lock',
+      el('label', { class: 'toolchain-check' },
+        el('input', {
+          type: 'checkbox',
+          checked: typeof settings.locked === 'boolean'
+            ? settings.locked
+            : node.block_type?.category === 'sections' && (node.block_type.schema?.slots || []).length > 0,
+          onchange: (e) => patch({ locked: e.target.checked }),
+        }),
+        ' Lock this section\'s layout'),
+      el('p', { class: 'muted', text: 'Adding blocks into a locked section asks first. Stock sections with slots start locked.' })),
     accordion('Visibility', check('Hide on mobile', 'hide_mobile'), check('Hide on desktop', 'hide_desktop'),
       el('p', { class: 'muted', text: 'Hidden blocks are dimmed in the preview.' })),
     accordion('Scroll animation', (() => {

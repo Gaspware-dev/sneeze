@@ -1,0 +1,55 @@
+# Studio guide
+
+## Simple and Pro
+
+The switch in the top bar changes how much the Studio shows. The layout is the same in both modes.
+
+| | Simple | Pro |
+| --- | --- | --- |
+| Left drawer | Sections, flat page outline, brand colors and font pairs | Adds primitives (Columns, Spacer, HTML), the full layer tree and every design token |
+| Canvas | Block toolbar, variants, "+ Add section", click an image to swap it | Adds breadcrumb bar, padding handles on the selected block, column guides |
+| Inspector | Content, Design presets, Settings (anchor, visibility, animation) | Adds custom background and per-breakpoint padding, CSS classes and `data-*`/`aria-*` attributes, header and footer overrides, Code tab |
+
+Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
+
+## Variants
+
+A block type can offer layout or style variants in its schema:
+
+```json
+{
+  "fields": [],
+  "slots": [],
+  "variants": [
+    { "name": "style", "label": "Style", "options": [
+      { "value": "light", "label": "Light" },
+      { "value": "dark", "label": "Dark" }
+    ] }
+  ]
+}
+```
+
+The choice is stored in `data._variants`. The first option is the default. Templates get `{{variant_class}}` (for example `v-style-dark`) and `{{variant_style}}`; style them in the block type's CSS. The stock Hero uses `class="hero {{variant_class}}"`.
+
+## Block Design and Settings
+
+`data._design` holds presets (`bg`: surface, brand, dark; `space`: compact, spacious; `align`: left, center) and an optional `custom` object (background color, top and bottom padding for desktop, tablet and mobile). `data._settings` holds `anchor`, `hide_mobile`, `hide_desktop`, `anim` (fade, slide), `class`, `attrs` and `locked`. Both are cleaned by `lib/BlockOptions.php`. A block with any of them (other than `locked`) is wrapped in one `div` on publish, and the page gets a small preset stylesheet.
+
+## Locked sections
+
+Adding or moving a block into a locked section asks "Unlock section layout to customize?". Stock sections that have slots start locked; any block can be locked or unlocked under Settings → Layout lock. In Pro the prompt has "Don't ask again".
+
+## Undo and shortcuts
+
+Undo and Redo cover structure, text, presets and page fields for the open page (40 steps; typing counts as one step per pause). The Versions button opens the published-version history to revert.
+
+| Key | Action |
+| --- | --- |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y | Undo, redo |
+| Ctrl/Cmd+S | Save draft |
+| Ctrl/Cmd+D | Duplicate the selected block |
+| Alt+Up / Alt+Down | Move the selected block |
+| Delete | Remove the selected block (undoable) |
+| Alt+M | Switch Simple and Pro |
+
+Shortcuts leave text fields alone, except Ctrl/Cmd+S.

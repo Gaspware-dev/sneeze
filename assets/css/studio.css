@@ -1462,3 +1462,26 @@ body[data-mode="simple"] .pro-only {
 .block-settings {
   margin-bottom: 1rem;
 }
+
+.preview-tool {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+}
+
+.preview-tool.is-active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
