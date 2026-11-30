@@ -388,6 +388,36 @@ $user = Auth::user();
         </div>
       </form>
     </section>
+    <section class="card card--flat nav-settings" id="nav-settings" style="margin-top:1.5rem">
+      <h3>Navigation</h3>
+      <p class="muted">Choose which pages the site menu links to, rename items, and nest pages as subitems.</p>
+      <fieldset class="nav-settings__mode">
+        <legend class="sr-only">Menu contents</legend>
+        <label class="toolchain-check" for="nav-mode-auto">
+          <input type="radio" name="nav-mode" id="nav-mode-auto" value="auto" checked>
+          Show all pages automatically
+        </label>
+        <label class="toolchain-check" for="nav-mode-custom">
+          <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
+          Choose pages, labels and subitems
+        </label>
+      </fieldset>
+      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not loop over <code>{{#each nav}}</code>, so these settings will not show on the site. Edit the header in Design, or copy the menu markup from the default header.</p>
+      <div class="nav-editor hidden" id="nav-editor">
+        <ul class="nav-editor__list" id="nav-items"></ul>
+        <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
+        <p class="muted">Leave a label empty to use the page title. Use → to make an item a subitem of the one above it.</p>
+        <div class="nav-editor__add">
+          <label class="sr-only" for="nav-add-page">Page to add</label>
+          <select id="nav-add-page"></select>
+          <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
+        </div>
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
+      </div>
+      <p class="contact-form__status hidden" id="nav-status" role="status"></p>
+    </section>
     <section class="card card--flat" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>

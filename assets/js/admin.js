@@ -2,6 +2,7 @@ import { api, setCsrf, showStatus, hideStatus, apiUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
+import { loadNavigation } from './navigation.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -2047,6 +2048,7 @@ async function loadSettings() {
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
+  loadNavigation().catch((err) => showStatus(toast, err.message, true));
 }
 
 function bindPageCodeEditors() {
