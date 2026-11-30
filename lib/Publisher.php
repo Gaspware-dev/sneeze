@@ -285,6 +285,7 @@ class Publisher
 
         // This page now owns the file at its own address, so nothing may redirect from it.
         $pdo->prepare('DELETE FROM page_redirects WHERE slug = ?')->execute([$slug]);
+        Redirects::pageNowLiveAt($slug);
 
         $moved = null;
         if ($old !== '' && $old !== $slug) {
@@ -312,6 +313,11 @@ class Publisher
         }
 
         $pdo->prepare('UPDATE pages SET published_slug = ? WHERE id = ?')->execute([$slug, $pageId]);
+        if ($old !== '' && $old !== $slug && ($moved['action'] ?? '') !== 'taken') {
+            // A real 301 for the old address, whether or not the small redirect page stays.
+            Redirects::pageRenamed($pageId, $old, $slug);
+        }
+        Redirects::sync();
         return $moved;
     }
 

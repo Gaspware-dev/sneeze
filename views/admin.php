@@ -798,6 +798,38 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
     </section>
+    <section class="card card--flat redirects" id="redirects" style="margin-top:1.5rem">
+      <h3>Redirects</h3>
+      <p class="muted">Send visitors and search engines from an old address to a new one. Renaming a published page adds a 301 here by itself the next time you publish it. The rules are kept in a marked block of the site's <code>.htaccess</code>, and appear in the nginx, Caddy and Traefik rules below.</p>
+      <form class="server-rules__row" id="redirect-form" autocomplete="off">
+        <label class="sr-only" for="redirect-from">Old address</label>
+        <input type="text" id="redirect-from" placeholder="/old-page" required spellcheck="false">
+        <label class="sr-only" for="redirect-to">New address</label>
+        <input type="text" id="redirect-to" placeholder="/new-page or https://example.com/" spellcheck="false">
+        <label class="sr-only" for="redirect-status">Type</label>
+        <select id="redirect-status">
+          <option value="301">301 Moved permanently</option>
+          <option value="302">302 Found (temporary)</option>
+          <option value="307">307 Temporary</option>
+          <option value="308">308 Permanent</option>
+          <option value="410">410 Gone</option>
+        </select>
+        <button type="submit" class="btn btn--primary btn--sm" id="btn-redirect-add">Add</button>
+      </form>
+      <p class="contact-form__status hidden" id="redirects-status" role="status"></p>
+      <ul class="server-rules__warnings hidden" id="redirects-report"></ul>
+      <p class="muted" id="redirects-empty">No redirects yet.</p>
+      <table class="users-table hidden" id="redirects-table">
+        <thead><tr><th>Old address</th><th>New address</th><th>Type</th><th>Added by</th><th></th></tr></thead>
+        <tbody id="redirects-body"></tbody>
+      </table>
+      <div class="contact-form__actions">
+        <label class="btn btn--ghost btn--sm" for="redirects-file">Import CSV</label>
+        <input type="file" id="redirects-file" accept=".csv,text/csv,text/plain" class="sr-only">
+        <a class="btn btn--ghost btn--sm" id="redirects-export" href="#" download="redirects.csv">Export CSV</a>
+      </div>
+      <p class="muted">CSV columns: <code>from,to,status</code>. The status is optional and defaults to 301. Use 410 with an empty <code>to</code> for pages that are gone. Rows for an address that already has a redirect replace it.</p>
+    </section>
     <section class="card card--flat server-rules" id="server-rules" style="margin-top:1.5rem">
       <h3>Server rules</h3>
       <p class="muted">The site's <code>.htaccess</code>: redirects, the 404 page and clean URLs. Apache and LiteSpeed read it. Other servers need the equivalent rules in their own config.</p>

@@ -13,6 +13,7 @@ import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
+import { loadRedirects } from './redirects.js';
 import { loadDeploy } from './deploy.js';
 import {
   bindCodeTextarea,
@@ -3128,6 +3129,7 @@ async function loadSettings() {
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
+  loadRedirects().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
   loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }
