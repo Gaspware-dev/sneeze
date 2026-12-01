@@ -296,6 +296,7 @@ SQL);
         UserProfiles::ensureTables($pdo);
         UserPermissions::ensureTable($pdo);
         SignedLinks::ensureTable($pdo);
+        PluginStore::ensureTable($pdo);
         PluginJobs::ensureTable($pdo);
         PluginUsage::ensureTable($pdo);
 
