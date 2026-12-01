@@ -3996,6 +3996,13 @@ expect('unused section deleted', GlobalSections::all(), []);
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
+// Studio: edits must survive preview refreshes and saves (regression: only the first word stuck).
+$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+expectContains('studio: inline edits skip the iframe reload', $adminJs, 'markDirty({ preview: false });');
+expectContains('studio: inspector writes to the live block, not a stale closure', $adminJs, 'const live = findBlock(nodeId);');
+expectContains('studio: save keeps edits made while it was in flight', $adminJs, 'const editedMeanwhile = (state.rev || 0) !== revAtStart;');
+expectContains('studio: stale preview responses are dropped', $adminJs, 'seq !== state.previewSeq');
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
 
