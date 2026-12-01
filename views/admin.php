@@ -87,6 +87,7 @@ $user = Auth::user();
 
     <div class="studio-top__status">
       <span id="save-state" class="save-state">Ready</span>
+      <button type="button" class="btn btn--header btn--sm hidden" id="btn-review" title="Open the review step for this page"></button>
       <button type="button" class="btn btn--header btn--sm" id="btn-save-draft">Save draft</button>
       <button type="button" class="btn btn--primary btn--sm" id="btn-publish">Publish</button>
     </div>
@@ -109,6 +110,7 @@ $user = Auth::user();
         <button type="button" class="is-active" data-drawer="sections">Sections</button>
         <button type="button" data-drawer="outline">Outline</button>
         <button type="button" data-drawer="brand">Brand</button>
+        <button type="button" data-drawer="comments" id="drawer-tab-comments">Comments</button>
       </div>
       <div class="drawer__body is-active" id="drawer-sections">
         <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
@@ -147,9 +149,33 @@ $user = Auth::user();
         <div class="admin-only hidden" id="brand-save-row"><button type="button" class="btn btn--primary btn--sm" id="brand-save">Save brand</button></div>
         <p class="muted admin-note hidden" id="brand-readonly">Only admins can change the brand.</p>
       </div>
+      <div class="drawer__body" id="drawer-comments">
+        <section class="collab-review hidden" id="collab-review" aria-label="Review before publishing"></section>
+        <div class="outline-head"><strong>Comments</strong>
+          <label class="muted collab-toggle"><input type="checkbox" id="collab-show-resolved"> Resolved</label>
+        </div>
+        <form class="collab-composer" id="collab-composer">
+          <label class="sr-only" for="collab-body">New comment</label>
+          <textarea id="collab-body" rows="3" maxlength="4000" placeholder="Leave a comment for your team"></textarea>
+          <div class="collab-composer__row">
+            <label class="sr-only" for="collab-scope">Comment on</label>
+            <select id="collab-scope"></select>
+            <button type="submit" class="btn btn--primary btn--sm">Comment</button>
+          </div>
+        </form>
+        <div class="collab-threads" id="collab-threads"></div>
+        <div class="admin-only hidden" id="collab-queue-wrap">
+          <div class="outline-head"><strong>Waiting for review</strong></div>
+          <ul class="collab-queue" id="collab-queue"></ul>
+        </div>
+      </div>
     </aside>
 
     <section class="preview-pane">
+      <div class="collab-banner hidden" id="collab-banner" role="status" aria-live="polite">
+        <span id="collab-banner-text"></span>
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="collab-banner-reload">Reload page</button>
+      </div>
       <div class="global-banner hidden" id="global-banner" role="region" aria-label="Editing a global section">
         <span class="global-banner__label">Global section</span>
         <input type="text" id="global-name" aria-label="Global section name">
@@ -633,6 +659,14 @@ $user = Auth::user();
         <div class="contact-form__field">
           <label for="settings-title">Admin / site title</label>
           <input type="text" id="settings-title">
+        </div>
+        <div class="contact-form__field">
+          <label for="settings-review-mode">Review before publishing</label>
+          <select id="settings-review-mode">
+            <option value="off">Off: editors publish directly</option>
+            <option value="editors">On: an admin approves an editor's changes first</option>
+          </select>
+          <p class="muted">With review on, editors request a review and an admin approves the page as it is. Any change after that needs a new approval. Admins publish without review. Scheduled publishing waits for approval too.</p>
         </div>
         <label class="toolchain-check" for="settings-pro-editors">
           <input type="checkbox" id="settings-pro-editors" checked>

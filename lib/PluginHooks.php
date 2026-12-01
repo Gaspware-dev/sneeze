@@ -35,6 +35,10 @@ class PluginHooks
     public const SEARCH_ENTRIES = 'search.entries';
     public const LLMS_ENTRIES = 'llms.entries';
     public const SCHEDULER_RUN = 'scheduler.run';
+    public const COMMENT_CREATED = 'comment.created';
+    public const COMMENT_RESOLVED = 'comment.resolved';
+    public const REVIEW_REQUESTED = 'review.requested';
+    public const REVIEW_DECIDED = 'review.decided';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -74,6 +78,10 @@ class PluginHooks
             self::SEARCH_ENTRIES,
             self::LLMS_ENTRIES,
             self::SCHEDULER_RUN,
+            self::COMMENT_CREATED,
+            self::COMMENT_RESOLVED,
+            self::REVIEW_REQUESTED,
+            self::REVIEW_DECIDED,
         ];
     }
 
@@ -214,6 +222,30 @@ class PluginHooks
                 'kind' => 'action',
                 'summary' => 'Runs at the end of every scheduler run, after due pages were published or unpublished, whether or not any were due. A run starts from cron.php (CLI), the token-protected /cron/run endpoint, or, when no cron job exists, from a studio request at most once a minute. A run that finds another run still going is skipped and does not fire. With a cron job calling every minute, a plugin gets a tick on the minute. Without one it only ticks while someone uses the studio. Keep the work short and safe to repeat; a throwing listener is recorded and skipped.',
                 'arguments' => 'context: {source: "cli"|"http"|"studio"|string, now: string UTC "Y-m-d H:i:s", published: list<int>, unpublished: list<int>, errors: list<string>}',
+            ],
+            [
+                'name' => self::COMMENT_CREATED,
+                'kind' => 'action',
+                'summary' => 'Runs after someone comments on a page or one of its blocks, or replies to a comment.',
+                'arguments' => 'context: {comment_id: int, page_id: int, slug: string, block_id: int|null, parent_id: int|null, user_id: int, body: string}',
+            ],
+            [
+                'name' => self::COMMENT_RESOLVED,
+                'kind' => 'action',
+                'summary' => 'Runs after a comment thread is resolved or reopened.',
+                'arguments' => 'context: {comment_id: int, page_id: int, resolved: bool, user_id: int}',
+            ],
+            [
+                'name' => self::REVIEW_REQUESTED,
+                'kind' => 'action',
+                'summary' => 'Runs after an editor asks for a review of a page draft (Settings → Review before publishing is on).',
+                'arguments' => 'context: {review_id: int, page_id: int, slug: string, user_id: int, note: string}',
+            ],
+            [
+                'name' => self::REVIEW_DECIDED,
+                'kind' => 'action',
+                'summary' => 'Runs after an admin approves a page draft or sends it back with a note.',
+                'arguments' => 'context: {review_id: int, page_id: int, slug: string, approved: bool, user_id: int, requested_by: int|null, note: string}',
             ],
         ];
     }

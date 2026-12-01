@@ -3998,6 +3998,101 @@ GlobalSections::delete($gSection['id']);
 expect('unused section deleted', GlobalSections::all(), []);
 
 
+// Collaboration: comments, review before publishing, presence
+$collabPage = PageRepository::create(['title' => 'Collab page', 'template_id' => $reviewTemplate]);
+$collabId = (int) $collabPage['id'];
+$collabBlocks = PageRepository::saveTree($collabId, [['block_type_id' => $typeId, 'data' => [], 'children' => []]]);
+$collabBlock = (int) $collabBlocks[0]['id'];
+$adminId = (int) $pwAdmin['id'];
+$editorId = (int) $pwEditor['id'];
+$commentEvents = [];
+PluginHooks::listen(PluginHooks::COMMENT_CREATED, static function (array $context) use (&$commentEvents): void {
+    $commentEvents[] = $context;
+}, 10, 'collab-test', 'action');
+$pageNote = Collaboration::addComment($collabId, $editorId, '  Check the headline  ');
+expect('comment body is trimmed', $pageNote['body'], 'Check the headline');
+expect('page comment has no block', $pageNote['block_id'], null);
+$blockNote = Collaboration::addComment($collabId, $adminId, 'Wrong image', $collabBlock);
+expect('block comment keeps block', $blockNote['block_id'], $collabBlock);
+expect('block comment labelled with block type', $blockNote['block_label'] !== '', true);
+expect('block comment knows its block exists', $blockNote['block_exists'], true);
+$reply = Collaboration::addComment($collabId, $editorId, 'Fixed', null, $blockNote['id']);
+$reply2 = Collaboration::addComment($collabId, $adminId, 'Thanks', null, $reply['id']);
+expect('reply inherits block', $reply['block_id'], $collabBlock);
+expect('reply to a reply stays one level deep', $reply2['parent_id'], $blockNote['id']);
+expect('comment.created fired for each', count($commentEvents), 4);
+$threads = Collaboration::comments($collabId);
+expect('two threads', count($threads), 2);
+expect('replies nest under thread', count($threads[1]['replies']), 2);
+expect('open count counts threads', Collaboration::openCount($collabId), 2);
+Collaboration::resolveComment($blockNote['id'], $adminId, true);
+expect('resolved thread leaves open count', Collaboration::openCount($collabId), 1);
+expect('open-only listing hides resolved', count(Collaboration::comments($collabId, false)), 1);
+Collaboration::resolveComment($blockNote['id'], $adminId, false);
+expect('reopened thread counts again', Collaboration::openCount($collabId), 2);
+expectRejected('empty comment refused', $installDir, 'Collaboration::addComment(' . $collabId . ', 1, "   ");', 'Write a comment');
+expectRejected('comment on foreign block refused', $installDir, 'Collaboration::addComment(' . $collabId . ', 1, "x", 99999);', 'not on this page');
+expectRejected('only the author edits', $installDir, 'Collaboration::editComment(' . $pageNote['id'] . ', ["id" => 999, "role" => "admin"], "x");', 'Only the author');
+expect('author edits', Collaboration::editComment($pageNote['id'], ['id' => $editorId, 'role' => 'editor'], 'Check the title')['body'], 'Check the title');
+PageRepository::saveTree($collabId, []);
+expect('comment outlives its removed block', Collaboration::comments($collabId)[1]['block_exists'], false);
+$apiComments = PluginApi::forPlugin(['id' => 'collabread', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+expect('plugin api reads comments', count($apiComments->comments($collabId)), 2);
+
+// Review gate
+Config::set('review_mode', 'off');
+Collaboration::assertCanPublish($collabId, $editorId);
+expect('review off lets editors publish', true, true);
+Config::set('review_mode', 'editors');
+$gateError = static function (callable $fn): string {
+    try {
+        $fn();
+    } catch (InvalidArgumentException $e) {
+        return $e->getMessage();
+    }
+    return '';
+};
+expectContains('editor blocked before review', $gateError(static fn () => Collaboration::assertCanPublish($collabId, $editorId)), 'approval');
+Collaboration::assertCanPublish($collabId, $adminId);
+expect('admin publishes without review', true, true);
+$requested = Collaboration::requestReview($collabId, $editorId, 'Ready?');
+expect('request is open', $requested['state'], 'requested');
+expectContains('request alone does not unlock', $gateError(static fn () => Collaboration::assertCanPublish($collabId, $editorId)), 'approval');
+expect('editor cannot publish yet', Collaboration::reviewStatus($collabId, ['id' => $editorId, 'role' => 'editor'])['can_publish'], false);
+expect('admin sees pending queue', array_column(Collaboration::pendingReviews(), 'page_id'), [$collabId]);
+$sentBack = Collaboration::decide($collabId, $adminId, false, 'Fix the title');
+expect('sent back', $sentBack['state'], 'changes_requested');
+expect('queue empty after decision', Collaboration::pendingReviews(), []);
+Collaboration::requestReview($collabId, $editorId);
+$approved = Collaboration::decide($collabId, $adminId, true);
+expect('approved', $approved['state'], 'approved');
+Collaboration::assertCanPublish($collabId, $editorId);
+expect('approval unlocks the editor', Collaboration::reviewStatus($collabId, ['id' => $editorId, 'role' => 'editor'])['can_publish'], true);
+Collaboration::assertApproved($collabId);
+PageRepository::update($collabId, ['title' => 'Collab page changed']);
+expectContains('edit after approval needs a new review', $gateError(static fn () => Collaboration::assertCanPublish($collabId, $editorId)), 'changed after');
+expectContains('scheduler waits for approval', $gateError(static fn () => Collaboration::assertApproved($collabId)), 'changed after');
+Collaboration::decide($collabId, $adminId, true);
+Collaboration::assertCanPublish($collabId, $editorId);
+expect('admin can approve a draft nobody asked about', true, true);
+expect('plugin api reads review', $apiComments->review($collabId)['approved'], true);
+Collaboration::requestReview($collabId, $editorId);
+Collaboration::cancelReview($collabId, ['id' => $editorId, 'role' => 'editor']);
+expect('withdrawn request leaves queue', Collaboration::pendingReviews(), []);
+Config::set('review_mode', 'off');
+
+// Presence
+$beatA = Collaboration::heartbeat($collabId, $editorId);
+expect('alone on the page', $beatA['editors'], []);
+$beatB = Collaboration::heartbeat($collabId, $adminId);
+expect('second user sees the first', array_column($beatB['editors'], 'username'), ['pw-editor']);
+expect('first user sees the second', array_column(Collaboration::editors($collabId, $editorId), 'username'), ['pw-admin']);
+Database::pdo()->prepare('UPDATE page_presence SET last_seen = ? WHERE user_id = ?')->execute([gmdate('Y-m-d H:i:s', time() - 120), $editorId]);
+expect('stale presence expires', Collaboration::editors($collabId, $adminId), []);
+Collaboration::leave($collabId, $adminId);
+expect('leaving removes presence', Collaboration::editors($collabId, $editorId), []);
+expect('plugin hook catalog lists collaboration hooks', array_intersect(['comment.created', 'comment.resolved', 'review.requested', 'review.decided'], PluginHooks::names()), ['comment.created', 'comment.resolved', 'review.requested', 'review.decided']);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

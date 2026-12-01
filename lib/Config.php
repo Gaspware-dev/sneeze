@@ -51,6 +51,8 @@ class Config
             'visual_editors' => true,
             // Editors may switch the Studio to Pro mode. Off hides the switch for them.
             'studio_pro_for_editors' => true,
+            // "editors": an editor's publish needs an admin's approval. "off": no review step.
+            'review_mode' => 'off',
             // Images at or under this size are embedded as data URIs on publish.
             // 0 disables inlining. Capped at 512 KiB.
             'inline_image_max_bytes' => 8192,

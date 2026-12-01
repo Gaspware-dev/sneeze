@@ -442,6 +442,84 @@ class Api
             ));
         }
 
+        if (preg_match('#^/api/pages/(\d+)/comments$#', $uri, $m)) {
+            $pageId = (int) $m[1];
+            if ($method === 'GET') {
+                Response::json(['comments' => Collaboration::comments($pageId)]);
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                $body = self::jsonBody();
+                $comment = Collaboration::addComment(
+                    $pageId,
+                    (int) $user['id'],
+                    self::stringField($body, 'body'),
+                    isset($body['block_id']) ? (int) $body['block_id'] : null,
+                    isset($body['parent_id']) ? (int) $body['parent_id'] : null
+                );
+                Response::json(['comment' => $comment]);
+            }
+        }
+
+        if (preg_match('#^/api/comments/(\d+)$#', $uri, $m)) {
+            $id = (int) $m[1];
+            if ($method === 'PUT' || $method === 'POST') {
+                Auth::verifyCsrf();
+                Response::json(['comment' => Collaboration::editComment($id, $user, self::stringField(self::jsonBody(), 'body'))]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                Collaboration::deleteComment($id, $user);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if (preg_match('#^/api/comments/(\d+)/resolve$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $resolved = (self::jsonBody()['resolved'] ?? true) !== false;
+            Response::json(['comment' => Collaboration::resolveComment((int) $m[1], (int) $user['id'], $resolved)]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/review$#', $uri, $m)) {
+            $pageId = (int) $m[1];
+            if ($method === 'GET') {
+                Response::json(Collaboration::reviewStatus($pageId, $user));
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                $body = self::jsonBody();
+                $action = self::stringField($body, 'action');
+                $note = self::stringField($body, 'note');
+                if ($action === 'request') {
+                    Collaboration::requestReview($pageId, (int) $user['id'], $note);
+                    Auth::audit((int) $user['id'], 'request_review', PageRepository::get($pageId, false)['slug']);
+                } elseif ($action === 'approve' || $action === 'changes') {
+                    Auth::requireAdmin();
+                    Collaboration::decide($pageId, (int) $user['id'], $action === 'approve', $note);
+                    Auth::audit((int) $user['id'], $action === 'approve' ? 'approve_page' : 'request_page_changes', PageRepository::get($pageId, false)['slug']);
+                } elseif ($action === 'cancel') {
+                    Collaboration::cancelReview($pageId, $user);
+                } else {
+                    Response::error('Unknown review action');
+                }
+                Response::json(Collaboration::reviewStatus($pageId, $user));
+            }
+        }
+
+        if ($uri === '/api/reviews' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['reviews' => Collaboration::pendingReviews()]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/presence$#', $uri, $m) && in_array($method, ['POST', 'DELETE'], true)) {
+            Auth::verifyCsrf();
+            if ($method === 'DELETE') {
+                Collaboration::leave((int) $m[1], (int) $user['id']);
+                Response::json(['ok' => true]);
+            }
+            Response::json(Collaboration::heartbeat((int) $m[1], (int) $user['id']));
+        }
+
         if ($uri === '/api/publish-all' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -940,6 +1018,9 @@ class Api
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
             }
+            if (array_key_exists('review_mode', $body)) {
+                Config::set('review_mode', Collaboration::normalizeMode($body['review_mode']));
+            }
             if (array_key_exists('studio_pro_for_editors', $body)) {
                 Config::set('studio_pro_for_editors', (bool) $body['studio_pro_for_editors']);
             }
@@ -1409,6 +1490,7 @@ class Api
             'draft_upload_dir' => 'sneeze/data/uploads',
             'visual_editors' => Config::get('visual_editors', true) !== false,
             'studio_pro_for_editors' => Config::get('studio_pro_for_editors', true) !== false,
+            'review_mode' => Collaboration::mode(),
             'version' => Version::current(),
         ];
     }
