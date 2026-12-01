@@ -94,3 +94,9 @@ Tokens never reach account endpoints: password, two-factor, token management and
 - **Review before publishing** (Settings → General): with it on, an editor's Publish needs an admin's approval. Editors use Request review; admins Approve or Send back with a note. An approval only counts for the draft it was given on, so any later change needs a new one. Admins publish without review. Scheduled publishing waits for approval too.
 - **Presence**: the studio pings the page every 15 seconds. A banner says who else has the page open, and warns when someone else saved it after you opened it (Reload page).
 - API: `GET/POST /api/pages/{id}/comments`, `PUT/DELETE /api/comments/{id}`, `POST /api/comments/{id}/resolve`, `GET/POST /api/pages/{id}/review`, `GET /api/reviews` (admin), `POST/DELETE /api/pages/{id}/presence`. Plugins get the `comment.created`, `comment.resolved`, `review.requested` and `review.decided` hooks plus `comments()`, `review()`, `editors()` and `addComment()` (Plugin API stays at version 5).
+
+## Saving, undo and notifications
+
+- **Save indicator** (top bar): "Unsaved changes", "Saving…", "Saved just now" and "Save failed. Click to retry". Drafts save a moment after you stop typing, when the tab is hidden, and when the connection comes back. Closing the tab with unsaved or in-flight edits asks first.
+- **Undo toasts**: archiving a page shows an Undo that restores it as a draft. Deleting a page hides it at once and removes it on the server when the toast closes (about 10 seconds, or when you close the tab or start another delete). Undo within that time brings it back untouched.
+- **Notifications** (bell in the top bar): comments and replies, review requests and decisions, failed publishes (including scheduled ones), failed deploys, failed background jobs and notices from plugins (`PluginApi::notify()`). Each person has their own read and dismissed state. Notices are kept for 90 days.
