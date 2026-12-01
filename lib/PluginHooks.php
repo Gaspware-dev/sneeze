@@ -19,6 +19,9 @@ class PluginHooks
     public const COMPILE_HTML = 'compile.html';
     public const BLOCK_HTML = 'block.html';
     public const BLOCK_DATA = 'block.data';
+    public const HEAD_TAGS = 'head.tags';
+    public const ROBOTS_TXT = 'robots.txt';
+    public const FEED_ENTRIES = 'feed.entries';
     public const PUBLISH_BEFORE = 'publish.before';
     public const PUBLISH_AFTER = 'publish.after';
     public const PUBLISH_FINISHED = 'publish.finished';
@@ -63,6 +66,9 @@ class PluginHooks
             self::COMPILE_HTML,
             self::BLOCK_HTML,
             self::BLOCK_DATA,
+            self::HEAD_TAGS,
+            self::ROBOTS_TXT,
+            self::FEED_ENTRIES,
             self::PUBLISH_BEFORE,
             self::PUBLISH_AFTER,
             self::PUBLISH_FINISHED,
@@ -130,6 +136,24 @@ class PluginHooks
                 'arguments' => 'value: array data; context: {preview: bool, page: array, block: {id: int|string, slug: string, slot: string}}',
             ],
             [
+                'name' => self::HEAD_TAGS,
+                'kind' => 'filter',
+                'summary' => 'Tags Sneeze adds to <head> (canonical, hreflang, Open Graph, Twitter, noindex), as a list of HTML strings, before they are inserted. Append tags such as a feed link (<link rel="alternate" type="application/atom+xml" ...>) or structured data, or remove ones you replace. Runs for preview and publish and also when the list is empty.',
+                'arguments' => 'value: list<string> tags; context: {preview: bool, meta: {title, slug, seo_description, og_title, og_image, canonical, noindex, ...}}',
+            ],
+            [
+                'name' => self::ROBOTS_TXT,
+                'kind' => 'filter',
+                'summary' => 'Text of robots.txt before it is written, for the generated and the custom mode. Append Disallow, Allow or Sitemap lines for content a plugin publishes.',
+                'arguments' => 'value: string robots.txt; context: {mode: "generated"|"custom"}',
+            ],
+            [
+                'name' => self::FEED_ENTRIES,
+                'kind' => 'filter',
+                'summary' => 'Entries of a feed rendered with PluginApi::renderFeed(), before they are sorted and written. Each entry is {title, url, date, summary?, content?, author?, id?}. Add, remove or edit entries; the context names the feed so listeners can tell feeds apart.',
+                'arguments' => 'value: list<array> entries; context: {feed: string, format: "atom"|"rss"}',
+            ],
+            [
                 'name' => self::PUBLISH_BEFORE,
                 'kind' => 'action',
                 'summary' => 'Runs before a page is compiled and written.',
@@ -151,7 +175,7 @@ class PluginHooks
                 'name' => self::PAGE_SAVED,
                 'kind' => 'action',
                 'summary' => 'Runs after a page is created or updated. Fired from PageRepository::create and PageRepository::update, so the HTTP API and PluginApi both reach it.',
-                'arguments' => 'context: {page_id: int, slug: string, created: bool, user_id: int|null}',
+                'arguments' => 'context: {page_id: int, slug: string, old_slug: string|null, created: bool, user_id: int|null}',
             ],
             [
                 'name' => self::PAGE_DELETED,

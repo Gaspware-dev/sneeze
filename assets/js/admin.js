@@ -2196,6 +2196,7 @@ async function publishPage() {
     live.href = liveHref(data.url);
     live.classList.remove('hidden');
     showStatus(toast, `Published to ${data.path}.${movedMessage(data.moved)}`);
+    emitStudio('publish', { page: state.page, path: data.path, url: data.url });
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -3333,6 +3334,14 @@ async function loadPlugins() {
     title.querySelector('strong').textContent = plugin.name || plugin.id;
     title.querySelector('span').textContent = `v${plugin.version || '0'} · API ${plugin.api ?? '—'} · ${plugin.origin}`;
     title.querySelector('p').textContent = plugin.description || '';
+    if (plugin.premium) {
+      const badge = document.createElement('span');
+      badge.className = 'badge plugin-card__premium';
+      const lic = plugin.license || {};
+      badge.textContent = lic.valid ? `Premium · ${lic.plan || 'licensed'}` : 'Premium · no valid license';
+      badge.title = lic.expires ? `License expires ${lic.expires}` : '';
+      title.querySelector('strong').after(' ', badge);
+    }
     head.appendChild(title);
     const actions = document.createElement('div');
     const toggle = document.createElement('button');

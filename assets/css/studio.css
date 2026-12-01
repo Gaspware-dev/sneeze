@@ -1629,3 +1629,11 @@ button.collab-anchor { cursor: pointer; }
 .field-actions__btn {
   padding-block: 0;
 }
+
+.plugin-card__premium {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.75rem;
+}

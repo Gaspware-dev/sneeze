@@ -182,6 +182,14 @@ class SiteFiles
     public static function robotsTxt(): string
     {
         $s = self::settings();
+        $text = self::baseRobotsTxt($s);
+        $filtered = PluginHooks::filter(PluginHooks::ROBOTS_TXT, $text, ['mode' => $s['robots_mode']]);
+        return is_string($filtered) && $filtered !== '' ? rtrim($filtered) . "\n" : $text;
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function baseRobotsTxt(array $s): string
+    {
         if ($s['robots_mode'] === 'custom') {
             $text = str_replace("\r\n", "\n", $s['robots_custom']);
             return rtrim($text) . "\n";

@@ -1046,6 +1046,10 @@ class Compiler
                 $tags[] = '<meta name="' . $name . '" content="' . $esc($value) . '">';
             }
         }
+        $filteredTags = PluginHooks::filter(PluginHooks::HEAD_TAGS, $tags, ['preview' => $preview, 'meta' => $meta]);
+        if (is_array($filteredTags)) {
+            $tags = array_values(array_filter($filteredTags, static fn ($t): bool => is_string($t) && $t !== ''));
+        }
         if ($tags === []) {
             return $html;
         }

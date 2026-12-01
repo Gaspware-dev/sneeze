@@ -272,6 +272,7 @@ $user = Auth::user();
           </label>
           </details>
           <div id="page-plugin-fields" class="hidden"></div>
+          <div id="page-plugin-slots" class="plugin-slots"></div>
           <details class="acc"><summary>Publishing</summary>
           <div class="contact-form__field">
             <label for="page-publish-at">Publish at</label>

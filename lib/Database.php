@@ -290,6 +290,8 @@ SQL);
         Forms::ensureTable($pdo);
         Collaboration::ensureTables($pdo);
         PageMeta::ensureTable($pdo);
+        PluginJobs::ensureTable($pdo);
+        PluginUsage::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {

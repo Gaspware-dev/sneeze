@@ -4441,6 +4441,198 @@ expect('stale presence expires', Collaboration::editors($collabId, $adminId), []
 Collaboration::leave($collabId, $adminId);
 expect('leaving removes presence', Collaboration::editors($collabId, $editorId), []);
 expect('plugin hook catalog lists collaboration hooks', array_intersect(['comment.created', 'comment.resolved', 'review.requested', 'review.decided'], PluginHooks::names()), ['comment.created', 'comment.resolved', 'review.requested', 'review.decided']);
+// Tissue/Spark API round two: rebuild, feeds, head tags, slug prefixes, jobs, usage, license
+$tApi = PluginApi::forPlugin(['id' => 'tissue2', 'name' => 'Tissue2', 'version' => '1', 'capabilities' => ['site.read', 'site.write', 'studio', 'compile']], $installDir);
+$mpA = PageRepository::create(['title' => 'Rb A', 'slug' => 'rb-a', 'template_id' => (int) $home['template_id']]);
+$mpB = PageRepository::create(['title' => 'Rb B', 'slug' => 'rb-b', 'template_id' => (int) $home['template_id']]);
+$mpC = PageRepository::create(['title' => 'Rb C', 'slug' => 'rb-c', 'template_id' => (int) $home['template_id']]);
+(new Publisher())->publishPage((int) $mpA['id']);
+(new Publisher())->publishPage((int) $mpB['id']);
+$tApi->setPageMeta((int) $mpA['id'], 'kind', 'post');
+$tApi->setPageMeta((int) $mpC['id'], 'kind', 'post');
+expect('pagesWithMeta lists matches', array_column($tApi->pagesWithMeta('kind', 'post'), 'slug'), ['rb-a', 'rb-c']);
+expect('pagesWithMeta key only', count($tApi->pagesWithMeta('kind')), 2);
+unlink($siteRoot . '/rb-a.html');
+$rebuilt = $tApi->rebuildPages(['meta' => ['kind' => 'post']]);
+expect('rebuildPages publishes published matches only', count($rebuilt['pages']), 1);
+expect('rebuildPages rewrote the file', is_file($siteRoot . '/rb-a.html'), true);
+expect('rebuildPages leaves drafts', is_file($siteRoot . '/rb-c.html'), false);
+expect('rebuildPages by ids', count($tApi->rebuildPages(['ids' => [(int) $mpB['id']]])['pages']), 1);
+expect('rebuildPages none', $tApi->rebuildPages(['ids' => []])['pages'], []);
+
+PluginHooks::listen(PluginHooks::HEAD_TAGS, static function (array $tags, array $context): array {
+    $tags[] = '<link rel="alternate" type="application/atom+xml" href="/feed.xml">';
+    return $tags;
+}, 10, 'head-tags-test', 'filter');
+expectContains('head.tags adds a tag', (new Compiler())->compilePage((int) $mpA['id'], false), '<link rel="alternate" type="application/atom+xml" href="/feed.xml">');
+PluginHooks::forget('head-tags-test');
+PluginHooks::listen(PluginHooks::ROBOTS_TXT, static fn (string $text): string => $text . "Disallow: /blog/drafts/\n", 10, 'robots-test', 'filter');
+expectContains('robots.txt filter appends', SiteFiles::robotsTxt(), 'Disallow: /blog/drafts/');
+PluginHooks::forget('robots-test');
+expect('robots.txt filter removed', str_contains(SiteFiles::robotsTxt(), '/blog/drafts/'), false);
+
+PluginHooks::listen(PluginHooks::FEED_ENTRIES, static function (array $entries, array $context): array {
+    if ($context['feed'] === 'posts') {
+        $entries[] = ['title' => 'Hooked <b>', 'url' => '/posts/hooked.html', 'date' => '2026-01-03'];
+    }
+    return $entries;
+}, 10, 'feed-test', 'filter');
+$atom = $tApi->renderFeed(['id' => 'posts', 'title' => 'Posts & more', 'url' => '/feed.xml', 'entries' => [
+    ['title' => 'Old', 'url' => '/posts/old.html', 'date' => '2026-01-01', 'summary' => 'Sum'],
+    ['title' => 'New', 'url' => '/posts/new.html', 'date' => '2026-01-02', 'author' => 'Ada', 'content' => '<p>Hi</p>'],
+    ['title' => '', 'url' => '/skip.html'],
+]]);
+expect('atom is well-formed', simplexml_load_string($atom) !== false, true);
+expectContains('atom escapes the title', $atom, 'Posts &amp; more');
+expectContains('atom escapes hooked entries', $atom, 'Hooked &lt;b&gt;');
+expect('atom sorts newest first', strpos($atom, 'Hooked') < strpos($atom, '>New<') && strpos($atom, '>New<') < strpos($atom, '>Old<'), true);
+expect('atom skips entries without title', str_contains($atom, 'skip.html'), false);
+$rss = $tApi->renderFeed(['id' => 'other', 'format' => 'rss', 'title' => 'R', 'entries' => [['title' => 'One', 'url' => '/one.html', 'date' => '2026-02-01']]]);
+expect('rss is well-formed', simplexml_load_string($rss) !== false, true);
+expectContains('rss has an item', $rss, '<item><title>One</title>');
+expect('feed.entries filter is scoped by feed id', str_contains($rss, 'Hooked'), false);
+PluginHooks::forget('feed-test');
+
+$oldSlugSeen = [];
+PluginHooks::listen(PluginHooks::PAGE_SAVED, static function (array $context) use (&$oldSlugSeen): void {
+    $oldSlugSeen[] = [$context['slug'], $context['old_slug']];
+}, 10, 'old-slug-test', 'action');
+PageRepository::update((int) $mpC['id'], ['slug' => 'rb-c2']);
+expect('page.saved carries old_slug', end($oldSlugSeen), ['rb-c2', 'rb-c']);
+PluginHooks::forget('old-slug-test');
+
+$tApi->reserveSlugPrefix('blog/');
+$otherApi = PluginApi::forPlugin(['id' => 'other2', 'version' => '1', 'capabilities' => ['site.write']], $installDir);
+try {
+    $otherApi->reserveSlugPrefix('blog/');
+    expect('prefix has one owner', false, true);
+} catch (PluginException $e) {
+    expectContains('prefix has one owner', $e->getMessage(), 'reserved');
+}
+try {
+    $tApi->reserveSlugPrefix('Bad Prefix');
+    expect('prefix validated', false, true);
+} catch (PluginException $e) {
+    expect('prefix validated', true, true);
+}
+$ownPost = $tApi->createPage(['title' => 'Post', 'slug' => 'blog/post', 'template_id' => (int) $home['template_id']]);
+expect('owner can create under its prefix', $ownPost['slug'], 'blog/post');
+expectRejected(
+    'other plugin blocked from prefix',
+    $installDir,
+    "PageRepository::reservePrefix('tissue2', 'blog/'); PageRepository::create(['title' => 'Intruder', 'slug' => 'blog/intruder', 'template_id' => " . (int) $home['template_id'] . ']);',
+    'reserved by the tissue2 plugin'
+);
+expectRejected(
+    'studio rename into prefix blocked',
+    $installDir,
+    "PageRepository::reservePrefix('tissue2', 'blog/'); PageRepository::update(" . (int) $mpB['id'] . ", ['slug' => 'blog/moved']);",
+    'reserved by the tissue2 plugin'
+);
+PageRepository::forgetPrefixes();
+foreach ([$mpA, $mpB, $mpC, $ownPost] as $gone) {
+    PageRepository::delete((int) $gone['id']);
+}
+
+$seoPage = PageRepository::create(['title' => 'Seo gap', 'slug' => 'seo-gap', 'template_id' => (int) $home['template_id']]);
+$seoRows = array_column($tApi->pagesMissingSeo(500), 'missing', 'slug');
+expect('pagesMissingSeo lists a bare page', $seoRows['seo-gap'] ?? null, ['seo_description', 'seo_title', 'og_image']);
+PageRepository::update((int) $seoPage['id'], ['seo_description' => 'Described', 'seo_title' => 'Better title', 'og_image' => 'uploads/x.jpg']);
+expect('pagesMissingSeo drops complete page', isset(array_column($tApi->pagesMissingSeo(500), 'missing', 'slug')['seo-gap']), false);
+PageRepository::delete((int) $seoPage['id']);
+$noAlt = $tApi->mediaWithoutAlt(5);
+expect('mediaWithoutAlt returns a list', is_array($noAlt), true);
+foreach ($noAlt as $item) {
+    expect('mediaWithoutAlt item has no alt', trim((string) $item['alt']), '');
+}
+
+// Background jobs
+$jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);
+$jobLog = [];
+$jobApi->job('echo', static function (array $payload) use (&$jobLog): void { $jobLog[] = $payload['n']; });
+$flakyCalls = 0;
+$jobApi->job('flaky', static function () use (&$flakyCalls): void {
+    $flakyCalls++;
+    throw new RuntimeException('boom');
+});
+$jobOk = $jobApi->queue('echo', ['n' => 1]);
+$jobApi->queue('echo', ['n' => 2]);
+$jobLater = $jobApi->queue('echo', ['n' => 3], ['delay' => 3600]);
+$jobFlaky = $jobApi->queue('flaky', [], ['max_attempts' => 2]);
+$jobGone = $jobApi->queue('echo', ['n' => 4]);
+expect('cancelJob cancels pending', $jobApi->cancelJob($jobGone), true);
+$ranJobs = $jobApi->runJobs(5);
+expect('jobs ran in order', $jobLog, [1, 2]);
+expect('jobs report', $ranJobs, ['ran' => 2, 'failed' => 0, 'retried' => 1]);
+expect('delayed job waits', $jobApi->jobs('pending', 10)[0]['id'] ?? null, $jobFlaky);
+$byId = array_column($jobApi->jobs(null, 20), null, 'id');
+expect('done job status', $byId[$jobOk]['status'], 'done');
+expect('delayed job still pending', $byId[$jobLater]['status'], 'pending');
+expect('flaky job rescheduled with error', [$byId[$jobFlaky]['status'], $byId[$jobFlaky]['attempts'], $byId[$jobFlaky]['last_error']], ['pending', 1, 'boom']);
+Database::pdo()->prepare('UPDATE plugin_jobs SET run_at = 0 WHERE id = ?')->execute([$jobFlaky]);
+expect('flaky job fails after max attempts', $jobApi->runJobs(5)['failed'], 1);
+expect('flaky handler called twice', $flakyCalls, 2);
+expect('failed job status', array_column($jobApi->jobs(null, 20), 'status', 'id')[$jobFlaky], 'failed');
+expect('cancelled job status', array_column($jobApi->jobs(null, 20), 'status', 'id')[$jobGone], 'cancelled');
+expect('cancelJob refuses finished job', $jobApi->cancelJob($jobOk), false);
+try {
+    $jobApi->queue('Bad Name');
+    expect('job name validated', false, true);
+} catch (PluginException $e) {
+    expect('job name validated', true, true);
+}
+$schedulerBefore = count($jobLog);
+$jobApi->queue('echo', ['n' => 9]);
+Scheduler::run('test');
+expect('scheduler run executes jobs', array_slice($jobLog, $schedulerBefore), [9]);
+PluginJobs::reset();
+$orphan = $jobApi->queue('echo', ['n' => 10]);
+expect('job without handler stays pending', [PluginJobs::runDue(2)['ran'], array_column($jobApi->jobs(null, 20), 'status', 'id')[$orphan]], [0, 'pending']);
+
+// Usage metering
+$jobApi->recordUsage('tokens', 120);
+$jobApi->recordUsage('tokens', 30.5);
+$jobApi->recordUsage('requests');
+expect('usage totals', $jobApi->usage('month'), ['requests' => 1, 'tokens' => 150.5]);
+expect('usage day', $jobApi->usage('day')['requests'], 1);
+Database::pdo()->prepare("INSERT INTO plugin_usage (plugin_id, day, metric, amount) VALUES ('jobber', '2001-01-01', 'tokens', 1000)")->execute();
+expect('usage month ignores old days', $jobApi->usage('month')['tokens'], 150.5);
+expect('usage all includes old days', $jobApi->usage('all')['tokens'], 1150.5);
+expect('usage is per plugin', $tApi->usage('all'), []);
+try {
+    $jobApi->recordUsage('tokens', -1);
+    expect('usage rejects negative', false, true);
+} catch (PluginException $e) {
+    expect('usage rejects negative', true, true);
+}
+
+// License
+$freeApi = PluginApi::forPlugin(['id' => 'freebie', 'version' => '1', 'capabilities' => []], $installDir);
+expect('free plugin license', $freeApi->license(), ['valid' => true, 'plan' => 'free', 'expires' => null]);
+$premApi = PluginApi::forPlugin(['id' => 'prem', 'version' => '1', 'premium' => true, 'capabilities' => []], $installDir);
+expect('premium without verifier invalid', $premApi->license()['valid'], false);
+$premApi->licenseVerifier(static fn (): array => ['valid' => true, 'plan' => 'pro', 'expires' => '2999-01-01']);
+expect('premium verifier valid', $premApi->license(), ['valid' => true, 'plan' => 'pro', 'expires' => '2999-01-01']);
+$premApi->licenseVerifier(static fn (): array => ['valid' => true, 'plan' => 'pro', 'expires' => '2000-01-01']);
+expect('premium past expiry invalid', $premApi->license()['valid'], false);
+$premApi->licenseVerifier(static function (): array { throw new RuntimeException('offline'); });
+expect('premium verifier error invalid', $premApi->license()['valid'], false);
+Plugins::$licenseVerifiers = [];
+$premFixture = $installDir . '/manifest-fixtures/prem-plugin';
+mkdir($premFixture, 0755, true);
+file_put_contents($premFixture . '/Plugin.php', "<?php\nclass PremPlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+file_put_contents($premFixture . '/plugin.json', json_encode(['id' => 'prem-plugin', 'name' => 'P', 'version' => '1', 'description' => '', 'api' => 5, 'entry' => 'Plugin.php', 'class' => 'PremPlugin', 'capabilities' => [], 'premium' => true]));
+expect('manifest parses premium', PluginManifest::parse($premFixture)['premium'], true);
+file_put_contents($premFixture . '/plugin.json', json_encode(['id' => 'prem-plugin', 'name' => 'P', 'version' => '1', 'description' => '', 'api' => 5, 'entry' => 'Plugin.php', 'class' => 'PremPlugin', 'capabilities' => [], 'premium' => 'yes']));
+try {
+    PluginManifest::parse($premFixture);
+    expect('manifest premium must be boolean', false, true);
+} catch (PluginException $e) {
+    expect('manifest premium must be boolean', true, true);
+}
+$tApi->pageSettingsPanel(['id' => 'seo', 'label' => 'SEO helper', 'html' => '<p>x</p>']);
+expect('pageSettingsPanel contributes', array_column($tApi->contributions()['page_settings_panels'], 'id'), ['seo']);
+
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

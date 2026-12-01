@@ -148,8 +148,8 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.on',
-                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode). Returns an unsubscribe function.',
-                'signature' => '(event: "page" | "selection" | "saved" | "mode", fn: (payload: any) => void): () => void',
+                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode). Returns an unsubscribe function.',
+                'signature' => '(event: "page" | "selection" | "saved" | "publish" | "mode", fn: (payload: any) => void): () => void',
             ],
         ];
     }

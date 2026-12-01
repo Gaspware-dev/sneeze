@@ -136,6 +136,7 @@ class PageRepository
         if ($lang !== '') {
             $slug = Languages::slugFor($slug, $lang);
         }
+        self::assertSlugAllowed($slug);
         $templateId = (int) ($body['template_id'] ?? 0);
         if ($templateId < 1) {
             $first = Database::pdo()->query('SELECT id FROM templates ORDER BY id LIMIT 1')->fetch();
@@ -214,9 +215,54 @@ class PageRepository
         }
     }
 
+    /** @var array<string, string> reserved slug prefix => plugin id */
+    private static array $reservedPrefixes = [];
+
+    /** Plugin whose PluginApi call is creating or updating a page right now. */
+    public static ?string $actingPlugin = null;
+
+    public static function reservePrefix(string $pluginId, string $prefix): void
+    {
+        $prefix = strtolower(trim($prefix));
+        if (!preg_match('#^[a-z0-9][a-z0-9_-]*(/[a-z0-9_-]+)*/$#', $prefix)) {
+            throw new PluginException('Slug prefix must look like "blog/"');
+        }
+        $owner = self::$reservedPrefixes[$prefix] ?? null;
+        if ($owner !== null && $owner !== $pluginId) {
+            throw new PluginException('Slug prefix ' . $prefix . ' is reserved by plugin ' . $owner);
+        }
+        self::$reservedPrefixes[$prefix] = $pluginId;
+    }
+
+    public static function forgetPrefixes(?string $pluginId = null): void
+    {
+        self::$reservedPrefixes = $pluginId === null
+            ? []
+            : array_filter(self::$reservedPrefixes, static fn (string $owner): bool => $owner !== $pluginId);
+    }
+
+    /** @return array<string, string> */
+    public static function reservedPrefixes(): array
+    {
+        return self::$reservedPrefixes;
+    }
+
+    private static function assertSlugAllowed(string $slug, ?string $current = null): void
+    {
+        if ($slug === $current) {
+            return;
+        }
+        foreach (self::$reservedPrefixes as $prefix => $owner) {
+            if ($owner !== self::$actingPlugin && str_starts_with(strtolower($slug) . '/', $prefix)) {
+                Response::error('The address ' . $prefix . ' is reserved by the ' . $owner . ' plugin', 409);
+            }
+        }
+    }
+
     public static function update(int $id, array $body): array
     {
         $page = self::get($id, false);
+        $before = $page;
         // Keep the draft as it is now before this save replaces it.
         PageHistory::autoCheckpoint($id);
         $title = trim((string) ($body['title'] ?? $page['title']));
@@ -234,6 +280,7 @@ class PageRepository
         if ($lang !== '' && ($lang !== $page['lang'] || isset($body['slug']))) {
             $slug = Languages::slugFor($slug, $lang);
         }
+        self::assertSlugAllowed($slug, (string) $page['slug']);
         $templateId = (int) ($body['template_id'] ?? $page['template_id']);
         if ($templateId !== (int) $page['template_id']) {
             self::assertTemplate($templateId);
@@ -319,7 +366,7 @@ class PageRepository
         }
 
         $page = self::get($id);
-        self::notifySaved($page, false);
+        self::notifySaved($page, false, (string) $before['slug']);
         return $page;
     }
 
@@ -439,12 +486,13 @@ class PageRepository
     /**
      * @param array<string, mixed> $page
      */
-    private static function notifySaved(array $page, bool $created): void
+    private static function notifySaved(array $page, bool $created, ?string $oldSlug = null): void
     {
         $user = Auth::user();
         PluginHooks::action(PluginHooks::PAGE_SAVED, [
             'page_id' => (int) $page['id'],
             'slug' => (string) $page['slug'],
+            'old_slug' => $oldSlug,
             'created' => $created,
             'user_id' => $user ? (int) $user['id'] : null,
         ]);

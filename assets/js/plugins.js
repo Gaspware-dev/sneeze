@@ -5,6 +5,7 @@ const studioListeners = {
   selection: new Set(),
   saved: new Set(),
   mode: new Set(),
+  publish: new Set(),
 };
 
 /** Field action handlers by "pluginId:actionId", and what the plugins declared. */
@@ -186,6 +187,7 @@ export async function mountPlugins(host) {
     ['settings_panels', (item) => mountSlot('settings-plugin-slots', item)],
     ['toolbar_items', (item) => mountSlot('toolbar-plugin-slots', item)],
     ['field_actions', (item) => fieldActions.push(item)],
+    ['page_settings_panels', (item) => mountSlot('page-plugin-slots', item)],
   ];
 
   for (const plugin of payload.plugins || []) {
