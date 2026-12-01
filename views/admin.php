@@ -42,8 +42,14 @@ $user = Auth::user();
           <p class="studio-nav-section__label">System</p>
           <div class="studio-nav-section__links">
             <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="plugins">Plugins</button>
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings">Settings</button>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings" data-sub="general">Settings</button>
+            <div class="studio-nav-sub admin-only hidden" id="settings-subnav" aria-label="Settings sections">
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="themes">Themes</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates</button>
+            </div>
           </div>
         </div>
         <div class="studio-nav-section hidden" data-nav-section="plugins">
@@ -587,7 +593,7 @@ $user = Auth::user();
 
   <!-- Settings -->
   <div class="workspace workspace--scroll" id="workspace-settings">
-    <section class="card card--flat">
+    <section class="card card--flat" data-settings-group="general">
       <h3>Settings</h3>
       <p class="muted" id="settings-version">Sneeze</p>
       <form id="settings-form">
@@ -644,7 +650,7 @@ $user = Auth::user();
         </div>
       </form>
     </section>
-    <section class="card card--flat nav-settings" id="nav-settings" style="margin-top:1.5rem">
+    <section class="card card--flat nav-settings" id="nav-settings" data-settings-group="general" style="margin-top:1.5rem">
       <h3>Navigation</h3>
       <p class="muted">Choose which pages the site menu links to, add custom links, rename items, and nest items as subitems.</p>
       <fieldset class="nav-settings__mode">
@@ -681,7 +687,7 @@ $user = Auth::user();
       </div>
       <p class="contact-form__status hidden" id="nav-status" role="status"></p>
     </section>
-    <section class="card card--flat" id="schedule-settings" style="margin-top:1.5rem">
+    <section class="card card--flat" id="schedule-settings" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Scheduled publishing</h3>
       <p class="muted">Pages with a publish or unpublish time are handled by <code>cron.php</code>. Without a cron job they still run, but only while someone is using the studio.</p>
       <p class="muted" id="schedule-status"></p>
@@ -695,7 +701,7 @@ $user = Auth::user();
       </div>
       <button type="button" class="btn btn--ghost" id="schedule-regenerate">Regenerate token</button>
     </section>
-    <section class="card card--flat" id="site-rollback-settings" style="margin-top:1.5rem">
+    <section class="card card--flat" id="site-rollback-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Site rollback</h3>
       <p class="muted">Put every page back to how it was live at a point in time. Each page goes back to the newest published version made at or before that time, with its draft. Pages first published later are left as they are. Every rolled-back page gets a new version, so you can undo it page by page from History.</p>
       <div class="contact-form__field">
@@ -713,7 +719,7 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
     </section>
-    <section class="card card--flat" id="theme-settings" style="margin-top:1.5rem">
+    <section class="card card--flat" id="theme-settings" data-settings-group="themes" style="margin-top:1.5rem">
       <h3>Theme import &amp; export</h3>
       <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
       <div class="contact-form__field">
@@ -744,7 +750,7 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
       <ul id="theme-plan" style="padding-left:1.25rem"></ul>
     </section>
-    <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
+    <section class="card card--flat" id="backup-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
       <div class="contact-form__actions">
@@ -766,7 +772,7 @@ $user = Auth::user();
         <ul class="backup-safety-list" id="backup-safety-list" style="padding-left:1.25rem"></ul>
       </div>
     </section>
-    <section class="card card--flat" id="languages-settings" style="margin-top:1.5rem">
+    <section class="card card--flat" id="languages-settings" data-settings-group="general" style="margin-top:1.5rem">
       <h3>Languages</h3>
       <p class="muted">One language per line: a code, then a name (<code>en English</code>). The first line is the default language and publishes at the top of the site; every other language publishes under its code (<code>/no/about.html</code>). Leave empty for a single-language site. Each page is then written in one language, and its translations are linked from the page editor. Search engines get hreflang links and sitemap alternates once the site address is set below.</p>
       <form id="languages-form">
@@ -780,7 +786,7 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="languages-status" role="status"></p>
       </form>
     </section>
-    <section class="card card--flat site-files" id="site-files" style="margin-top:1.5rem">
+    <section class="card card--flat site-files" id="site-files" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Search engines &amp; AI</h3>
       <p class="muted">Sneeze writes <code>robots.txt</code>, an optional <code>llms.txt</code> and your 404 page to the publish folder when you save here and every time you publish.</p>
       <form id="site-files-form">
@@ -848,7 +854,7 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
     </section>
-    <section class="card card--flat redirects" id="redirects" style="margin-top:1.5rem">
+    <section class="card card--flat redirects" id="redirects" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Redirects</h3>
       <p class="muted">Send visitors and search engines from an old address to a new one. Renaming a published page adds a 301 here by itself the next time you publish it. The rules are kept in a marked block of the site's <code>.htaccess</code>, and appear in the nginx, Caddy and Traefik rules below.</p>
       <form class="server-rules__row" id="redirect-form" autocomplete="off">
@@ -880,7 +886,7 @@ $user = Auth::user();
       </div>
       <p class="muted">CSV columns: <code>from,to,status</code>. The status is optional and defaults to 301. Use 410 with an empty <code>to</code> for pages that are gone. Rows for an address that already has a redirect replace it.</p>
     </section>
-    <section class="card card--flat server-rules" id="server-rules" style="margin-top:1.5rem">
+    <section class="card card--flat server-rules" id="server-rules" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Server rules</h3>
       <p class="muted">The site's <code>.htaccess</code>: redirects, the 404 page and clean URLs. Apache and LiteSpeed read it. Other servers need the equivalent rules in their own config.</p>
       <div class="server-rules__check">
@@ -922,7 +928,7 @@ $user = Auth::user();
         </div>
       </details>
     </section>
-    <section class="card card--flat deploy" id="deploy" style="margin-top:1.5rem">
+    <section class="card card--flat deploy" id="deploy" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Deploy</h3>
       <p class="muted">Push the published site to a server or host after you publish. Only files that changed are sent, and files you unpublish are removed. Passwords and tokens are stored encrypted. They are not included in site backups, so enter them again after a restore.</p>
       <ul class="deploy__targets" id="deploy-targets"></ul>
@@ -957,7 +963,7 @@ $user = Auth::user();
       <ul class="deploy__log" id="deploy-log"></ul>
       <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
     </section>
-    <section class="card card--flat" style="margin-top:1.5rem">
+    <section class="card card--flat" data-settings-group="updates" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>
       <p class="muted">Check GitHub for a newer version and install it here. Nothing installs until you press Install. Runtime data (<code>data/</code>) is preserved.</p>
@@ -989,7 +995,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
       </div>
     </section>
-    <div id="settings-plugin-slots" class="plugin-slots"></div>
+    <div id="settings-plugin-slots" data-settings-group="general" class="plugin-slots"></div>
   </div>
 
   <dialog class="contact-modal" id="modal-browse">
