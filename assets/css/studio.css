@@ -805,7 +805,7 @@ body[data-mode="simple"] .pro-only {
   gap: 0.6rem;
   padding: 0.65rem 0.75rem 0.65rem 1rem;
   border-radius: var(--radius);
-  background: var(--color-white);
+  background: var(--surface);
   color: var(--color-text);
   box-shadow: var(--shadow-lg);
   border-left: 3px solid var(--color-gold);
@@ -943,7 +943,7 @@ body[data-mode="simple"] .pro-only {
   padding: 0.75rem;
   overflow: auto;
   border-radius: var(--radius);
-  background: var(--color-white);
+  background: var(--surface);
   color: var(--color-text);
   box-shadow: var(--shadow-lg);
 }
@@ -1997,7 +1997,7 @@ button.collab-anchor { cursor: pointer; }
   display: flex;
   flex-direction: column;
   padding: 0.85rem 1rem;
-  background: var(--color-white);
+  background: var(--surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
 }
@@ -2124,7 +2124,7 @@ button.collab-anchor { cursor: pointer; }
 }
 
 .pages-folder__body {
-  background: var(--color-white);
+  background: var(--surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
 }
@@ -2177,7 +2177,7 @@ button.collab-anchor { cursor: pointer; }
   z-index: 1000;
   width: min(22rem, calc(100vw - 2.5rem));
   padding: 1rem 1.1rem;
-  background: var(--color-white);
+  background: var(--surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
