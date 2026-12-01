@@ -37,6 +37,7 @@ class PluginHooks
     public const DEPLOY_FILES = 'deploy.files';
     public const DEPLOY_FINISHED = 'deploy.finished';
     public const FORMS_SPAM_CHECK = 'forms.spam_check';
+    public const FORMS_SUBMITTED = 'forms.submitted';
     public const SEARCH_ENTRIES = 'search.entries';
     public const LLMS_ENTRIES = 'llms.entries';
     public const SCHEDULER_RUN = 'scheduler.run';
@@ -85,6 +86,7 @@ class PluginHooks
             self::DEPLOY_FILES,
             self::DEPLOY_FINISHED,
             self::FORMS_SPAM_CHECK,
+            self::FORMS_SUBMITTED,
             self::SEARCH_ENTRIES,
             self::LLMS_ENTRIES,
             self::SCHEDULER_RUN,
@@ -244,6 +246,12 @@ class PluginHooks
                 'kind' => 'filter',
                 'summary' => 'Runs on every submission to the Form block endpoint after the honeypot, minimum fill time, rate limit and captcha checks passed, and before the submission is stored. Return false to reject it as spam; any other value accepts it. The default value is true.',
                 'arguments' => 'value: bool; context: {form_id: string, fields: array<string, string>, ip: string}',
+            ],
+            [
+                'name' => self::FORMS_SUBMITTED,
+                'kind' => 'action',
+                'summary' => 'Runs after a Form block submission passed every spam check and was stored (it is already in the Forms list). Use it to file the submission somewhere else, for example as a comment to moderate or a newsletter sign-up, then mark or delete it with formSubmissions(), markFormSubmissionRead() and deleteFormSubmission(). It runs inside the public request to /api/forms/submit, so keep it quick and do not rely on a signed-in user. The visitor is never told what a listener did. The submission endpoint lives in the studio folder, so a form posting there stops working if that folder is deleted: for a form that must survive, post to a service that outlives it.',
+                'arguments' => 'context: {submission_id: int, form_id: string, fields: array<string, string>, page_url: string, ip_hash: string, created_at: string}',
             ],
             [
                 'name' => self::SEARCH_ENTRIES,

@@ -295,6 +295,7 @@ SQL);
         PageMeta::ensureTable($pdo);
         UserProfiles::ensureTables($pdo);
         UserPermissions::ensureTable($pdo);
+        SignedLinks::ensureTable($pdo);
         PluginJobs::ensureTable($pdo);
         PluginUsage::ensureTable($pdo);
 

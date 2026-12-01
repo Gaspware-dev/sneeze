@@ -27,10 +27,13 @@ class PluginApi
      * API 4 added deployTarget() and the deploy capability.
      * API 5 added listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks,
      * the activity() reader and a details argument on audit(), plus the comment and review hooks and
-     * comments(), review(), editors() and addComment(). Page kinds (pageKind(), pageBody(), setPageBody(),
-     * importCheckpoint(), the kind filter of pages()) were added to API 5 as well.
+     * comments(), review(), editors() and addComment().
+     * API 6 added what a CMS plugin needs: page kinds, compile and render calls, site services (redirects, languages,
+     * link and accessibility checks), studio editors and shell, media and images, people (profiles and
+     * permissions) and the outside world (host names from settings, form submissions, signed links, mail).
+     * Everything in API 1 to 5 keeps working unchanged.
      */
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
@@ -122,7 +125,7 @@ class PluginApi
             self::method('hooks', 'on', 'Listen on an action. The listener is function (array $context): void.', 'hook: string, listener: callable, priority?: int', 'void', 'compile when the hook is in PluginHooks::catalog()'),
             self::method('hooks', 'apply', 'Run a filter, including a name this plugin invented. Lower priority runs first.', 'hook: string, value: mixed, context?: array', 'mixed', null),
             self::method('hooks', 'do', 'Run an action, including a name this plugin invented.', 'hook: string, context?: array', 'void', null),
-            self::method('routes', 'route', 'Handle /api/plugin/{id}/{path}. The handler is function (array $body, array $query, array $files): array|string. opts.stream returns a generator of event arrays and is sent as text/event-stream. Auth is required. Non-GET requests require CSRF. opts.admin requires an admin.', 'method: string, path: string, handler: callable, opts?: {admin?: bool, stream?: bool}', 'void', 'routes'),
+            self::method('routes', 'route', 'Handle /api/plugin/{id}/{path}. The handler is function (array $body, array $query, array $files): array|string. opts.stream returns a generator of event arrays and is sent as text/event-stream. Auth is required. Non-GET requests require CSRF. opts.admin requires an admin. opts.signed (GET only, not with admin or stream) lets anyone with a link from signedUrl() read the route without signing in; the handler then runs with nobody signed in.', 'method: string, path: string, handler: callable, opts?: {admin?: bool, stream?: bool, signed?: bool}', 'void', 'routes'),
             self::method('studio', 'workspace', 'Add a studio workspace button in the admin sidebar and a scrollable panel. script and style are files under assets/. The script module default-exports boot(sneeze). section is content, site, system, or plugins. An unknown section is plugins. order is an integer; lower numbers come first among plugin links in that section.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string, section?: string, order?: int}', 'void', 'studio'),
             self::method('studio', 'sideTab', 'Add a tab beside Blocks, Write, and Code. Same spec as workspace(), except section and order are ignored.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'writePanel', 'Mount HTML under the Write tab in #write-plugin-slots. The panel stays when the selected block changes. Listen with sneeze.studio.on("selection"). Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
@@ -215,6 +218,15 @@ class PluginApi
             self::method('storage', 'secret', 'One encrypted value stored with setSecret(), or null. Encrypted with AES-256-GCM under data/deploy.key, apart from the database, so a copy of sneeze.db or a site backup does not carry it. Settings of type "secret" in plugin.json are stored the same way, and option() returns them as plain text.', 'key: string', 'string|null', null),
             self::method('storage', 'setSecret', 'Store an encrypted value. Null or an empty string deletes it. Needs the PHP openssl extension.', 'key: string, value: string|null', 'void', null),
             self::method('http', 'http', 'Call an https API. Only hosts in plugin.json "http_hosts" are reachable (exact or "*.example.com"). Private and local addresses are refused, redirects are not followed, and the resolved address is pinned for the request. opts: headers (name => value), json (encoded as the body) or body, timeout in seconds (default 60, max 300), on_chunk (function (string $chunk): void) to receive a streamed body, such as server-sent events, instead of buffering it. Returns {status, headers, body, json}; json is the decoded body or null. A non-2xx status is returned, not thrown. Requires the http capability.', 'method: string, url: string, opts?: array', '{status: int, headers: array, body: string, json: mixed}', 'http'),
+            self::method('http', 'httpHosts', 'The hosts http() may call right now: http_hosts from plugin.json plus the host names an admin entered in the text settings listed in plugin.json "http_hosts_from_settings" (for a Mastodon instance or a PDS the person picks). A setting value is a bare host such as "mastodon.social" or an https address; IP addresses, local names and wildcards are ignored.', '', 'list<string>', 'http'),
+            self::method('mail', 'mail', 'Send a plain transactional email with the server\'s mail(): a comment to approve, a draft link, a sign-up confirmation. to is one address or up to 10. html and text are the two bodies (either may be empty). opts: reply_to, from_name (default the site title). The From address is always noreply@ the site\'s host. Limited to 100 messages a plugin a day; it is not for newsletters, which belong with a mail provider reached through http(). Returns false when the server\'s mail() refused a message. Requires the mail capability.', 'to: string|list<string>, subject: string, html: string, text?: string, opts?: {reply_to?: string, from_name?: string}', 'bool', 'mail'),
+            self::method('site.read', 'formSubmissions', 'Stored Form block submissions: {id, form_id, page_url, fields, created_at, read}. filter: form_id, after_id (oldest first from that id, to pick up new ones), unread, limit (1 to 500, default 100). Without after_id the newest come first. Pair it with the forms.submitted hook.', 'filter?: {form_id?: string, after_id?: int, unread?: bool, limit?: int}', 'list', 'site.read'),
+            self::method('site.write', 'markFormSubmissionRead', 'Mark a stored submission as read.', 'id: int', 'void', 'site.write'),
+            self::method('site.write', 'deleteFormSubmission', 'Delete a stored submission, for example after it was filed as a comment.', 'id: int', 'void', 'site.write'),
+            self::method('routes', 'signedUrl', 'A public link to one of this plugin\'s routes that works for 7 days (ttl in seconds, 60 to 90 days) without signing in, for example a draft preview to send to a client. path is the route path; the route has to be registered with route("GET", path, handler, ["signed" => true]), and only that exact path opens with the link (other query parameters pass through). The answer is the URL with a secret in ?sig=; the secret cannot be read back, so keep the URL or make another. The link points at the studio folder, so it stops working if that folder is deleted: never put one in a published page. The response is sent noindex, no-store and without a referrer.', 'path: string, ttl?: int, label?: string', 'string', 'routes'),
+            self::method('routes', 'signedUrls', 'Links made by this plugin, newest first, without their secrets: {id, path, label, expires_at, created_at, expired, revoked}. Pass a path to list only that route.', 'path?: string', 'list', 'routes'),
+            self::method('routes', 'revokeSignedUrl', 'Revoke one link by id. Returns false when it was already revoked or is not this plugin\'s.', 'id: int', 'bool', 'routes'),
+            self::method('routes', 'revokeSignedUrls', 'Revoke every live link to a route path, for example when a post is published or deleted. Returns how many.', 'path: string', 'int', 'routes'),
             self::method('studio', 'pageField', 'Declare a custom page field. The studio draws it in the page settings and saves it with the page. The value is in page.meta[plugin id][key] (also in pages() and page()), readable with pageMeta(), and in templates as {{page.meta.<plugin id>.<key>}}. spec: key (lowercase, digits, underscore), label, type (text, textarea, number, checkbox, select, date, image), options for select, help. Call it from boot().', 'spec: {key: string, label: string, type?: string, options?: list, help?: string}', 'void', 'studio'),
             self::method('studio', 'fieldAction', 'Add a small button next to block fields in the Write tab, for example "Improve" or "Write alt text". types lists the field types it shows on (default text, textarea, richtext; also image, url, number, select, code). The studio script registers the handler with sneeze.studio.onFieldAction(id, fn). A handler that returns a string replaces the selection, or the whole field when nothing is selected. icon is up to 4 characters shown before the label.', 'spec: {id: string, label: string, types?: list<string>, icon?: string, script?: string, style?: string, admin?: bool}', 'void', 'studio'),
             self::method('site.read', 'pageMeta', 'Values this plugin stored on one page, as {key: value}. Written by pageField() inputs in the studio and by setPageMeta().', 'pageId: int', 'array', 'site.read'),
@@ -498,7 +510,7 @@ class PluginApi
     /**
      * Register an exact route under /api/plugin/{id}/.
      *
-     * @param array{admin?: bool, stream?: bool} $opts
+     * @param array{admin?: bool, stream?: bool, signed?: bool} $opts
      */
     public function route(string $method, string $path, callable $handler, array $opts = []): void
     {
@@ -509,7 +521,8 @@ class PluginApi
             self::normalizeRoutePath($path),
             $handler,
             !empty($opts['admin']),
-            !empty($opts['stream'])
+            !empty($opts['stream']),
+            !empty($opts['signed'])
         );
     }
 
@@ -1096,8 +1109,114 @@ class PluginApi
     public function http(string $method, string $url, array $opts = []): array
     {
         $this->requireCapability('http');
+        return PluginHttp::request($this->httpHosts(), $method, $url, $opts);
+    }
+
+    /**
+     * Hosts http() may call now: plugin.json http_hosts plus the host names an admin typed into the settings
+     * listed in http_hosts_from_settings (a bare host or an https address; anything else is ignored).
+     *
+     * @return list<string>
+     */
+    public function httpHosts(): array
+    {
+        $this->requireCapability('http');
         $hosts = array_values(array_filter((array) ($this->manifest['http_hosts'] ?? []), 'is_string'));
-        return PluginHttp::request($hosts, $method, $url, $opts);
+        foreach ((array) ($this->manifest['http_hosts_from_settings'] ?? []) as $key) {
+            $value = $this->option((string) $key);
+            $host = is_string($value) ? self::hostFromSetting($value) : null;
+            if ($host !== null) {
+                $hosts[] = $host;
+            }
+        }
+        return array_values(array_unique($hosts));
+    }
+
+    /** A host name from what an admin typed: "mastodon.social", "https://mastodon.social/@me". Null when it is not a plain public host name. */
+    private static function hostFromSetting(string $value): ?string
+    {
+        $value = strtolower(trim($value));
+        if (preg_match('#^https://#', $value) === 1) {
+            $value = (string) parse_url($value, PHP_URL_HOST);
+        } elseif (str_contains($value, '/') || str_contains($value, ':') || str_contains($value, '@')) {
+            return null;
+        }
+        if (preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/', $value) !== 1) {
+            return null;
+        }
+        // An address such as 10.0.0.1 or 127.1 is not a host name an admin picks for a service.
+        if (preg_match('/^[0-9.]+$/', $value) === 1 || preg_match('/\.(local|internal|localhost|lan|home|corp)$/', $value) === 1) {
+            return null;
+        }
+        return $value;
+    }
+
+    /**
+     * @param string|list<string> $to
+     * @param array{reply_to?: string, from_name?: string} $opts
+     */
+    public function mail(string|array $to, string $subject, string $html, string $text = '', array $opts = []): bool
+    {
+        $this->requireCapability('mail');
+        return Mailer::send($this->pluginId, $to, $subject, $html, $text, $opts);
+    }
+
+    /**
+     * @param array{form_id?: string, after_id?: int, unread?: bool, limit?: int} $filter
+     * @return list<array<string, mixed>>
+     */
+    public function formSubmissions(array $filter = []): array
+    {
+        $this->requireCapability('site.read');
+        return Forms::query($filter);
+    }
+
+    public function markFormSubmissionRead(int $id): void
+    {
+        $this->requireCapability('site.write');
+        Forms::markRead($id);
+    }
+
+    public function deleteFormSubmission(int $id): void
+    {
+        $this->requireCapability('site.write');
+        Forms::delete($id);
+    }
+
+    public function signedUrl(string $path, int $ttl = SignedLinks::DEFAULT_TTL, string $label = ''): string
+    {
+        $this->requireCapability('routes');
+        $path = self::normalizeRoutePath($path);
+        $registered = false;
+        foreach (Plugins::routesOf($this->pluginId) as $route) {
+            if ($route['path'] === $path && !empty($route['signed'])) {
+                $registered = true;
+            }
+        }
+        if (!$registered) {
+            throw new PluginException('No signed GET route "' . $path . '". Register it with route("GET", path, handler, ["signed" => true]).');
+        }
+        $sig = SignedLinks::create($this->pluginId, $path, $ttl, $label);
+        return Config::sneezeOrigin() . Config::routeUrl('api/plugin/' . $this->pluginId . ($path === '' ? '' : '/' . $path)) . '?sig=' . $sig;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function signedUrls(?string $path = null): array
+    {
+        $this->requireCapability('routes');
+        return SignedLinks::list($this->pluginId, $path === null ? null : self::normalizeRoutePath($path));
+    }
+
+    public function revokeSignedUrl(int $id): bool
+    {
+        $this->requireCapability('routes');
+        return SignedLinks::revoke($this->pluginId, $id);
+    }
+
+    public function revokeSignedUrls(string $path): int
+    {
+        $this->requireCapability('routes');
+        return SignedLinks::revokePath($this->pluginId, self::normalizeRoutePath($path));
     }
 
     private static function navSection(mixed $section): string

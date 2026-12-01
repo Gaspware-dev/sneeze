@@ -11,7 +11,7 @@ class PluginManifest
     public const ID_PATTERN = '/^[a-z][a-z0-9-]{0,40}$/';
 
     /** @var list<string> */
-    public const CAPABILITIES = ['site.read', 'site.write', 'studio', 'routes', 'compile', 'deploy', 'http'];
+    public const CAPABILITIES = ['site.read', 'site.write', 'studio', 'routes', 'compile', 'deploy', 'http', 'mail'];
 
     /** @var list<string> */
     public const SETTING_TYPES = ['text', 'secret', 'number', 'checkbox', 'select'];
@@ -43,7 +43,7 @@ class PluginManifest
         'api' => [
             'type' => 'integer',
             'required' => true,
-            'summary' => 'Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle. Use 3 for the Media Manager methods, readSiteFile, removeSiteFile, audit, studioUrl, publish() with oldSlugAction, or sneeze.url. Use 4 for deployTarget().',
+            'summary' => 'Plugin API version this plugin was written for. Sneeze loads PluginApi::MIN_VERSION through PluginApi::VERSION. Use 2 when the class implements SneezePluginLifecycle. Use 3 for the Media Manager methods, readSiteFile, removeSiteFile, audit, studioUrl, publish() with oldSlugAction, or sneeze.url. Use 4 for deployTarget(). Use 6 for page kinds, rendition(), users(), permission(), signedUrl(), mail() and the other calls added in API 6.',
         ],
         'entry' => [
             'type' => 'string',
@@ -58,7 +58,7 @@ class PluginManifest
         'capabilities' => [
             'type' => 'list<string>',
             'required' => true,
-            'summary' => 'Subset of site.read, site.write, studio, routes, compile, deploy, http. PluginApi refuses methods the list does not include. http needs http_hosts.',
+            'summary' => 'Subset of site.read, site.write, studio, routes, compile, deploy, http, mail. PluginApi refuses methods the list does not include. http needs http_hosts or http_hosts_from_settings. mail lets the plugin send email with PluginApi::mail().',
         ],
         'premium' => [
             'type' => 'boolean',
@@ -69,6 +69,11 @@ class PluginManifest
             'type' => 'list<string>',
             'required' => false,
             'summary' => 'Hosts PluginApi::http() may call, such as "api.example.com" or "*.example.com". Required when capabilities include http. Requests go over https only, never to private addresses.',
+        ],
+        'http_hosts_from_settings' => [
+            'type' => 'list<string>',
+            'required' => false,
+            'summary' => 'Keys of text settings whose value an admin types on the Plugins screen (a host name such as mastodon.social, or an https address) and that PluginApi::http() may call in addition to http_hosts. For services the person chooses, like a Mastodon instance. A value that is not a plain host name with a dot, or that is an IP address, is ignored; no wildcards. Satisfies the http capability on its own.',
         ],
         'settings' => [
             'type' => 'list<{key, label, type}>',
@@ -223,8 +228,20 @@ class PluginManifest
                 $hosts[strtolower($host)] = strtolower($host);
             }
         }
-        if (isset($capabilities['http']) && $hosts === []) {
-            throw new PluginException('The http capability needs a non-empty http_hosts list');
+        $hostSettings = [];
+        if (array_key_exists('http_hosts_from_settings', $data)) {
+            if (!is_array($data['http_hosts_from_settings']) || !array_is_list($data['http_hosts_from_settings'])) {
+                throw new PluginException('http_hosts_from_settings must be a list');
+            }
+            foreach ($data['http_hosts_from_settings'] as $key) {
+                if (!is_string($key) || !preg_match('/^[a-z][a-z0-9_]{0,40}$/', $key)) {
+                    throw new PluginException('http_hosts_from_settings entries must be setting keys');
+                }
+                $hostSettings[$key] = $key;
+            }
+        }
+        if (isset($capabilities['http']) && $hosts === [] && $hostSettings === []) {
+            throw new PluginException('The http capability needs a non-empty http_hosts or http_hosts_from_settings list');
         }
 
         if (array_key_exists('premium', $data) && !is_bool($data['premium'])) {
@@ -263,6 +280,12 @@ class PluginManifest
             }
             $settings[] = $row;
         }
+        foreach ($hostSettings as $key) {
+            $found = array_values(array_filter($settings, static fn (array $row): bool => $row['key'] === $key));
+            if ($found === [] || $found[0]['type'] !== 'text') {
+                throw new PluginException('http_hosts_from_settings names "' . $key . '", which is not a text setting of this plugin');
+            }
+        }
 
         return [
             'id' => $id,
@@ -274,6 +297,7 @@ class PluginManifest
             'class' => $class,
             'capabilities' => array_values($capabilities),
             'http_hosts' => array_values($hosts),
+            'http_hosts_from_settings' => array_values($hostSettings),
             'premium' => $premium,
             'settings' => $settings,
         ];

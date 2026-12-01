@@ -106,6 +106,10 @@ class Api
             Forms::handleSubmit();
         }
 
+        if (str_starts_with($uri, '/api/plugin/')) {
+            Plugins::dispatchSigned($method, $uri);
+        }
+
         $user = Auth::requireAuth();
         Auth::enforceScope($method, $uri);
         Scheduler::maybeRun();
