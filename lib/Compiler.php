@@ -1216,6 +1216,7 @@ class Compiler
   border-radius: 6px; padding: 4px 8px; cursor: pointer;
 }
 .sneeze-bar select option { color: #2a2438; }
+.sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
 .sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
 .sneeze-dropzone--slim[data-sneeze-parent="0"] { position: relative; }
 .sneeze-dropzone--slim[data-sneeze-parent="0"]::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
@@ -1302,6 +1303,7 @@ class Compiler
       ["\u2191", "up", "Move up"],
       ["\u2193", "down", "Move down"],
       ["\u29C9", "duplicate", "Duplicate"],
+      ["Copy", "copy", "Copy block (Ctrl+C), paste on any page with Ctrl+V"],
       ["\u2715", "remove", "Remove"]
     ].forEach(function (def) {
       if (!def) return;
@@ -1485,6 +1487,67 @@ class Compiler
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("application/x-sneeze-block", dragId);
     e.dataTransfer.setData("text/plain", dragId);
+  }, true);
+  function editingNow(e) {
+    if (e.target && e.target.closest && e.target.closest('[contenteditable="true"]')) return true;
+    var sel = window.getSelection && window.getSelection();
+    return !!(sel && !sel.isCollapsed && String(sel).length);
+  }
+  ["copy", "cut"].forEach(function (name) {
+    document.addEventListener(name, function (e) {
+      if (editingNow(e) || !e.clipboardData) return;
+      var api = null;
+      try { api = parent.sneezeClipboard; } catch (x) { api = null; }
+      var text = api && api.copy(name === "cut");
+      if (!text) return;
+      e.clipboardData.setData("text/plain", text);
+      e.preventDefault();
+    }, true);
+  });
+  document.addEventListener("paste", function (e) {
+    if (editingNow(e) || !e.clipboardData) return;
+    var text = e.clipboardData.getData("text/plain");
+    if (!text || text.indexOf("sneeze-blocks") < 0) return;
+    e.preventDefault();
+    post({ type: "sneeze:paste", text: text });
+  }, true);
+  function hasFiles(e) {
+    var t = e.dataTransfer && e.dataTransfer.types;
+    return !!t && Array.prototype.indexOf.call(t, "Files") >= 0;
+  }
+  var fileOver = null;
+  function clearFileOver() {
+    if (fileOver) fileOver.classList.remove("sneeze-file-over");
+    fileOver = null;
+  }
+  document.addEventListener("dragover", function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.dataTransfer.dropEffect = "copy";
+    var blk = e.target.closest && e.target.closest("[data-sneeze-block]");
+    if (blk === fileOver) return;
+    clearFileOver();
+    if (blk) { blk.classList.add("sneeze-file-over"); fileOver = blk; }
+  }, true);
+  document.addEventListener("dragleave", function (e) {
+    if (hasFiles(e) && !e.relatedTarget) clearFileOver();
+  }, true);
+  document.addEventListener("drop", function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    clearFileOver();
+    var files = Array.prototype.slice.call(e.dataTransfer.files || []);
+    if (!files.length) return;
+    var blk = e.target.closest && e.target.closest("[data-sneeze-block]");
+    var img = e.target.closest && e.target.closest("img");
+    post({
+      type: "sneeze:drop-files",
+      id: blk ? blk.getAttribute("data-sneeze-block") : "",
+      src: img ? (img.getAttribute("src") || "") : "",
+      files: files
+    });
   }, true);
   document.addEventListener("dragend", function () {
     document.querySelectorAll(".sneeze-block.is-dragging").forEach(function (el) {

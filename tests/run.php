@@ -4691,6 +4691,18 @@ expectContains('studio: inspector writes to the live block, not a stale closure'
 expectContains('studio: save keeps edits made while it was in flight', $adminJs, 'const editedMeanwhile = (state.rev || 0) !== revAtStart;');
 expectContains('studio: stale preview responses are dropped', $adminJs, 'seq !== state.previewSeq');
 
+// Studio: device preview, block clipboard and file drops.
+$clipJs = (string) file_get_contents(__DIR__ . '/../assets/js/blockclip.js');
+$compilerPhp = (string) file_get_contents(__DIR__ . '/../lib/Compiler.php');
+$adminView = (string) file_get_contents(__DIR__ . '/../views/admin.php');
+expectContains('studio: device widths stay inside the crop breakpoints', $adminJs, "const CROP_BREAKPOINTS = { sm: " . ImageOptimizer::CROP_BREAKPOINTS['sm'] . ", md: " . ImageOptimizer::CROP_BREAKPOINTS['md'] . " };");
+expectContains('studio: device toggle has phone, tablet and desktop', $adminView, 'data-device="phone"');
+expectContains('studio: block clips are plain JSON text', $clipJs, "export const CLIP_MARK = 'sneeze-blocks';");
+expectContains('studio: canvas copy reads the clip inside its own copy event', $compilerPhp, 'parent.sneezeClipboard');
+expectContains('studio: canvas forwards pasted block clips', $compilerPhp, 'type: "sneeze:paste"');
+expectContains('studio: canvas forwards dropped files', $compilerPhp, 'type: "sneeze:drop-files"');
+expectContains('studio: image drops refresh the canvas', $adminJs, 'function setBlockImage(node, field, url)');
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
 

@@ -19,6 +19,18 @@ Admins start in Pro and editors in Simple. Each person's last choice is remember
 - **Folders** are a Studio-only label in `pages.folder` (one level, 60 characters). They never change a page's URL. Page rows from `GET /api/pages` and the plugin `pages()` call carry an additive `folder` string; `PUT /api/pages/{id}` accepts `folder`.
 - **First-run tour:** a short, dismissible walkthrough shows once per person per browser. **Take the tour** on the dashboard starts it again.
 
+## Device preview
+
+**Desktop**, **Tablet** (768px) and **Phone** (390px) in the canvas toolbar resize the preview. Tablet and Phone keep their real width even when the canvas pane is narrower; the frame is scaled down to fit, so the page's media queries match a device. The readout beside the buttons shows the width and which image crop applies: small up to 640px, medium up to 1024px (the focal-crop breakpoints), otherwise the full image. The choice is remembered per browser, padding handles in Pro mode edit the active breakpoint, and plugins can listen with `sneeze.studio.on("device", fn)` (`"desktop"`, `"tablet"` or `"phone"`).
+
+## Copy and paste blocks
+
+Select a block and press Ctrl/Cmd+C (or **Copy** on its toolbar), then Ctrl/Cmd+V on any page, including in another browser tab. Ctrl/Cmd+X cuts. The block (with everything inside it) goes to the clipboard as text, so it also works between browsers; paste puts it after the selected block, or at the end of the page when nothing is selected. **Paste block** in the canvas toolbar does the same from a button. Blocks whose type does not exist on the site are skipped, and a global section can only be pasted if it exists here and the page is not itself a global section.
+
+## Drop files to upload
+
+Drop an image on the canvas to upload it to Media and use it: the image under the cursor, or the first image field of the block under it, is replaced. Dropping on a block without an image only uploads. Image fields in the inspector accept a dropped file too, and files dropped anywhere else in the Studio are uploaded to Media instead of being opened by the browser.
+
 ## Global sections
 
 A global section is a block (with anything inside it) that you edit once and show on many pages.
@@ -68,6 +80,7 @@ Undo and Redo cover structure, text, presets and page fields for the open page (
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y | Undo, redo |
 | Ctrl/Cmd+S | Save draft |
 | Ctrl/Cmd+D | Duplicate the selected block |
+| Ctrl/Cmd+C, X, V | Copy, cut and paste the selected block |
 | Alt+Up / Alt+Down | Move the selected block |
 | Delete | Remove the selected block (undoable) |
 | Alt+M | Switch Simple and Pro |
