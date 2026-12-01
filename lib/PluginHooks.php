@@ -102,8 +102,8 @@ class PluginHooks
             [
                 'name' => self::COMPILE_CONTEXT,
                 'kind' => 'filter',
-                'summary' => 'Template context before a page or compiled document is rendered.',
-                'arguments' => 'value: array context; context: {page: array, preview: bool}',
+                'summary' => 'Template context before a page or compiled document is rendered. context.subject says what is being compiled: "page" for a page, or the subject string a plugin passed to compileDocument() (default "document").',
+                'arguments' => 'value: array context; context: {page: array, preview: bool, subject: string}',
             ],
             [
                 'name' => self::COMPILE_BLOCKS,

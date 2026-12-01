@@ -18,6 +18,59 @@ class Sanitizer
         'style', 'role', 'aria-label', 'aria-hidden', 'itemprop', 'itemscope', 'itemtype', 'datetime',
     ];
 
+    /** Tags and attributes the "rich" profile adds: callouts, footnotes and audio/video players. */
+    private const RICH_TAGS = ['details', 'summary', 'mark', 'audio', 'video', 'source', 'track'];
+
+    private const RICH_ATTRS = [
+        'open', 'controls', 'preload', 'loop', 'muted', 'poster', 'playsinline', 'type', 'kind', 'srclang', 'label', 'default',
+    ];
+
+    private const IFRAME_ATTRS = ['src', 'width', 'height', 'title', 'loading', 'class', 'id', 'allowfullscreen', 'referrerpolicy'];
+
+    /** Hosts the "embed" profile accepts for iframes unless the caller passes its own list. */
+    public const DEFAULT_EMBED_HOSTS = ['www.youtube-nocookie.com', 'player.vimeo.com', 'open.spotify.com', 'w.soundcloud.com'];
+
+    /** @var list<string> */
+    private array $embedHosts = [];
+    private bool $rich = false;
+    private bool $embed = false;
+
+    /**
+     * @param string $profile "basic" (default), "rich" (adds details, summary, mark, audio, video, source) or
+     *        "embed" (rich plus iframes from an allowlist of https hosts)
+     * @param list<string> $embedHosts hosts for iframes; empty means DEFAULT_EMBED_HOSTS. "*.example.com" matches subdomains.
+     */
+    public function __construct(string $profile = 'basic', array $embedHosts = [])
+    {
+        $this->embed = $profile === 'embed';
+        $this->rich = $this->embed || $profile === 'rich';
+        $hosts = [];
+        foreach ($embedHosts !== [] ? $embedHosts : self::DEFAULT_EMBED_HOSTS as $host) {
+            $host = strtolower(trim((string) $host));
+            if (preg_match('/^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/', $host) === 1) {
+                $hosts[] = $host;
+            }
+        }
+        $this->embedHosts = $hosts;
+    }
+
+    private function hostAllowed(string $url): bool
+    {
+        $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $url = preg_replace('/[\x00-\x20\x7f]+/', '', $url) ?? '';
+        $parts = parse_url(str_starts_with($url, '//') ? 'https:' . $url : $url);
+        if (!is_array($parts) || strtolower((string) ($parts['scheme'] ?? '')) !== 'https' || empty($parts['host']) || isset($parts['user'])) {
+            return false;
+        }
+        $host = strtolower((string) $parts['host']);
+        foreach ($this->embedHosts as $allowed) {
+            if ($host === $allowed || (str_starts_with($allowed, '*.') && str_ends_with($host, substr($allowed, 1)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function clean(string $html): string
     {
         $dom = new DOMDocument();
@@ -44,39 +97,42 @@ class Sanitizer
         }
 
         $tag = strtolower($node->nodeName);
-        if (!in_array($tag, self::ALLOWED_TAGS, true)) {
+        if ($tag === 'iframe' && $this->embed) {
+            $src = $node instanceof DOMElement ? $node->getAttribute('src') : '';
+            if (!$this->hostAllowed($src)) {
+                $node->parentNode?->removeChild($node);
+                return;
+            }
+            $this->cleanAttributes($node, self::IFRAME_ATTRS);
+            if ($node instanceof DOMElement) {
+                $node->setAttribute('loading', 'lazy');
+                $node->setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                // Whatever sits inside an iframe is only a fallback for old browsers.
+                while ($node->firstChild) {
+                    $node->removeChild($node->firstChild);
+                }
+            }
+            return;
+        }
+        $allowedTag = in_array($tag, self::ALLOWED_TAGS, true) || ($this->rich && in_array($tag, self::RICH_TAGS, true));
+        if (!$allowedTag) {
             $parent = $node->parentNode;
             if ($parent) {
+                $moved = [];
                 while ($node->firstChild) {
+                    $moved[] = $node->firstChild;
                     $parent->insertBefore($node->firstChild, $node);
                 }
                 $parent->removeChild($node);
+                // The unwrapped children are no longer in the caller's list, so clean them here.
+                foreach ($moved as $child) {
+                    $this->cleanNode($child);
+                }
             }
             return;
         }
 
-        if ($node->hasAttributes()) {
-            $remove = [];
-            foreach (iterator_to_array($node->attributes) as $attr) {
-                $name = strtolower($attr->nodeName);
-                if (str_starts_with($name, 'on') || !in_array($name, self::ALLOWED_ATTRS, true)) {
-                    $remove[] = $attr->nodeName;
-                } elseif (($name === 'href' || $name === 'src') && !self::safeUrl($attr->nodeValue ?? '', $name === 'src')) {
-                    $remove[] = $attr->nodeName;
-                } elseif ($name === 'style' && !self::safeStyle($attr->nodeValue ?? '')) {
-                    $remove[] = $attr->nodeName;
-                }
-            }
-            foreach ($remove as $name) {
-                if ($node instanceof DOMElement) {
-                    $node->removeAttribute($name);
-                }
-            }
-            if ($node instanceof DOMElement && strtolower($node->getAttribute('target')) === '_blank') {
-                $rel = array_filter(preg_split('/\s+/', strtolower($node->getAttribute('rel'))) ?: []);
-                $node->setAttribute('rel', implode(' ', array_unique(array_merge($rel, ['noopener', 'noreferrer']))));
-            }
-        }
+        $this->cleanAttributes($node, $this->rich ? array_merge(self::ALLOWED_ATTRS, self::RICH_ATTRS) : self::ALLOWED_ATTRS);
 
         $children = [];
         foreach ($node->childNodes as $child) {
@@ -84,6 +140,34 @@ class Sanitizer
         }
         foreach ($children as $child) {
             $this->cleanNode($child);
+        }
+    }
+
+    /** @param list<string> $allowed */
+    private function cleanAttributes(DOMNode $node, array $allowed): void
+    {
+        if (!$node->hasAttributes()) {
+            return;
+        }
+        $remove = [];
+        foreach (iterator_to_array($node->attributes) as $attr) {
+            $name = strtolower($attr->nodeName);
+            if (str_starts_with($name, 'on') || !in_array($name, $allowed, true)) {
+                $remove[] = $attr->nodeName;
+            } elseif (($name === 'href' || $name === 'src' || $name === 'poster') && !self::safeUrl($attr->nodeValue ?? '', $name !== 'href')) {
+                $remove[] = $attr->nodeName;
+            } elseif ($name === 'style' && !self::safeStyle($attr->nodeValue ?? '')) {
+                $remove[] = $attr->nodeName;
+            }
+        }
+        foreach ($remove as $name) {
+            if ($node instanceof DOMElement) {
+                $node->removeAttribute($name);
+            }
+        }
+        if ($node instanceof DOMElement && strtolower($node->getAttribute('target')) === '_blank') {
+            $rel = array_filter(preg_split('/\s+/', strtolower($node->getAttribute('rel'))) ?: []);
+            $node->setAttribute('rel', implode(' ', array_unique(array_merge($rel, ['noopener', 'noreferrer']))));
         }
     }
 

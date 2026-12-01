@@ -4798,6 +4798,127 @@ foreach ([$postId, (int) $emptyPost['id'], (int) $plain['id']] as $gone) {
 PageRepository::forgetPrefixes('tissue2');
 $tApi->reserveSlugPrefix('blog/');
 
+// Compile and render (group B)
+$docTagCalls = [];
+PluginHooks::listen(PluginHooks::HEAD_TAGS, static function (array $tags, array $context) use (&$docTagCalls): array {
+    $docTagCalls[] = array_keys($context['meta']);
+    $tags[] = '<meta name="x-doc-tag" content="1">';
+    return $tags;
+}, 10, 'doc-tags', 'filter');
+$subjects = [];
+PluginHooks::listen(PluginHooks::COMPILE_CONTEXT, static function (array $value, array $context) use (&$subjects): array {
+    $subjects[] = $context['subject'] ?? 'missing';
+    return $value;
+}, 10, 'doc-subject', 'filter');
+$docSpec = [
+    'template_id' => (int) $home['template_id'],
+    'page' => ['title' => 'A post', 'slug' => 'posts/a-post', 'seo_description' => 'About it', 'header_mode' => 'none', 'footer_mode' => 'none', 'canonical' => 'https://example.com/posts/a-post.html'],
+    'content' => '<p>Doc body</p>',
+];
+$plainDoc = $tApi->compileDocument($docSpec);
+expectContains('compileDocument runs head.tags', $plainDoc, '<meta name="x-doc-tag" content="1">');
+expect('compileDocument adds no core tags by default', [str_contains($plainDoc, 'og:title'), str_contains($plainDoc, 'rel="canonical"')], [false, false]);
+expect('compileDocument subject defaults to document', end($subjects), 'document');
+$richDoc = $tApi->compileDocument($docSpec + ['core_head_tags' => true, 'og_type' => 'article', 'lang' => 'nb', 'subject' => 'cms.post:12',
+    'alternates' => [['lang' => 'en', 'url' => 'https://example.com/en/posts/a-post.html']]]);
+expectContains('compileDocument core_head_tags adds og:type', $richDoc, '<meta property="og:type" content="article">');
+expectContains('compileDocument core_head_tags adds canonical', $richDoc, '<link rel="canonical" href="https://example.com/posts/a-post.html">');
+expectContains('compileDocument adds hreflang alternates', $richDoc, '<link rel="alternate" hreflang="en" href="https://example.com/en/posts/a-post.html">');
+expectContains('compileDocument sets html lang', $richDoc, '<html lang="nb"');
+expect('compileDocument passes the subject to compile.context', end($subjects), 'cms.post:12');
+expectContains('compileDocument still runs head.tags with core tags', $richDoc, 'x-doc-tag');
+try {
+    $tApi->compileDocument($docSpec + ['alternates' => 'en']);
+    expect('compileDocument validates alternates', false, true);
+} catch (PluginException $e) {
+    expectContains('compileDocument validates alternates', $e->getMessage(), 'alternates');
+}
+$subjects = [];
+(new Compiler())->compilePage((int) $home['id'], false);
+expect('compile.context subject is "page" for a page', $subjects[0] ?? null, 'page');
+PluginHooks::forget('doc-subject');
+PluginHooks::forget('doc-tags');
+
+$rbPost = $tApi->createPage(['title' => 'Render me', 'slug' => 'render-me', 'body_html' => '<p>Rendered <em>body</em></p>', 'template_id' => (int) $home['template_id']]);
+$rbBlocks = PageRepository::get((int) $rbPost['id'])['blocks'];
+$rendered = $tApi->renderBlocks($rbBlocks, ['id' => (int) $rbPost['id'], 'slug' => 'render-me']);
+expectContains('renderBlocks renders a stored tree', $rendered, 'Rendered <em>body</em>');
+expect('renderBlocks adds no preview chrome', str_contains($rendered, 'data-sneeze') || str_contains($rendered, 'sneeze-block'), false);
+$draftRendered = $tApi->renderBlocks([['block_type_id' => (int) $rbBlocks[0]['block_type_id'], 'slot' => 'content', 'data' => ['body' => '<p>From a draft</p>'], 'children' => []]]);
+expectContains('renderBlocks renders a draft tree without ids', $draftRendered, 'From a draft');
+$hookSeen = 0;
+PluginHooks::listen(PluginHooks::BLOCK_DATA, static function (array $data, array $context) use (&$hookSeen): array {
+    $hookSeen++;
+    return $data;
+}, 10, 'rb-hook', 'filter');
+$tApi->renderBlocks($rbBlocks);
+expect('renderBlocks runs block.data', $hookSeen > 0, true);
+PluginHooks::forget('rb-hook');
+$depth = 0;
+PluginHooks::listen(PluginHooks::BLOCK_HTML, static function (string $html) use (&$depth, $tApi, $rbBlocks): string {
+    $depth++;
+    $tApi->renderBlocks($rbBlocks);
+    return $html;
+}, 10, 'rb-loop', 'filter');
+$tApi->renderBlocks($rbBlocks);
+expect('renderBlocks stops runaway nesting', $depth > 0 && $depth <= 7, true);
+PluginHooks::forget('rb-loop');
+$section = GlobalSections::create('Callout', [['block_type_id' => (int) $rbBlocks[0]['block_type_id'], 'slot' => 'content', 'data' => ['body' => '<p>Shared snippet</p>'], 'children' => []]]);
+expectContains('renderGlobalSection renders a section', $tApi->renderGlobalSection((int) $section['id']), 'Shared snippet');
+try {
+    $tApi->renderGlobalSection(999999);
+    expect('renderGlobalSection unknown id', false, true);
+} catch (PluginException $e) {
+    expectContains('renderGlobalSection unknown id', $e->getMessage(), 'does not exist');
+}
+expectContains('blockPreview renders one block', $tApi->blockPreview('richtext', ['body' => '<p>Card</p>']), '<p>Card</p>');
+try {
+    $tApi->blockPreview('no-such-block', []);
+    expect('blockPreview unknown slug', false, true);
+} catch (PluginException $e) {
+    expectContains('blockPreview unknown slug', $e->getMessage(), 'does not exist');
+}
+GlobalSections::delete((int) $section['id']);
+
+// cleanHtml profiles
+expect('cleanHtml cleans children of an unwrapped tag', str_contains($tApi->cleanHtml('<p>a</p><details><img src="x" onerror="alert(1)"><span onclick="x()">t</span></details>'), 'on'), false);
+$callout = '<details open><summary>More</summary><p>Hidden <mark>bit</mark></p></details><audio controls src="/uploads/a.mp3"><source src="/uploads/a.mp3" type="audio/mpeg"></audio>';
+$basic = $tApi->cleanHtml($callout);
+expect('basic cleanHtml drops details, mark and audio', [str_contains($basic, '<details'), str_contains($basic, '<mark'), str_contains($basic, '<audio')], [false, false, false]);
+$rich = $tApi->cleanHtml($callout, ['profile' => 'rich']);
+expect('rich cleanHtml keeps details, summary, mark, audio, source', [str_contains($rich, '<details open'), str_contains($rich, '<summary>'), str_contains($rich, '<mark>'), str_contains($rich, '<audio controls'), str_contains($rich, '<source')], [true, true, true, true, true]);
+expect('rich cleanHtml still drops iframes', str_contains($tApi->cleanHtml('<iframe src="https://player.vimeo.com/video/1"></iframe>', ['profile' => 'rich']), 'iframe'), false);
+expect('rich cleanHtml refuses javascript sources', str_contains($tApi->cleanHtml('<video src="javascript:alert(1)" onloadstart="x()" controls></video>', ['profile' => 'rich']), 'javascript'), false);
+$embed = $tApi->cleanHtml('<iframe src="https://www.youtube-nocookie.com/embed/abc" width="560" height="315" allow="camera; microphone" onload="x()" style="position:fixed" title="Clip"><p>fallback</p></iframe>', ['profile' => 'embed']);
+expectContains('embed keeps an allowed iframe', $embed, '<iframe src="https://www.youtube-nocookie.com/embed/abc"');
+expect('embed strips allow, onload, style and fallback', [str_contains($embed, 'allow="'), str_contains($embed, 'onload'), str_contains($embed, 'style='), str_contains($embed, 'fallback')], [false, false, false, false]);
+expectContains('embed forces lazy loading and a referrer policy', $embed, 'referrerpolicy="strict-origin-when-cross-origin"');
+foreach (['https://evil.example/x', 'http://www.youtube-nocookie.com/embed/a', 'javascript:alert(1)', '//evil.example/x', 'https://www.youtube-nocookie.com.evil.example/x', 'https://user@www.youtube-nocookie.com/x'] as $badSrc) {
+    expect('embed drops iframe from ' . $badSrc, str_contains($tApi->cleanHtml('<p>a</p><iframe src="' . $badSrc . '"></iframe>', ['profile' => 'embed']), 'iframe'), false);
+}
+expectContains('embed accepts protocol-relative allowed hosts', $tApi->cleanHtml('<iframe src="//player.vimeo.com/video/1"></iframe>', ['profile' => 'embed']), 'player.vimeo.com');
+expectContains('embed takes a custom host list', $tApi->cleanHtml('<iframe src="https://maps.example.com/x"></iframe>', ['profile' => 'embed', 'hosts' => ['*.example.com']]), 'maps.example.com');
+expect('a custom host list replaces the default', str_contains($tApi->cleanHtml('<iframe src="https://player.vimeo.com/video/1"></iframe>', ['profile' => 'embed', 'hosts' => ['*.example.com']]), 'iframe'), false);
+try {
+    $tApi->cleanHtml('<p>x</p>', ['profile' => 'wild']);
+    expect('cleanHtml validates the profile', false, true);
+} catch (PluginException $e) {
+    expectContains('cleanHtml validates the profile', $e->getMessage(), 'profile');
+}
+
+// Smaller fixes
+$savedSeen = [];
+PluginHooks::listen(PluginHooks::PAGE_SAVED, static function (array $context) use (&$savedSeen): void {
+    $savedSeen[] = [$context['slug'], $context['created']];
+}, 10, 'sb-test', 'action');
+$tApi->saveBlocks((int) $rbPost['id'], $rbBlocks);
+expect('saveBlocks fires page.saved', end($savedSeen), ['render-me', false]);
+PluginHooks::forget('sb-test');
+$folderPage = PageRepository::create(['title' => 'Blog', 'slug' => 'blog', 'template_id' => (int) $home['template_id']]);
+expect('a reserved prefix does not block the folder slug itself', $folderPage['slug'], 'blog');
+PageRepository::delete((int) $folderPage['id']);
+PageRepository::delete((int) $rbPost['id']);
+
 // Background jobs
 $jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);
 $jobLog = [];

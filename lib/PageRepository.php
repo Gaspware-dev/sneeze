@@ -442,7 +442,8 @@ class PageRepository
             if ($kind !== '' && PageKinds::ownerOf($kind) === $owner) {
                 continue;
             }
-            if ($owner !== self::$actingPlugin && str_starts_with(strtolower($slug) . '/', $prefix)) {
+            // The folder itself ("posts") is an ordinary address; only addresses inside it are reserved.
+            if ($owner !== self::$actingPlugin && str_starts_with(strtolower($slug), $prefix)) {
                 Response::error('The address ' . $prefix . ' is reserved by the ' . $owner . ' plugin', 409);
             }
         }
@@ -690,6 +691,12 @@ class PageRepository
         if ($stmt->fetchColumn() === false) {
             Response::error('Template not found', 404);
         }
+    }
+
+    /** Fire page.saved for a page changed without update(), such as a block tree saved by a plugin. */
+    public static function announceSaved(int $id): void
+    {
+        self::notifySaved(self::get($id, false), false);
     }
 
     /**
