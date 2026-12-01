@@ -1165,6 +1165,9 @@ class Api
             if (isset($body['inline_image_max_bytes'])) {
                 Config::set('inline_image_max_bytes', Config::normalizeInlineImageMaxBytes($body['inline_image_max_bytes']));
             }
+            if (isset($body['media_audio_max_mb'])) {
+                Config::set('media_audio_max_mb', Config::normalizeMediaAudioMaxMb($body['media_audio_max_mb']));
+            }
             if (array_key_exists('image_optimize', $body)) {
                 Config::set('image_optimize', (bool) $body['image_optimize']);
             }
@@ -1604,6 +1607,15 @@ class Api
                 Auth::audit($userId, 'upload', $item['path']);
             }
             Response::json(['item' => $item, 'duplicate' => !empty($item['duplicate'])]);
+        }
+
+        if ($uri === '/api/media/chunk' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $result = $media->receiveChunk($_POST, $_FILES['chunk'] ?? [], $userId);
+            if (isset($result['item']) && empty($result['item']['duplicate'])) {
+                Auth::audit($userId, 'upload', $result['item']['path']);
+            }
+            Response::json($result);
         }
 
         if ($uri === '/api/media/bulk' && $method === 'POST') {

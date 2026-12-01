@@ -100,13 +100,136 @@ class MediaStore
             }
             return null;
         }
-        if (filesize($sourcePath) > self::MAX_SIZE) {
+        if (filesize($sourcePath) > self::absoluteMaxBytes()) {
             if ($strict) {
-                Response::error('File too large (max 10 MB)');
+                Response::error('File too large (max ' . self::formatLimit(self::absoluteMaxBytes()) . ')');
             }
             return null;
         }
         return $this->storeFromPath($sourcePath, $filename, $userId, false, $strict, $meta + ['dedupe' => false]);
+    }
+
+    /**
+     * One piece of a file too big for a single request (see limits()). The studio sends upload_id (16 to 64 hex
+     * characters it makes up), index (from 0), total (number of pieces), name, size (bytes of the whole file),
+     * the piece itself as the file "chunk", and the same folder_id, tags, title and alt it would send with a
+     * normal upload. Pieces may arrive in any order. When the last one has arrived the file is checked against
+     * the limit of its type and stored, and the answer is {complete: true, item, duplicate}; until then it is
+     * {complete: false, received, total}.
+     *
+     * @param array<string, mixed> $post
+     * @param array<string, mixed> $file a $_FILES entry
+     * @return array<string, mixed>
+     */
+    public function receiveChunk(array $post, array $file, int $userId): array
+    {
+        $uploadId = strtolower((string) ($post['upload_id'] ?? ''));
+        $index = (int) ($post['index'] ?? -1);
+        $total = (int) ($post['total'] ?? 0);
+        $size = (int) ($post['size'] ?? 0);
+        $name = (string) ($post['name'] ?? '');
+        if (preg_match('/^[a-f0-9]{16,64}$/', $uploadId) !== 1 || $total < 1 || $total > 2000 || $index < 0 || $index >= $total || $name === '') {
+            Response::error('Invalid upload piece');
+        }
+        if ($size < 1 || $size > self::absoluteMaxBytes()) {
+            Response::error('File too large (max ' . self::formatLimit(self::absoluteMaxBytes()) . ')');
+        }
+        $tmp = self::checkUpload($file);
+        $limits = self::limits();
+        if (filesize($tmp) > max($limits['chunk_bytes'], $limits['max_bytes'])) {
+            Response::error('Upload piece too large');
+        }
+
+        $root = Config::dataDir() . '/tmp/media-chunks';
+        self::sweepChunks($root);
+        $dir = $root . '/' . $uploadId;
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+            Response::error('Failed to store upload', 500);
+        }
+        $ownerFile = $dir . '/owner';
+        if (is_file($ownerFile)) {
+            if ((int) file_get_contents($ownerFile) !== $userId) {
+                Response::error('Invalid upload piece', 403);
+            }
+        } else {
+            file_put_contents($ownerFile, (string) $userId);
+        }
+        $part = $dir . '/' . $index . '.part';
+        if (!@move_uploaded_file($tmp, $part) && !copy($tmp, $part)) {
+            Response::error('Failed to store upload', 500);
+        }
+
+        $lock = fopen($dir . '/lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            Response::error('Failed to store upload', 500);
+        }
+        try {
+            $parts = glob($dir . '/*.part') ?: [];
+            $bytes = 0;
+            foreach ($parts as $p) {
+                $bytes += (int) filesize($p);
+            }
+            if ($bytes > $size) {
+                self::removeDir($dir);
+                Response::error('The pieces are larger than the file said');
+            }
+            if (count($parts) < $total) {
+                return ['complete' => false, 'received' => count($parts), 'total' => $total];
+            }
+            $whole = $dir . '/whole';
+            $out = fopen($whole, 'wb');
+            if ($out === false) {
+                Response::error('Failed to store upload', 500);
+            }
+            for ($i = 0; $i < $total; $i++) {
+                $in = @fopen($dir . '/' . $i . '.part', 'rb');
+                if ($in === false) {
+                    fclose($out);
+                    self::removeDir($dir);
+                    Response::error('A piece of the upload is missing');
+                }
+                stream_copy_to_stream($in, $out);
+                fclose($in);
+            }
+            fclose($out);
+            if ((int) filesize($whole) !== $size) {
+                self::removeDir($dir);
+                Response::error('The upload is incomplete. Try again.');
+            }
+            $meta = [
+                'folder_id' => $post['folder_id'] ?? null,
+                'tags' => (string) ($post['tags'] ?? ''),
+                'title' => (string) ($post['title'] ?? ''),
+                'alt' => (string) ($post['alt'] ?? ''),
+                'dedupe' => ($post['allow_duplicate'] ?? '') !== '1',
+            ];
+            $item = $this->storeFromPath($whole, $name, $userId, false, true, $meta);
+            self::removeDir($dir);
+            if ($item === null) {
+                Response::error('Failed to store upload', 500);
+            }
+            return ['complete' => true, 'item' => $item, 'duplicate' => !empty($item['duplicate'])];
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    /** Forget half-finished chunked uploads that were left more than a day ago. */
+    private static function sweepChunks(string $root): void
+    {
+        foreach (glob($root . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
+            if ((int) @filemtime($dir) < time() - 86400) {
+                self::removeDir($dir);
+            }
+        }
+    }
+
+    private static function removeDir(string $dir): void
+    {
+        foreach (glob($dir . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($dir);
     }
 
     /**
@@ -316,8 +439,8 @@ class MediaStore
         if (!is_file($sourcePath)) {
             Response::error('File not found');
         }
-        if (filesize($sourcePath) > self::MAX_SIZE) {
-            Response::error('File too large (max 10 MB)');
+        if (filesize($sourcePath) > self::absoluteMaxBytes()) {
+            Response::error('File too large (max ' . self::formatLimit(self::absoluteMaxBytes()) . ')');
         }
         $key = self::storageKey((string) $row['path']);
         $currentExt = strtolower(pathinfo($key, PATHINFO_EXTENSION));
@@ -325,6 +448,7 @@ class MediaStore
         if ($mime === null) {
             Response::error('File type not allowed');
         }
+        self::assertSize($sourcePath, $mime, true);
         if (self::ALLOWED[$mime] !== $currentExt) {
             Response::error('The new file must be the same type (.' . $currentExt . ') so pages that use it keep working');
         }
@@ -346,6 +470,7 @@ class MediaStore
             "UPDATE media SET mime = ?, size = ?, width = ?, height = ?, sha1 = ?, updated_at = datetime('now') WHERE id = ?"
         )->execute([$mime, (int) filesize($dest), $width, $height, sha1_file($dest) ?: null, $id]);
         self::writeThumbnail($dest, $id, $mime);
+        MediaRenditions::purge($id);
 
         $item = $this->get($id);
         $user = Auth::user();
@@ -405,7 +530,13 @@ class MediaStore
                 $keys[(int) $row['id']] = $key;
             }
         }
+        $refs = Database::pdo()->prepare(
+            'SELECT media_id, ref, plugin_id, label FROM media_refs WHERE media_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY ref'
+        );
+        $refs->execute($ids);
+        $refRows = $refs->fetchAll() ?: [];
         if ($keys === []) {
+            self::addReferences($result, $refRows);
             return $result;
         }
 
@@ -439,7 +570,127 @@ class MediaStore
                 }
             }
         }
+        self::addReferences($result, $refRows);
         return $result;
+    }
+
+    /**
+     * Rows for things a plugin keeps outside pages (see setReferences()). They carry id 0 and no slug, so they are
+     * told apart from pages by "ref".
+     *
+     * @param array<int, list<array<string, mixed>>> $result
+     * @param list<array<string, mixed>> $refRows
+     */
+    private static function addReferences(array &$result, array $refRows): void
+    {
+        foreach ($refRows as $r) {
+            $mediaId = (int) $r['media_id'];
+            if (!isset($result[$mediaId])) {
+                continue;
+            }
+            $result[$mediaId][] = [
+                'id' => 0,
+                'title' => (string) ($r['label'] !== '' ? $r['label'] : $r['ref']),
+                'slug' => '',
+                'draft' => true,
+                'live' => true,
+                'ref' => (string) $r['ref'],
+                'plugin_id' => (string) $r['plugin_id'],
+            ];
+        }
+    }
+
+    /**
+     * Record which library files something a plugin owns uses, for example "podcast.episode:7" using a cover and an
+     * audio file. The list replaces the one stored for $ref; an empty list clears it. usage() reports these rows and
+     * a delete without force is refused while they exist. A ref belongs to one plugin: it has to start with the
+     * plugin id followed by "." or ":".
+     *
+     * @param list<int> $ids
+     */
+    public static function setReferences(string $pluginId, string $ref, array $ids, string $label = ''): void
+    {
+        if (preg_match('/^[a-z0-9_.:-]{1,120}$/i', $ref) !== 1
+            || !(str_starts_with($ref, $pluginId . '.') || str_starts_with($ref, $pluginId . ':'))) {
+            throw new PluginException('ref must be letters, digits and . : _ - and start with "' . $pluginId . '." or "' . $pluginId . ':"');
+        }
+        $ids = self::cleanIds($ids);
+        if (count($ids) > 200) {
+            throw new PluginException('A ref can hold at most 200 media files');
+        }
+        $pdo = Database::pdo();
+        if ($ids !== []) {
+            $stmt = $pdo->prepare('SELECT id FROM media WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+            $stmt->execute($ids);
+            $known = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+            $missing = array_diff($ids, $known);
+            if ($missing !== []) {
+                throw new PluginException('Media not found: ' . implode(', ', $missing));
+            }
+        }
+        $own = $pdo->prepare('SELECT 1 FROM media_refs WHERE ref = ? AND plugin_id != ? LIMIT 1');
+        $own->execute([$ref, $pluginId]);
+        if ($own->fetchColumn()) {
+            throw new PluginException('ref belongs to another plugin');
+        }
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('DELETE FROM media_refs WHERE ref = ?')->execute([$ref]);
+            $insert = $pdo->prepare('INSERT INTO media_refs (ref, media_id, plugin_id, label) VALUES (?, ?, ?, ?)');
+            $label = self::cleanText($label, 120);
+            foreach ($ids as $id) {
+                $insert->execute([$ref, $id, $pluginId, $label]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The library item behind a file path, or null. Takes what a page stores: "uploads/2026/cat.jpg", the same with
+     * a leading slash or the site base, a storage key ("2026/cat.jpg"), a relative "../uploads/..." from a page, or a
+     * generated variant ("cat-960w.jpg", "cat.webp") of an item. A query string or fragment is ignored.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function byPath(string $path): ?array
+    {
+        $path = rawurldecode((string) preg_replace('/[?#].*$/s', '', trim($path)));
+        $path = str_replace('\\', '/', $path);
+        $base = Config::siteWebBase();
+        if ($base !== '/' && str_starts_with($path, $base)) {
+            $path = substr($path, strlen($base));
+        }
+        $upload = Config::uploadDir();
+        if ($upload !== '' && ($pos = strpos($path, $upload . '/')) !== false && ($pos === 0 || $path[$pos - 1] === '/')) {
+            $path = substr($path, $pos);
+        }
+        $key = self::storageKey($path);
+        if ($key === '' || str_contains($key, '..')) {
+            return null;
+        }
+        $candidates = [$key];
+        // Variants written at publish: name-960w.jpg, name.webp, name-crop-sm.jpg.
+        $ext = strtolower(pathinfo($key, PATHINFO_EXTENSION));
+        $stem = $ext === '' ? $key : substr($key, 0, -strlen($ext) - 1);
+        $plain = (string) preg_replace('/-(?:\d+w|crop-[a-z]+)$/', '', $stem);
+        foreach (array_unique([$plain, $stem]) as $name) {
+            foreach (array_unique(array_merge(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg'], [$ext])) as $e) {
+                $candidates[] = $name . '.' . $e;
+            }
+        }
+        $candidates = array_values(array_unique($candidates));
+        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE path = ? OR path = ? LIMIT 1');
+        foreach ($candidates as $candidate) {
+            $stmt->execute([$candidate, $upload . '/' . $candidate]);
+            $row = $stmt->fetch();
+            if ($row) {
+                return self::formatRows([$row])[0];
+            }
+        }
+        return null;
     }
 
     /**
@@ -515,6 +766,7 @@ class MediaStore
         foreach (ImageOptimizer::derivedFiles($key) as $derived) {
             @unlink($derived);
         }
+        MediaRenditions::purge($id);
         $thumb = self::thumbPath($id);
         if (is_file($thumb)) {
             @unlink($thumb);
@@ -814,28 +1066,67 @@ class MediaStore
     // ---- Limits and maintenance --------------------------------------------------------------
 
     /**
-     * What the studio may upload: the effective size limit (the smaller of the library limit and
-     * the PHP upload limits), the accepted MIME types, and extensions for a file input.
+     * What the studio may upload. max_bytes is what one request can carry (the smaller of the library limit
+     * and the PHP upload limits). type_max_bytes is the size each kind of file may reach in total: a file
+     * above max_bytes but within its type limit is sent in pieces of chunk_bytes (see receiveChunk()).
      *
-     * @return array{max_bytes: int, mime_types: list<string>, extensions: list<string>, types: list<string>}
+     * @return array{max_bytes: int, type_max_bytes: array<string, int>, chunk_bytes: int, mime_types: list<string>, extensions: list<string>, extension_types: array<string, string>, types: list<string>}
      */
     public static function limits(): array
     {
-        $max = self::MAX_SIZE;
+        $php = PHP_INT_MAX;
         foreach (['upload_max_filesize', 'post_max_size'] as $ini) {
             $bytes = self::iniBytes((string) ini_get($ini));
             if ($bytes > 0) {
-                $max = min($max, $bytes);
+                $php = min($php, $bytes);
             }
         }
+        $max = min(self::MAX_SIZE, $php);
         $extensions = array_values(array_unique(array_merge(array_keys(self::BY_EXTENSION), array_values(self::ALLOWED))));
         sort($extensions);
+        $extensionTypes = [];
+        foreach ($extensions as $ext) {
+            $extensionTypes[$ext] = self::typeOf(self::BY_EXTENSION[$ext] ?? array_search($ext, self::ALLOWED, true) ?: '');
+        }
+        $typeMax = [];
+        foreach (self::TYPES as $type) {
+            $typeMax[$type] = self::maxBytesForType($type);
+        }
+        // A piece must fit one request with room for the form fields, and stays small enough for slow links.
+        $chunk = (int) max(64 * 1024, min(8 * 1024 * 1024, ($php === PHP_INT_MAX ? 8 * 1024 * 1024 : (int) ($php * 0.9))));
         return [
             'max_bytes' => $max,
+            'type_max_bytes' => $typeMax,
+            'chunk_bytes' => $chunk,
             'mime_types' => array_keys(self::ALLOWED),
             'extensions' => $extensions,
+            'extension_types' => $extensionTypes,
             'types' => self::TYPES,
         ];
+    }
+
+    /** Total size a file of this library type may reach. Audio is configurable (podcast episodes); the rest stay at 10 MB. */
+    public static function maxBytesForType(string $type): int
+    {
+        return $type === 'audio' ? max(self::MAX_SIZE, Config::mediaAudioMaxBytes()) : self::MAX_SIZE;
+    }
+
+    public static function absoluteMaxBytes(): int
+    {
+        return max(self::MAX_SIZE, Config::mediaAudioMaxBytes());
+    }
+
+    /** Whether the file is within the limit of its type. With $strict an oversize file ends the request. */
+    private static function assertSize(string $path, string $mime, bool $strict): bool
+    {
+        $limit = self::maxBytesForType(self::typeOf($mime));
+        if ((int) filesize($path) <= $limit) {
+            return true;
+        }
+        if ($strict) {
+            Response::error('File too large (max ' . self::formatLimit($limit) . ')');
+        }
+        return false;
     }
 
     /**
@@ -1088,6 +1379,9 @@ class MediaStore
             }
             Response::error('File type not allowed');
         }
+        if (!self::assertSize($sourcePath, $mime, $strict)) {
+            return null;
+        }
 
         $hash = sha1_file($sourcePath) ?: null;
         if ($hash !== null && ($meta['dedupe'] ?? true)) {
@@ -1179,8 +1473,8 @@ class MediaStore
         if ($tmp === '' || !is_file($tmp)) {
             Response::error('Upload failed');
         }
-        if (($file['size'] ?? 0) > self::MAX_SIZE) {
-            Response::error('File too large (max 10 MB)');
+        if (($file['size'] ?? 0) > self::absoluteMaxBytes()) {
+            Response::error('File too large (max ' . self::formatLimit(self::absoluteMaxBytes()) . ')');
         }
         return $tmp;
     }
