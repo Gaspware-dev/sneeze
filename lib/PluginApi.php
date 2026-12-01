@@ -220,6 +220,11 @@ class PluginApi
             self::method('http', 'http', 'Call an https API. Only hosts in plugin.json "http_hosts" are reachable (exact or "*.example.com"). Private and local addresses are refused, redirects are not followed, and the resolved address is pinned for the request. opts: headers (name => value), json (encoded as the body) or body, timeout in seconds (default 60, max 300), on_chunk (function (string $chunk): void) to receive a streamed body, such as server-sent events, instead of buffering it. Returns {status, headers, body, json}; json is the decoded body or null. A non-2xx status is returned, not thrown. Requires the http capability.', 'method: string, url: string, opts?: array', '{status: int, headers: array, body: string, json: mixed}', 'http'),
             self::method('http', 'httpHosts', 'The hosts http() may call right now: http_hosts from plugin.json plus the host names an admin entered in the text settings listed in plugin.json "http_hosts_from_settings" (for a Mastodon instance or a PDS the person picks). A setting value is a bare host such as "mastodon.social" or an https address; IP addresses, local names and wildcards are ignored.', '', 'list<string>', 'http'),
             self::method('mail', 'mail', 'Send a plain transactional email with the server\'s mail(): a comment to approve, a draft link, a sign-up confirmation. to is one address or up to 10. html and text are the two bodies (either may be empty). opts: reply_to, from_name (default the site title). The From address is always noreply@ the site\'s host. Limited to 100 messages a plugin a day; it is not for newsletters, which belong with a mail provider reached through http(). Returns false when the server\'s mail() refused a message. Requires the mail capability.', 'to: string|list<string>, subject: string, html: string, text?: string, opts?: {reply_to?: string, from_name?: string}', 'bool', 'mail'),
+            self::method('site.write', 'schema', 'Create a table this plugin owns, or add what it is missing (safe to call on every boot). For records that are not pages: subscribers, webmentions, counters, an import map. Pages, history, languages and redirects are already in core, and a few values fit in options(). columns is {name: "type [unique] [index] [default x]"} or {name: {type, unique?, index?, default?}}; types are text, int, real, bool, datetime (UTC) and json. Every table also has id, created_at and updated_at, kept by Sneeze. options.indexes is a list of multi-column indexes. schema() only adds: it never changes or drops a column, and refuses a column whose type differs. Names are lowercase letters, digits and _; at most 20 tables of 40 columns. The table is named plug_{plugin id}_{name} in the Sneeze database, so it cannot touch core tables or another plugin\'s, and it is dropped when the plugin is uninstalled (not when it is disabled). Returns the columns.', 'name: string, columns: array, options?: {indexes?: list<list<string>>}', 'array', 'site.write'),
+            self::method('site.read', 'table', 'A query object for one table made with schema(). where(array) takes column => value (equality), "column op" => value (op is =, !=, <, <=, >, >=, like), null (IS NULL) or a list (IN); where(), orderBy(column, "asc"|"desc"), limit(n, at most 1000, default 100) and offset(n) return a changed copy. Then get(), first(), count(), find(id). Writes: insert(array): id, insertMany(list) (one transaction), upsert(array, uniqueColumn): id, where(...)->update(array), where(...)->increment(column, by) (atomic), where(...)->delete(), updateAll(array) and truncate(). update(), increment() and delete() without where() are refused. Values are bound as parameters; a column that does not exist is an error. Rows come back typed (int, float, bool, decoded json, datetime as "Y-m-d H:i:s" UTC). Reads need site.read and writes site.write.', 'name: string', 'PluginTable', 'site.read'),
+            self::method('site.read', 'tables', 'The names of the tables this plugin made with schema().', '', 'list<string>', 'site.read'),
+            self::method('site.write', 'dropTable', 'Drop one of this plugin\'s tables and everything in it.', 'name: string', 'void', 'site.write'),
+            self::method('site.write', 'transaction', 'Run a function so that its changes happen together or not at all. If it throws, the changes made inside are rolled back and the exception continues. A transaction inside a transaction joins the outer one. Returns what the function returns.', 'fn: callable', 'mixed', 'site.write'),
             self::method('site.read', 'formSubmissions', 'Stored Form block submissions: {id, form_id, page_url, fields, created_at, read}. filter: form_id, after_id (oldest first from that id, to pick up new ones), unread, limit (1 to 500, default 100). Without after_id the newest come first. Pair it with the forms.submitted hook.', 'filter?: {form_id?: string, after_id?: int, unread?: bool, limit?: int}', 'list', 'site.read'),
             self::method('site.write', 'markFormSubmissionRead', 'Mark a stored submission as read.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'deleteFormSubmission', 'Delete a stored submission, for example after it was filed as a comment.', 'id: int', 'void', 'site.write'),
@@ -1149,6 +1154,43 @@ class PluginApi
             return null;
         }
         return $value;
+    }
+
+    /**
+     * @param array<string, string|array<string, mixed>> $columns
+     * @param array{indexes?: list<list<string>>} $options
+     * @return array<string, array<string, mixed>>
+     */
+    public function schema(string $name, array $columns, array $options = []): array
+    {
+        $this->requireCapability('site.write');
+        return PluginStore::schema($this->pluginId, $name, $columns, $options);
+    }
+
+    public function table(string $name): PluginTable
+    {
+        $this->requireCapability('site.read');
+        return new PluginTable(PluginStore::tableName($this->pluginId, $name), fn (string $capability) => $this->requireCapability($capability));
+    }
+
+    /** @return list<string> */
+    public function tables(): array
+    {
+        $this->requireCapability('site.read');
+        $prefix = 'plug_' . str_replace('-', '_', $this->pluginId) . '_';
+        return array_map(static fn (string $t): string => substr($t, strlen($prefix)), PluginStore::existingTables($this->pluginId));
+    }
+
+    public function dropTable(string $name): void
+    {
+        $this->requireCapability('site.write');
+        PluginStore::drop($this->pluginId, $name);
+    }
+
+    public function transaction(callable $fn): mixed
+    {
+        $this->requireCapability('site.write');
+        return PluginStore::transaction($fn);
     }
 
     /**
