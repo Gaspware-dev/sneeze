@@ -3930,6 +3930,69 @@ foreach ([[], ['format' => 'other'], ['format' => 'sneeze-theme', 'version' => 9
     expect("theme rejects bad pack {$i}", $tpErr !== '', true);
 }
 
+// Global sections: one block tree shown on many pages
+$gHome = PageRepository::get((int) $home['id']);
+$gTemplate = (int) $gHome['template_id'];
+$gRefType = (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = 'global-section'")->fetchColumn();
+$gSpacer = (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = 'html'")->fetchColumn();
+expect('global section block type exists', $gRefType > 0, true);
+$gSection = GlobalSections::create('Promo banner', [['block_type_id' => $gSpacer, 'data' => ['html' => '<p class="g-promo">Spring sale</p>']]]);
+expect('global section named', $gSection['name'], 'Promo banner');
+expect('global section unused', $gSection['uses'], 0);
+expect('global section hidden from pages', in_array($gSection['id'], array_column(PageRepository::all(), 'id'), true), false);
+expect('global section hidden from active pages', in_array($gSection['id'], array_column(PageRepository::active(), 'id'), true), false);
+expect('global section in globals list', array_column(GlobalSections::all(), 'name'), ['Promo banner']);
+$gPageA = PageRepository::create(['title' => 'Global A', 'slug' => 'global-a', 'template_id' => $gTemplate]);
+$gPageB = PageRepository::create(['title' => 'Global B', 'slug' => 'global-b', 'template_id' => $gTemplate]);
+foreach ([$gPageA, $gPageB] as $gPage) {
+    PageRepository::update((int) $gPage['id'], ['blocks' => [['block_type_id' => $gRefType, 'data' => ['section_id' => $gSection['id']]]]]);
+}
+expect('global section usage counted', GlobalSections::get($gSection['id'])['uses'], 2);
+expect('page tree keeps only the reference', count(PageRepository::get((int) $gPageA['id'])['blocks'][0]['children']), 0);
+expectContains('global section renders on a page', (new Compiler())->compilePage((int) $gPageA['id'], false), '<p class="g-promo">Spring sale</p>');
+$gPreview = (new Compiler())->compilePage((int) $gPageA['id'], true);
+expectContains('global section preview is one block', $gPreview, 'data-sneeze-type="global-section"');
+expectContains('global section preview label', $gPreview, 'Global section: Promo banner');
+expect('global section blocks are not editable in the page preview', str_contains($gPreview, 'data-sneeze-type="html"'), false);
+(new Publisher())->publishPage((int) $gPageA['id']);
+(new Publisher())->publishPage((int) $gPageB['id']);
+// Edit once, then update the pages that use it
+$gTree = GlobalSections::tree($gSection['id']);
+$gTree[0]['data']['html'] = '<p class="g-promo">Summer sale</p>';
+PageRepository::update($gSection['id'], ['blocks' => $gTree]);
+expectContains('page stays as published until updated', file_get_contents($siteRoot . '/global-a.html') ?: '', 'Spring sale');
+$gPublished = GlobalSections::publish($gSection['id'], null);
+expect('update pages republishes each user', count($gPublished['pages']), 2);
+expectContains('page A shows the edit', file_get_contents($siteRoot . '/global-a.html') ?: '', 'Summer sale');
+expectContains('page B shows the edit', file_get_contents($siteRoot . '/global-b.html') ?: '', 'Summer sale');
+// Draft preview with an unsaved tree
+$gDraft = (new Compiler())->compilePage((int) $gPageB['id'], true, ['blocks' => [['id' => -1, 'block_type_id' => $gRefType, 'data' => ['section_id' => $gSection['id']], 'children' => []]]]);
+expectContains('draft preview expands a reference', $gDraft, 'Summer sale');
+// Block CSS from the section reaches the page
+$gCssType = Database::pdo()->prepare('INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+$gCssType->execute(['Gtest', 'gtest', 'content', 'x', '{"fields":[],"slots":[]}', '<i class="gtest">g</i>', '.gtest{color:#123456}', '']);
+$gCssSection = GlobalSections::create('Styled', [['block_type_id' => (int) Database::pdo()->lastInsertId(), 'data' => []]]);
+PageRepository::update((int) $gPageA['id'], ['blocks' => [['block_type_id' => $gRefType, 'data' => ['section_id' => $gCssSection['id']]]]]);
+expectContains('section block css is collected', (new Compiler())->compilePage((int) $gPageA['id'], false), '.gtest{color:#123456}');
+// Guards
+expect('a section cannot hold a section', GlobalSections::containsReference([['block_type_id' => $gSpacer, 'children' => [['block_type_id' => $gRefType]]]]), true);
+expect('plain blocks are fine in a section', GlobalSections::containsReference([['block_type_id' => $gSpacer, 'children' => []]]), false);
+expect('pages using a section', count(GlobalSections::pagesUsing($gSection['id'])), 1);
+expect('a section in use is listed under its pages', GlobalSections::pagesUsing($gCssSection['id']), [(int) $gPageA['id']]);
+expect('renamed', GlobalSections::rename($gSection['id'], 'Sale banner')['name'], 'Sale banner');
+// Delete: an unused section goes; one that was deleted is left out of the published page
+Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$gCssSection['id']]);
+expectContains('missing section shown in preview', (new Compiler())->compilePage((int) $gPageA['id'], true), 'Global section not found');
+expect('missing section left out of published page', str_contains((new Compiler())->compilePage((int) $gPageA['id'], false), 'gtest'), false);
+expect('plugin api lists sections', array_column($apiReader->globalSections(), 'name'), ['Sale banner']);
+expect('plugin api section has blocks', count($apiReader->globalSection($gSection['id'])['blocks']), 1);
+foreach ([$gPageA, $gPageB] as $gPage) {
+    PageRepository::update((int) $gPage['id'], ['blocks' => []]);
+}
+GlobalSections::delete($gSection['id']);
+expect('unused section deleted', GlobalSections::all(), []);
+
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

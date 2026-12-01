@@ -107,6 +107,8 @@ $user = Auth::user();
       <div class="drawer__body is-active" id="drawer-sections">
         <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
         <div class="palette palette--sections" id="block-palette"></div>
+        <div class="outline-head"><strong>Global sections</strong></div>
+        <div class="global-list" id="global-list"></div>
         <div class="pro-only">
           <div class="outline-head"><strong>Primitives</strong></div>
           <div class="palette" id="primitive-palette"></div>
@@ -142,6 +144,15 @@ $user = Auth::user();
     </aside>
 
     <section class="preview-pane">
+      <div class="global-banner hidden" id="global-banner" role="region" aria-label="Editing a global section">
+        <span class="global-banner__label">Global section</span>
+        <input type="text" id="global-name" aria-label="Global section name">
+        <span class="muted" id="global-uses"></span>
+        <span class="global-banner__spacer"></span>
+        <button type="button" class="btn btn--primary btn--sm" id="global-update">Update pages</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="global-back">Done</button>
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" id="global-delete" title="Delete this section (only when no page uses it)">Delete</button>
+      </div>
       <div class="preview-toolbar">
         <div class="history-controls">
           <button type="button" id="btn-undo" disabled title="Undo (Ctrl+Z)">Undo</button>

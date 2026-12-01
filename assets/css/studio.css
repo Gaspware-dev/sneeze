@@ -1517,3 +1517,23 @@ body[data-mode="simple"] .pro-only {
 .thumb.is-loaded ~ .palette__icon {
   display: none;
 }
+
+.global-list { display: grid; gap: 0.4rem; margin-bottom: 1rem; }
+.global-item { display: flex; gap: 0.4rem; align-items: stretch; }
+.global-item__add {
+  flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem;
+  padding: 0.5rem 0.7rem; text-align: left;
+}
+.global-item__add:disabled { opacity: 0.5; cursor: not-allowed; }
+.global-panel__title { font-weight: 600; margin: 0 0 0.4rem; }
+.global-panel__actions { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0.6rem 0; }
+.global-panel__pages { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+.global-make { margin-top: 1rem; }
+.global-banner {
+  display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;
+  padding: 0.5rem 0.8rem; background: #efeafc; border-bottom: 1px solid #cfc3f2; color: #2b1d66;
+}
+.global-banner.hidden { display: none; }
+.global-banner__label { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.global-banner input { min-width: 12rem; }
+.global-banner__spacer { flex: 1; }

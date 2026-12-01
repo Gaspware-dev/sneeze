@@ -340,6 +340,21 @@ One page, including its block tree. Same shape as GET /api/pages/{id}.
 - Returns: `array`
 - Capability: `site.read`
 
+#### `globalSections`
+
+Global sections (reusable block trees placed on pages by a Global section block) with id, name, updated_at, uses, and the pages that use each. Same rows as GET /api/globals. They are not in pages().
+
+- Returns: `list`
+- Capability: `site.read`
+
+#### `globalSection`
+
+One global section with its block tree in blocks.
+
+- Params: `id: int`
+- Returns: `array`
+- Capability: `site.read`
+
 #### `templates`
 
 Every template.

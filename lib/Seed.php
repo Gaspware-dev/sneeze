@@ -390,6 +390,29 @@ HTML;
     }
 
     /**
+     * The reference a page places to show a global section. Its fields are not edited
+     * directly; the Studio shows a panel for it and Compiler fills it from the section.
+     *
+     * @return array<string, mixed>
+     */
+    public static function globalSectionBlockType(): array
+    {
+        return [
+            'name' => 'Global section',
+            'slug' => GlobalSections::TYPE_SLUG,
+            'category' => 'global',
+            'icon' => '◎',
+            'schema' => [
+                'fields' => [['name' => 'section_id', 'label' => 'Global section', 'type' => 'number']],
+                'slots' => [],
+            ],
+            'html' => '',
+            'css' => '',
+            'js' => '',
+        ];
+    }
+
+    /**
      * Insert the Form block on installs created before it existed.
      */
     public static function ensureFormBlockType(PDO $pdo): void
