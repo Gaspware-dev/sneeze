@@ -25,7 +25,8 @@ class PluginApi
      * Plugin API this Sneeze speaks. API 2 added SneezePluginLifecycle. API 3 added the Media Manager methods,
      * readSiteFile, removeSiteFile, audit, studioUrl and the oldSlugAction argument of publish().
      * API 4 added deployTarget() and the deploy capability.
-     * API 5 added listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks.
+     * API 5 added listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks,
+     * the activity() reader and a details argument on audit().
      */
     public const VERSION = 5;
 
@@ -168,7 +169,8 @@ class PluginApi
             self::method('site.write', 'publish', 'Publish one page. Same result as POST /api/pages/{id}/publish. oldSlugAction says what happens to the file at the page\'s previous address after a rename: "redirect" (default, leaves a redirect page) or "delete". API 3 added oldSlugAction.', 'pageId: int, oldSlugAction?: string', 'array', 'site.write'),
             self::method('site.read', 'readSiteFile', 'Contents of a file under the site root, or null when it does not exist. Rejects ".." and paths outside the site root. Files over 5 MB throw. API 3.', 'relativePath: string', 'string|null', 'site.read'),
             self::method('site.write', 'removeSiteFile', 'Delete a file under the site root and keep a backup of it. Does nothing when the file does not exist. Rejects ".." and paths outside the site root. Throws if called while compiling. API 3.', 'relativePath: string', 'void', 'site.write'),
-            self::method('site.write', 'audit', 'Add a line to the studio audit log, attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. API 3.', 'action: string, target?: string', 'void', 'site.write'),
+            self::method('site.write', 'audit', 'Add an entry to the studio activity log (Settings → Activity), attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. details is a small array of facts shown on the entry; details.label is a one-line summary shown instead of the action name, and details.changes may map a field name to [before, after]. Details over 4000 bytes are dropped. API 3; details argument added in API 5.', 'action: string, target?: string, details?: array', 'void', 'site.write'),
+            self::method('site.read', 'activity', 'Read the activity log, newest first. filters may hold user_id, category (pages, publishing, media, design, settings, plugins, users, other), source ("core" or a plugin id), action (full name, such as "save_page" or "myplugin.synced"), q (text in the action, target or details), from and to (YYYY-MM-DD, UTC), limit (1 to 200, default 50) and offset. Returns {entries, total, limit, offset}; each entry is {id, user_id, username, action, target, source, category, details, created_at}. IP addresses are left out. API 5.', 'filters?: array', 'array', 'site.read'),
             self::method('deploy', 'deployTarget', 'Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.', 'class: string', 'void', 'deploy'),
             self::method('site.read', 'listSiteFiles', 'List the files and folders under a folder of the site root, for example "posts". An empty path lists the site root. Each item is {path, name, type: "file"|"dir", size (null for a folder), modified (unix time)}, sorted by path. recursive: true lists everything below the folder. Skips dotfiles and symbolic links. A folder that does not exist gives an empty list. Rejects ".." and paths outside the site root. More than 20000 items throw; list a narrower folder. API 5.', 'path?: string, recursive?: bool', 'list<array>', 'site.read'),
             self::method('site.write', 'refreshSiteFiles', 'Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json from the current site, running the sitemap.urls, llms.entries and search.entries hooks. Publishing does this by itself. Call it after a plugin writes content with writeSiteFile() or removeSiteFile() that those files should list. Throws if called while compiling. API 5.', '', 'void', 'site.write'),
@@ -1137,15 +1139,39 @@ class PluginApi
         (new Publisher())->refreshSiteFiles();
     }
 
-    /** Add a line to the audit log under this plugin's name. */
-    public function audit(string $action, string $target = ''): void
+    /**
+     * Add an entry to the activity log under this plugin's name.
+     *
+     * @param array<string, mixed> $details
+     */
+    public function audit(string $action, string $target = '', array $details = []): void
     {
         $this->requireCapability('site.write');
         if (!preg_match('/^[a-z][a-z0-9_]{0,40}$/', $action)) {
             throw new PluginException('Audit action is invalid');
         }
+        if (isset($details['label']) && !is_string($details['label'])) {
+            throw new PluginException('Audit details.label must be a string');
+        }
+        if (isset($details['label'])) {
+            $details['label'] = mb_substr($details['label'], 0, 200);
+        }
         $user = Auth::user();
-        Auth::audit($user ? (int) $user['id'] : 0, $this->pluginId . '.' . $action, substr($target, 0, 500));
+        Auth::audit($user ? (int) $user['id'] : 0, $this->pluginId . '.' . $action, substr($target, 0, 500), $details);
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{entries: list<array<string, mixed>>, total: int, limit: int, offset: int}
+     */
+    public function activity(array $filters = []): array
+    {
+        $this->requireCapability('site.read');
+        $result = ActivityLog::query($filters);
+        foreach ($result['entries'] as &$entry) {
+            unset($entry['ip']);
+        }
+        return $result;
     }
 
     /** URL path of a studio route. */

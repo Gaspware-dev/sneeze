@@ -476,6 +476,14 @@ Contents of a file under the site root, or null when it does not exist. Rejects 
 - Returns: `string|null`
 - Capability: `site.read`
 
+#### `activity`
+
+Read the activity log, newest first. filters may hold user_id, category (pages, publishing, media, design, settings, plugins, users, other), source ("core" or a plugin id), action (full name, such as "save_page" or "myplugin.synced"), q (text in the action, target or details), from and to (YYYY-MM-DD, UTC), limit (1 to 200, default 50) and offset. Returns {entries, total, limit, offset}; each entry is {id, user_id, username, action, target, source, category, details, created_at}. IP addresses are left out. API 5.
+
+- Params: `filters?: array`
+- Returns: `array`
+- Capability: `site.read`
+
 #### `listSiteFiles`
 
 List the files and folders under a folder of the site root, for example "posts". An empty path lists the site root. Each item is {path, name, type: "file"|"dir", size (null for a folder), modified (unix time)}, sorted by path. recursive: true lists everything below the folder. Skips dotfiles and symbolic links. A folder that does not exist gives an empty list. Rejects ".." and paths outside the site root. More than 20000 items throw; list a narrower folder. API 5.
@@ -728,9 +736,9 @@ Delete a file under the site root and keep a backup of it. Does nothing when the
 
 #### `audit`
 
-Add a line to the studio audit log, attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. API 3.
+Add an entry to the studio activity log (Settings → Activity), attributed to the signed-in user. action is lowercase letters, digits and underscores, prefixed with the plugin id automatically. details is a small array of facts shown on the entry; details.label is a one-line summary shown instead of the action name, and details.changes may map a field name to [before, after]. Details over 4000 bytes are dropped. API 3; details argument added in API 5.
 
-- Params: `action: string, target?: string`
+- Params: `action: string, target?: string, details?: array`
 - Returns: `void`
 - Capability: `site.write`
 

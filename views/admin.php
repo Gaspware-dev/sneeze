@@ -46,6 +46,7 @@ $user = Auth::user();
             <div class="studio-nav-sub admin-only hidden" id="settings-subnav" aria-label="Settings sections">
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="themes">Themes</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates</button>
@@ -718,6 +719,38 @@ $user = Auth::user();
       </div>
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
+    </section>
+    <section class="card card--flat" id="activity-settings" data-settings-group="activity" style="margin-top:1.5rem">
+      <h3>Activity</h3>
+      <p class="muted">Who changed what, and when: page edits, publishing, media, design, settings, plugins, users and sign-ins. Plugins can add their own entries.</p>
+      <div class="activity__filters">
+        <div class="contact-form__field">
+          <label for="activity-user">User</label>
+          <select id="activity-user"><option value="">Everyone</option></select>
+        </div>
+        <div class="contact-form__field">
+          <label for="activity-category">Area</label>
+          <select id="activity-category"><option value="">All areas</option></select>
+        </div>
+        <div class="contact-form__field">
+          <label for="activity-from">From</label>
+          <input type="date" id="activity-from">
+        </div>
+        <div class="contact-form__field">
+          <label for="activity-to">To</label>
+          <input type="date" id="activity-to">
+        </div>
+        <div class="contact-form__field activity__search">
+          <label for="activity-q">Search</label>
+          <input type="search" id="activity-q" placeholder="Page, file, plugin or action">
+        </div>
+      </div>
+      <div class="contact-form__actions">
+        <a class="btn btn--ghost" id="activity-export" href="#" download>Export CSV</a>
+      </div>
+      <p class="muted" id="activity-count" role="status" aria-live="polite"></p>
+      <ul class="activity__list" id="activity-list"></ul>
+      <button type="button" class="btn btn--ghost hidden" id="activity-more">Show more</button>
     </section>
     <section class="card card--flat" id="theme-settings" data-settings-group="themes" style="margin-top:1.5rem">
       <h3>Theme import &amp; export</h3>

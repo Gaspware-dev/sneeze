@@ -3257,6 +3257,38 @@ try {
     $threwAction = true;
 }
 expect('plugin audit rejects odd action', $threwAction, true);
+
+// Activity log
+$api3->audit('synced', 'feed.json', ['label' => 'Synced the feed', 'changes' => ['items' => [3, 5]]]);
+$act = $api3->activity(['source' => 'apithree']);
+expect('activity filters by plugin source', array_column($act['entries'], 'action'), ['apithree.synced', 'apithree.exported']);
+expect('activity newest first', $act['entries'][0]['action'], 'apithree.synced');
+expect('activity keeps plugin details', $act['entries'][0]['details']['label'] ?? null, 'Synced the feed');
+expect('activity category for plugin', $act['entries'][0]['category'], 'plugins');
+expect('plugin activity hides ip', array_key_exists('ip', $act['entries'][0]), false);
+$threwActCap = false;
+try {
+    PluginApi::forPlugin(['id' => 'noact', 'version' => '1', 'capabilities' => []], $installDir)->activity();
+} catch (PluginException $e) {
+    $threwActCap = true;
+}
+expect('activity needs site.read', $threwActCap, true);
+Auth::audit(1, 'save_page', 'about', ['changes' => ['title' => ['A', 'B']]]);
+Auth::audit(1, 'publish', 'about.html');
+$byCat = ActivityLog::query(['category' => 'publishing']);
+expect('activity filters by category', array_unique(array_column($byCat['entries'], 'category')), ['publishing']);
+$byQ = ActivityLog::query(['q' => 'about']);
+expect('activity text search covers target', $byQ['total'] >= 2, true);
+$byDetails = ActivityLog::query(['q' => '"title"']);
+expect('activity text search covers details', $byDetails['entries'][0]['action'] ?? null, 'save_page');
+expect('activity records username', ActivityLog::query(['user_id' => 1, 'action' => 'save_page'])['entries'][0]['username'] !== null, true);
+expect('activity pages', count(ActivityLog::query(['limit' => 2])['entries']), 2);
+expect('activity date filter excludes the future', ActivityLog::query(['from' => '2999-01-01'])['total'], 0);
+expect('activity facets list categories', isset(ActivityLog::facets()['categories']['pages']), true);
+expect('activity legacy row categorised', ActivityLog::categoryFor('core', 'rollback'), 'publishing');
+expect('activity unknown action is other', ActivityLog::categoryFor('core', 'mystery'), 'other');
+Database::pdo()->exec("INSERT INTO audit_log (user_id, action, created_at) VALUES (NULL, 'ancient', datetime('now', '-400 days'))");
+expect('activity prune removes old rows', ActivityLog::prune(365) >= 1, true);
 $_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';
 unset($_SERVER['REQUEST_URI']);
 expect('studioUrl', $api3->studioUrl('api/plugin/apithree/export'), '/sneeze/api/plugin/apithree/export');

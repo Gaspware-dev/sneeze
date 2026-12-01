@@ -3,7 +3,7 @@
 // paths answer under index.php/ (apiUrl adds that prefix).
 import { apiUrl } from './api.js';
 
-const SETTINGS_SUBS = ['publishing', 'backup', 'themes', 'updates'];
+const SETTINGS_SUBS = ['publishing', 'backup', 'activity', 'themes', 'updates'];
 const HOME_SLUG = 'index';
 
 /** Path (no prefix) for a panel: "home", "pages/about", "settings/themes", ... */

@@ -11,6 +11,7 @@ import {
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindActivity, loadActivity } from './activity.js';
 import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { parseRoute, writeRoute } from './routes.js';
@@ -367,7 +368,7 @@ async function applyRoute(target, push) {
   switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
 }
 
-const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'themes', 'updates'];
+const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
 
 function switchWorkspace(name, sub = null, { push = true } = {}) {
   const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
@@ -3396,6 +3397,7 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindActivity();
   bindTheme(toast);
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
@@ -3489,6 +3491,7 @@ async function loadSettings() {
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();
+  loadActivity();
   loadSchedule();
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
