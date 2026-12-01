@@ -62,6 +62,16 @@ class Api
         if ($uri === '/api/auth/login' && $method === 'POST') {
             $body = self::jsonBody();
             $user = Auth::login(self::stringField($body, 'username'), self::stringField($body, 'password'));
+            if (!empty($user['two_factor'])) {
+                Response::json(['two_factor' => true]);
+            }
+            Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
+        }
+
+        if ($uri === '/api/auth/login/2fa' && $method === 'POST') {
+            $body = self::jsonBody();
+            $user = Auth::completeTwoFactor(self::stringField($body, 'code'));
+            Auth::audit((int) $user['id'], 'login_2fa');
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
         }
 
@@ -76,6 +86,7 @@ class Api
             if (!$user) {
                 Response::json(['user' => null]);
             }
+            $user['two_factor'] = Auth::twoFactorStatus((int) $user['id'])['enabled'];
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken(), 'config' => self::publicConfig()]);
         }
 
@@ -88,7 +99,12 @@ class Api
         }
 
         $user = Auth::requireAuth();
+        Auth::enforceScope($method, $uri);
         Scheduler::maybeRun();
+
+        if (str_starts_with($uri, '/api/auth/2fa') || str_starts_with($uri, '/api/tokens')) {
+            self::handleAccountSecurity($method, $uri, $user);
+        }
 
         if ($uri === '/api/forms/submissions' && $method === 'GET') {
             Response::json(Forms::list(isset($_GET['form']) ? (string) $_GET['form'] : null));
@@ -677,8 +693,15 @@ class Api
 
         if ($uri === '/api/users' && $method === 'GET') {
             Auth::requireAdmin();
-            $stmt = Database::pdo()->query('SELECT id, username, role, created_at FROM users ORDER BY username');
-            Response::json(['users' => $stmt->fetchAll()]);
+            $stmt = Database::pdo()->query(
+                'SELECT id, username, role, created_at, (totp_enabled_at IS NOT NULL) AS two_factor FROM users ORDER BY username'
+            );
+            $users = $stmt->fetchAll();
+            foreach ($users as &$u) {
+                $u['two_factor'] = (bool) $u['two_factor'];
+            }
+            unset($u);
+            Response::json(['users' => $users]);
         }
 
         if ($uri === '/api/users' && $method === 'POST') {
@@ -700,6 +723,14 @@ class Api
             $body = self::jsonBody();
             $target = Auth::resetPassword((int) $user['id'], (int) $m[1], (string) ($body['password'] ?? ''));
             Auth::audit((int) $user['id'], 'reset_password', $target['username']);
+            Response::json(['ok' => true]);
+        }
+
+        if (preg_match('#^/api/users/(\d+)/2fa/reset$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $target = Auth::resetTwoFactor((int) $user['id'], (int) $m[1]);
+            Auth::audit((int) $user['id'], 'reset_2fa', $target['username']);
             Response::json(['ok' => true]);
         }
 
@@ -965,6 +996,75 @@ class Api
      * error page. Validation errors keep their message; anything unexpected is
      * logged and reported without internals (no SQL or stack traces).
      */
+    /** Two-factor login and API token management. Browser sessions only (see Auth::enforceScope). */
+    private static function handleAccountSecurity(string $method, string $uri, array $user): void
+    {
+        $uid = (int) $user['id'];
+
+        if ($uri === '/api/auth/2fa' && $method === 'GET') {
+            Response::json(Auth::twoFactorStatus($uid));
+        }
+        if ($uri === '/api/auth/2fa/setup' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            Response::json(Auth::beginTwoFactor($uid, (string) ($body['password'] ?? ''), (string) Config::get('site_title', 'Sneeze')));
+        }
+        if ($uri === '/api/auth/2fa/enable' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $codes = Auth::enableTwoFactor($uid, (string) ($body['code'] ?? ''));
+            Auth::audit($uid, 'enable_2fa');
+            Response::json(['ok' => true, 'recovery_codes' => $codes]);
+        }
+        if ($uri === '/api/auth/2fa/recovery' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $codes = Auth::regenerateRecoveryCodes($uid, (string) ($body['password'] ?? ''), (string) ($body['code'] ?? ''));
+            Auth::audit($uid, 'regenerate_recovery_codes');
+            Response::json(['recovery_codes' => $codes]);
+        }
+        if ($uri === '/api/auth/2fa/disable' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            Auth::disableTwoFactor($uid, (string) ($body['password'] ?? ''), (string) ($body['code'] ?? ''));
+            Auth::audit($uid, 'disable_2fa');
+            Response::json(['ok' => true]);
+        }
+
+        if ($uri === '/api/tokens' && $method === 'GET') {
+            $all = ($_GET['all'] ?? '') === '1';
+            if ($all) {
+                Auth::requireAdmin();
+            }
+            Response::json(['tokens' => ApiTokens::listFor($all ? null : $uid), 'scopes' => ApiTokens::SCOPES]);
+        }
+        if ($uri === '/api/tokens' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $days = isset($body['expires_in_days']) && $body['expires_in_days'] !== '' && $body['expires_in_days'] !== null
+                ? (int) $body['expires_in_days'] : null;
+            $made = ApiTokens::create(
+                $user,
+                self::stringField($body, 'name'),
+                is_array($body['scopes'] ?? null) ? $body['scopes'] : [],
+                $days
+            );
+            Auth::audit($uid, 'create_api_token', (string) $made['token']['name']);
+            Response::json(['token' => $made['token'], 'secret' => $made['secret']]);
+        }
+        if (preg_match('#^/api/tokens/(\d+)$#', $uri, $m) && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            $token = ApiTokens::find((int) $m[1]);
+            if (!$token || ($token['user_id'] !== $uid && $user['role'] !== 'admin')) {
+                Response::error('Not found', 404);
+            }
+            ApiTokens::revoke($token['id']);
+            Auth::audit($uid, 'revoke_api_token', $token['name'] . ' (' . $token['username'] . ')');
+            Response::json(['ok' => true]);
+        }
+        Response::error('Not found', 404);
+    }
+
     public static function failed(Throwable $e): void
     {
         if ($e instanceof PluginException || $e instanceof InvalidArgumentException) {

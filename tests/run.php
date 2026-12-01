@@ -767,6 +767,125 @@ foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset
 $resetChunk = substr($apiSource, (int) strpos($apiSource, "/password\$#'"), 400);
 expectContains('reset password route requires admin', $resetChunk, 'Auth::requireAdmin();');
 
+// --- Two-factor login and API tokens ---
+expect('totp rfc6238 vector', TwoFactor::code('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', intdiv(59, 30)), '287082');
+expect('totp rfc6238 vector 2', TwoFactor::code('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', intdiv(1111111109, 30)), '081804');
+expect('base32 roundtrip', TwoFactor::base32Decode(TwoFactor::base32Encode("hello\x00\xff")), "hello\x00\xff");
+expect('totp accepts drift of one step', TwoFactor::matchStep('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '287082', 59 + 30), 1);
+expect('totp refuses two steps of drift', TwoFactor::matchStep('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '287082', 59 + 90), null);
+expect('totp refuses non-numeric', TwoFactor::matchStep('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 'abcdef', 59), null);
+
+Database::pdo()->exec('DELETE FROM login_attempts');
+$tfUser = Auth::createUser('tf-user', 'tf-pass-123', 'editor');
+$tfAdmin = Auth::createUser('tf-admin', 'tf-admin-123', 'admin');
+$_SESSION = [];
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+$begin = Auth::beginTwoFactor((int) $tfUser['id'], 'tf-pass-123', 'Test Site');
+expect('2fa setup returns a secret', strlen($begin['secret']), 32);
+expectContains('2fa setup returns an otpauth uri', $begin['uri'], 'otpauth://totp/Test%20Site%3Atf-user?secret=' . $begin['secret']);
+$rawSecret = (string) Database::pdo()->query("SELECT totp_pending FROM users WHERE username = 'tf-user'")->fetchColumn();
+expect('2fa secret is not stored in plain text', str_contains($rawSecret, $begin['secret']), false);
+$stepNow = intdiv(time(), 30);
+$recovery = Auth::enableTwoFactor((int) $tfUser['id'], TwoFactor::code($begin['secret'], $stepNow));
+expect('2fa enable returns recovery codes', count($recovery), 10);
+expect('2fa status on', Auth::twoFactorStatus((int) $tfUser['id'])['enabled'], true);
+$hashes = Database::pdo()->query('SELECT code_hash FROM recovery_codes')->fetchAll(PDO::FETCH_COLUMN);
+expect('recovery codes are hashed at rest', in_array($recovery[0], $hashes, true), false);
+
+$_SESSION = [];
+$step1 = Auth::login('tf-user', 'tf-pass-123');
+expect('login with 2fa asks for a code', $step1, ['two_factor' => true]);
+expect('login with 2fa gives no session yet', Auth::user(), null);
+// Same time step as the one used to enable: replay must be refused, so use the next step's code.
+$next = TwoFactor::code($begin['secret'], $stepNow + 1);
+$done = Auth::completeTwoFactor($next);
+expect('2fa code completes sign-in', $done['username'], 'tf-user');
+expect('2fa sign-in gives a session', Auth::user()['username'] ?? null, 'tf-user');
+
+$pendingFor = static fn (int $id): string => '$_SESSION = ["sneeze_2fa_pending" => ["id" => ' . $id . ', "at" => time(), "tries" => 0]];';
+expectRejected('2fa code cannot be replayed', $installDir, $pendingFor((int) $tfUser['id']) . 'Auth::completeTwoFactor(' . var_export($next, true) . ');', 'Invalid code');
+expectRejected('wrong 2fa code is refused', $installDir, $pendingFor((int) $tfUser['id']) . 'Auth::completeTwoFactor("000000");', 'Invalid code');
+$_SESSION = [];
+Auth::login('tf-user', 'tf-pass-123');
+Auth::completeTwoFactor($recovery[0]);
+expect('recovery code signs in', Auth::user()['username'] ?? null, 'tf-user');
+expect('recovery code is used up', Auth::twoFactorStatus((int) $tfUser['id'])['recovery_remaining'], 9);
+expectRejected('used recovery code is refused', $installDir, $pendingFor((int) $tfUser['id']) . 'Auth::completeTwoFactor(' . var_export($recovery[0], true) . ');', 'Invalid code');
+expectRejected('completing 2fa needs a pending sign-in', $installDir, 'Auth::completeTwoFactor("123456");', 'Sign in with your password first');
+Database::pdo()->exec('DELETE FROM login_attempts');
+
+$newCodes = Auth::regenerateRecoveryCodes((int) $tfUser['id'], 'tf-pass-123', $recovery[1]);
+expect('regenerated recovery codes', count($newCodes), 10);
+expect('old recovery codes stop working', Auth::twoFactorStatus((int) $tfUser['id'])['recovery_remaining'], 10);
+$oldMatch = Database::pdo()->prepare('SELECT COUNT(*) FROM recovery_codes WHERE code_hash = ?');
+$oldMatch->execute([TwoFactor::hashRecoveryCode($recovery[2])]);
+$oldCount = (int) $oldMatch->fetchColumn();
+$oldMatch->closeCursor();
+expect("old recovery code is gone", $oldCount, 0);
+
+expectRejected('admin cannot reset own 2fa', $installDir, 'Auth::resetTwoFactor(' . $tfUser['id'] . ', ' . $tfUser['id'] . ');', 'own account settings');
+Auth::resetTwoFactor((int) $tfAdmin['id'], (int) $tfUser['id']);
+expect('admin reset turns 2fa off', Auth::twoFactorStatus((int) $tfUser['id']), ['enabled' => false, 'enabled_at' => null, 'recovery_remaining' => 0]);
+$_SESSION = [];
+expect('login without 2fa after reset', Auth::login('tf-user', 'tf-pass-123')['username'], 'tf-user');
+
+// API tokens
+$_SESSION = [];
+$made = ApiTokens::create($tfUser, 'ci script', ['write'], 30);
+expect('token has prefix', str_starts_with($made['secret'], 'snz_'), true);
+expect('token not stored in plain text', (int) Database::pdo()->query("SELECT COUNT(*) FROM api_tokens WHERE token_hash = '" . $made['secret'] . "'")->fetchColumn(), 0);
+expect('token hint is shown', $made['token']['hint'], substr($made['secret'], 0, 8));
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $made['secret'];
+$tokUser = Auth::user();
+expect('bearer token signs in its owner', $tokUser['username'] ?? null, 'tf-user');
+expect('bearer request is flagged', Auth::viaToken(), true);
+expect('bearer scopes', Auth::tokenScopes(), ['write']);
+Auth::verifyCsrf();
+expect('bearer skips csrf', true, true);
+expect('last_used_at is recorded', ApiTokens::find((int) $made['token']['id'])['last_used_at'] !== null, true);
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer snz_wrongwrongwrong';
+expect('unknown bearer token is refused', ApiTokens::authenticate('snz_wrongwrongwrong'), null);
+expect('required scope: read', ApiTokens::requiredScope('GET', '/api/pages'), 'read');
+expect('required scope: write', ApiTokens::requiredScope('POST', '/api/pages'), 'write');
+expect('required scope: publish', ApiTokens::requiredScope('POST', '/api/pages/3/publish'), 'publish');
+expect('required scope: publish all', ApiTokens::requiredScope('POST', '/api/publish-all'), 'publish');
+expect('required scope: admin for plugins', ApiTokens::requiredScope('GET', '/api/plugins'), 'admin');
+expect('required scope: tokens are session only', ApiTokens::requiredScope('GET', '/api/tokens'), null);
+expect('required scope: password is session only', ApiTokens::requiredScope('POST', '/api/auth/password'), null);
+expect('required scope: users are session only', ApiTokens::requiredScope('GET', '/api/users'), null);
+expect('write implies read', ApiTokens::allows(['write'], 'read'), true);
+expect('read does not imply write', ApiTokens::allows(['read'], 'write'), false);
+expect('write does not imply publish', ApiTokens::allows(['write'], 'publish'), false);
+$expired = ApiTokens::create($tfUser, 'old', ['read'], 1);
+Database::pdo()->prepare("UPDATE api_tokens SET expires_at = datetime('now', '-1 hour') WHERE id = ?")->execute([$expired['token']['id']]);
+expect('expired token is refused', ApiTokens::authenticate($expired['secret']), null);
+
+$tokenEnv = ['HTTP_AUTHORIZATION' => 'Bearer ' . $made['secret']];
+$scopeCall = static fn (string $m, string $u): string => 'Auth::user(); Auth::enforceScope(' . var_export($m, true) . ', ' . var_export($u, true) . '); echo json_encode(["error" => "allowed"]);';
+$setHeader = '$_SERVER["HTTP_AUTHORIZATION"] = ' . var_export($tokenEnv['HTTP_AUTHORIZATION'], true) . ';';
+expectRejected('write token cannot publish', $installDir, $setHeader . $scopeCall('POST', '/api/pages/1/publish'), "needs the 'publish' scope");
+expectRejected('token cannot reach account endpoints', $installDir, $setHeader . $scopeCall('POST', '/api/auth/password'), 'Not available to API tokens');
+expectRejected('write token can edit', $installDir, $setHeader . $scopeCall('POST', '/api/pages'), 'allowed');
+unset($_SERVER['HTTP_AUTHORIZATION']);
+
+expectRejected('editor cannot make admin token', $installDir, 'ApiTokens::create(Auth::createUser("ed-tok", "ed-tok-pass1"), "x", ["admin"], null);', 'Only admins');
+expectRejected('token needs a scope', $installDir, 'ApiTokens::create(["id" => ' . $tfUser['id'] . ', "role" => "editor"], "x", [], null);', 'Choose at least one scope');
+ApiTokens::revoke((int) $made['token']['id']);
+expect('revoked token is refused', ApiTokens::authenticate($made['secret']), null);
+$withTok = ApiTokens::create($tfUser, 'again', ['read'], null);
+Auth::resetPassword((int) $tfAdmin['id'], (int) $tfUser['id'], 'tf-pass-456');
+expect('admin password reset revokes tokens', ApiTokens::authenticate($withTok['secret']), null);
+
+$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+foreach (['/api/auth/2fa/setup', '/api/auth/2fa/enable', '/api/auth/2fa/disable', '/api/auth/2fa/recovery'] as $route) {
+    $chunk = substr($apiSource, (int) strpos($apiSource, "'{$route}'"), 160);
+    expectContains("2fa route {$route} checks csrf", $chunk, 'Auth::verifyCsrf();');
+}
+expectContains('token routes enforce scope', $apiSource, 'Auth::enforceScope($method, $uri);');
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$_SESSION = [];
+Database::pdo()->exec('DELETE FROM login_attempts');
+
 $hidden = PageRepository::create([
     'title' => 'Hidden',
     'slug' => 'hidden',

@@ -284,6 +284,7 @@ SQL);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
+        self::ensureAuthTables($pdo);
         Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
 
@@ -905,5 +906,36 @@ SQL);
             throw new RuntimeException('Database not connected');
         }
         return self::$pdo;
+    }
+
+    /**
+     * Two-factor columns, recovery codes and API tokens. Runs on every connect rather than as a
+     * user_version step, so it does not compete with other schema changes.
+     */
+    private static function ensureAuthTables(PDO $pdo): void
+    {
+        $have = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
+        foreach (
+            [
+                'totp_secret' => 'TEXT',
+                'totp_pending' => 'TEXT',
+                'totp_enabled_at' => 'TEXT',
+                'totp_last_step' => 'INTEGER NOT NULL DEFAULT 0',
+            ] as $column => $type
+        ) {
+            if (!in_array($column, $have, true)) {
+                $pdo->exec("ALTER TABLE users ADD COLUMN {$column} {$type}");
+            }
+        }
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at TEXT
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id)');
+        ApiTokens::ensureTable($pdo);
     }
 }
