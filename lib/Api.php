@@ -762,6 +762,41 @@ class Api
             Response::json($result);
         }
 
+        if ($uri === '/api/theme/export' && $method === 'GET') {
+            Auth::requireAdmin();
+            $parts = isset($_GET['parts']) && $_GET['parts'] !== '' ? explode(',', (string) $_GET['parts']) : null;
+            $pack = ThemePack::export($parts, trim((string) ($_GET['name'] ?? '')));
+            $slug = TemplateRepository::slug((string) $pack['name']) ?: 'theme';
+            http_response_code(200);
+            header('Content-Type: application/json; charset=utf-8');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: no-store');
+            header('Content-Disposition: attachment; filename="' . $slug . '.sneeze-theme.json"');
+            echo json_encode($pack, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        if ($uri === '/api/theme/import' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $apply = !empty($body['apply']);
+            try {
+                $result = ThemePack::import(
+                    is_array($body['pack'] ?? null) ? $body['pack'] : [],
+                    isset($body['parts']) && is_array($body['parts']) ? $body['parts'] : null,
+                    (string) ($body['mode'] ?? 'skip'),
+                    $apply
+                );
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage());
+            }
+            if ($apply) {
+                Auth::audit((int) $user['id'], 'import_theme', (string) count($result['plan']));
+            }
+            Response::json($result + ['contents' => ThemePack::contents(is_array($body['pack'] ?? null) ? $body['pack'] : [])]);
+        }
+
         if ($uri === '/api/backup' && $method === 'GET') {
             Auth::requireAdmin();
             Response::json([

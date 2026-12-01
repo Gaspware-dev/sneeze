@@ -3730,6 +3730,53 @@ expectContains('published anim js', $oHtml, 'IntersectionObserver');
 PageRepository::update((int) $home['id'], ['blocks' => $oStored['blocks']]);
 expect('options off, no preset css', str_contains((new Compiler())->compilePage((int) $home['id'], false), 'sz-bg-dark'), false);
 
+// Theme packs
+$tpTemplate = TemplateRepository::save(['name' => 'Pack tpl', 'slug' => 'pack-tpl', 'html' => '<main>{{slot:content}}</main>', 'css' => '.a{}', 'js' => '']);
+$tpBlock = BlockTypeRepository::save(['name' => 'Pack block', 'slug' => 'pack-block', 'schema' => ['fields' => []], 'html' => '<p>pack</p>']);
+DesignRepository::saveStylesheet(['name' => 'Pack css', 'css' => 'body{color:red}']);
+$tpPack = ThemePack::export(null, 'My Theme');
+expect('theme pack format', [$tpPack['format'], $tpPack['version'], $tpPack['name']], ['sneeze-theme', 1, 'My Theme']);
+expect('theme pack skips system blocks', [in_array('pack-block', array_column($tpPack['block_types'], 'slug'), true), in_array('hero', array_column($tpPack['block_types'], 'slug'), true)], [true, false]);
+expect('theme pack has template', in_array('pack-tpl', array_column($tpPack['templates'], 'slug'), true), true);
+expect('theme pack parts filter', array_keys(ThemePack::export(['tokens'])), ['format', 'version', 'name', 'sneeze', 'exported_at', 'tokens']);
+
+$tpRoundTrip = json_decode(json_encode($tpPack), true);
+$tpSkip = ThemePack::import($tpRoundTrip, ['templates', 'block_types', 'stylesheets'], 'skip', false);
+expect('theme dry run applied flag', $tpSkip['applied'], false);
+expect('theme skip plan', array_unique(array_column(array_filter($tpSkip['plan'], static fn ($r) => $r['name'] === 'Pack tpl'), 'action')), ['skip']);
+
+TemplateRepository::delete((int) $tpTemplate['id']);
+BlockTypeRepository::delete((int) $tpBlock['id']);
+ThemePack::import($tpRoundTrip, ['templates', 'block_types'], 'skip');
+$tpBack = Database::pdo()->query("SELECT html, css FROM templates WHERE slug = 'pack-tpl'")->fetch();
+expect('theme import restores template', $tpBack['css'], '.a{}');
+expect('theme import restores block', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'pack-block'")->fetchColumn(), 1);
+
+$tpRoundTrip['templates'] = [['name' => 'Pack tpl', 'slug' => 'pack-tpl', 'html' => '<main>new</main>', 'css' => '', 'js' => '']];
+ThemePack::import($tpRoundTrip, ['templates'], 'overwrite');
+expect('theme overwrite', (string) Database::pdo()->query("SELECT html FROM templates WHERE slug = 'pack-tpl'")->fetchColumn(), '<main>new</main>');
+ThemePack::import($tpRoundTrip, ['templates'], 'rename');
+expect('theme rename', (string) Database::pdo()->query("SELECT html FROM templates WHERE slug = 'pack-tpl-imported'")->fetchColumn(), '<main>new</main>');
+ThemePack::import($tpRoundTrip, ['stylesheets'], 'rename');
+expect('theme stylesheet copy', (int) Database::pdo()->query("SELECT COUNT(*) FROM stylesheets WHERE name = 'Pack css (imported)'")->fetchColumn(), 1);
+
+$tpTokens = DesignRepository::tokens();
+$tpOther = ['format' => 'sneeze-theme', 'version' => 1, 'tokens' => ['marker' => 'x'], 'chrome' => ['header_html' => '<header>H</header>', 'footer_html' => '<footer>F</footer>', 'layout' => ['header' => ['source' => 'html'], 'footer' => ['source' => 'html']]]];
+ThemePack::import($tpOther);
+expect('theme tokens replaced', DesignRepository::tokens(), ['marker' => 'x']);
+expect('theme chrome replaced', DesignRepository::effectiveChrome()['header_html'], '<header>H</header>');
+DesignRepository::saveTokens($tpTokens);
+
+foreach ([[], ['format' => 'other'], ['format' => 'sneeze-theme', 'version' => 9], ['format' => 'sneeze-theme', 'version' => 1, 'templates' => [['slug' => 'x']]]] as $i => $bad) {
+    $tpErr = '';
+    try {
+        ThemePack::import($bad);
+    } catch (InvalidArgumentException $e) {
+        $tpErr = $e->getMessage();
+    }
+    expect("theme rejects bad pack {$i}", $tpErr !== '', true);
+}
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

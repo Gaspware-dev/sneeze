@@ -694,6 +694,37 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
     </section>
+    <section class="card card--flat" id="theme-settings" style="margin-top:1.5rem">
+      <h3>Theme import &amp; export</h3>
+      <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
+      <div class="contact-form__field">
+        <label for="theme-name">Theme name</label>
+        <input type="text" id="theme-name" placeholder="My theme">
+      </div>
+      <div class="contact-form__actions">
+        <a class="btn btn--primary" id="theme-export" href="#" download>Export theme</a>
+      </div>
+      <h4 style="margin-top:1.5rem">Import a theme</h4>
+      <div class="contact-form__field">
+        <label for="theme-file">Theme file (.json)</label>
+        <input type="file" id="theme-file" accept=".json,application/json">
+      </div>
+      <div class="contact-form__field">
+        <label for="theme-mode">When a template, block type, stylesheet or script already exists</label>
+        <select id="theme-mode">
+          <option value="skip">Keep mine</option>
+          <option value="overwrite">Replace mine</option>
+          <option value="rename">Import as a copy</option>
+        </select>
+      </div>
+      <fieldset class="contact-form__field" id="theme-parts" hidden></fieldset>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-theme-preview">Preview</button>
+        <button type="button" class="btn btn--primary" id="btn-theme-import" disabled>Import theme</button>
+      </div>
+      <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
+      <ul id="theme-plan" style="padding-left:1.25rem"></ul>
+    </section>
     <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
