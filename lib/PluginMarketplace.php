@@ -33,7 +33,11 @@ class PluginMarketplace
     public static function registry(): array
     {
         $url = 'https://raw.githubusercontent.com/' . self::repo() . '/HEAD/' . self::REGISTRY_FILE;
-        $data = json_decode(GitHubUpdater::fetch($url, null), true);
+        $body = trim(GitHubUpdater::fetch($url, null));
+        if ($body === '' || $body === '{}' || $body === '[]') {
+            return [];
+        }
+        $data = json_decode($body, true);
         $rows = is_array($data) && is_array($data['plugins'] ?? null) ? $data['plugins'] : null;
         if ($rows === null) {
             throw new RuntimeException('The marketplace registry is not valid JSON');

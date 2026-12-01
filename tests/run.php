@@ -1990,6 +1990,10 @@ if (class_exists('ZipArchive')) {
         }
         throw new RuntimeException('Not found on GitHub');
     };
+    $mpFull = GitHubUpdater::$fetcher;
+    GitHubUpdater::$fetcher = static fn (string $url, ?string $saveTo): string => "\n";
+    expect('marketplace blank registry', PluginMarketplace::listing()['plugins'], []);
+    GitHubUpdater::$fetcher = $mpFull;
     $mpList = PluginMarketplace::listing();
     expect('marketplace skips invalid entries', array_column($mpList['plugins'], 'id'), ['note', 'example']);
     expect('marketplace note not installed', $mpList['plugins'][0]['installed'], false);
