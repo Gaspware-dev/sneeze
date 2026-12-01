@@ -56,7 +56,16 @@ class GitHubUpdater
 
     public static function validRepo(string $repo): bool
     {
-        return preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo) === 1;
+        if (preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#D', $repo) !== 1) {
+            return false;
+        }
+        // "." and ".." would walk the API or raw.githubusercontent.com path out of the repository.
+        foreach (explode('/', $repo) as $part) {
+            if (trim($part, '.') === '') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

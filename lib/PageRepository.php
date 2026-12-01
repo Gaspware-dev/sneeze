@@ -12,7 +12,35 @@ class PageRepository
     /** Pages that are not archived. Navigation, sitemap, and publish-all use this list. */
     public static function active(): array
     {
-        return self::queryPages("WHERE p.kind = 'page' AND p.archived_at IS NULL");
+        return self::$activeMemo ?? self::queryPages("WHERE p.kind = 'page' AND p.archived_at IS NULL");
+    }
+
+    /** The page list held for the length of one compile, so menus and site context share one query. */
+    private static ?array $activeMemo = null;
+    private static int $memoDepth = 0;
+
+    /**
+     * Run $run with active() answered from one query. Nested calls share the first snapshot.
+     * Nothing a compile does writes pages, so the list cannot go stale inside it.
+     *
+     * @template T
+     * @param callable(): T $run
+     * @return T
+     */
+    public static function withActiveMemo(callable $run): mixed
+    {
+        if (self::$memoDepth === 0) {
+            self::$activeMemo = self::queryPages("WHERE p.kind = 'page' AND p.archived_at IS NULL");
+        }
+        self::$memoDepth++;
+        try {
+            return $run();
+        } finally {
+            self::$memoDepth--;
+            if (self::$memoDepth === 0) {
+                self::$activeMemo = null;
+            }
+        }
     }
 
     private static function queryPages(string $where): array
@@ -733,6 +761,10 @@ class PageRepository
                 $allowed[$name] = ($kind === 'richtext' || $kind === 'textarea')
                     ? ($sanitizer ??= new Sanitizer())->clean(is_scalar($value) ? (string) $value : '')
                     : (is_scalar($value) ? (string) $value : '');
+            } elseif ($kind === 'url' || $kind === 'image') {
+                // Reaches href/src in block templates: refuse javascript: and other script-bearing schemes.
+                $text = is_scalar($value) ? (string) $value : '';
+                $allowed[$name] = Sanitizer::safeUrl($text, $kind === 'image') ? $text : '';
             } elseif ($kind === 'number') {
                 $allowed[$name] = is_numeric($value) ? (0 + $value) : 0;
             } else {

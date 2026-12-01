@@ -31,7 +31,7 @@ class Compiler
     {
         self::$compileDepth++;
         try {
-            return $run();
+            return PageRepository::withActiveMemo($run);
         } finally {
             self::$compileDepth--;
         }

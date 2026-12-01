@@ -61,12 +61,20 @@ class Sanitizer
                 $name = strtolower($attr->nodeName);
                 if (str_starts_with($name, 'on') || !in_array($name, self::ALLOWED_ATTRS, true)) {
                     $remove[] = $attr->nodeName;
+                } elseif (($name === 'href' || $name === 'src') && !self::safeUrl($attr->nodeValue ?? '', $name === 'src')) {
+                    $remove[] = $attr->nodeName;
+                } elseif ($name === 'style' && !self::safeStyle($attr->nodeValue ?? '')) {
+                    $remove[] = $attr->nodeName;
                 }
             }
             foreach ($remove as $name) {
                 if ($node instanceof DOMElement) {
                     $node->removeAttribute($name);
                 }
+            }
+            if ($node instanceof DOMElement && strtolower($node->getAttribute('target')) === '_blank') {
+                $rel = array_filter(preg_split('/\s+/', strtolower($node->getAttribute('rel'))) ?: []);
+                $node->setAttribute('rel', implode(' ', array_unique(array_merge($rel, ['noopener', 'noreferrer']))));
             }
         }
 
@@ -77,5 +85,40 @@ class Sanitizer
         foreach ($children as $child) {
             $this->cleanNode($child);
         }
+    }
+
+    /**
+     * A URL that is safe to put in href or src: http(s), mailto, tel, anchors, and relative or
+     * protocol-relative paths. javascript:, vbscript: and data: are refused (data:image/* only when $image).
+     * Browsers ignore tabs, newlines and control characters inside a scheme, so those are stripped before the check.
+     */
+    public static function safeUrl(string $url, bool $image = false): bool
+    {
+        $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $probe = preg_replace('/[\x00-\x20\x7f]+/', '', $url) ?? '';
+        if ($probe === '') {
+            return true;
+        }
+        if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $probe, $m) !== 1) {
+            return true;
+        }
+        $scheme = strtolower($m[1]);
+        if (in_array($scheme, ['http', 'https', 'mailto', 'tel'], true)) {
+            return true;
+        }
+        return $image && $scheme === 'data'
+            && preg_match('#^data:image/(png|jpe?g|gif|webp|avif);#i', $probe) === 1;
+    }
+
+    /** Inline style without anything that can load or run code. */
+    private static function safeStyle(string $style): bool
+    {
+        $probe = strtolower(preg_replace('~/\*.*?\*/|\s+|\\\\~s', '', $style) ?? '');
+        foreach (['expression(', 'javascript:', 'vbscript:', '@import', 'behavior:', '-moz-binding', 'url(', 'position:fixed'] as $bad) {
+            if (str_contains($probe, $bad)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

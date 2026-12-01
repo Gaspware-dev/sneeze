@@ -146,6 +146,10 @@ SQL);
         ) {
             return 'publish';
         }
+        // Reads that expose secrets or the whole site: the 'read' scope must not reach them.
+        if (preg_match('#^/api/(backup|settings|schedule|activity)(/|$)#', $uri) === 1) {
+            return 'admin';
+        }
         if ($uri === '/api/deploy' || str_starts_with($uri, '/api/deploy/')) {
             return 'admin';
         }

@@ -54,6 +54,12 @@ Requirements::check();
 Database::connect(Config::dataDir());
 Auth::startSession($installDir);
 
+// The studio is never meant to be framed by another site, and its responses are not for sniffing.
+header('X-Frame-Options: SAMEORIGIN');
+header("Content-Security-Policy: frame-ancestors 'self'");
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+
 if (Config::isSetupComplete()) {
     Plugins::boot();
 }

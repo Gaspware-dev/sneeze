@@ -13,6 +13,11 @@ class Forms
     public const MAX_FIELDS = 40;
     public const MAX_VALUE = 5000;
     public const RATE_LIMIT = 5;
+    /** Submissions per minute across all visitors, so many addresses cannot flood the table or the inbox. */
+    public const GLOBAL_RATE_LIMIT = 60;
+    public const MAX_TOTAL = 20000;
+    /** Newest submissions kept; older ones are dropped as new ones arrive. */
+    public const MAX_ROWS = 10000;
 
     public static function ensureTable(PDO $pdo): void
     {
@@ -108,6 +113,11 @@ SQL);
             return ['status' => 429, 'body' => ['error' => 'Too many submissions. Try again in a minute.']];
         }
 
+        $all = Database::pdo()->query("SELECT COUNT(*) FROM form_submissions WHERE created_at > datetime('now', '-60 seconds')");
+        if ((int) $all->fetchColumn() >= self::GLOBAL_RATE_LIMIT) {
+            return ['status' => 429, 'body' => ['error' => 'The form is busy. Try again in a minute.']];
+        }
+
         $provider = $settings['captcha_provider'];
         if ($provider !== 'none' && isset(FormBlock::CAPTCHA[$provider]) && $settings['captcha_secret'] !== '') {
             $token = (string) ($post[FormBlock::CAPTCHA[$provider]['field']] ?? '');
@@ -128,6 +138,9 @@ SQL);
             }
             $fields[substr($key, 0, 60)] = mb_substr(trim((string) $value), 0, self::MAX_VALUE);
         }
+        if (strlen(implode('', $fields)) > self::MAX_TOTAL) {
+            return ['status' => 413, 'body' => ['error' => 'The message is too long.']];
+        }
         if (implode('', $fields) === '') {
             return ['status' => 422, 'body' => ['error' => 'The form is empty.']];
         }
@@ -138,10 +151,11 @@ SQL);
             return ['status' => 422, 'body' => ['error' => 'Your message could not be sent.']];
         }
 
-        $page = substr(filter_var($referer, FILTER_VALIDATE_URL) ? $referer : '', 0, 500);
+        $page = substr(preg_match('#^https?://#i', $referer) === 1 && filter_var($referer, FILTER_VALIDATE_URL) ? $referer : '', 0, 500);
         Database::pdo()->prepare('INSERT INTO form_submissions (form_id, page_url, data_json, ip_hash) VALUES (?, ?, ?, ?)')
             ->execute([$formId, $page, Json::encode($fields), $ipHash]);
 
+        Database::pdo()->exec('DELETE FROM form_submissions WHERE id <= (SELECT MAX(id) FROM form_submissions) - ' . self::MAX_ROWS);
         self::notify($settings['notify_email'], $formId, $page, $fields);
         return ['status' => 200, 'body' => ['ok' => true]];
     }
