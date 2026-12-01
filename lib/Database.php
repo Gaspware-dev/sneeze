@@ -284,6 +284,7 @@ SQL);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
+        ActivityLog::ensureColumns($pdo);
         Forms::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();

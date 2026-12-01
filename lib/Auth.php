@@ -126,6 +126,7 @@ class Auth
 
         if (!$row || !password_verify($password, $row['password_hash'])) {
             self::recordFailedAttempt($ip);
+            ActivityLog::record($row ? (int) $row['id'] : 0, 'login_failed', $row ? null : substr(trim($username), 0, 60), [], $ip);
             Response::error('Invalid username or password', 401);
         }
 
@@ -281,12 +282,12 @@ class Auth
         return hash('sha256', $hash);
     }
 
-    public static function audit(int $userId, string $action, ?string $targetPath = null): void
+    /**
+     * @param array<string, mixed> $details Optional facts for the activity log (before/after values, counts).
+     */
+    public static function audit(int $userId, string $action, ?string $targetPath = null, array $details = []): void
     {
-        $stmt = Database::pdo()->prepare(
-            'INSERT INTO audit_log (user_id, action, target_path, ip) VALUES (?, ?, ?, ?)'
-        );
-        $stmt->execute([$userId, $action, $targetPath, self::clientIp()]);
+        ActivityLog::record($userId, $action, $targetPath, $details, self::clientIp());
     }
 
     private static function clientIp(): string

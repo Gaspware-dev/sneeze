@@ -5,6 +5,7 @@ import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindActivity, loadActivity } from './activity.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
@@ -2589,6 +2590,7 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindActivity();
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
@@ -2680,6 +2682,7 @@ async function loadSettings() {
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();
+  loadActivity();
   loadSchedule();
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));

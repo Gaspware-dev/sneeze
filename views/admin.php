@@ -629,6 +629,38 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
     </section>
+    <section class="card card--flat admin-only hidden" id="activity-settings" style="margin-top:1.5rem">
+      <h3>Activity</h3>
+      <p class="muted">Who changed what, and when: page edits, publishing, media, design, settings, plugins, users and sign-ins. Plugins can add their own entries.</p>
+      <div class="activity__filters">
+        <div class="contact-form__field">
+          <label for="activity-user">User</label>
+          <select id="activity-user"><option value="">Everyone</option></select>
+        </div>
+        <div class="contact-form__field">
+          <label for="activity-category">Area</label>
+          <select id="activity-category"><option value="">All areas</option></select>
+        </div>
+        <div class="contact-form__field">
+          <label for="activity-from">From</label>
+          <input type="date" id="activity-from">
+        </div>
+        <div class="contact-form__field">
+          <label for="activity-to">To</label>
+          <input type="date" id="activity-to">
+        </div>
+        <div class="contact-form__field activity__search">
+          <label for="activity-q">Search</label>
+          <input type="search" id="activity-q" placeholder="Page, file, plugin or action">
+        </div>
+      </div>
+      <div class="contact-form__actions">
+        <a class="btn btn--ghost" id="activity-export" href="#" download>Export CSV</a>
+      </div>
+      <p class="muted" id="activity-count" role="status" aria-live="polite"></p>
+      <ul class="activity__list" id="activity-list"></ul>
+      <button type="button" class="btn btn--ghost hidden" id="activity-more">Show more</button>
+    </section>
     <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
