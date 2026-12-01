@@ -5247,6 +5247,126 @@ expectContains('palette binds plugin shortcuts', (string) file_get_contents(__DI
 $clientNames = array_column(PluginClient::reference(), 'name');
 expect('client reference lists editors', in_array('sneeze.editors.richText', $clientNames, true) && in_array('sneeze.studio.setFocusMode', $clientNames, true), true);
 
+// People
+$gWriter = Auth::createUser('g-writer', 'writer-pass-1', 'editor');
+$gBoss = Auth::createUser('g-boss', 'boss-pass-123', 'admin');
+$gPic = $tApi->importMediaBytes('avatar.jpg', $eJpg . "\2");
+$gDoc = $tApi->importMediaBytes('doc.pdf', "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+$gList = $tApi->users();
+expect('users lists studio users', in_array('g-writer', array_column($gList, 'username'), true), true);
+$gOne = $tApi->userProfile((int) $gWriter['id']);
+expect('profile falls back to the username', [$gOne['display_name'], $gOne['has_display_name'], $gOne['bio'], $gOne['avatar_media_id'], $gOne['links']], ['g-writer', false, '', null, []]);
+expect('profile never carries secrets', array_intersect(array_keys($gOne), ['password_hash', 'totp_secret', 'totp_pending']), []);
+UserProfiles::save((int) $gWriter['id'], [
+    'display_name' => '  Ada   Writer ', 'bio' => 'Writes things.', 'avatar_media_id' => $gPic['id'],
+    'links' => [['label' => 'Mastodon', 'url' => 'https://example.social/@ada'], ['label' => '', 'url' => 'https://ada.example/'], ['url' => '']],
+]);
+$gSaved = $tApi->userProfile((int) $gWriter['id']);
+expect('profile saves name, bio and avatar', [$gSaved['display_name'], $gSaved['bio'], $gSaved['avatar_media_id']], ['Ada Writer', 'Writes things.', $gPic['id']]);
+expect('profile links are cleaned', $gSaved['links'], [['label' => 'Mastodon', 'url' => 'https://example.social/@ada'], ['label' => 'ada.example', 'url' => 'https://ada.example/']]);
+expect('users filter by ids', array_column($tApi->users(['ids' => [(int) $gWriter['id']]]), 'username'), ['g-writer']);
+expect('users filter by role', in_array('g-writer', array_column($tApi->users(['role' => 'admin']), 'username'), true), false);
+foreach ([
+    'javascript link' => [['links' => [['label' => 'x', 'url' => 'javascript:alert(1)']]], 'http or https'],
+    'avatar must be an image' => [['avatar_media_id' => $gDoc['id']], 'has to be an image'],
+    'long name' => [['display_name' => str_repeat('a', 81)], '80 characters'],
+    'unknown user' => [[], 'User not found'],
+] as $label => [$data, $needle]) {
+    try {
+        UserProfiles::save($label === 'unknown user' ? 99999 : (int) $gWriter['id'], $data);
+        expect('profile ' . $label . ' rejected', false, true);
+    } catch (PluginException $e) {
+        expectContains('profile ' . $label . ' rejected', $e->getMessage(), $needle);
+    }
+}
+UserProfiles::save((int) $gWriter['id'], ['avatar_media_id' => null]);
+expect('avatar can be cleared', $tApi->userProfile((int) $gWriter['id'])['avatar_media_id'], null);
+
+$tApi->userField(['key' => 'mastodon', 'label' => 'Mastodon', 'type' => 'url']);
+$tApi->userField(['key' => 'beat', 'label' => 'Beat', 'type' => 'select', 'options' => ['news', 'sport']]);
+expect('declared user fields are listed', array_column(UserProfiles::declaredList(), 'key'), ['mastodon', 'beat']);
+UserProfiles::save((int) $gWriter['id'], ['meta' => ['tissue2' => ['mastodon' => 'https://example.social/@ada', 'beat' => 'sport', 'ghost' => 'x'], 'other' => ['mastodon' => 'x']]]);
+expect('declared user fields are saved', $tApi->userMeta((int) $gWriter['id']), ['beat' => 'sport', 'mastodon' => 'https://example.social/@ada']);
+expect('users carries plugin meta', $tApi->userProfile((int) $gWriter['id'])['meta']['tissue2']['beat'] ?? '', 'sport');
+try {
+    UserProfiles::save((int) $gWriter['id'], ['meta' => ['tissue2' => ['beat' => 'weather']]]);
+    expect('select user field is checked', false, true);
+} catch (PluginException $e) {
+    expectContains('select user field is checked', $e->getMessage(), 'one of the options');
+}
+$tApi->setUserMeta((int) $gWriter['id'], 'twitter_card', ['a' => 1]);
+expect('setUserMeta stores any key', $tApi->userMeta((int) $gWriter['id'])['twitter_card'], ['a' => 1]);
+$tApi->setUserMeta((int) $gWriter['id'], 'twitter_card', null);
+expect('setUserMeta null removes', array_key_exists('twitter_card', $tApi->userMeta((int) $gWriter['id'])), false);
+foreach (['Bad Key', ''] as $badKey) {
+    try {
+        $tApi->setUserMeta((int) $gWriter['id'], $badKey, 1);
+        expect('setUserMeta rejects key "' . $badKey . '"', false, true);
+    } catch (PluginException $e) {
+        expectContains('setUserMeta rejects key "' . $badKey . '"', $e->getMessage(), 'invalid');
+    }
+}
+UserProfiles::forget('tissue2');
+expect('forgotten user fields are no longer accepted', UserProfiles::declaredList(), []);
+
+// Permissions
+$tApi->permission('tissue2.publish', ['admin'], 'Publish posts');
+$tApi->permission('tissue2.draft', ['admin', 'editor'], 'Write drafts');
+expect('editor lacks an admin-only permission', $tApi->can('tissue2.publish', (int) $gWriter['id']), false);
+expect('editor has a role-default permission', $tApi->can('tissue2.draft', (int) $gWriter['id']), true);
+expect('admin has everything', [$tApi->can('tissue2.publish', (int) $gBoss['id']), $tApi->can('nobody.declared', (int) $gBoss['id'])], [true, true]);
+expect('an undeclared permission is admin only', $tApi->can('nobody.declared', (int) $gWriter['id']), false);
+expect('unknown user has nothing', $tApi->can('tissue2.draft', 99999), false);
+$tApi->setUserPermission((int) $gWriter['id'], 'tissue2.publish', true);
+expect('a grant gives one person the permission', $tApi->can('tissue2.publish', (int) $gWriter['id']), true);
+$tApi->setUserPermission((int) $gWriter['id'], 'tissue2.draft', false);
+expect('a refusal takes it from one person', $tApi->can('tissue2.draft', (int) $gWriter['id']), false);
+$tApi->setUserPermission((int) $gBoss['id'], 'tissue2.publish', false);
+expect('an admin cannot be locked out', $tApi->can('tissue2.publish', (int) $gBoss['id']), true);
+expect('userPermissions lists every declared permission', $tApi->userPermissions((int) $gWriter['id']), ['tissue2.publish' => true, 'tissue2.draft' => false]);
+$tApi->setUserPermission((int) $gWriter['id'], 'tissue2.publish', null);
+$tApi->setUserPermission((int) $gWriter['id'], 'tissue2.draft', null);
+expect('null returns to the role default', [$tApi->can('tissue2.publish', (int) $gWriter['id']), $tApi->can('tissue2.draft', (int) $gWriter['id'])], [false, true]);
+foreach ([
+    'name must start with the plugin id' => fn () => $tApi->permission('cms.publish'),
+    'permission needs a dot' => fn () => $tApi->permission('tissue2'),
+    'only own permissions can be set' => fn () => $tApi->setUserPermission((int) $gWriter['id'], 'cms.publish', true),
+    'unknown user' => fn () => $tApi->setUserPermission(99999, 'tissue2.draft', true),
+] as $label => $call) {
+    try {
+        $call();
+        expect('permission ' . $label, false, true);
+    } catch (PluginException $e) {
+        expect('permission ' . $label, true, true);
+    }
+}
+$_SESSION = [];
+expect('can() with nobody signed in is false', $tApi->can('tissue2.draft'), false);
+Auth::login('g-writer', 'writer-pass-1');
+expect('can() uses the signed-in user', [$tApi->can('tissue2.draft'), $tApi->can('tissue2.publish')], [true, false]);
+expect('user() carries the display name', $tApi->user()['display_name'] ?? '', 'Ada Writer');
+try {
+    $tApi->setUserPermission((int) $gWriter['id'], 'tissue2.publish', true);
+    expect('an editor cannot change permissions', false, true);
+} catch (PluginException $e) {
+    expectContains('an editor cannot change permissions', $e->getMessage(), 'Only an admin');
+}
+$_SESSION = [];
+Auth::createUser('g-gone', 'gone-pass-123', 'editor');
+$goneId = (int) Database::pdo()->query("SELECT id FROM users WHERE username = 'g-gone'")->fetchColumn();
+$tApi->setUserMeta($goneId, 'note', 'x');
+Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
+expect('user meta goes with the user', (int) Database::pdo()->query('SELECT COUNT(*) FROM user_meta WHERE user_id = ' . $goneId)->fetchColumn(), 0);
+UserPermissions::forget('tissue2');
+expect('forgotten permissions are gone', UserPermissions::declared(), []);
+$apiSrc = (string) file_get_contents(__DIR__ . '/../lib/Api.php');
+foreach (["'/api/auth/profile'", "/profile\$#", "/permissions\$#"] as $route) {
+    expectContains('route ' . $route, $apiSrc, $route);
+}
+expectContains('profile dialog is bound', (string) file_get_contents(__DIR__ . '/../assets/js/admin.js'), 'bindProfile(toast');
+expectContains('bridge exposes can()', (string) file_get_contents(__DIR__ . '/../assets/js/plugins.js'), 'can(permission)');
+expectContains('profile dialog is in the page', (string) file_get_contents(__DIR__ . '/../views/admin.php'), 'id="modal-profile"');
+
 // Background jobs
 $jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);
 $jobLog = [];

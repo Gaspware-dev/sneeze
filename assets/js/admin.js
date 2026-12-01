@@ -20,6 +20,7 @@ import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
+import { bindProfile } from './profile.js';
 import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { parseRoute, writeRoute } from './routes.js';
@@ -555,6 +556,10 @@ function switchWorkspace(name, sub = null, { push = true } = {}) {
 function pluginHost() {
   return {
     isAdmin: isAdmin(),
+    currentUser: () => (state.user
+      ? { id: state.user.id, username: state.user.username, role: state.user.role, display_name: state.user.display_name || state.user.username }
+      : null),
+    can: (permission) => state.user?.role === 'admin' || state.user?.permissions?.[String(permission)] === true,
     getState: () => ({
       page: state.page,
       selectedId: state.selectedId,
@@ -842,6 +847,7 @@ function paletteCommands() {
     ['Page history', 'btn-history', 'versions rollback revisions'],
     ['Archive page', 'btn-archive-page', ''],
     ['Import HTML', 'btn-import-html', ''],
+    ['Profile', 'btn-profile', 'display name bio avatar author links'],
     ['Security', 'btn-security', 'two-factor 2fa password tokens'],
     ['Change password', 'btn-change-password', ''],
   ];
@@ -3568,6 +3574,16 @@ function openResetPassword(user) {
 function bindUsers() {
   bindPasswordForms();
   bindSecurity(toast);
+  bindProfile(toast, {
+    pickImage: () => media.pick({ type: 'image' }),
+    onSaved: (profile) => {
+      if (state.user) {
+        state.user.display_name = profile.display_name;
+      }
+      const label = document.getElementById('user-label');
+      if (label) label.textContent = profile.display_name;
+    },
+  });
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {

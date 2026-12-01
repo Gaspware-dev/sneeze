@@ -135,6 +135,12 @@ function studioBridge(host) {
     setField(blockId, key, value, options) {
       return host.patchBlockData(blockId, { [String(key)]: value }, options);
     },
+    user() {
+      return host.currentUser();
+    },
+    can(permission) {
+      return !!host.can(permission);
+    },
     on(event, fn) {
       const set = studioListeners[event];
       if (!set || typeof fn !== 'function') return () => {};
