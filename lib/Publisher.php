@@ -25,6 +25,7 @@ class Publisher
         if (($page['archived_at'] ?? null) !== null) {
             Response::error('Restore this page before publishing');
         }
+        Collaboration::assertCanPublish($pageId, $userId);
         $result = $this->publishPageWithoutFeeds($pageId, $userId, $oldSlugAction);
         $this->writeSitemap('page');
         $deploy = $this->finishPublish('page', $userId, [$pageId]);

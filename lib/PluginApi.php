@@ -26,7 +26,8 @@ class PluginApi
      * readSiteFile, removeSiteFile, audit, studioUrl and the oldSlugAction argument of publish().
      * API 4 added deployTarget() and the deploy capability.
      * API 5 added listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks,
-     * the activity() reader and a details argument on audit().
+     * the activity() reader and a details argument on audit(), plus the comment and review hooks and
+     * comments(), review(), editors() and addComment().
      */
     public const VERSION = 5;
 
@@ -135,6 +136,10 @@ class PluginApi
             self::method('site.read', 'mediaFolders', 'Every media folder with id, name, parent_id, path ("Photos / 2026"), depth, and its direct item count, sorted by path.', '', 'list', 'site.read'),
             self::method('site.read', 'mediaTags', 'Every media tag in use with how many items carry it, most used first.', '', 'list<{tag: string, count: int}>', 'site.read'),
             self::method('site.read', 'mediaUsage', 'Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it).', 'id: int', 'list', 'site.read'),
+            self::method('site.read', 'comments', 'Comment threads on a page, oldest first, with replies nested under each. Each comment has id, block_id (null for the whole page), block_label, block_exists, parent_id, user_id, username, body, resolved_at, created_at. Pass includeResolved false for open threads only.', 'pageId: int, includeResolved?: bool', 'list', 'site.read'),
+            self::method('site.read', 'review', 'Review state of a page when review before publishing is on: required, approved, can_publish, and review (the latest request or decision with state, notes, requester and reviewer, and current: whether it was given on the draft as it is now). Same payload as GET /api/pages/{id}/review.', 'pageId: int', 'array', 'site.read'),
+            self::method('site.read', 'editors', 'Other people with a page open in the studio right now: user_id, username, since, last_seen.', 'pageId: int', 'list', 'site.read'),
+            self::method('site.write', 'addComment', 'Comment on a page as the signed-in user. blockId pins it to one block of the page; parentId replies to a comment. Runs comment.created.', 'pageId: int, body: string, blockId?: int|null, parentId?: int|null', 'array', 'site.write'),
             self::method('site.read', 'user', 'The signed-in user (id, username, role), or null.', '', 'array|null', 'site.read'),
             self::method('site.read', 'preview', 'Preview HTML for a page. draft uses the same keys as POST /api/pages/{id}/preview, including blocks and template. Includes preview chrome and is not minified.', 'pageId: int, draft?: array|null', 'string', 'site.read'),
             self::method('site.write', 'createPage', 'Create a page. Same fields as POST /api/pages.', 'data: array', 'array', 'site.write'),
@@ -654,6 +659,40 @@ class PluginApi
     {
         $this->requireCapability('site.read');
         return MediaStore::usage($id);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function comments(int $pageId, bool $includeResolved = true): array
+    {
+        $this->requireCapability('site.read');
+        return Collaboration::comments($pageId, $includeResolved);
+    }
+
+    /** @return array<string, mixed> */
+    public function review(int $pageId): array
+    {
+        $this->requireCapability('site.read');
+        $user = Auth::user() ?? ['id' => 0, 'role' => 'editor'];
+        return Collaboration::reviewStatus($pageId, $user);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function editors(int $pageId): array
+    {
+        $this->requireCapability('site.read');
+        $user = Auth::user();
+        return Collaboration::editors($pageId, $user ? (int) $user['id'] : null);
+    }
+
+    /** @return array<string, mixed> */
+    public function addComment(int $pageId, string $body, ?int $blockId = null, ?int $parentId = null): array
+    {
+        $this->requireCapability('site.write');
+        $user = Auth::user();
+        if (!$user) {
+            throw new PluginException('addComment() needs a signed-in user');
+        }
+        return Collaboration::addComment($pageId, (int) $user['id'], $body, $blockId, $parentId);
     }
 
     /**

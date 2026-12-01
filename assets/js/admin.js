@@ -8,6 +8,7 @@ import {
   GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
   bindGlobalBanner, showGlobalBanner,
 } from './globals.js';
+import { createCollab } from './collab.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
@@ -108,10 +109,10 @@ function syncPageActions() {
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
-  publishBtn.disabled = archived;
+  publishBtn.disabled = archived || collab.publishBlocked();
   const isGlobal = page?.kind === 'global';
   publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
-  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : '';
+  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : collab.publishHint();
   if (isGlobal) {
     archiveBtn.disabled = true;
     deleteBtn.disabled = true;
@@ -171,6 +172,7 @@ async function init() {
     bindStudio();
     bindGlobals();
     bindDrawerTabs();
+    collab.bind({ flush: () => saveDraft(true) });
     bindShortcuts();
     brand.bind();
     brand.load().catch((err) => showStatus(toast, err.message, true));
@@ -205,6 +207,29 @@ async function init() {
     window.location.href = apiUrl('login');
   }
 }
+
+const collab = createCollab({
+  api,
+  toast,
+  showStatus,
+  getPage: () => state.page,
+  getUser: () => state.user,
+  hasBlock: (id) => Boolean(findBlock(id)),
+  selectBlock: (id) => {
+    showDrawer('outline');
+    selectBlock(id);
+  },
+  getSelection: () => {
+    const node = state.selectedId ? findBlock(state.selectedId) : null;
+    if (!node) return null;
+    const type = state.blockTypes.find((t) => Number(t.id) === Number(node.block_type_id));
+    return { id: Number(node.id), label: type?.name || 'Block' };
+  },
+  showDrawer,
+  openPage: (id) => openPage(id),
+  reloadPage: () => openPage(state.page.id),
+  onReviewChange: () => syncPageActions(),
+});
 
 const brand = createBrand({
   api,
@@ -978,6 +1003,7 @@ async function openPage(id, { silent = false } = {}) {
   if (state.page.kind !== 'global') state.returnPageId = null;
   state.refKey = refKey(state.page.blocks);
   syncPageActions();
+  collab.pageOpened(state.page);
   syncGlobalBanner();
   renderGlobals();
   renderPalette();
@@ -1471,6 +1497,7 @@ function selectBlock(id) {
   renderWrite();
   const frame = document.getElementById('preview-frame');
   frame.contentWindow?.postMessage({ type: 'sneeze:highlight', id: String(id) }, '*');
+  collab.selectionChanged();
   emitStudio('selection', { id, block: findBlock(id) });
 }
 
@@ -1904,6 +1931,7 @@ async function saveDraft(silent) {
       state.refKey = key;
       await loadGlobals().catch(() => {});
     }
+    collab.noteSaved(state.page);
     emitStudio('saved', state.page);
     if (!silent) showStatus(toast, 'Draft saved');
   } catch (e) {
@@ -3389,6 +3417,7 @@ function bindSettings() {
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
           studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
+          review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
@@ -3399,6 +3428,7 @@ function bindSettings() {
       if (data.settings?.version) {
         document.getElementById('settings-version').textContent = `Sneeze v${data.settings.version}`;
       }
+      if (state.page) collab.pageOpened(state.page);
       showStatus(toast, 'Settings saved');
     } catch (err) {
       showStatus(toast, err.message, true);
@@ -3503,6 +3533,7 @@ async function loadSettings() {
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
   document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
+  document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
