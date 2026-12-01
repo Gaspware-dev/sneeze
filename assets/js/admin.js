@@ -1,4 +1,6 @@
 import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
+import { toast as pushToast, undoable, flushUndoables } from './toasts.js';
+import { createNotifications } from './notifications.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens, activeFieldSelection, replaceActiveSelection } from './fields.js';
 import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldAction } from './plugins.js';
 import { renderPageFields } from './page-fields.js';
@@ -58,6 +60,7 @@ const state = {
   tempId: -1,
   device: 'desktop',
   checkpoints: [],
+  pendingDeletes: new Set(),
   undoStack: [],
   redoStack: [],
   baseline: '',
@@ -68,6 +71,7 @@ const state = {
   design: { tokens: {}, stylesheets: [], scripts: [], chrome: { header_html: '', footer_html: '' } },
 };
 
+let notifications = null;
 const toast = document.getElementById('global-status');
 const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
 
@@ -124,8 +128,69 @@ function findBlock(id) {
   return locate(state.page.blocks || [], id)?.node || null;
 }
 
+const SAVE_STATES = {
+  Unsaved: ['unsaved', 'Unsaved changes'],
+  'Saving…': ['saving', 'Saving…'],
+  'Save failed': ['error', 'Save failed. Click to retry'],
+};
+const saveInfo = { savedAt: 0, ticker: null };
+
+function savedLabel() {
+  const s = Math.round((Date.now() - saveInfo.savedAt) / 1000);
+  if (s < 45) return 'Saved just now';
+  if (s < 3600) return `Saved ${Math.max(1, Math.round(s / 60))} min ago`;
+  return `Saved ${Math.round(s / 3600)} h ago`;
+}
+
+/** The indicator in the header: Unsaved changes, Saving…, Saved <when>, or Save failed (click to retry). */
 function setSaveState(text) {
-  document.getElementById('save-state').textContent = text;
+  const node = document.getElementById('save-state');
+  clearInterval(saveInfo.ticker);
+  const known = SAVE_STATES[text];
+  if (known) {
+    node.dataset.state = known[0];
+    node.textContent = known[1];
+  } else if (text === 'Saved') {
+    saveInfo.savedAt = Date.now();
+    node.dataset.state = 'saved';
+    node.textContent = savedLabel();
+    saveInfo.ticker = setInterval(() => {
+      if (node.dataset.state === 'saved') node.textContent = savedLabel();
+    }, 30000);
+  } else {
+    node.dataset.state = 'idle';
+    node.textContent = text;
+  }
+  node.disabled = node.dataset.state !== 'error';
+}
+
+/** Wait for a save in flight, then save what is left. Resolves true when nothing is unsaved. */
+async function flushSave() {
+  clearTimeout(state.saveTimer);
+  for (let i = 0; i < 100 && state.saving; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (state.dirty) await saveDraft(true);
+  return !state.dirty && !state.saving;
+}
+
+/** Ask the browser to confirm before the tab closes or navigates away with unsaved or in-flight edits. */
+function bindSaveGuard() {
+  window.addEventListener('beforeunload', (event) => {
+    if (!state.page || (!state.dirty && !state.saving)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  // Saving is debounced; a hidden tab (switching away, closing on mobile) may never fire beforeunload.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.dirty && !state.saving) saveDraft(true);
+  });
+  window.addEventListener('online', () => {
+    if (state.dirty && !state.saving) saveDraft(true);
+  });
+  document.getElementById('save-state').addEventListener('click', () => {
+    if (state.dirty) saveDraft(false);
+  });
 }
 
 function isHomePage(page) {
@@ -212,6 +277,12 @@ async function init() {
       document.querySelectorAll('.admin-only').forEach((el) => el.classList.remove('hidden'));
     }
     bindShell();
+    bindSaveGuard();
+    notifications = createNotifications({
+      api,
+      toast: pushToast,
+      navigate: (path) => applyRoute(parseRoute(apiUrl(path)), true).catch((error) => showStatus(toast, error.message, true)),
+    });
     bindStudio();
     bindGlobals();
     bindDrawerTabs();
@@ -365,6 +436,7 @@ function bindShell() {
   });
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
+    if (!(await flushSave()) && !window.confirm('Your latest changes could not be saved. Sign out anyway?')) return;
     await api('api/auth/logout', { method: 'POST' });
     window.location.href = apiUrl('login');
   });
@@ -399,6 +471,7 @@ function bindShell() {
 
   document.getElementById('new-page-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    await flushUndoables(); // a page deleted a moment ago must be gone before its address is reused
     const page = (await api('api/pages', {
       method: 'POST',
       body: JSON.stringify({
@@ -1111,7 +1184,7 @@ function renderPageAssetExcludes() {
 
 async function loadPages() {
   const data = await api('api/pages');
-  state.pages = data.pages;
+  state.pages = data.pages.filter((page) => !state.pendingDeletes.has(page.id));
   const select = document.getElementById('page-select');
   select.innerHTML = '';
   const addGroup = (label, pages) => {
@@ -2423,7 +2496,6 @@ async function archiveOrRestorePage() {
     }
     return;
   }
-  if (!window.confirm(`Archive ${page.title}? The live HTML file will be removed. You can restore it later.`)) return;
   try {
     if (state.dirty) {
       await saveDraft(true);
@@ -2434,7 +2506,21 @@ async function archiveOrRestorePage() {
     state.dirty = false;
     await loadPages();
     await openNextActive(leftId);
-    showStatus(toast, 'Page archived');
+    pushToast(`Archived ${page.title}. Its live page is removed.`, {
+      undo: () => undoArchive(page),
+    });
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+/** Put an archived page back as a draft and open it again. */
+async function undoArchive(page) {
+  try {
+    await api(`api/pages/${page.id}/restore`, { method: 'POST' });
+    await loadPages();
+    await openPage(page.id);
+    showStatus(toast, `${page.title} is back as a draft`);
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -2444,6 +2530,7 @@ async function duplicateCurrentPage() {
   const page = state.page;
   if (!page) return;
   try {
+    await flushUndoables();
     if (state.dirty) {
       await saveDraft(true);
       if (state.dirty) return;
@@ -2460,15 +2547,37 @@ async function duplicateCurrentPage() {
 async function deleteCurrentPage() {
   const page = state.page;
   if (!page || isHomePage(page) || !isAdmin()) return;
-  if (!window.confirm(`Delete ${page.title} permanently? This cannot be undone.`)) return;
   try {
-    await api(`api/pages/${page.id}`, { method: 'DELETE' });
+    // Save first, so Undo brings back the page as it was a moment ago.
+    if (state.dirty && !(await flushSave())) return;
     const leftId = page.id;
     state.dirty = false;
     state.page = null;
+    // The page disappears now; the server delete runs when the Undo toast closes.
+    state.pendingDeletes.add(leftId);
     await loadPages();
     await openNextActive(leftId);
-    showStatus(toast, 'Page deleted');
+    undoable({
+      message: `Deleted ${page.title}`,
+      commit: async () => {
+        try {
+          await api(`api/pages/${leftId}`, { method: 'DELETE', keepalive: true });
+        } finally {
+          state.pendingDeletes.delete(leftId);
+        }
+        notifications?.refresh();
+      },
+      onUndo: async () => {
+        state.pendingDeletes.delete(leftId);
+        await loadPages();
+        await openPage(leftId);
+        showStatus(toast, `${page.title} is back`);
+      },
+      onError: async (error) => {
+        await loadPages();
+        showStatus(toast, `${page.title} could not be deleted: ${error.message}`, true);
+      },
+    });
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -2601,6 +2710,7 @@ async function publishPage() {
     emitStudio('publish', { page: state.page, path: data.path, url: data.url });
   } catch (e) {
     showStatus(toast, e.message, true);
+    notifications?.refresh();
   }
 }
 

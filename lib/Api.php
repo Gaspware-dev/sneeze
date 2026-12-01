@@ -410,7 +410,13 @@ class Api
         if (preg_match('#^/api/pages/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $oldSlugAction = Publisher::oldSlugAction(self::jsonBody()['old_slug_action'] ?? null);
-            Response::json((new Publisher())->publishPage((int) $m[1], (int) $user['id'], $oldSlugAction));
+            try {
+                $published = (new Publisher())->publishPage((int) $m[1], (int) $user['id'], $oldSlugAction);
+            } catch (Throwable $e) {
+                self::publishFailed($e, (int) $user['id'], (int) $m[1]);
+                throw $e;
+            }
+            Response::json($published);
         }
 
         if (preg_match('#^/api/pages/(\d+)/revisions$#', $uri, $m) && $method === 'GET') {
@@ -566,7 +572,13 @@ class Api
         if ($uri === '/api/publish-all' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json((new Publisher())->publishAll((int) $user['id']));
+            try {
+                $published = (new Publisher())->publishAll((int) $user['id']);
+            } catch (Throwable $e) {
+                self::publishFailed($e, (int) $user['id']);
+                throw $e;
+            }
+            Response::json($published);
         }
 
         if ($uri === '/api/templates' && $method === 'GET') {
@@ -902,6 +914,10 @@ class Api
             self::handleRedirects($method, $uri, $user);
         }
 
+        if ($uri === '/api/notifications' || str_starts_with($uri, '/api/notifications/')) {
+            self::handleNotifications($method, $uri, $user);
+        }
+
         if ($uri === '/api/deploy' || str_starts_with($uri, '/api/deploy/')) {
             self::handleDeploy($method, $uri, $user);
         }
@@ -1228,6 +1244,57 @@ class Api
             ApiTokens::revoke($token['id']);
             Auth::audit($uid, 'revoke_api_token', $token['name'] . ' (' . $token['username'] . ')');
             Response::json(['ok' => true]);
+        }
+        Response::error('Not found', 404);
+    }
+
+    /** Keep a record of a publish that blew up, so it is still there after the toast is gone. */
+    private static function publishFailed(Throwable $e, int $userId, ?int $pageId = null): void
+    {
+        $slug = '';
+        if ($pageId !== null) {
+            $stmt = Database::pdo()->prepare('SELECT slug FROM pages WHERE id = ?');
+            $stmt->execute([$pageId]);
+            $slug = (string) ($stmt->fetchColumn() ?: '');
+        }
+        Notifications::tryAdd($pageId !== null ? 'Publishing a page failed' : 'Publishing the site failed', [
+            'kind' => 'publish.failed', 'level' => 'error', 'audience' => 'user', 'user_id' => $userId,
+            'body' => ($slug !== '' ? $slug . ': ' : '') . $e->getMessage(),
+            'link' => $slug !== '' ? 'pages/' . rawurlencode($slug) : '',
+        ]);
+    }
+
+    /**
+     * Notification center routes: the signed-in user's list, read state and dismissals.
+     *
+     * @param array<string, mixed> $user
+     */
+    private static function handleNotifications(string $method, string $uri, array $user): void
+    {
+        if ($uri === '/api/notifications' && $method === 'GET') {
+            Response::json(Notifications::forUser(
+                $user,
+                (int) ($_GET['limit'] ?? 30),
+                ($_GET['unread'] ?? '') === '1',
+                isset($_GET['before']) ? (int) $_GET['before'] : null
+            ));
+        }
+        if ($uri === '/api/notifications/count' && $method === 'GET') {
+            Response::json(['unread' => Notifications::unreadCount($user)]);
+        }
+        if (in_array($uri, ['/api/notifications/read', '/api/notifications/dismiss'], true) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $ids = isset($body['ids']) && is_array($body['ids']) ? array_values($body['ids']) : null;
+            if ($ids === null && empty($body['all'])) {
+                Response::error('Say which notifications, or all: true');
+            }
+            if ($uri === '/api/notifications/read') {
+                Notifications::markRead($user, $ids);
+            } else {
+                Notifications::dismiss($user, $ids);
+            }
+            Response::json(['ok' => true, 'unread' => Notifications::unreadCount($user)]);
         }
         Response::error('Not found', 404);
     }

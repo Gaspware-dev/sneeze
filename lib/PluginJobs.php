@@ -137,6 +137,10 @@ SQL);
                     $pdo->prepare("UPDATE plugin_jobs SET status = 'failed', finished_at = ?, last_error = ? WHERE id = ?")
                         ->execute([time(), mb_substr($e->getMessage(), 0, 500), $job['id']]);
                     $out['failed']++;
+                    Notifications::tryAdd('Background job failed: ' . $job['name'], [
+                        'kind' => 'job.failed', 'level' => 'error', 'audience' => 'admins', 'source' => (string) $job['plugin_id'],
+                        'body' => mb_substr($e->getMessage(), 0, 300), 'link' => 'settings/plugins',
+                    ]);
                 } else {
                     $pdo->prepare("UPDATE plugin_jobs SET status = 'pending', run_at = ?, last_error = ? WHERE id = ?")
                         ->execute([time() + 60 * $attempts * $attempts, mb_substr($e->getMessage(), 0, 500), $job['id']]);

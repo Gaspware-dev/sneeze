@@ -270,6 +270,15 @@ final class Deployer
             'skipped' => $skipped, 'failed' => count($failures) + ($fatal !== '' ? 1 : 0), 'message' => $message,
         ];
         PluginHooks::action(PluginHooks::DEPLOY_FINISHED, $summary + ['user_id' => $userId]);
+        if ($status !== 'ok') {
+            Notifications::tryAdd(
+                $status === 'failed' ? 'Deploy to ' . $row['name'] . ' failed' : 'Deploy to ' . $row['name'] . ' finished with errors',
+                [
+                    'kind' => 'deploy.failed', 'level' => 'error', 'audience' => 'admins', 'body' => $message,
+                    'link' => 'settings/publishing', 'dedupe_key' => 'deploy:' . $id . ':' . md5($message),
+                ]
+            );
+        }
         return $summary;
     }
 

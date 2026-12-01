@@ -120,3 +120,9 @@ Tokens never reach account endpoints: password, two-factor, token management and
 - **Command palette:** `Ctrl/Cmd+K` (or the Search button) opens a fuzzy search over pages, panels and settings routes, and actions (new page, save, publish, switch mode, change theme, log out). Entries respect what the signed-in user can see. Plugins add entries with `sneeze.studio.registerCommand({ id, label, hint, keywords, shortcut, run })`.
 - **Shortcut sheet:** `?` (outside text fields) opens the list of keyboard shortcuts, including `shortcut` text declared by plugin commands.
 - **Dark mode:** the Theme button cycles Auto (follow the system), Light and Dark; the choice is kept in `localStorage` (`sneeze.studio.appearance`). Colors come from the tokens in `assets/css/tokens.css`; `assets/css/dark.css` overrides them under `html[data-theme="dark"]`. The page preview stays light because it shows the published site.
+
+## Saving, undo and notifications
+
+- **Save indicator** (top bar): "Unsaved changes", "Saving…", "Saved just now" and "Save failed. Click to retry". Drafts save a moment after you stop typing, when the tab is hidden, and when the connection comes back. Closing the tab with unsaved or in-flight edits asks first.
+- **Undo toasts**: archiving a page shows an Undo that restores it as a draft. Deleting a page hides it at once and removes it on the server when the toast closes (about 10 seconds, or when you close the tab or start another delete). Undo within that time brings it back untouched.
+- **Notifications** (bell in the top bar): comments and replies, review requests and decisions, failed publishes (including scheduled ones), failed deploys, failed background jobs and notices from plugins (`PluginApi::notify()`). Each person has their own read and dismissed state. Notices are kept for 90 days.
