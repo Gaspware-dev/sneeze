@@ -35,6 +35,15 @@
           <button type="submit" class="btn btn--primary">Sign in</button>
         </div>
       </form>
+      <form id="code-form" class="hidden">
+        <div class="contact-form__field">
+          <label for="code">Authenticator code or recovery code</label>
+          <input type="text" id="code" name="code" autocomplete="one-time-code" required>
+        </div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Verify</button>
+        </div>
+      </form>
     </div>
   </div>
   <script type="module" src="<?= htmlspecialchars($assetBase) ?>/js/login.js"></script>

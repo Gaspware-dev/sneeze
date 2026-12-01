@@ -12,6 +12,7 @@ import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindActivity, loadActivity } from './activity.js';
+import { bindSecurity } from './security.js';
 import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { parseRoute, writeRoute } from './routes.js';
@@ -2886,6 +2887,7 @@ function openResetPassword(user) {
 
 function bindUsers() {
   bindPasswordForms();
+  bindSecurity(toast);
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -2979,7 +2981,7 @@ async function loadUsers() {
   tbody.innerHTML = '';
   data.users.forEach((u) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
+    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -2987,6 +2989,23 @@ async function loadUsers() {
       reset.textContent = 'Reset password';
       reset.addEventListener('click', () => openResetPassword(u));
       tr.lastChild.appendChild(reset);
+      if (u.two_factor) {
+        const off = document.createElement('button');
+        off.type = 'button';
+        off.className = 'btn btn--ghost btn--sm';
+        off.textContent = 'Reset 2FA';
+        off.addEventListener('click', async () => {
+          if (!window.confirm(`Turn off two-factor login for ${u.username}? They can sign in with a password alone until they set it up again.`)) return;
+          try {
+            await api(`api/users/${u.id}/2fa/reset`, { method: 'POST' });
+            showStatus(toast, `Two-factor login reset for ${u.username}`);
+            await loadUsers();
+          } catch (err) {
+            showStatus(toast, err.message, true);
+          }
+        });
+        tr.lastChild.appendChild(off);
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--ghost btn--sm';

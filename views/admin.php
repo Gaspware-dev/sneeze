@@ -96,6 +96,7 @@ $user = Auth::user();
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
+      <button type="button" class="btn btn--header btn--sm" id="btn-security">Security</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-change-password">Change password</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-logout">Logout</button>
     </div>
@@ -1040,6 +1041,87 @@ $user = Auth::user();
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="modal-select-dir" disabled>Select folder</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-security">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Security</h2>
+
+      <h3>Two-factor login</h3>
+      <p class="muted" id="twofa-state"></p>
+      <div id="twofa-start" class="hidden">
+        <form id="twofa-start-form">
+          <div class="contact-form__field">
+            <label for="twofa-start-password">Your password</label>
+            <input type="password" id="twofa-start-password" autocomplete="current-password" required>
+          </div>
+          <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Set up authenticator app</button></div>
+        </form>
+        <div id="twofa-setup" class="hidden">
+          <p>Add this key to an authenticator app (time-based, 6 digits), then enter the code it shows.</p>
+          <p><code id="twofa-secret"></code> <a id="twofa-uri" href="#">Open in app</a></p>
+          <form id="twofa-enable-form">
+            <div class="contact-form__field">
+              <label for="twofa-enable-code">Code</label>
+              <input type="text" id="twofa-enable-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required>
+            </div>
+            <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Turn on</button></div>
+          </form>
+        </div>
+      </div>
+      <div id="twofa-manage" class="hidden">
+        <form id="twofa-manage-form" onsubmit="return false">
+          <div class="contact-form__field">
+            <label for="twofa-manage-password">Your password</label>
+            <input type="password" id="twofa-manage-password" autocomplete="current-password">
+          </div>
+          <div class="contact-form__field">
+            <label for="twofa-manage-code">Authenticator or recovery code</label>
+            <input type="text" id="twofa-manage-code" autocomplete="one-time-code">
+          </div>
+          <div class="contact-form__actions">
+            <button type="button" class="btn btn--ghost" id="twofa-regenerate">New recovery codes</button>
+            <button type="button" class="btn btn--ghost" id="twofa-disable">Turn off</button>
+          </div>
+        </form>
+      </div>
+      <div id="twofa-codes" class="hidden">
+        <p><strong>Recovery codes.</strong> Each works once if you lose your device. They are shown only now.</p>
+        <pre id="twofa-codes-list"></pre>
+      </div>
+
+      <h3>API tokens</h3>
+      <p class="muted">Tokens let scripts call the studio API with <code>Authorization: Bearer &lt;token&gt;</code>. They act as you, limited to the scopes you pick. They cannot change passwords, two-factor settings or users.</p>
+      <table class="users-table">
+        <thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Status</th><th></th></tr></thead>
+        <tbody id="tokens-tbody"></tbody>
+      </table>
+      <div id="token-secret-box" class="hidden">
+        <p><strong>Copy this token now.</strong> It is not shown again.</p>
+        <pre id="token-secret"></pre>
+      </div>
+      <form id="token-form">
+        <div class="contact-form__field">
+          <label for="token-name">Name</label>
+          <input type="text" id="token-name" maxlength="80" required placeholder="Deploy script">
+        </div>
+        <fieldset class="contact-form__field">
+          <legend>Scopes</legend>
+          <label><input type="checkbox" name="scope" value="read" checked> read: view pages, media, settings</label>
+          <label><input type="checkbox" name="scope" value="write"> write: create and edit (includes read)</label>
+          <label><input type="checkbox" name="scope" value="publish"> publish: publish and deploy</label>
+          <?php if (($user['role'] ?? '') === 'admin'): ?>
+          <label><input type="checkbox" name="scope" value="admin"> admin: plugins, server and deploy settings</label>
+          <?php endif; ?>
+        </fieldset>
+        <div class="contact-form__field">
+          <label for="token-days">Expires after (days, empty for never)</label>
+          <input type="number" id="token-days" min="1" max="3650">
+        </div>
+        <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Create token</button></div>
+      </form>
     </div>
   </dialog>
 
