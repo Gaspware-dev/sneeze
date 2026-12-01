@@ -564,6 +564,14 @@ $user = Auth::user();
       </div>
       <div id="plugin-list" class="plugin-list"></div>
     </section>
+    <section class="card card--flat">
+      <h3>Marketplace</h3>
+      <p class="muted" id="marketplace-source">Install plugins from a GitHub-hosted list. Each plugin installs from its newest stable release and stays disabled until you enable it. Plugins are trusted PHP: only install ones you trust.</p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary btn--sm" id="btn-marketplace-browse">Browse marketplace</button>
+      </div>
+      <div id="marketplace-list" class="plugin-list"></div>
+    </section>
   </div>
 
   <!-- Settings -->

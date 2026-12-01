@@ -155,6 +155,28 @@ class Api
             Response::json(['plugin' => $installed]);
         }
 
+        if ($uri === '/api/plugins/marketplace' && $method === 'GET') {
+            Auth::requireAdmin();
+            try {
+                Response::json(PluginMarketplace::listing());
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+        }
+
+        if ($uri === '/api/plugins/marketplace/install' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $id = (string) (self::jsonBody()['id'] ?? '');
+            try {
+                $installed = PluginMarketplace::install($id);
+            } catch (PluginException | RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'install_plugin', $id . ' (marketplace ' . ($installed['version'] ?? '') . ')');
+            Response::json(['plugin' => $installed]);
+        }
+
         if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/(enable|disable)$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();

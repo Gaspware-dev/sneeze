@@ -2845,6 +2845,7 @@ function bindImport() {
 }
 
 function bindPlugins() {
+  document.getElementById('btn-marketplace-browse')?.addEventListener('click', loadMarketplace);
   document.getElementById('btn-install-plugin')?.addEventListener('click', async () => {
     const input = document.getElementById('plugin-zip');
     const file = input?.files?.[0];
@@ -2862,6 +2863,75 @@ function bindPlugins() {
     } catch (error) {
       showStatus(toast, error.message, true);
     }
+  });
+}
+
+async function loadMarketplace() {
+  const list = document.getElementById('marketplace-list');
+  if (!list) return;
+  list.innerHTML = '<p class="muted">Loading…</p>';
+  let data;
+  try {
+    data = await api('api/plugins/marketplace');
+  } catch (error) {
+    list.innerHTML = '';
+    showStatus(toast, error.message, true);
+    return;
+  }
+  const source = document.getElementById('marketplace-source');
+  if (source) source.dataset.repo = data.repo;
+  list.innerHTML = '';
+  if (!data.plugins?.length) {
+    list.innerHTML = '<p class="muted">The marketplace list is empty.</p>';
+    return;
+  }
+  data.plugins.forEach((plugin) => {
+    const card = document.createElement('article');
+    card.className = 'card card--flat';
+    const head = document.createElement('div');
+    head.className = 'plugin-card__head';
+    const title = document.createElement('div');
+    title.innerHTML = '<strong></strong> <span class="muted"></span><p class="muted"></p>';
+    title.querySelector('strong').textContent = plugin.name;
+    const bits = [plugin.repo];
+    if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
+    if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
+    title.querySelector('span').textContent = bits.join(' · ');
+    title.querySelector('p').textContent = plugin.error || plugin.description || '';
+    head.appendChild(title);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--primary btn--sm';
+    if (plugin.bundled) {
+      button.textContent = 'Bundled';
+      button.disabled = true;
+    } else if (plugin.update_available) {
+      button.textContent = `Update to v${plugin.latest_version}`;
+    } else if (plugin.installed) {
+      button.textContent = 'Up to date';
+      button.disabled = true;
+    } else if (!plugin.latest_version) {
+      button.textContent = 'No release';
+      button.disabled = true;
+    } else {
+      button.textContent = 'Install';
+    }
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
+        showStatus(toast, plugin.installed ? `${plugin.name} updated` : `${plugin.name} installed. Enable it to load it.`);
+        await loadPlugins();
+        await mountPlugins(pluginHost());
+        await loadMarketplace();
+      } catch (error) {
+        button.disabled = false;
+        showStatus(toast, error.message, true);
+      }
+    });
+    head.appendChild(button);
+    card.appendChild(head);
+    list.appendChild(card);
   });
 }
 

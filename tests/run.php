@@ -1961,6 +1961,69 @@ if (class_exists('ZipArchive')) {
     Plugins::delete('note');
     expect('zip plugin removed', pluginById(Plugins::listPayload(false)['plugins'], 'note'), null);
     expect('zip files removed', is_dir($installDir . '/data/plugins/note'), false);
+
+    // Marketplace: registry on GitHub, plugin repos with releases
+    $mpRequests = [];
+    $mpVersion = '0.1.0';
+    GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use (&$mpRequests, &$mpVersion, $noteZipPath): string {
+        $mpRequests[] = $url;
+        if (str_contains($url, 'raw.githubusercontent.com/Gaspware-dev/sneeze-plugins/HEAD/registry.json')) {
+            return json_encode(['plugins' => [
+                ['id' => 'note', 'name' => 'Note', 'description' => 'From the marketplace', 'repo' => 'acme/sneeze-note'],
+                ['id' => 'example', 'name' => 'Clash', 'repo' => 'acme/clash'],
+                ['id' => '../bad', 'repo' => 'acme/bad'],
+                ['id' => 'nope', 'repo' => 'not a repo'],
+            ]]);
+        }
+        if (str_contains($url, '/repos/acme/sneeze-note/releases')) {
+            return json_encode([
+                ['tag_name' => 'v9.0.0-beta.1', 'prerelease' => true, 'draft' => false],
+                ['tag_name' => 'v' . $mpVersion, 'prerelease' => false, 'draft' => false],
+            ]);
+        }
+        if (str_contains($url, '/repos/acme/clash/releases')) {
+            return json_encode([['tag_name' => 'v1.0.0', 'prerelease' => false, 'draft' => false]]);
+        }
+        if (str_contains($url, '/repos/acme/sneeze-note/zipball/')) {
+            copy($noteZipPath, (string) $saveTo);
+            return '';
+        }
+        throw new RuntimeException('Not found on GitHub');
+    };
+    $mpFull = GitHubUpdater::$fetcher;
+    GitHubUpdater::$fetcher = static fn (string $url, ?string $saveTo): string => "\n";
+    expect('marketplace blank registry', PluginMarketplace::listing()['plugins'], []);
+    GitHubUpdater::$fetcher = $mpFull;
+    $mpList = PluginMarketplace::listing();
+    expect('marketplace skips invalid entries', array_column($mpList['plugins'], 'id'), ['note', 'example']);
+    expect('marketplace note not installed', $mpList['plugins'][0]['installed'], false);
+    expect('marketplace latest skips prerelease', $mpList['plugins'][0]['latest_version'], '0.1.0');
+    expect('marketplace bundled flagged', $mpList['plugins'][1]['bundled'], true);
+    expect('marketplace bundled no update', $mpList['plugins'][1]['update_available'], false);
+    $mpThrew = '';
+    try {
+        PluginMarketplace::install('example');
+    } catch (PluginException $e) {
+        $mpThrew = $e->getMessage();
+    }
+    expectContains('marketplace refuses bundled id', $mpThrew, 'bundled');
+    try {
+        PluginMarketplace::install('missing');
+    } catch (PluginException $e) {
+        expectContains('marketplace unknown id', $e->getMessage(), 'not in the marketplace');
+    }
+    $mpInstalled = PluginMarketplace::install('note');
+    expect('marketplace install id', $mpInstalled['id'], 'note');
+    expect('marketplace install origin', $mpInstalled['origin'], 'user');
+    expect('marketplace zipball url', in_array('https://api.github.com/repos/acme/sneeze-note/zipball/v0.1.0', $mpRequests, true), true);
+    expect('marketplace temp zip removed', glob($installDir . '/data/plugin-download-*.zip'), []);
+    expect('marketplace no update when current', PluginMarketplace::listing()['plugins'][0]['update_available'], false);
+    $mpVersion = '0.2.0';
+    $mpUpdate = PluginMarketplace::listing()['plugins'][0];
+    expect('marketplace update available', $mpUpdate['update_available'], true);
+    expect('marketplace installed version', $mpUpdate['installed_version'], '0.1.0');
+    Plugins::delete('note');
+    GitHubUpdater::$fetcher = null;
 } else {
     echo "skip plugin zip (ZipArchive missing)\n";
 }
