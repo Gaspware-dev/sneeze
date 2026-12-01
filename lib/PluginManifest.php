@@ -60,6 +60,11 @@ class PluginManifest
             'required' => true,
             'summary' => 'Subset of site.read, site.write, studio, routes, compile, deploy, http. PluginApi refuses methods the list does not include. http needs http_hosts.',
         ],
+        'premium' => [
+            'type' => 'boolean',
+            'required' => false,
+            'summary' => 'Marks a paid plugin. The Plugins screen shows a premium badge and the plugin\'s license state (from PluginApi::licenseVerifier()). Sneeze does not sell or enforce licenses; the plugin checks its own.',
+        ],
         'http_hosts' => [
             'type' => 'list<string>',
             'required' => false,
@@ -222,6 +227,11 @@ class PluginManifest
             throw new PluginException('The http capability needs a non-empty http_hosts list');
         }
 
+        if (array_key_exists('premium', $data) && !is_bool($data['premium'])) {
+            throw new PluginException('plugin.json premium must be true or false');
+        }
+        $premium = !empty($data['premium']);
+
         if (array_key_exists('settings', $data) && (!is_array($data['settings']) || !array_is_list($data['settings']))) {
             throw new PluginException('settings must be a list');
         }
@@ -264,6 +274,7 @@ class PluginManifest
             'class' => $class,
             'capabilities' => array_values($capabilities),
             'http_hosts' => array_values($hosts),
+            'premium' => $premium,
             'settings' => $settings,
         ];
     }

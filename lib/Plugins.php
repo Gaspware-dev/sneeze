@@ -74,6 +74,9 @@ class Plugins
         self::$routes = [];
         PluginHooks::reset();
         PageMeta::reset();
+        PluginJobs::reset();
+        self::$licenseVerifiers = [];
+        PageRepository::forgetPrefixes();
         self::boot();
     }
 
@@ -84,6 +87,8 @@ class Plugins
         self::$routes = [];
         PluginHooks::reset();
         PageMeta::reset();
+        PluginJobs::reset();
+        PageRepository::forgetPrefixes();
     }
 
     /**
@@ -328,6 +333,9 @@ class Plugins
                 'Outbound HTTP: the http capability and PluginApi::http() reach only the hosts in plugin.json http_hosts, over https, never to private addresses and without following redirects. on_chunk streams a response body, so a route with stream: true can pass an AI service answer on to the studio.',
                 'Page fields: pageField() declares a custom page field. The value is page.meta[plugin id][key] in page(), pages() and the studio page, and {{page.meta.<plugin id>.<key>}} in templates. Only declared fields are saved from the studio, and setPageMeta() writes any key.',
                 'Dynamic blocks: the block.data filter receives the data of each block before its template runs, with the page and block in the context. Add keys there and use them as {{key}} in a block type template.',
+                'Jobs: job() registers a handler and queue() adds work. Jobs run at the end of every scheduler run (cron.php, /cron/run, or a studio visit) and when runJobs() is called, and a job that throws is retried after 1, 4, 9 minutes until max_attempts. A job runs only while its plugin is enabled.',
+                'Slug prefixes: reserveSlugPrefix("blog/") keeps those addresses for the plugin. The studio and other plugins get 409 when they create or rename a page into it. page.saved now carries old_slug.',
+                'Premium plugins: "premium": true in plugin.json and licenseVerifier() show a license badge on the Plugins screen. Sneeze does not sell, store or enforce licenses; the plugin decides what to do with license().',
                 'Marketplace: GET /api/plugins/marketplace (admin) lists the plugins in registry.json of the marketplace GitHub repo (config marketplace_repo, default Gaspware-dev/sneeze-plugins) with install state and the newest stable release of each plugin repo. POST /api/plugins/marketplace/install takes {id}, downloads that release and installs it like a zip upload, which also updates an installed plugin; settings are kept and the plugin stays disabled until enabled. Registry entries are {id, name, description, repo}. The repo needs a GitHub release whose zip holds plugin.json with the same id.',
                 'Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.',
                 'Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.',
@@ -552,6 +560,9 @@ class Plugins
         return $real;
     }
 
+    /** @var array<string, callable> plugin id => license verifier registered with PluginApi::licenseVerifier() */
+    public static array $licenseVerifiers = [];
+
     /**
      * @return array<string, mixed>
      */
@@ -582,12 +593,23 @@ class Plugins
             'lifecycle' => ($record['instance'] ?? null) === null
                 ? null
                 : $record['instance'] instanceof SneezePluginLifecycle,
+            'premium' => !empty($manifest['premium']),
+            'license' => $enabled && $booted && !empty($manifest['premium']) ? self::licenseFor($id, $manifest) : null,
             'contributions' => $contributions,
         ];
         if ($includeSettings) {
             $item['settings'] = is_array($manifest['settings'] ?? null) ? self::settingsFor($manifest) : [];
         }
         return $item;
+    }
+
+    /**
+     * @param array<string, mixed> $manifest
+     * @return array{valid: bool, plan: string|null, expires: string|null}
+     */
+    private static function licenseFor(string $id, array $manifest): array
+    {
+        return PluginApi::forPlugin($manifest, (string) (self::$records[$id]['directory'] ?? ''))->license();
     }
 
     /**
@@ -722,6 +744,9 @@ class Plugins
         } catch (Throwable $e) {
             PluginHooks::forget($id);
             PageMeta::forget($id);
+            PluginJobs::forget($id);
+            unset(self::$licenseVerifiers[$id]);
+            PageRepository::forgetPrefixes($id);
             Deploy::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
@@ -912,6 +937,7 @@ class Plugins
             'toolbar_items' => [],
             'page_fields' => [],
             'field_actions' => [],
+            'page_settings_panels' => [],
         ];
     }
 

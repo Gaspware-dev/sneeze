@@ -70,6 +70,9 @@ class PluginApi
     /** @var list<array<string, mixed>> */
     private array $fieldActions = [];
 
+    /** @var list<array<string, mixed>> */
+    private array $pageSettingsPanels = [];
+
     /**
      * @param array<string, mixed> $manifest parsed plugin.json
      */
@@ -119,7 +122,7 @@ class PluginApi
             self::method('studio', 'mediaPanel', 'Mount HTML at the end of the Media workspace in #media-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'settingsPanel', 'Mount HTML at the end of the Settings workspace in #settings-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'toolbarItem', 'Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields and field actions registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list}', null),
+            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields, field actions and page settings panels registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list}', null),
             self::method('draft', 'insertBlock', 'Return a new block tree with one block inserted. Does not write the database. index counts blocks in the same slot. A missing index appends. The new block uses a negative id, which saveBlocks stores as an insert.', 'tree: list, spec: {type_id?: int, slug?: string, parent_id?: int|string|null, slot?: string, index?: int, data?: array}', 'list', null),
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
@@ -192,6 +195,22 @@ class PluginApi
             self::method('studio', 'fieldAction', 'Add a small button next to block fields in the Write tab, for example "Improve" or "Write alt text". types lists the field types it shows on (default text, textarea, richtext; also image, url, number, select, code). The studio script registers the handler with sneeze.studio.onFieldAction(id, fn). A handler that returns a string replaces the selection, or the whole field when nothing is selected. icon is up to 4 characters shown before the label.', 'spec: {id: string, label: string, types?: list<string>, icon?: string, script?: string, style?: string, admin?: bool}', 'void', 'studio'),
             self::method('site.read', 'pageMeta', 'Values this plugin stored on one page, as {key: value}. Written by pageField() inputs in the studio and by setPageMeta().', 'pageId: int', 'array', 'site.read'),
             self::method('site.write', 'setPageMeta', 'Store one value on a page for this plugin. Null deletes it. Does not touch the page draft or fire page.saved.', 'pageId: int, key: string, value: mixed', 'void', 'site.write'),
+            self::method('studio', 'pageSettingsPanel', 'Mount HTML in the page settings, below SEO & social, in #page-plugin-slots. Listen with sneeze.studio.on("page") to fill it for the open page. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('site.write', 'reserveSlugPrefix', 'Keep page addresses that start with a prefix such as "blog/" for this plugin. The studio and other plugins get a 409 when they create or rename a page into it; this plugin\'s own createPage() and updatePage() calls pass. Existing pages are not moved. A prefix has one owner.', 'prefix: string', 'void', 'site.write'),
+            self::method('site.read', 'pagesWithMeta', 'Pages that have a value for one of this plugin\'s page meta keys (and equal to value when given), without block trees, each with meta.', 'key: string, value?: mixed', 'list<array>', 'site.read'),
+            self::method('site.write', 'rebuildPages', 'Republish published pages in one call. filter: ids (list of page ids), meta ({key: value} on this plugin\'s page fields), lang. Drafts, archived pages and global sections are skipped. Writes sitemap.xml and deploys once. Throws if called while compiling.', 'filter?: {ids?: list<int>, meta?: array, lang?: string}', '{ok: bool, pages: list<array>}', 'site.write'),
+            self::method('compile', 'renderFeed', 'Render an Atom or RSS feed as XML. spec: title, link, url (the feed\'s own address), description, format ("atom" default or "rss"), id (names the feed for the feed.entries hook) and entries, each {title, url, date, summary?, content?, author?, id?}. Sorted newest first. Write it with writeSiteFile() and link it from pages with the head.tags hook.', 'spec: array', 'string', null),
+            self::method('site.read', 'mediaWithoutAlt', 'Images that have no alt text, newest first.', 'limit?: int, offset?: int', 'list<array>', 'site.read'),
+            self::method('site.read', 'pagesMissingSeo', 'Pages missing an SEO description, SEO title (empty or the same as the title) or social image. Each row has missing: list of seo_description, seo_title, og_image. Archived pages and global sections are left out.', 'limit?: int', 'list<array>', 'site.read'),
+            self::method('license', 'licenseVerifier', 'Register how this plugin checks its license: function (): array returning {valid: bool, plan?: string, expires?: string}. Use with "premium": true in plugin.json. Sneeze shows the result on the Plugins screen and does not sell or enforce licenses.', 'verifier: callable', 'void', null),
+            self::method('license', 'license', 'Current license state {valid, plan, expires}. A plugin without premium is {valid: true, plan: "free"}. A premium plugin without a verifier, with a verifier that throws, or past its expiry is invalid.', '', '{valid: bool, plan: string|null, expires: string|null}', null),
+            self::method('jobs', 'job', 'Register the handler of a background job, function (array $payload, array $job): void. Call it from boot(). A handler that throws makes the job retry.', 'name: string, handler: callable', 'void', null),
+            self::method('jobs', 'queue', 'Queue a background job for a handler registered with job(). It runs at the end of the next scheduler run (cron.php, /cron/run or a studio visit) or when runJobs() is called. opts: delay (seconds), max_attempts (default 3; retried after 1, 4, 9 minutes). Returns the job id.', 'name: string, payload?: array, opts?: {delay?: int, max_attempts?: int}', 'int', null),
+            self::method('jobs', 'runJobs', 'Run this plugin\'s due jobs now for up to this many seconds (max 120). Returns {ran, failed, retried}.', 'seconds?: int', '{ran: int, failed: int, retried: int}', null),
+            self::method('jobs', 'jobs', 'This plugin\'s jobs, newest first, as {id, name, status (pending, running, done, failed, cancelled), attempts, max_attempts, run_at, last_error, payload}.', 'status?: string, limit?: int', 'list<array>', null),
+            self::method('jobs', 'cancelJob', 'Cancel a pending job. False when it already started or finished.', 'id: int', 'bool', null),
+            self::method('usage', 'recordUsage', 'Add to a usage counter of this plugin, such as "tokens" or "requests". Counters are summed per UTC day.', 'metric: string, amount?: float', 'void', null),
+            self::method('usage', 'usage', 'Usage totals {metric: total} for "day", "month" (default) or "all", in UTC. Compare with a plan limit to enforce a quota.', 'period?: string', 'array<string, int|float>', null),
             self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
         ];
     }
@@ -552,6 +571,7 @@ class PluginApi
             'toolbar_items' => $this->toolbarItems,
             'page_fields' => $this->pageFields,
             'field_actions' => $this->fieldActions,
+            'page_settings_panels' => $this->pageSettingsPanels,
         ];
     }
 
@@ -587,6 +607,277 @@ class PluginApi
         $item['icon'] = mb_substr((string) ($spec['icon'] ?? ''), 0, 4);
         unset($item['html']);
         $this->fieldActions[] = $item;
+    }
+
+    /**
+     * Mount HTML in the page settings, below SEO & social, in #page-plugin-slots. Listen with
+     * sneeze.studio.on("page") to fill it for the open page.
+     *
+     * @param array{id: string, label: string, admin?: bool, html?: string, script?: string, style?: string} $spec
+     */
+    public function pageSettingsPanel(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $this->pageSettingsPanels[] = $this->contribution($spec);
+    }
+
+    /**
+     * Keep page addresses that start with a prefix (such as "blog/") for this plugin. The studio and other plugins
+     * get a 409 when they create or rename a page into it; this plugin's own createPage() and updatePage() calls pass.
+     * Existing pages are not moved.
+     */
+    public function reserveSlugPrefix(string $prefix): void
+    {
+        $this->requireCapability('site.write');
+        PageRepository::reservePrefix($this->pluginId, $prefix);
+    }
+
+    /**
+     * Pages that have a value for one of this plugin's page meta keys, without block trees.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pagesWithMeta(string $key, mixed $value = null): array
+    {
+        $this->requireCapability('site.read');
+        $meta = PageMeta::forPlugin($this->pluginId);
+        $out = [];
+        foreach (PageRepository::all() as $page) {
+            $values = $meta[(int) $page['id']] ?? [];
+            if (!array_key_exists($key, $values) || ($value !== null && $values[$key] != $value)) {
+                continue;
+            }
+            $page['meta'] = $values;
+            $out[] = $page;
+        }
+        return $out;
+    }
+
+    /**
+     * Republish published pages in one go, for example every page that lists a post after the post changes. Writes
+     * sitemap.xml once and deploys once. filter: ids (list of page ids), meta ({key: value} on this plugin's page
+     * fields), lang. Drafts, archived pages and global sections are skipped. Not allowed from a compile hook.
+     *
+     * @param array{ids?: list<int>, meta?: array<string, mixed>, lang?: string} $filter
+     * @return array{ok: bool, pages: list<array<string, mixed>>}
+     */
+    public function rebuildPages(array $filter = []): array
+    {
+        $this->requireCapability('site.write');
+        if (Compiler::isCompiling()) {
+            throw new PluginException('rebuildPages() cannot be called from a compile hook');
+        }
+        $meta = PageMeta::forPlugin($this->pluginId);
+        $ids = [];
+        foreach (PageRepository::all() as $page) {
+            $id = (int) $page['id'];
+            if (($page['status'] ?? '') !== 'published' || ($page['kind'] ?? 'page') !== 'page' || ($page['archived_at'] ?? null) !== null) {
+                continue;
+            }
+            if (isset($filter['ids']) && !in_array($id, array_map('intval', (array) $filter['ids']), true)) {
+                continue;
+            }
+            if (isset($filter['lang']) && (string) ($page['lang'] ?? '') !== (string) $filter['lang']) {
+                continue;
+            }
+            foreach ((array) ($filter['meta'] ?? []) as $key => $want) {
+                if (!array_key_exists((string) $key, $meta[$id] ?? []) || $meta[$id][(string) $key] != $want) {
+                    continue 2;
+                }
+            }
+            $ids[] = $id;
+        }
+        $user = Auth::user();
+        return (new Publisher())->publishPages($ids, $user ? (int) $user['id'] : null);
+    }
+
+    /**
+     * Render an Atom or RSS feed as XML. spec: title, link (the page the feed describes), url (the feed's own
+     * address), description, format ("atom" default or "rss"), id (names the feed for the feed.entries hook) and
+     * entries, each {title, url, date, summary?, content?, author?, id?}. Entries are sorted newest first. Write the
+     * result with writeSiteFile() and link it with the head.tags hook.
+     *
+     * @param array<string, mixed> $spec
+     */
+    public function renderFeed(array $spec): string
+    {
+        return PluginFeed::render($spec);
+    }
+
+    /**
+     * Images that have no alt text, newest first, for a plugin that writes alt text.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function mediaWithoutAlt(int $limit = 50, int $offset = 0): array
+    {
+        $this->requireCapability('site.read');
+        $out = [];
+        $skip = max(0, $offset);
+        $limit = max(1, min(500, $limit));
+        foreach ((new MediaStore())->list(['type' => 'image']) as $item) {
+            if (trim((string) ($item['alt'] ?? '')) !== '') {
+                continue;
+            }
+            if ($skip > 0) {
+                $skip--;
+                continue;
+            }
+            $out[] = $item;
+            if (count($out) >= $limit) {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Pages that are missing an SEO description, SEO title or social image, with the missing keys in "missing"
+     * (seo_description, seo_title, og_image). Archived pages and global sections are left out.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pagesMissingSeo(int $limit = 50): array
+    {
+        $this->requireCapability('site.read');
+        $out = [];
+        foreach (PageRepository::all() as $page) {
+            if (($page['kind'] ?? 'page') !== 'page' || ($page['archived_at'] ?? null) !== null) {
+                continue;
+            }
+            $missing = [];
+            if (trim((string) ($page['seo_description'] ?? '')) === '') {
+                $missing[] = 'seo_description';
+            }
+            $seoTitle = trim((string) ($page['seo_title'] ?? ''));
+            if ($seoTitle === '' || $seoTitle === trim((string) ($page['title'] ?? ''))) {
+                $missing[] = 'seo_title';
+            }
+            if (trim((string) ($page['og_image'] ?? '')) === '') {
+                $missing[] = 'og_image';
+            }
+            if ($missing === []) {
+                continue;
+            }
+            $page['missing'] = $missing;
+            $out[] = $page;
+            if (count($out) >= max(1, min(500, $limit))) {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Register how this plugin checks its license. The verifier is function (): array and returns
+     * {valid: bool, plan?: string, expires?: string|null (ISO date)}. Use it with "premium": true in plugin.json;
+     * the Plugins screen shows the result. Sneeze does not store, sell or enforce licenses.
+     */
+    public function licenseVerifier(callable $verifier): void
+    {
+        Plugins::$licenseVerifiers[$this->pluginId] = $verifier;
+    }
+
+    /**
+     * Current license state: {valid, plan, expires}. A plugin without "premium" in plugin.json is always
+     * {valid: true, plan: "free"}. A premium plugin without a verifier, or whose verifier throws or has expired, is invalid.
+     *
+     * @return array{valid: bool, plan: string|null, expires: string|null}
+     */
+    public function license(): array
+    {
+        if (empty($this->manifest['premium'])) {
+            return ['valid' => true, 'plan' => 'free', 'expires' => null];
+        }
+        $verifier = Plugins::$licenseVerifiers[$this->pluginId] ?? null;
+        if ($verifier === null) {
+            return ['valid' => false, 'plan' => null, 'expires' => null];
+        }
+        try {
+            $raw = $verifier();
+        } catch (Throwable $e) {
+            return ['valid' => false, 'plan' => null, 'expires' => null];
+        }
+        $raw = is_array($raw) ? $raw : [];
+        $expires = isset($raw['expires']) && is_string($raw['expires']) && $raw['expires'] !== '' ? $raw['expires'] : null;
+        $valid = !empty($raw['valid']);
+        if ($valid && $expires !== null) {
+            $time = strtotime($expires);
+            $valid = $time !== false && $time > time();
+        }
+        return [
+            'valid' => $valid,
+            'plan' => isset($raw['plan']) && is_string($raw['plan']) ? $raw['plan'] : null,
+            'expires' => $expires,
+        ];
+    }
+
+    /**
+     * Register the handler of a background job, function (array $payload, array $job): void. Call it from boot().
+     * A handler that throws makes the job retry later.
+     */
+    public function job(string $name, callable $handler): void
+    {
+        PluginJobs::register($this->pluginId, $name, $handler);
+    }
+
+    /**
+     * Queue a background job for a handler registered with job(). It runs at the end of the next scheduler run
+     * (cron.php, /cron/run or a studio visit) or when runJobs() is called. opts: delay (seconds) and max_attempts
+     * (default 3, retried after 1, 4, 9... minutes). Returns the job id.
+     *
+     * @param array<string, mixed> $payload
+     * @param array{delay?: int, max_attempts?: int} $opts
+     */
+    public function queue(string $name, array $payload = [], array $opts = []): int
+    {
+        return PluginJobs::queue($this->pluginId, $name, $payload, $opts);
+    }
+
+    /**
+     * Run this plugin's due jobs now, for up to $seconds seconds. Returns {ran, failed, retried}.
+     *
+     * @return array{ran: int, failed: int, retried: int}
+     */
+    public function runJobs(int $seconds = 20): array
+    {
+        return PluginJobs::runDue(min(120, $seconds), $this->pluginId);
+    }
+
+    /**
+     * This plugin's jobs, newest first, as {id, name, status (pending, running, done, failed, cancelled), attempts,
+     * max_attempts, run_at, last_error, payload}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function jobs(?string $status = null, int $limit = 50): array
+    {
+        return PluginJobs::list($this->pluginId, $status, $limit);
+    }
+
+    /** Cancel a pending job. Returns false when it already started or finished. */
+    public function cancelJob(int $id): bool
+    {
+        return PluginJobs::cancel($this->pluginId, $id);
+    }
+
+    /**
+     * Add to a usage counter of this plugin, for example "tokens" or "requests". Counters are summed per UTC day.
+     */
+    public function recordUsage(string $metric, float $amount = 1): void
+    {
+        PluginUsage::record($this->pluginId, $metric, $amount);
+    }
+
+    /**
+     * Usage totals as {metric: total} for "day" (today), "month" (this calendar month, default) or "all". UTC.
+     * Compare them to a plan limit to enforce a quota.
+     *
+     * @return array<string, int|float>
+     */
+    public function usage(string $period = 'month'): array
+    {
+        return PluginUsage::totals($this->pluginId, $period);
     }
 
     /**
@@ -894,14 +1185,26 @@ class PluginApi
     public function createPage(array $data): array
     {
         $this->requireCapability('site.write');
-        return PageRepository::create($data);
+        return $this->asPlugin(static fn (): array => PageRepository::create($data));
     }
 
     /** @param array<string, mixed> $data */
     public function updatePage(int $id, array $data): array
     {
         $this->requireCapability('site.write');
-        return PageRepository::update($id, $data);
+        return $this->asPlugin(static fn (): array => PageRepository::update($id, $data));
+    }
+
+    /** @param callable(): array<string, mixed> $run */
+    private function asPlugin(callable $run): array
+    {
+        $previous = PageRepository::$actingPlugin;
+        PageRepository::$actingPlugin = $this->pluginId;
+        try {
+            return $run();
+        } finally {
+            PageRepository::$actingPlugin = $previous;
+        }
     }
 
     public function deletePage(int $id): void

@@ -145,12 +145,14 @@ class Scheduler
                 ],
             ];
             file_put_contents(self::statePath(), json_encode($state));
+            $jobs = PluginJobs::runDue(20);
             PluginHooks::action(PluginHooks::SCHEDULER_RUN, [
                 'source' => $source,
                 'now' => $utc,
                 'published' => $result['published'],
                 'unpublished' => $result['unpublished'],
                 'errors' => $result['errors'],
+                'jobs' => $jobs,
             ]);
         } finally {
             flock($lock, LOCK_UN);
