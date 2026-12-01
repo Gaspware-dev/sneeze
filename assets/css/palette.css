@@ -1,0 +1,106 @@
+/* Command palette and keyboard shortcut sheet. */
+.palette-dialog,
+.kbd-dialog {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  padding: 0;
+}
+
+.palette-dialog::backdrop,
+.kbd-dialog::backdrop { background: rgba(20, 17, 27, 0.5); }
+
+.palette-dialog {
+  width: min(560px, calc(100vw - 2rem));
+  margin: 12vh auto auto;
+  overflow: hidden;
+}
+
+.palette-dialog__input {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  padding: 0.9rem 1rem;
+  font: inherit;
+  font-size: 1.05rem;
+  background: transparent;
+  color: inherit;
+}
+
+.palette-dialog__input:focus { outline: none; box-shadow: inset 0 -2px 0 var(--color-brand-red); }
+
+.palette-dialog__list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+}
+
+.palette-dialog__group {
+  padding: 0.5rem 1rem 0.2rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.palette-dialog__list li[role="option"] {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+}
+
+.palette-dialog__list li.is-active { background: var(--color-brand-red-soft); }
+.palette-dialog__hint { margin-left: auto; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.palette-dialog__empty { padding: 1rem; color: var(--color-text-muted); }
+
+.palette-dialog__foot {
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.45rem 1rem;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.75rem;
+}
+
+.kbd-dialog {
+  width: min(640px, calc(100vw - 2rem));
+  max-height: 85vh;
+  margin: 7vh auto auto;
+  overflow: auto;
+}
+
+.kbd-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.kbd-dialog__head h2 { margin: 0; font-size: 1.15rem; }
+.kbd-dialog__body { display: grid; gap: 1.1rem; padding: 1rem 1.1rem 1.2rem; }
+.kbd-dialog__body h3 { margin: 0 0 0.35rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-muted); font-family: var(--font-body); }
+.kbd-dialog__body ul { list-style: none; margin: 0; padding: 0; }
+.kbd-dialog__body li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; border-bottom: 1px solid var(--color-border); }
+.kbd-keys { display: inline-flex; gap: 0.25rem; }
+
+.kbd-keys kbd {
+  min-width: 1.6rem;
+  padding: 0.05rem 0.4rem;
+  text-align: center;
+  font: inherit;
+  font-size: 0.8rem;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--color-cream);
+}

@@ -8,6 +8,16 @@ $user = Auth::user();
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Apply the saved studio theme before first paint (see assets/js/appearance.js).
+    (function () {
+      var c = null;
+      try { c = localStorage.getItem('sneeze.studio.appearance'); } catch (e) {}
+      var dark = c === 'dark' || (c !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
   <meta name="sneeze-route" content="<?= htmlspecialchars($routePrefix ?? '') ?>">
   <title><?= htmlspecialchars($title) ?></title>
   <?php require __DIR__ . '/partials/favicon.php'; ?>
@@ -16,6 +26,8 @@ $user = Auth::user();
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/components.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/admin.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/studio.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/palette.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/dark.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
 </head>
@@ -80,6 +92,9 @@ $user = Auth::user();
     <button type="button" class="btn btn--header btn--sm pro-only admin-only hidden" id="btn-import-html">Import HTML</button>
 
     <div class="studio-top__spacer"></div>
+
+    <button type="button" class="btn btn--header btn--sm" id="btn-palette" title="Search pages, settings and actions (Ctrl+K)">Search</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-appearance" title="Studio theme">Theme: Auto</button>
 
     <div class="mode-switch" id="mode-switch" role="group" aria-label="Interface mode">
       <button type="button" data-mode="simple" aria-pressed="true" title="Guided editing with safe presets">Simple</button>

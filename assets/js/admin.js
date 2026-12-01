@@ -10,6 +10,9 @@ import {
   bindGlobalBanner, showGlobalBanner,
 } from './globals.js';
 import { createCollab } from './collab.js';
+import { bindPalette } from './palette.js';
+import { bindShortcutSheet, openShortcuts } from './shortcuts.js';
+import { bindAppearance, cycleChoice } from './appearance.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
@@ -175,6 +178,9 @@ async function init() {
     bindDrawerTabs();
     collab.bind({ flush: () => saveDraft(true) });
     bindShortcuts();
+    bindAppearance();
+    bindShortcutSheet();
+    bindPalette({ getCommands: paletteCommands });
     brand.bind();
     brand.load().catch((err) => showStatus(toast, err.message, true));
     bindLibrary();
@@ -663,6 +669,78 @@ function handleShortcut(e, editing) {
     return true;
   }
   return false;
+}
+
+/** Everything the command palette (Ctrl/Cmd+K) lists besides plugin commands. */
+function paletteCommands() {
+  const cmds = [];
+  const click = (id) => () => {
+    const btn = document.getElementById(id);
+    if (btn && !btn.disabled && !btn.closest('.hidden')) btn.click();
+  };
+  const inStudio = (fn) => () => {
+    switchWorkspace('studio');
+    fn();
+  };
+  state.pages.forEach((page) => {
+    cmds.push({
+      group: 'Pages',
+      label: page.title || page.slug,
+      hint: `/${page.slug}${page.archived_at ? ' · archived' : ''}`,
+      keywords: page.slug,
+      run: async () => {
+        switchWorkspace('studio');
+        try {
+          await openPage(page.id);
+        } catch (error) {
+          showStatus(toast, error.message, true);
+        }
+      },
+    });
+  });
+  document.querySelectorAll('#workspace-nav button[data-workspace]').forEach((btn) => {
+    if (btn.closest('.hidden')) return;
+    const label = btn.textContent.trim();
+    const parent = btn.classList.contains('studio-workspaces__btn--sub') ? 'Settings · ' : '';
+    cmds.push({
+      group: 'Go to',
+      label: `${parent}${label}`,
+      keywords: `open ${label} ${btn.dataset.workspace}`,
+      run: () => switchWorkspace(btn.dataset.workspace, btn.dataset.sub || null),
+    });
+  });
+  const actions = [
+    ['New page', 'btn-new-page', 'create add'],
+    ['Save draft', 'btn-save-draft', 'store'],
+    ['Publish', 'btn-publish', 'live deploy'],
+    ['Duplicate page', 'btn-duplicate-page', 'copy'],
+    ['Page history', 'btn-history', 'versions rollback revisions'],
+    ['Archive page', 'btn-archive-page', ''],
+    ['Import HTML', 'btn-import-html', ''],
+    ['Security', 'btn-security', 'two-factor 2fa password tokens'],
+    ['Change password', 'btn-change-password', ''],
+  ];
+  actions.forEach(([label, id, keywords]) => {
+    const btn = document.getElementById(id);
+    if (!btn || btn.disabled || btn.closest('.hidden')) return;
+    cmds.push({ group: 'Actions', label, keywords, run: inStudio(click(id)) });
+  });
+  if (state.page) {
+    cmds.push({ group: 'Actions', label: 'Undo', keywords: 'revert', run: inStudio(undo) });
+    cmds.push({ group: 'Actions', label: 'Redo', run: inStudio(redo) });
+  }
+  if (!document.getElementById('mode-switch').classList.contains('hidden')) {
+    cmds.push({
+      group: 'Actions',
+      label: state.mode === 'pro' ? 'Switch to Simple mode' : 'Switch to Pro mode',
+      keywords: 'interface advanced',
+      run: () => setMode(state.mode === 'pro' ? 'simple' : 'pro', true),
+    });
+  }
+  cmds.push({ group: 'Actions', label: 'Change studio theme (auto, light, dark)', keywords: 'dark mode light appearance', run: cycleChoice });
+  cmds.push({ group: 'Actions', label: 'Keyboard shortcuts', hint: '?', keywords: 'help keys cheat sheet', run: openShortcuts });
+  cmds.push({ group: 'Actions', label: 'Log out', keywords: 'sign out', run: click('btn-logout') });
+  return cmds;
 }
 
 function bindShortcuts() {

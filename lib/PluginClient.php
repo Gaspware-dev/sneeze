@@ -137,6 +137,11 @@ class PluginClient
                 'signature' => '(id: string, handler: (context: object) => string | void | Promise<string | void>): () => void',
             ],
             [
+                'name' => 'sneeze.studio.registerCommand',
+                'summary' => 'Add an entry to the command palette (Ctrl/Cmd+K). cmd is {id, label, hint?, keywords?, shortcut?, run}. run may be async and a thrown error shows as a toast. shortcut (for example "mod+shift+E") is only listed in the keyboard shortcut sheet opened with "?": the plugin handles the key itself. The entry is grouped under the plugin name and removed when plugins reload. Returns a function that removes it.',
+                'signature' => '(cmd: { id?: string, label: string, hint?: string, keywords?: string | string[], shortcut?: string, run: () => void | Promise<void> }): () => void',
+            ],
+            [
                 'name' => 'sneeze.studio.getPageField',
                 'summary' => 'Value of a page field this plugin declared with pageField() on the open page, or undefined.',
                 'signature' => '(key: string): any',

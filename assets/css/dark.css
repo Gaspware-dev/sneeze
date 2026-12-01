@@ -1,0 +1,55 @@
+/* Studio dark mode. Applied by appearance.js through <html data-theme="dark">. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #26212f;
+  --color-cream: #1b1722;
+  --color-text: #ece8f2;
+  --color-text-muted: #aaa3b8;
+  --color-border: #3a3347;
+  --color-navy: #14111b;
+  --color-navy-light: #231e2d;
+  --color-brand-red: #e06565;
+  --color-brand-red-dark: #d04c4c;
+  --color-brand-red-light: #ea8383;
+  --color-brand-red-deep: #f09a9a;
+  --color-brand-red-soft: rgba(224, 101, 101, 0.16);
+  --shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* Surfaces that hard-code light colors. */
+:root[data-theme="dark"] .studio-toast.contact-form__status--error,
+:root[data-theme="dark"] .studio-toast.is-error { background: #3b2226; }
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea {
+  background: #1f1a29;
+  color: var(--color-text);
+  border-color: var(--color-border);
+}
+:root[data-theme="dark"] ::placeholder { color: #7f788e; }
+:root[data-theme="dark"] .collab-anchor--page { background: #2d2838; }
+:root[data-theme="dark"] .collab-anchor--gone { background: #2d2838; color: #9a93a8; }
+:root[data-theme="dark"] .collab-review__state[data-state="approved"] { color: #6fd08c; }
+:root[data-theme="dark"] .collab-review__state[data-state="changes_requested"],
+:root[data-theme="dark"] .collab-review__state[data-state="stale"] { color: #f0b067; }
+:root[data-theme="dark"] #btn-review[data-state="approved"] { background: #1d3a29; color: #8fe0a8; }
+:root[data-theme="dark"] #btn-review[data-state="changes_requested"],
+:root[data-theme="dark"] #btn-review[data-state="stale"] { background: #45301a; color: #f0b067; }
+:root[data-theme="dark"] .preview-stage iframe,
+:root[data-theme="dark"] .thumb iframe { color-scheme: light; background: #fff; }
+:root[data-theme="dark"] .history-diff__line--add { background: #1d3a29; }
+:root[data-theme="dark"] .history-diff__line--del { background: #45242a; }
+:root[data-theme="dark"] .global-banner { background: #2b2545; border-color: #4a4070; color: #d8d0f5; }
+:root[data-theme="dark"] .collab-banner { background: #3d3418; border-color: #6b5a22; color: #f0dc9a; }
+:root[data-theme="dark"] .CodeMirror { background: #1f1a29; color: var(--color-text); border-color: var(--color-border); }
+:root[data-theme="dark"] .CodeMirror-gutters { background: #1b1722; border-color: var(--color-border); }
+:root[data-theme="dark"] .CodeMirror-cursor { border-left-color: var(--color-text); }
+:root[data-theme="dark"] .ql-toolbar,
+:root[data-theme="dark"] .ql-container { border-color: var(--color-border) !important; }
+:root[data-theme="dark"] .ql-editor { color: var(--color-text); }
+:root[data-theme="dark"] .ql-snow .ql-stroke { stroke: var(--color-text); }
+:root[data-theme="dark"] .ql-snow .ql-fill { fill: var(--color-text); }
+:root[data-theme="dark"] .ql-snow .ql-picker { color: var(--color-text); }
+:root[data-theme="dark"] .ql-snow .ql-picker-options { background: var(--surface); }
+:root[data-theme="dark"] .studio-top { background: #8f3333; }

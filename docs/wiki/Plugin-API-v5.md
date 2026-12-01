@@ -1462,6 +1462,14 @@ Register the handler for a fieldAction() button of this plugin. The handler gets
 (id: string, handler: (context: object) => string | void | Promise<string | void>): () => void
 ```
 
+### `sneeze.studio.registerCommand`
+
+Add an entry to the command palette (Ctrl/Cmd+K). cmd is {id, label, hint?, keywords?, shortcut?, run}. run may be async and a thrown error shows as a toast. shortcut (for example "mod+shift+E") is only listed in the keyboard shortcut sheet opened with "?": the plugin handles the key itself. The entry is grouped under the plugin name and removed when plugins reload. Returns a function that removes it.
+
+```
+(cmd: { id?: string, label: string, hint?: string, keywords?: string | string[], shortcut?: string, run: () => void | Promise<void> }): () => void
+```
+
 ### `sneeze.studio.getPageField`
 
 Value of a page field this plugin declared with pageField() on the open page, or undefined.

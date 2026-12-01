@@ -94,7 +94,7 @@ body.nav-collapsed .studio-sidebar {
 
 .studio-page-picker select option,
 .studio-page-picker select optgroup {
-  background: var(--color-white);
+  background: var(--surface);
   color: var(--color-text);
 }
 
@@ -218,7 +218,7 @@ body.nav-collapsed .studio-sidebar {
 .brand-font {
   text-align: left;
   border: 1px solid var(--color-border);
-  background: var(--color-white);
+  background: var(--surface);
   border-radius: 10px;
   padding: 0.5rem 0.7rem;
   cursor: pointer;
@@ -280,7 +280,7 @@ body[data-mode="simple"] .outline-children {
 }
 
 .mode-switch button.is-active {
-  background: var(--color-white);
+  background: var(--surface);
   color: var(--color-brand-red-deep);
   opacity: 1;
 }
@@ -395,7 +395,7 @@ body[data-mode="simple"] .pro-only {
   width: 100%;
   height: 100%;
   border: 0;
-  background: var(--color-white);
+  background: var(--surface);
   border-radius: 8px;
   transition: width 0.2s;
 }
@@ -411,7 +411,7 @@ body[data-mode="simple"] .pro-only {
 .side-tabs {
   display: flex;
   border-bottom: 1px solid var(--color-border);
-  background: var(--color-white);
+  background: var(--surface);
 }
 
 .side-tabs button {
@@ -455,7 +455,7 @@ body[data-mode="simple"] .pro-only {
 
 .palette button {
   border: 1px solid var(--color-border);
-  background: var(--color-white);
+  background: var(--surface);
   border-radius: 999px;
   padding: 0.3rem 0.65rem;
   font-size: 0.75rem;
@@ -488,7 +488,7 @@ body[data-mode="simple"] .pro-only {
 
 .outline-item {
   border: 1px solid var(--color-border);
-  background: var(--color-white);
+  background: var(--surface);
   border-radius: var(--radius);
   padding: 0.45rem 0.55rem;
 }
@@ -633,7 +633,7 @@ body[data-mode="simple"] .pro-only {
   padding: 0.75rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  background: var(--color-white);
+  background: var(--surface);
 }
 
 .rich-canvas:focus {
@@ -785,7 +785,7 @@ body[data-mode="simple"] .pro-only {
   z-index: 40;
   padding: 0.75rem 1rem;
   border-radius: var(--radius);
-  background: var(--color-white);
+  background: var(--surface);
   box-shadow: var(--shadow-lg);
   max-width: 24rem;
 }
@@ -836,12 +836,12 @@ body[data-mode="simple"] .pro-only {
 
 .quill-field .ql-toolbar.ql-snow {
   border-radius: var(--radius) var(--radius) 0 0;
-  background: var(--color-white);
+  background: var(--surface);
 }
 
 .quill-field .ql-container.ql-snow {
   border-radius: 0 0 var(--radius) var(--radius);
-  background: var(--color-white);
+  background: var(--surface);
   font-size: 0.9375rem;
   min-height: 8rem;
 }
@@ -1420,7 +1420,7 @@ body[data-mode="simple"] .pro-only {
   padding: 1rem 0.5rem;
   border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: var(--color-white);
+  background: var(--surface);
   font: inherit;
   cursor: pointer;
 }
@@ -1441,7 +1441,7 @@ body[data-mode="simple"] .pro-only {
 
 .pill {
   border: 1px solid var(--color-border);
-  background: var(--color-white);
+  background: var(--surface);
   border-radius: 999px;
   padding: 0.3rem 0.85rem;
   font: inherit;
@@ -1458,7 +1458,7 @@ body[data-mode="simple"] .pro-only {
 .acc {
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--color-white);
+  background: var(--surface);
   margin-bottom: 0.5rem;
   padding: 0 0.75rem;
 }
@@ -1518,7 +1518,7 @@ body[data-mode="simple"] .pro-only {
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: var(--color-white);
+  background: var(--surface);
 }
 
 .thumb iframe {
@@ -1594,7 +1594,7 @@ body[data-mode="simple"] .pro-only {
 .collab-composer__row, .collab-actions { display: flex; gap: 0.4rem; align-items: center; margin-top: 0.4rem; flex-wrap: wrap; }
 .collab-composer__row select { flex: 1; min-width: 0; }
 .collab-threads { margin-top: 0.8rem; display: flex; flex-direction: column; gap: 0.6rem; }
-.collab-thread { border: 1px solid var(--color-border); border-radius: 8px; padding: 0.55rem 0.65rem; background: var(--color-white); }
+.collab-thread { border: 1px solid var(--color-border); border-radius: 8px; padding: 0.55rem 0.65rem; background: var(--surface); }
 .collab-thread.is-resolved { opacity: 0.65; }
 .collab-anchor {
   display: inline-block; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;

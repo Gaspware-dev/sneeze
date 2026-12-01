@@ -94,3 +94,9 @@ Tokens never reach account endpoints: password, two-factor, token management and
 - **Review before publishing** (Settings → General): with it on, an editor's Publish needs an admin's approval. Editors use Request review; admins Approve or Send back with a note. An approval only counts for the draft it was given on, so any later change needs a new one. Admins publish without review. Scheduled publishing waits for approval too.
 - **Presence**: the studio pings the page every 15 seconds. A banner says who else has the page open, and warns when someone else saved it after you opened it (Reload page).
 - API: `GET/POST /api/pages/{id}/comments`, `PUT/DELETE /api/comments/{id}`, `POST /api/comments/{id}/resolve`, `GET/POST /api/pages/{id}/review`, `GET /api/reviews` (admin), `POST/DELETE /api/pages/{id}/presence`. Plugins get the `comment.created`, `comment.resolved`, `review.requested` and `review.decided` hooks plus `comments()`, `review()`, `editors()` and `addComment()` (Plugin API stays at version 5).
+
+## Command palette, shortcuts and dark mode
+
+- **Command palette:** `Ctrl/Cmd+K` (or the Search button) opens a fuzzy search over pages, panels and settings routes, and actions (new page, save, publish, switch mode, change theme, log out). Entries respect what the signed-in user can see. Plugins add entries with `sneeze.studio.registerCommand({ id, label, hint, keywords, shortcut, run })`.
+- **Shortcut sheet:** `?` (outside text fields) opens the list of keyboard shortcuts, including `shortcut` text declared by plugin commands.
+- **Dark mode:** the Theme button cycles Auto (follow the system), Light and Dark; the choice is kept in `localStorage` (`sneeze.studio.appearance`). Colors come from the tokens in `assets/css/tokens.css`; `assets/css/dark.css` overrides them under `html[data-theme="dark"]`. The page preview stays light because it shows the published site.
