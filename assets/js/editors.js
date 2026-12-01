@@ -73,6 +73,7 @@ export function createQuillEditor(html, onChange, pickImage) {
     quill.clipboard.dangerouslyPasteHTML(initial);
   }
   ready = true;
+  box._quill = quill;
   return box;
 }
 

@@ -4179,6 +4179,170 @@ foreach ([$gPageA, $gPageB] as $gPage) {
 GlobalSections::delete($gSection['id']);
 expect('unused section deleted', GlobalSections::all(), []);
 
+// Spark/Tissue API additions: secrets, outbound http, page fields, block.data
+$sparkDir = $installDir . '/spark-plugin';
+mkdir($sparkDir, 0755, true);
+$sparkManifest = [
+    'id' => 'spark', 'name' => 'Spark', 'version' => '1', 'capabilities' => ['site.read', 'site.write', 'studio', 'http'],
+    'http_hosts' => ['api.example.com', '*.llm.test'],
+    'settings' => [['key' => 'api_key', 'label' => 'API key', 'type' => 'secret'], ['key' => 'model', 'label' => 'Model', 'type' => 'text']],
+];
+$sparkApi = PluginApi::forPlugin($sparkManifest, $sparkDir);
+$sparkApi->setOption('api_key', 'sk-test-123');
+$rawKey = (string) json_decode((string) Database::pdo()->query("SELECT value_json FROM plugin_options WHERE plugin_id = 'spark' AND option_key = 'api_key'")->fetchColumn(), true);
+expect('secret setting stored encrypted', str_starts_with($rawKey, 'v1:') && !str_contains($rawKey, 'sk-test-123'), true);
+expect('secret setting read as plain text', $sparkApi->option('api_key'), 'sk-test-123');
+expect('options() decrypts secret setting', $sparkApi->options()['api_key'], 'sk-test-123');
+$sparkApi->setOption('model', 'plain');
+expect('non-secret setting stays plain', $sparkApi->option('model'), 'plain');
+$sparkApi->setSecret('token', 'tok-abc');
+expect('secret roundtrip', $sparkApi->secret('token'), 'tok-abc');
+expect('secret() unset is null', $sparkApi->secret('missing'), null);
+$rawToken = (string) Database::pdo()->query("SELECT value_json FROM plugin_options WHERE plugin_id = 'spark' AND option_key = 'token'")->fetchColumn();
+expect('setSecret does not store plain text', str_contains($rawToken, 'tok-abc'), false);
+$sparkApi->setSecret('token', null);
+expect('setSecret null deletes', $sparkApi->secret('token'), null);
+Database::pdo()->prepare("INSERT INTO plugin_options (plugin_id, option_key, value_json) VALUES ('spark', 'legacy', ?)")->execute([json_encode('plain-legacy')]);
+expect('secret() reads legacy plain value', $sparkApi->secret('legacy'), 'plain-legacy');
+
+$httpSeen = [];
+PluginHttp::$handler = static function (array $req) use (&$httpSeen): array {
+    $httpSeen = $req;
+    return ['status' => 200, 'headers' => ['content-type' => 'application/json'], 'body' => '{"ok":true}'];
+};
+$httpRes = $sparkApi->http('post', 'https://api.example.com/v1/messages', ['json' => ['q' => 1], 'headers' => ['Authorization' => 'Bearer x']]);
+expect('http returns status', $httpRes['status'], 200);
+expect('http decodes json', $httpRes['json'], ['ok' => true]);
+expect('http sends json body', $httpSeen['body'], '{"q":1}');
+expect('http sets content type', $httpSeen['headers']['Content-Type'], 'application/json');
+expect('http upcases method', $httpSeen['method'], 'POST');
+expect('http wildcard host allowed', $sparkApi->http('GET', 'https://eu.llm.test/x')['status'], 200);
+foreach ([
+    'unlisted host' => 'https://evil.example.org/x',
+    'plain http' => 'http://api.example.com/x',
+    'credentials in url' => 'https://u:p@api.example.com/x',
+    'bare wildcard parent' => 'https://llm.test/x',
+] as $label => $badUrl) {
+    try {
+        $sparkApi->http('GET', $badUrl);
+        expect('http rejects ' . $label, false, true);
+    } catch (PluginException $e) {
+        expect('http rejects ' . $label, true, true);
+    }
+}
+try {
+    PluginApi::forPlugin(['id' => 'nohttp', 'version' => '1', 'capabilities' => ['site.read']], $sparkDir)->http('GET', 'https://api.example.com/');
+    expect('http needs capability', false, true);
+} catch (PluginException $e) {
+    expectContains('http needs capability', $e->getMessage(), 'missing capability http');
+}
+$chunks = [];
+PluginHttp::$handler = static function (array $req): array {
+    ($req['on_chunk'])('data: a');
+    ($req['on_chunk'])('data: b');
+    return ['status' => 200, 'headers' => [], 'body' => ''];
+};
+$sparkApi->http('POST', 'https://api.example.com/stream', ['on_chunk' => static function (string $c) use (&$chunks): void { $chunks[] = $c; }]);
+expect('http streams chunks', $chunks, ['data: a', 'data: b']);
+PluginHttp::$handler = null;
+try {
+    PluginHttp::request(['localhost.example.com'], 'GET', 'https://127.0.0.1/');
+    expect('http refuses unlisted ip host', false, true);
+} catch (PluginException $e) {
+    expect('http refuses unlisted ip host', true, true);
+}
+expect('http host match is exact', PluginHttp::hostAllowed('api.example.com.evil.test', ['api.example.com']), false);
+expect('http wildcard needs subdomain', PluginHttp::hostAllowed('llm.test', ['*.llm.test']), false);
+expect('http wildcard matches subdomain', PluginHttp::hostAllowed('a.b.llm.test', ['*.llm.test']), true);
+
+$httpFixture = $installDir . '/manifest-fixtures/http-plugin';
+mkdir($httpFixture, 0755, true);
+file_put_contents($httpFixture . '/Plugin.php', "<?php\nclass HttpPlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+$httpJson = ['id' => 'http-plugin', 'name' => 'H', 'version' => '1', 'description' => '', 'api' => 5, 'entry' => 'Plugin.php', 'class' => 'HttpPlugin', 'capabilities' => ['http']];
+file_put_contents($httpFixture . '/plugin.json', json_encode($httpJson));
+try {
+    PluginManifest::parse($httpFixture);
+    expect('manifest http needs hosts', false, true);
+} catch (PluginException $e) {
+    expectContains('manifest http needs hosts', $e->getMessage(), 'http_hosts');
+}
+file_put_contents($httpFixture . '/plugin.json', json_encode($httpJson + ['http_hosts' => ['API.Example.com', '*.llm.test']]));
+expect('manifest parses http hosts', PluginManifest::parse($httpFixture)['http_hosts'], ['api.example.com', '*.llm.test']);
+file_put_contents($httpFixture . '/plugin.json', json_encode($httpJson + ['http_hosts' => ['*']]));
+try {
+    PluginManifest::parse($httpFixture);
+    expect('manifest rejects bare wildcard host', false, true);
+} catch (PluginException $e) {
+    expect('manifest rejects bare wildcard host', true, true);
+}
+
+// Page fields (Tissue)
+$metaPage = PageRepository::create(['title' => 'Meta page', 'slug' => 'meta-page', 'template_id' => (int) $home['template_id']]);
+$metaId = (int) $metaPage['id'];
+$sparkApi->pageField(['key' => 'author', 'label' => 'Author']);
+$sparkApi->pageField(['key' => 'level', 'label' => 'Level', 'type' => 'select', 'options' => ['a', 'b']]);
+$sparkApi->pageField(['key' => 'featured', 'label' => 'Featured', 'type' => 'checkbox']);
+expect('contributions list page fields', array_column($sparkApi->contributions()['page_fields'], 'key'), ['author', 'level', 'featured']);
+try {
+    $sparkApi->pageField(['key' => 'Bad Key', 'label' => 'x']);
+    expect('page field rejects bad key', false, true);
+} catch (PluginException $e) {
+    expect('page field rejects bad key', true, true);
+}
+$metaSaved = PageRepository::update($metaId, ['meta' => ['spark' => ['author' => 'Ada', 'level' => 'zzz', 'featured' => true, 'undeclared' => 'x'], 'other' => ['author' => 'no']]]);
+expect('page meta saved from studio', $metaSaved['meta']['spark']['author'] ?? null, 'Ada');
+expect('page meta select rejects unknown option', isset($metaSaved['meta']['spark']['level']), false);
+expect('page meta checkbox saved', $metaSaved['meta']['spark']['featured'] ?? null, true);
+expect('page meta ignores undeclared key', isset($metaSaved['meta']['spark']['undeclared']), false);
+expect('page meta ignores other plugin', isset($metaSaved['meta']['other']), false);
+expect('pageMeta reads own values', $sparkApi->pageMeta($metaId), ['author' => 'Ada', 'featured' => true]);
+$sparkApi->setPageMeta($metaId, 'rank', 5);
+expect('setPageMeta writes any key', $sparkApi->pageMeta($metaId)['rank'], 5);
+expect('pages() carries meta', array_column($sparkApi->pages(), 'meta', 'id')[$metaId]['author'], 'Ada');
+$sparkApi->setPageMeta($metaId, 'rank', null);
+expect('setPageMeta null deletes', isset($sparkApi->pageMeta($metaId)['rank']), false);
+PageRepository::update($metaId, ['title' => 'Meta page 2']);
+expect('page meta survives update without meta', $sparkApi->pageMeta($metaId)['author'], 'Ada');
+expectContains('page meta reaches templates', json_encode((new ReflectionMethod(Compiler::class, 'siteContext'))->invoke(new Compiler(), PageRepository::get($metaId)))   ?: '', '"author":"Ada"');
+try {
+    $sparkApi->fieldAction(['id' => 'improve', 'label' => 'Improve', 'types' => ['text', 'textarea']]);
+    expect('fieldAction registers', $sparkApi->contributions()['field_actions'][0]['types'], ['text', 'textarea']);
+} catch (PluginException $e) {
+    expect('fieldAction registers', $e->getMessage(), '');
+}
+PageRepository::delete($metaId);
+expect('page meta removed with page', (int) Database::pdo()->query('SELECT COUNT(*) FROM page_meta WHERE page_id = ' . $metaId)->fetchColumn(), 0);
+PageMeta::reset();
+
+// block.data (Tissue dynamic blocks)
+$dynType = BlockTypeRepository::save([
+    'name' => 'Dyn',
+    'slug' => 'dyn-block',
+    'schema' => ['fields' => [['name' => 'text', 'type' => 'text']]],
+    'html' => '<p class="dyn">{{text}} / {{extra}}</p>',
+]);
+$dynPage = PageRepository::create(['title' => 'Dyn page', 'slug' => 'dyn-page', 'template_id' => (int) $home['template_id']]);
+PageRepository::update((int) $dynPage['id'], ['blocks' => [
+    ['block_type_id' => (int) $dynType['id'], 'slot' => 'content', 'data' => ['text' => 'hello'], 'children' => []],
+]]);
+$dynSeen = [];
+PluginHooks::listen(PluginHooks::BLOCK_DATA, static function (array $data, array $context) use (&$dynSeen): array {
+    if (($context['block']['slug'] ?? '') === 'dyn-block') {
+        $dynSeen = $context;
+        $data['extra'] = 'computed for ' . ($context['page']['slug'] ?? '?');
+    }
+    return $data;
+}, 10, 'block-data-test', 'filter');
+$dynHtml = (new Compiler())->compilePage((int) $dynPage['id'], false);
+expectContains('block.data adds keys for the template', $dynHtml, 'hello / computed for dyn-page');
+expect('block.data context has block slug', $dynSeen['block']['slug'] ?? null, 'dyn-block');
+expect('block.data context has preview flag', $dynSeen['preview'] ?? null, false);
+PluginHooks::forget('block-data-test');
+expect('block.data listener removed', str_contains((new Compiler())->compilePage((int) $dynPage['id'], false), 'computed for'), false);
+expect('block.data in hook catalog', in_array('block.data', array_column(PluginHooks::catalog(), 'name'), true), true);
+PageRepository::delete((int) $dynPage['id']);
+BlockTypeRepository::delete((int) $dynType['id']);
+
 
 // Collaboration: comments, review before publishing, presence
 $collabPage = PageRepository::create(['title' => 'Collab page', 'template_id' => $reviewTemplate]);

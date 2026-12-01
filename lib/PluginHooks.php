@@ -18,6 +18,7 @@ class PluginHooks
     public const COMPILE_ASSETS = 'compile.assets';
     public const COMPILE_HTML = 'compile.html';
     public const BLOCK_HTML = 'block.html';
+    public const BLOCK_DATA = 'block.data';
     public const PUBLISH_BEFORE = 'publish.before';
     public const PUBLISH_AFTER = 'publish.after';
     public const PUBLISH_FINISHED = 'publish.finished';
@@ -61,6 +62,7 @@ class PluginHooks
             self::COMPILE_ASSETS,
             self::COMPILE_HTML,
             self::BLOCK_HTML,
+            self::BLOCK_DATA,
             self::PUBLISH_BEFORE,
             self::PUBLISH_AFTER,
             self::PUBLISH_FINISHED,
@@ -120,6 +122,12 @@ class PluginHooks
                 'kind' => 'filter',
                 'summary' => 'HTML of one block before preview selection chrome is wrapped around it.',
                 'arguments' => 'value: string html; context: {preview: bool, block: {id: int|string, slug: string, slot: string}}',
+            ],
+            [
+                'name' => self::BLOCK_DATA,
+                'kind' => 'filter',
+                'summary' => 'Data one block renders with, after variants and built-in preparation and before its template runs. Add or change keys to build a dynamic block, for example a "latest posts" list, and read them in the block template as {{key}}. The returned array replaces the data; child slots are added afterwards. The same hook runs for preview and publish.',
+                'arguments' => 'value: array data; context: {preview: bool, page: array, block: {id: int|string, slug: string, slot: string}}',
             ],
             [
                 'name' => self::PUBLISH_BEFORE,

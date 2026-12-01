@@ -64,6 +64,12 @@ class PluginApi
     /** @var list<array<string, mixed>> */
     private array $toolbarItems = [];
 
+    /** @var list<array<string, mixed>> */
+    private array $pageFields = [];
+
+    /** @var list<array<string, mixed>> */
+    private array $fieldActions = [];
+
     /**
      * @param array<string, mixed> $manifest parsed plugin.json
      */
@@ -101,7 +107,7 @@ class PluginApi
             self::method('identity', 'path', 'Absolute path inside this plugin directory. Rejects paths that escape it.', 'relative?: string', 'string', null),
             self::method('storage', 'option', 'One value stored for this plugin, or the default when unset.', 'key: string, default?: mixed', 'mixed', null),
             self::method('storage', 'setOption', 'Store a JSON value for this plugin. Null deletes the key.', 'key: string, value: mixed', 'void', null),
-            self::method('storage', 'options', 'Every stored value for this plugin, including secrets.', '', 'array<string, mixed>', null),
+            self::method('storage', 'options', 'Every stored value for this plugin, including secrets (decrypted).', '', 'array<string, mixed>', null),
             self::method('hooks', 'filter', 'Listen on a filter. Core compile and publish hook names require the compile capability. The listener is function (mixed $value, array $context): mixed.', 'hook: string, listener: callable, priority?: int', 'void', 'compile when the hook is in PluginHooks::catalog()'),
             self::method('hooks', 'on', 'Listen on an action. The listener is function (array $context): void.', 'hook: string, listener: callable, priority?: int', 'void', 'compile when the hook is in PluginHooks::catalog()'),
             self::method('hooks', 'apply', 'Run a filter, including a name this plugin invented. Lower priority runs first.', 'hook: string, value: mixed, context?: array', 'mixed', null),
@@ -113,13 +119,13 @@ class PluginApi
             self::method('studio', 'mediaPanel', 'Mount HTML at the end of the Media workspace in #media-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'settingsPanel', 'Mount HTML at the end of the Settings workspace in #settings-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'toolbarItem', 'Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, and toolbar items registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list}', null),
+            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields and field actions registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list}', null),
             self::method('draft', 'insertBlock', 'Return a new block tree with one block inserted. Does not write the database. index counts blocks in the same slot. A missing index appends. The new block uses a negative id, which saveBlocks stores as an insert.', 'tree: list, spec: {type_id?: int, slug?: string, parent_id?: int|string|null, slot?: string, index?: int, data?: array}', 'list', null),
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
             self::method('draft', 'removeBlock', 'Return a new tree without that block or its children. Does not write the database.', 'tree: list, id: int|string', 'list', null),
             self::method('html', 'cleanHtml', 'Strip disallowed tags and attributes. Same cleaner the studio uses for rich text.', 'html: string', 'string', null),
-            self::method('site.read', 'pages', 'Pages without block trees, including archived pages. Same rows as GET /api/pages. archived_at is null unless the page is archived.', '', 'list', 'site.read'),
+            self::method('site.read', 'pages', 'Pages without block trees, including archived pages. Same rows as GET /api/pages, plus meta: this plugin\'s page fields as {key: value}. archived_at is null unless the page is archived.', '', 'list', 'site.read'),
             self::method('site.read', 'page', 'One page, including its block tree. Same shape as GET /api/pages/{id}.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'globalSections', 'Global sections (reusable block trees placed on pages by a Global section block) with id, name, updated_at, uses, and the pages that use each. Same rows as GET /api/globals. They are not in pages().', '', 'list', 'site.read'),
             self::method('site.read', 'globalSection', 'One global section with its block tree in blocks.', 'id: int', 'array', 'site.read'),
@@ -179,6 +185,13 @@ class PluginApi
             self::method('deploy', 'deployTarget', 'Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.', 'class: string', 'void', 'deploy'),
             self::method('site.read', 'listSiteFiles', 'List the files and folders under a folder of the site root, for example "posts". An empty path lists the site root. Each item is {path, name, type: "file"|"dir", size (null for a folder), modified (unix time)}, sorted by path. recursive: true lists everything below the folder. Skips dotfiles and symbolic links. A folder that does not exist gives an empty list. Rejects ".." and paths outside the site root. More than 20000 items throw; list a narrower folder. API 5.', 'path?: string, recursive?: bool', 'list<array>', 'site.read'),
             self::method('site.write', 'refreshSiteFiles', 'Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json from the current site, running the sitemap.urls, llms.entries and search.entries hooks. Publishing does this by itself. Call it after a plugin writes content with writeSiteFile() or removeSiteFile() that those files should list. Throws if called while compiling. API 5.', '', 'void', 'site.write'),
+            self::method('storage', 'secret', 'One encrypted value stored with setSecret(), or null. Encrypted with AES-256-GCM under data/deploy.key, apart from the database, so a copy of sneeze.db or a site backup does not carry it. Settings of type "secret" in plugin.json are stored the same way, and option() returns them as plain text.', 'key: string', 'string|null', null),
+            self::method('storage', 'setSecret', 'Store an encrypted value. Null or an empty string deletes it. Needs the PHP openssl extension.', 'key: string, value: string|null', 'void', null),
+            self::method('http', 'http', 'Call an https API. Only hosts in plugin.json "http_hosts" are reachable (exact or "*.example.com"). Private and local addresses are refused, redirects are not followed, and the resolved address is pinned for the request. opts: headers (name => value), json (encoded as the body) or body, timeout in seconds (default 60, max 300), on_chunk (function (string $chunk): void) to receive a streamed body, such as server-sent events, instead of buffering it. Returns {status, headers, body, json}; json is the decoded body or null. A non-2xx status is returned, not thrown. Requires the http capability.', 'method: string, url: string, opts?: array', '{status: int, headers: array, body: string, json: mixed}', 'http'),
+            self::method('studio', 'pageField', 'Declare a custom page field. The studio draws it in the page settings and saves it with the page. The value is in page.meta[plugin id][key] (also in pages() and page()), readable with pageMeta(), and in templates as {{page.meta.<plugin id>.<key>}}. spec: key (lowercase, digits, underscore), label, type (text, textarea, number, checkbox, select, date, image), options for select, help. Call it from boot().', 'spec: {key: string, label: string, type?: string, options?: list, help?: string}', 'void', 'studio'),
+            self::method('studio', 'fieldAction', 'Add a small button next to block fields in the Write tab, for example "Improve" or "Write alt text". types lists the field types it shows on (default text, textarea, richtext; also image, url, number, select, code). The studio script registers the handler with sneeze.studio.onFieldAction(id, fn). A handler that returns a string replaces the selection, or the whole field when nothing is selected. icon is up to 4 characters shown before the label.', 'spec: {id: string, label: string, types?: list<string>, icon?: string, script?: string, style?: string, admin?: bool}', 'void', 'studio'),
+            self::method('site.read', 'pageMeta', 'Values this plugin stored on one page, as {key: value}. Written by pageField() inputs in the studio and by setPageMeta().', 'pageId: int', 'array', 'site.read'),
+            self::method('site.write', 'setPageMeta', 'Store one value on a page for this plugin. Null deletes it. Does not touch the page draft or fire page.saved.', 'pageId: int, key: string, value: mixed', 'void', 'site.write'),
             self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
         ];
     }
@@ -269,7 +282,89 @@ class PluginApi
         if (!$row) {
             return $default;
         }
-        return json_decode((string) $row['value_json'], true);
+        return $this->unsealIfSecret($key, json_decode((string) $row['value_json'], true));
+    }
+
+    /**
+     * One encrypted value. Stored with AES-256-GCM under data/deploy.key, apart from the database, so a copy
+     * of sneeze.db does not carry it. Settings of type "secret" in plugin.json are stored this way too, and
+     * option() returns their plain text.
+     */
+    public function secret(string $key): ?string
+    {
+        $this->assertOptionKey($key);
+        $stmt = Database::pdo()->prepare(
+            'SELECT value_json FROM plugin_options WHERE plugin_id = ? AND option_key = ?'
+        );
+        $stmt->execute([$this->pluginId, $key]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return null;
+        }
+        $value = json_decode((string) $row['value_json'], true);
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+        return $this->unsealValue($value);
+    }
+
+    /** Store an encrypted value. Null or an empty string deletes it. */
+    public function setSecret(string $key, ?string $value): void
+    {
+        $this->assertOptionKey($key);
+        if ($value === null || $value === '') {
+            $this->setOption($key, null);
+            return;
+        }
+        $this->storeRaw($key, $this->sealValue($value));
+    }
+
+    private function sealValue(string $value): string
+    {
+        try {
+            return DeploySecrets::seal(['v' => $value]);
+        } catch (DeployException $e) {
+            throw new PluginException($e->getMessage());
+        }
+    }
+
+    private function unsealValue(string $stored): string
+    {
+        if (!str_starts_with($stored, 'v1:')) {
+            return $stored;
+        }
+        $opened = DeploySecrets::open($stored);
+        return $opened['v'] ?? $stored;
+    }
+
+    private function isSecretSetting(string $key): bool
+    {
+        foreach ((array) ($this->manifest['settings'] ?? []) as $field) {
+            if (is_array($field) && ($field['key'] ?? '') === $key && ($field['type'] ?? '') === 'secret') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function unsealIfSecret(string $key, mixed $value): mixed
+    {
+        if (is_string($value) && $this->isSecretSetting($key)) {
+            return $this->unsealValue($value);
+        }
+        return $value;
+    }
+
+    private function storeRaw(string $key, mixed $value): void
+    {
+        $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json === false) {
+            throw new PluginException('Option value cannot be stored as JSON');
+        }
+        Database::pdo()->prepare(
+            'INSERT INTO plugin_options (plugin_id, option_key, value_json) VALUES (?, ?, ?)
+             ON CONFLICT(plugin_id, option_key) DO UPDATE SET value_json = excluded.value_json'
+        )->execute([$this->pluginId, $key, $json]);
     }
 
     /** Store a JSON value. Null deletes the key. */
@@ -282,14 +377,10 @@ class PluginApi
             )->execute([$this->pluginId, $key]);
             return;
         }
-        $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if ($json === false) {
-            throw new PluginException('Option value cannot be stored as JSON');
+        if (is_string($value) && $value !== '' && $this->isSecretSetting($key)) {
+            $value = $this->sealValue($value);
         }
-        Database::pdo()->prepare(
-            'INSERT INTO plugin_options (plugin_id, option_key, value_json) VALUES (?, ?, ?)
-             ON CONFLICT(plugin_id, option_key) DO UPDATE SET value_json = excluded.value_json'
-        )->execute([$this->pluginId, $key, $json]);
+        $this->storeRaw($key, $value);
     }
 
     /**
@@ -303,7 +394,8 @@ class PluginApi
         $stmt->execute([$this->pluginId]);
         $out = [];
         foreach ($stmt->fetchAll() as $row) {
-            $out[(string) $row['option_key']] = json_decode((string) $row['value_json'], true);
+            $key = (string) $row['option_key'];
+            $out[$key] = $this->unsealIfSecret($key, json_decode((string) $row['value_json'], true));
         }
         return $out;
     }
@@ -458,7 +550,77 @@ class PluginApi
             'media_panels' => $this->mediaPanels,
             'settings_panels' => $this->settingsPanels,
             'toolbar_items' => $this->toolbarItems,
+            'page_fields' => $this->pageFields,
+            'field_actions' => $this->fieldActions,
         ];
+    }
+
+    /**
+     * Declare a custom page field. The studio draws it in the page settings, state.page.meta carries its value,
+     * and it is saved with the page. Read it with pageMeta(), or in templates as {{page.meta.<plugin id>.<key>}}.
+     *
+     * @param array{key: string, label: string, type?: string, options?: list<string|array{value: string, label?: string}>, help?: string} $spec
+     */
+    public function pageField(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $this->pageFields[] = PageMeta::declare($this->pluginId, $spec);
+    }
+
+    /**
+     * Add a small action button next to block fields in the Write tab, for example an AI "improve" or "write alt text"
+     * button. The button calls the handler the plugin script registers with sneeze.studio.onFieldAction(id, fn).
+     *
+     * @param array{id: string, label: string, types?: list<string>, script?: string, style?: string, admin?: bool, icon?: string} $spec
+     */
+    public function fieldAction(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $item = $this->contribution($spec);
+        $types = [];
+        foreach ((array) ($spec['types'] ?? ['text', 'textarea', 'richtext']) as $type) {
+            if (is_string($type) && preg_match('/^[a-z]{2,20}$/', $type)) {
+                $types[$type] = $type;
+            }
+        }
+        $item['types'] = array_values($types);
+        $item['icon'] = mb_substr((string) ($spec['icon'] ?? ''), 0, 4);
+        unset($item['html']);
+        $this->fieldActions[] = $item;
+    }
+
+    /**
+     * Values this plugin stored on one page with setPageMeta() or the studio page fields.
+     *
+     * @return array<string, mixed>
+     */
+    public function pageMeta(int $pageId): array
+    {
+        $this->requireCapability('site.read');
+        return PageMeta::forPage($pageId)[$this->pluginId] ?? [];
+    }
+
+    /** Store one page value for this plugin. Null deletes it. */
+    public function setPageMeta(int $pageId, string $key, mixed $value): void
+    {
+        $this->requireCapability('site.write');
+        PageRepository::get($pageId, false);
+        PageMeta::set($pageId, $this->pluginId, $key, $value);
+    }
+
+    /**
+     * Call an https API. Only hosts in plugin.json "http_hosts" are allowed; private addresses are refused and
+     * redirects are not followed. opts: headers, json or body, timeout (seconds, default 60, max 300), and
+     * on_chunk (function (string $chunk): void) to receive a streamed body instead of buffering it.
+     *
+     * @param array<string, mixed> $opts
+     * @return array{status: int, headers: array<string, string>, body: string, json: mixed}
+     */
+    public function http(string $method, string $url, array $opts = []): array
+    {
+        $this->requireCapability('http');
+        $hosts = array_values(array_filter((array) ($this->manifest['http_hosts'] ?? []), 'is_string'));
+        return PluginHttp::request($hosts, $method, $url, $opts);
     }
 
     private static function navSection(mixed $section): string
@@ -521,7 +683,11 @@ class PluginApi
     public function pages(): array
     {
         $this->requireCapability('site.read');
-        return PageRepository::all();
+        $meta = PageMeta::forPlugin($this->pluginId);
+        return array_map(static function (array $page) use ($meta): array {
+            $page['meta'] = $meta[(int) $page['id']] ?? [];
+            return $page;
+        }, PageRepository::all());
     }
 
     /** @return array<string, mixed> */

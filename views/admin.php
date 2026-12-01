@@ -271,6 +271,7 @@ $user = Auth::user();
             Hide from search engines and site search
           </label>
           </details>
+          <div id="page-plugin-fields" class="hidden"></div>
           <details class="acc"><summary>Publishing</summary>
           <div class="contact-form__field">
             <label for="page-publish-at">Publish at</label>

@@ -289,6 +289,7 @@ SQL);
         Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
         Collaboration::ensureTables($pdo);
+        PageMeta::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {

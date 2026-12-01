@@ -1619,3 +1619,13 @@ button.collab-anchor { cursor: pointer; }
 #btn-review[data-state="approved"] { background: #dff3e5; color: #1f6b36; }
 #btn-review[data-state="changes_requested"], #btn-review[data-state="stale"] { background: #ffe9cc; color: #8a4b00; }
 .collab-queue { list-style: none; margin: 0.4rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+
+.field-actions {
+  float: right;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.field-actions__btn {
+  padding-block: 0;
+}
