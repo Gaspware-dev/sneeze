@@ -2021,7 +2021,7 @@ function askOldSlugAction(page) {
  * Warn about broken links before publishing. Resolves true to go ahead. A failed check never
  * blocks publishing.
  */
-async function confirmLinks(url) {
+async function confirmLinks(url, kind = 'links') {
   let pages;
   try {
     pages = (await api(url)).pages.filter((p) => p.issues.length);
@@ -2029,18 +2029,33 @@ async function confirmLinks(url) {
     return true;
   }
   if (!pages.length) return true;
-  const labels = {
+  const a11y = kind === 'a11y';
+  const labels = a11y ? {
+    missing_alt: 'Missing alt text',
+    skipped_heading: 'Skipped heading level',
+    multiple_h1: 'Several main headings',
+    empty_link: 'Link without text',
+    empty_button: 'Button without text',
+    vague_link: 'Vague link text',
+    unlabelled_field: 'Field without label',
+    missing_lang: 'No page language',
+    low_contrast: 'Low contrast',
+  } : {
     missing_page: 'No such page',
     archived_page: 'Archived page',
     unpublished_page: 'Not published yet',
     missing_media: 'Missing media',
     missing_file: 'Missing file',
   };
+  document.getElementById('link-check-title').textContent = a11y ? 'Some accessibility issues found' : 'Some links look broken';
+  document.getElementById('link-check-lead').textContent = a11y
+    ? 'These can make the page hard to use for some visitors. You can still publish and fix them later.'
+    : 'Visitors would hit these after publishing. You can still publish and fix them later.';
   const list = document.getElementById('link-check-list');
   list.innerHTML = pages.map((p) => `
     <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
     <ul class="media-detail__usage">${p.issues.map((i) =>
-      `<li><strong>${labels[i.type] ?? 'Broken'}</strong> <code>${escapeHtml(i.url)}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
+      `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
     ).join('')}</ul>`).join('');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
@@ -2072,6 +2087,7 @@ async function publishPage() {
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
   if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
+  if (!(await confirmLinks(`api/pages/${state.page.id}/a11y-check`, 'a11y'))) return;
   const oldSlugAction = await askOldSlugAction(state.page);
   if (!oldSlugAction) return;
   try {
@@ -3370,6 +3386,7 @@ function bindSettings() {
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
     if (!(await confirmLinks('api/link-check'))) return;
+    if (!(await confirmLinks('api/a11y-check', 'a11y'))) return;
     try {
       const data = await api('api/publish-all', { method: 'POST' });
       showStatus(toast, `Published ${data.pages.length} pages`);

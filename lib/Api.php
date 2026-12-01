@@ -359,6 +359,15 @@ class Api
             Response::json(['pages' => [(new LinkChecker())->checkPage((int) $m[1])]]);
         }
 
+        if (preg_match('#^/api/pages/(\d+)/a11y-check$#', $uri, $m) && $method === 'GET') {
+            Response::json(['pages' => [(new AccessibilityChecker())->checkPage((int) $m[1])]]);
+        }
+
+        if ($uri === '/api/a11y-check' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['pages' => (new AccessibilityChecker())->checkAll()]);
+        }
+
         if ($uri === '/api/link-check' && $method === 'GET') {
             Auth::requireAdmin();
             Response::json(['pages' => (new LinkChecker())->checkAll()]);

@@ -3565,6 +3565,20 @@ $archivedIssues = (new LinkChecker())->checkHtml('<a href="/linkcheck-archived.h
 expect('link check archived page', array_column($archivedIssues, 'type'), [LinkChecker::ARCHIVED_PAGE]);
 expect('link check page result', $linkCheck->checkPage((int) $linkPage['id'])['slug'], $linkPage['slug']);
 
+// Accessibility check
+$a11y = new AccessibilityChecker();
+$a11yIssues = $a11y->checkHtml('<html><body><h1>A</h1><h3>Skip</h3><img src="a.png"><img src="b.png" alt="">'
+    . '<a href="/x"></a><a href="/y">click here</a><button></button><input name="q">'
+    . '<label for="e">E</label><input id="e" name="e"><p style="color:#999;background-color:#fff">low</p>'
+    . '<p style="color:#000;background-color:#fff">fine</p></body></html>');
+expect('a11y issue types', array_column($a11yIssues, 'type'), [
+    AccessibilityChecker::MISSING_LANG, AccessibilityChecker::SKIPPED_HEADING, AccessibilityChecker::MISSING_ALT,
+    AccessibilityChecker::EMPTY_LINK, AccessibilityChecker::VAGUE_LINK, AccessibilityChecker::EMPTY_BUTTON,
+    AccessibilityChecker::UNLABELLED_FIELD, AccessibilityChecker::LOW_CONTRAST,
+]);
+expect('a11y clean html', $a11y->checkHtml('<html lang="en"><body><h1>A</h1><h2>B</h2><img src="a" alt="x"></body></html>'), []);
+expect('a11y page result', $a11y->checkPage((int) $linkPage['id'])['slug'], $linkPage['slug']);
+
 // Scheduled publish / unpublish
 $schedPage = PageRepository::create(['title' => 'Sched', 'slug' => 'sched-test', 'template_id' => (int) $home['template_id']]);
 $schedId = (int) $schedPage['id'];
