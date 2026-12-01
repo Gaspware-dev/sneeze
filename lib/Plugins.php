@@ -333,12 +333,13 @@ class Plugins
                 'Plugin routes are /api/plugin/{id}/{path}. They require a signed-in user. Requests that are not GET require the studio CSRF header. The handler receives the JSON body, the query, and $_FILES.',
                 'A JSON plugin route ends when PHP max_execution_time does, often 30 seconds. sneeze.api has no client timeout. A route with stream: true answers text/event-stream, lifts that limit for the request, and holds one PHP worker until the generator finishes. A reverse proxy can still close the connection. Read it with sneeze.stream.',
                 'GET /api/plugins/reference returns this document. Render it for Plugin API documentation.',
-                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; API 5 adds listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks (and fixes preview images that repeated the studio address); every API 1 to 4 plugin keeps working unchanged.',
-                'Studio shell (API 5): dashboardPanel() adds a panel under the dashboard, ordered by its order field. The dashboard.counts filter adds count tiles (an int, or {label, value, hint}) that GET /api/dashboard returns as extra_counts. sneeze.editors gives plugins the studio rich text and code editors, sneeze.studio.setFocusMode hides the studio chrome, and registerCommand with bind: true runs the command on its shortcut.',
+                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; API 5 adds listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks (and fixes preview images that repeated the studio address); API 6 adds page kinds, compile and render calls, site services, studio editors, media and images, people and the outside world (each described below and in the method list); every API 1 to 5 plugin keeps working unchanged.',
+                'Studio shell (API 6): dashboardPanel() adds a panel under the dashboard, ordered by its order field. The dashboard.counts filter adds count tiles (an int, or {label, value, hint}) that GET /api/dashboard returns as extra_counts. sneeze.editors gives plugins the studio rich text and code editors, sneeze.studio.setFocusMode hides the studio chrome, and registerCommand with bind: true runs the command on its shortcut.',
                 'Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags. POST api/media/chunk (multipart: upload_id of 16 to 64 hex characters, index, total, size of the whole file, name, the piece as chunk, and the folder_id, tags, title and alt of a normal upload) sends a file that is larger than one request can carry. GET api/media/library limits give max_bytes (one request), type_max_bytes (total size per type, audio is the media_audio_max_mb setting), chunk_bytes and extension_types; sneeze.studio.uploadMedia switches to pieces by itself.',
                 'Pages workspace routes (signed-in user, writes need the CSRF header): GET /api/dashboard returns page counts, recently edited pages and pages waiting for review. POST /api/pages/bulk takes {action: "publish"|"archive"|"restore"|"move", ids: [int] (200 at most), folder?: string} and answers {done: [int], skipped: [{id, title, reason}]}. Page rows from GET /api/pages and PluginApi::pages() carry an additive folder string (a Studio-only label that never changes the URL); PUT /api/pages/{id} accepts folder.',
-                'Media and images (API 5): mediaByPath() finds the library item behind a stored path. rendition() writes a resized copy into the published media folder (uploads/renditions/), so it is an ordinary file on the site and keeps working without the studio; it is not a library item and is removed with the original. renderImage() returns PNG bytes for cards and covers, and the plugin stores them with importMediaBytes() or writeSiteFile(). setMediaReferences() lets a plugin say which files something it owns uses, so mediaUsage() lists it and deleteMedia() asks first. Audio may be larger than 10 MB (setting media_audio_max_mb, default 100).',
-                'People (API 5): users() lists studio users with a public profile (display name, bio, avatar, links; never a password or 2FA data). Everyone edits their own profile from Profile in the studio header, and userField() adds plugin fields to that form. Sneeze keeps two roles, admin and editor. A plugin declares its own permissions with permission("cms.publish", ["admin"]); an admin can grant or refuse one for a person (PUT /api/users/{id}/permissions {permission, allowed}, or setUserPermission()), admins always have every permission, and the plugin asks can() where it matters (a publish.before listener, a route). sneeze.studio.user() and sneeze.studio.can() give the studio script the same answers for hiding controls.',
+                'Media and images (API 6): mediaByPath() finds the library item behind a stored path. rendition() writes a resized copy into the published media folder (uploads/renditions/), so it is an ordinary file on the site and keeps working without the studio; it is not a library item and is removed with the original. renderImage() returns PNG bytes for cards and covers, and the plugin stores them with importMediaBytes() or writeSiteFile(). setMediaReferences() lets a plugin say which files something it owns uses, so mediaUsage() lists it and deleteMedia() asks first. Audio may be larger than 10 MB (setting media_audio_max_mb, default 100).',
+                'People (API 6): users() lists studio users with a public profile (display name, bio, avatar, links; never a password or 2FA data). Everyone edits their own profile from Profile in the studio header, and userField() adds plugin fields to that form. Sneeze keeps two roles, admin and editor. A plugin declares its own permissions with permission("cms.publish", ["admin"]); an admin can grant or refuse one for a person (PUT /api/users/{id}/permissions {permission, allowed}, or setUserPermission()), admins always have every permission, and the plugin asks can() where it matters (a publish.before listener, a route). sneeze.studio.user() and sneeze.studio.can() give the studio script the same answers for hiding controls.',
+                'Outside world (API 6): http_hosts_from_settings in plugin.json names text settings whose value (a host name an admin types, such as mastodon.social) is added to the hosts http() may call; httpHosts() shows the result. The forms.submitted hook fires after a Form block submission was stored, and formSubmissions() reads them. signedUrl() makes an expiring public link to a route registered with signed: true, for example a draft preview; it points into the studio folder, so a published page must never use one. mail() sends plain transactional email with the server\'s mail() (capability mail, 100 a day per plugin); newsletters belong with a mail provider reached through http(). Everything in this group runs in the studio folder and stops with it: a published site never depends on it.',
                 'Secrets: a setting of type secret is stored encrypted (AES-256-GCM, key in data/deploy.key) and option() returns it as plain text. setSecret() and secret() store and read any other value the same way. Values saved before this change stay readable and are encrypted the next time they are saved.',
                 'Outbound HTTP: the http capability and PluginApi::http() reach only the hosts in plugin.json http_hosts, over https, never to private addresses and without following redirects. on_chunk streams a response body, so a route with stream: true can pass an AI service answer on to the studio.',
                 'Page fields: pageField() declares a custom page field. The value is page.meta[plugin id][key] in page(), pages() and the studio page, and {{page.meta.<plugin id>.<key>}} in templates. Only declared fields are saved from the studio, and setPageMeta() writes any key.',
@@ -382,11 +383,14 @@ class Plugins
         ];
     }
 
-    public static function addRoute(string $pluginId, string $method, string $path, callable $handler, bool $admin, bool $stream = false): void
+    public static function addRoute(string $pluginId, string $method, string $path, callable $handler, bool $admin, bool $stream = false, bool $signed = false): void
     {
         $method = strtoupper($method);
         if (!in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
             throw new PluginException('Route method is invalid');
+        }
+        if ($signed && ($method !== 'GET' || $admin || $stream)) {
+            throw new PluginException('A signed route has to be a plain GET route');
         }
         $key = $method . ' ' . $pluginId . ' ' . $path;
         if (isset(self::$routes[$key])) {
@@ -397,6 +401,7 @@ class Plugins
             'handler' => $handler,
             'admin' => $admin,
             'stream' => $stream,
+            'signed' => $signed,
         ];
     }
 
@@ -453,6 +458,41 @@ class Plugins
     {
         $route = self::findRoute($method, $uri);
         return $route !== null && !empty($route['stream']);
+    }
+
+    /**
+     * Serve a signed route to someone who is not signed in. Does nothing unless the route is registered with
+     * signed: true and ?sig= is a live link for exactly this path, so the normal sign-in check applies to
+     * everything else. Ends the request when it answers.
+     */
+    public static function dispatchSigned(string $method, string $uri): void
+    {
+        $sig = $_GET['sig'] ?? null;
+        if (strtoupper($method) !== 'GET' || !is_string($sig) || !preg_match('#^/api/plugin/([a-z][a-z0-9-]{0,40})(?:/(.*))?$#', $uri, $m)) {
+            return;
+        }
+        $route = self::findRoute('GET', $uri);
+        $path = trim((string) ($m[2] ?? ''), '/');
+        if ($route === null || empty($route['signed']) || !SignedLinks::valid($m[1], $path, $sig)) {
+            return;
+        }
+        header('X-Robots-Tag: noindex, nofollow');
+        header('Referrer-Policy: no-referrer');
+        header('Cache-Control: private, no-store');
+        $query = $_GET;
+        unset($query['sig']);
+        try {
+            $result = ($route['handler'])([], $query, []);
+        } catch (PluginException $e) {
+            Response::error($e->getMessage());
+        }
+        if (is_string($result)) {
+            Response::html($result);
+        }
+        if (is_array($result)) {
+            Response::json($result);
+        }
+        Response::error('Plugin route must return an array or a string', 500);
     }
 
     public static function dispatch(string $method, string $uri): void
@@ -813,6 +853,7 @@ class Plugins
         self::forgetRoutes($id);
         Database::pdo()->prepare('DELETE FROM plugin_options WHERE plugin_id = ?')->execute([$id]);
         Database::pdo()->prepare('DELETE FROM media_refs WHERE plugin_id = ?')->execute([$id]);
+        SignedLinks::deleteForPlugin($id);
         Database::pdo()->prepare('DELETE FROM user_meta WHERE plugin_id = ?')->execute([$id]);
         Database::pdo()->prepare("DELETE FROM user_permissions WHERE permission LIKE ? ESCAPE '\\'")->execute([str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $id) . '.%']);
         Database::pdo()->prepare('DELETE FROM plugins WHERE id = ?')->execute([$id]);
@@ -906,6 +947,22 @@ class Plugins
     /**
      * @return array{plugin: string, handler: callable, admin: bool, stream: bool}|null
      */
+    /**
+     * Routes one plugin registered, for PluginApi::signedUrl() to check.
+     *
+     * @return list<array{path: string, signed: bool}>
+     */
+    public static function routesOf(string $pluginId): array
+    {
+        $out = [];
+        foreach (self::$routes as $key => $route) {
+            if ($route['plugin'] === $pluginId && str_starts_with($key, 'GET ')) {
+                $out[] = ['path' => substr($key, strlen('GET ' . $pluginId . ' ')), 'signed' => !empty($route['signed'])];
+            }
+        }
+        return $out;
+    }
+
     private static function findRoute(string $method, string $uri): ?array
     {
         if (!preg_match('#^/api/plugin/([a-z][a-z0-9-]{0,40})(?:/(.*))?$#', $uri, $m)) {

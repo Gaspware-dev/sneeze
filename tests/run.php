@@ -1857,7 +1857,8 @@ $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 6 not supported', PluginApi::supports(6), false);
+expect('api 7 not supported', PluginApi::supports(7), false);
+expect('api 6 supported', PluginApi::supports(6), true);
 expect('api 2 still supported', PluginApi::supports(2), true);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
 expect('reference has client', count($referenceDoc['client']) >= 8, true);
@@ -3300,7 +3301,8 @@ expect('child is inside', $pbRef->invoke($pb, $pbBase . '/parent/studio'), true)
 expect('root itself is inside', $pbRef->invoke($pb, $pbBase . '/parent'), true);
 
 // Plugin API 3
-expect('plugin api version', PluginApi::VERSION, 5);
+expect('plugin api version', PluginApi::VERSION, 6);
+expect('api 6 plugins load', PluginApi::supports(6), true);
 expect('api 5 plugins load', PluginApi::supports(5), true);
 expect('api 4 plugins load', PluginApi::supports(4), true);
 expect('api 3 plugins load', PluginApi::supports(3), true);
@@ -5366,6 +5368,204 @@ foreach (["'/api/auth/profile'", "/profile\$#", "/permissions\$#"] as $route) {
 expectContains('profile dialog is bound', (string) file_get_contents(__DIR__ . '/../assets/js/admin.js'), 'bindProfile(toast');
 expectContains('bridge exposes can()', (string) file_get_contents(__DIR__ . '/../assets/js/plugins.js'), 'can(permission)');
 expectContains('profile dialog is in the page', (string) file_get_contents(__DIR__ . '/../views/admin.php'), 'id="modal-profile"');
+
+// Outside world
+$hFix = $installDir . '/hosts-plugin';
+@mkdir($hFix);
+file_put_contents($hFix . '/Plugin.php', "<?php\nclass HostsPlugin {}\n");
+$hBase = ['id' => 'hosts-plugin', 'name' => 'H', 'version' => '1', 'description' => '', 'api' => 6, 'entry' => 'Plugin.php', 'class' => 'HostsPlugin', 'capabilities' => ['http', 'routes', 'mail', 'site.read', 'site.write'],
+    'settings' => [['key' => 'instance', 'label' => 'Instance', 'type' => 'text'], ['key' => 'token', 'label' => 'Token', 'type' => 'secret']]];
+file_put_contents($hFix . '/plugin.json', json_encode($hBase + ['http_hosts_from_settings' => ['instance']]));
+$hManifest = PluginManifest::parse($hFix);
+expect('manifest parses http_hosts_from_settings', [$hManifest['http_hosts'], $hManifest['http_hosts_from_settings']], [[], ['instance']]);
+foreach ([
+    'must name a text setting' => [['http_hosts_from_settings' => ['token']], 'not a text setting'],
+    'must name a declared setting' => [['http_hosts_from_settings' => ['nothing']], 'not a text setting'],
+    'must be a list' => [['http_hosts_from_settings' => 'instance'], 'must be a list'],
+    'keys must be plain' => [['http_hosts_from_settings' => ['Bad Key']], 'setting keys'],
+] as $label => [$extra, $needle]) {
+    file_put_contents($hFix . '/plugin.json', json_encode($hBase + $extra));
+    try {
+        PluginManifest::parse($hFix);
+        expect('manifest ' . $label, false, true);
+    } catch (PluginException $e) {
+        expectContains('manifest ' . $label, $e->getMessage(), $needle);
+    }
+}
+file_put_contents($hFix . '/plugin.json', json_encode($hBase));
+try {
+    PluginManifest::parse($hFix);
+    expect('http still needs hosts', false, true);
+} catch (PluginException $e) {
+    expectContains('http still needs hosts', $e->getMessage(), 'http_hosts');
+}
+file_put_contents($hFix . '/plugin.json', json_encode($hBase + ['http_hosts' => ['api.example.com'], 'http_hosts_from_settings' => ['instance']]));
+$hApi = PluginApi::forPlugin(PluginManifest::parse($hFix), $hFix);
+expect('httpHosts starts with the manifest hosts', $hApi->httpHosts(), ['api.example.com']);
+foreach ([
+    'mastodon.social' => 'mastodon.social',
+    'https://Social.Example.org/@me' => 'social.example.org',
+    '  fosstodon.org ' => 'fosstodon.org',
+    'http://insecure.example.org' => null,
+    '10.0.0.5' => null,
+    '127.0.0.1' => null,
+    'localhost' => null,
+    'printer.local' => null,
+    '*.example.org' => null,
+    'host.example.org/path' => null,
+    'host.example.org:8443' => null,
+    'user@host.example.org' => null,
+    'not a host' => null,
+] as $typed => $wanted) {
+    $hApi->setOption('instance', $typed);
+    expect('setting host "' . $typed . '"', array_values(array_diff($hApi->httpHosts(), ['api.example.com'])), $wanted === null ? [] : [$wanted]);
+}
+$hApi->setOption('instance', 'mastodon.social');
+$hSeen = [];
+PluginHttp::$handler = static function (array $req) use (&$hSeen): array {
+    $hSeen[] = $req['host'];
+    return ['status' => 200, 'headers' => [], 'body' => '{}'];
+};
+$hApi->http('GET', 'https://mastodon.social/api/v1/instance');
+expect('http reaches the host an admin entered', $hSeen, ['mastodon.social']);
+try {
+    $hApi->http('GET', 'https://other.example.org/');
+    expect('http refuses other hosts', false, true);
+} catch (PluginException $e) {
+    expectContains('http refuses other hosts', $e->getMessage(), 'not listed');
+}
+PluginHttp::$handler = null;
+
+// forms.submitted and the submissions API
+$fSeen = [];
+PluginHooks::listen(PluginHooks::FORMS_SUBMITTED, static function (array $ctx) use (&$fSeen): void {
+    $fSeen[] = $ctx;
+}, 10, 'forms-h', 'action');
+Config::set('forms_min_seconds', 0);
+$fRes = Forms::submit(['form_id' => 'comments', 'name' => 'Ada', 'body' => 'Nice post', '_elapsed' => '5000'], '203.0.113.9', 'https://example.com/posts/hello.html');
+expect('submission accepted', $fRes['status'], 200);
+expect('forms.submitted fires once', count($fSeen), 1);
+expect('forms.submitted carries the submission', [$fSeen[0]['form_id'], $fSeen[0]['fields'], $fSeen[0]['page_url']], ['comments', ['name' => 'Ada', 'body' => 'Nice post'], 'https://example.com/posts/hello.html']);
+expect('forms.submitted gives an id and a hash, not the address', [$fSeen[0]['submission_id'] > 0, isset($fSeen[0]['ip']), strlen((string) $fSeen[0]['ip_hash'])], [true, false, 64]);
+PluginHooks::listen(PluginHooks::FORMS_SPAM_CHECK, static fn (bool $ok, array $c): bool => ($c['fields']['body'] ?? '') !== 'spam', 10, 'forms-h2', 'filter');
+$fSpam = Forms::submit(['form_id' => 'comments', 'name' => 'Bot', 'body' => 'spam', '_elapsed' => '5000'], '203.0.113.10');
+expect('rejected submissions do not fire forms.submitted', [$fSpam['status'], count($fSeen)], [422, 1]);
+PluginHooks::forget('forms-h');
+PluginHooks::forget('forms-h2');
+$hRead = PluginApi::forPlugin(['id' => 'hreader', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read', 'site.write']], $installDir);
+$fRows = $hRead->formSubmissions(['form_id' => 'comments']);
+expect('formSubmissions lists the stored row', [count($fRows), $fRows[0]['fields']['name'], $fRows[0]['read']], [1, 'Ada', false]);
+Forms::submit(['form_id' => 'comments', 'name' => 'Bo', 'body' => 'Second', '_elapsed' => '5000'], '203.0.113.11');
+expect('after_id returns newer rows oldest first', array_column($hRead->formSubmissions(['form_id' => 'comments', 'after_id' => $fRows[0]['id']]), 'fields')[0]['name'] ?? '', 'Bo');
+$hRead->markFormSubmissionRead($fRows[0]['id']);
+expect('unread filter skips read rows', array_column($hRead->formSubmissions(['form_id' => 'comments', 'unread' => true]), 'fields')[0]['name'] ?? '', 'Bo');
+$hRead->deleteFormSubmission($fRows[0]['id']);
+expect('deleteFormSubmission removes it', array_column($hRead->formSubmissions(['form_id' => 'comments']), 'id'), [$fRows[0]['id'] + 1]);
+Config::set('forms_min_seconds', 3);
+
+// Signed links
+$sPlug = PluginApi::forPlugin(['id' => 'signer', 'name' => 'S', 'version' => '1', 'capabilities' => ['routes', 'site.read']], $installDir);
+$sPlug->route('GET', 'preview/12', static fn (): string => '<p>draft</p>', ['signed' => true]);
+$sPlug->route('GET', 'plain', static fn (): array => ['ok' => true]);
+foreach ([
+    'only GET' => fn () => $sPlug->route('POST', 'bad', static fn (): array => [], ['signed' => true]),
+    'not admin' => fn () => $sPlug->route('GET', 'bad2', static fn (): array => [], ['signed' => true, 'admin' => true]),
+] as $label => $call) {
+    try {
+        $call();
+        expect('signed route ' . $label, false, true);
+    } catch (PluginException $e) {
+        expectContains('signed route ' . $label, $e->getMessage(), 'plain GET');
+    }
+}
+$sUrl = $sPlug->signedUrl('preview/12', 3600, 'For the client');
+expectContains('signed url points at the plugin route', $sUrl, 'api/plugin/signer/preview/12?sig=');
+preg_match('/sig=(.+)$/', $sUrl, $sm);
+$sSig = $sm[1];
+expect('a fresh link is valid for its path', SignedLinks::valid('signer', 'preview/12', $sSig), true);
+expect('a link is not valid for another path', SignedLinks::valid('signer', 'plain', $sSig), false);
+expect('a link is not valid for another plugin', SignedLinks::valid('other', 'preview/12', $sSig), false);
+expect('a wrong secret is refused', SignedLinks::valid('signer', 'preview/12', explode('.', $sSig)[0] . '.' . str_repeat('0', 48)), false);
+expect('garbage is refused', [SignedLinks::valid('signer', 'preview/12', ''), SignedLinks::valid('signer', 'preview/12', 'abc'), SignedLinks::valid('signer', 'preview/12', "1.' OR 1=1")], [false, false, false]);
+$sList = $sPlug->signedUrls('preview/12');
+expect('signedUrls lists without secrets', [count($sList), $sList[0]['label'], $sList[0]['expired'], $sList[0]['revoked'], isset($sList[0]['token_hash'])], [1, 'For the client', false, false, false]);
+expect('signed link secret is stored hashed', (int) Database::pdo()->query("SELECT COUNT(*) FROM signed_links WHERE token_hash LIKE '%" . explode('.', $sSig)[1] . "%'")->fetchColumn(), 0);
+try {
+    $sPlug->signedUrl('plain');
+    expect('signedUrl needs a signed route', false, true);
+} catch (PluginException $e) {
+    expectContains('signedUrl needs a signed route', $e->getMessage(), 'No signed GET route');
+}
+Database::pdo()->exec("UPDATE signed_links SET expires_at = datetime('now', '-1 minute')");
+expect('an expired link is refused', SignedLinks::valid('signer', 'preview/12', $sSig), false);
+$sSig2 = explode('?sig=', $sPlug->signedUrl('preview/12'))[1];
+expect('a new link works', SignedLinks::valid('signer', 'preview/12', $sSig2), true);
+expect('revokeSignedUrls revokes live links', $sPlug->revokeSignedUrls('preview/12'), 1);
+expect('a revoked link is refused', SignedLinks::valid('signer', 'preview/12', $sSig2), false);
+$sSig3 = explode('?sig=', $sPlug->signedUrl('preview/12'))[1];
+expect('revokeSignedUrl by id', [$sPlug->revokeSignedUrl((int) explode('.', $sSig3)[0]), $sPlug->revokeSignedUrl((int) explode('.', $sSig3)[0])], [true, false]);
+$sSig4 = explode('?sig=', $sPlug->signedUrl('preview/12', 1))[1];
+expect('ttl is at least a minute', (strtotime((string) Database::pdo()->query('SELECT expires_at FROM signed_links ORDER BY id DESC LIMIT 1')->fetchColumn() . ' UTC') - time()) >= 55, true);
+expect('another plugin cannot revoke it', SignedLinks::revoke('other', (int) explode('.', $sSig4)[0]), false);
+$sRoutes = array_column(Plugins::routesOf('signer'), 'signed', 'path');
+expect('routesOf reports the signed flag', $sRoutes, ['preview/12' => true, 'plain' => false]);
+
+// mail
+$mSent = [];
+Mailer::$transport = static function (string $to, string $subject, string $body, string $headers) use (&$mSent): bool {
+    $mSent[] = compact('to', 'subject', 'body', 'headers');
+    return true;
+};
+$mPlug = PluginApi::forPlugin(['id' => 'mailer-p', 'name' => 'M', 'version' => '1', 'capabilities' => ['mail']], $installDir);
+expect('mail sends html and text', $mPlug->mail('reader@example.com', "Hello\r\nBcc: x@example.com", '<p>Hi</p>', 'Hi', ['reply_to' => 'editor@example.com', 'from_name' => 'The Site']), true);
+expect('mail goes to the recipient', $mSent[0]['to'], 'reader@example.com');
+expect('mail subject cannot inject headers', str_contains($mSent[0]['subject'], "\n"), false);
+expectContains('mail is multipart when both bodies are given', $mSent[0]['headers'], 'multipart/alternative');
+expectContains('mail has a reply-to', $mSent[0]['headers'], 'Reply-To: editor@example.com');
+expect('mail is always from noreply at the host', preg_match('/^From: .+ <noreply@[a-z0-9.-]+>\r?$/m', $mSent[0]['headers']), 1);
+$mPlug->mail(['a@example.com', 'b@example.com', 'a@example.com'], 'Two', '<p>x</p>');
+expect('mail dedupes and sends one per recipient', array_column(array_slice($mSent, 1), 'to'), ['a@example.com', 'b@example.com']);
+expectContains('html only mail is html', $mSent[1]['headers'], 'Content-Type: text/html');
+foreach ([
+    'bad address' => [fn () => $mPlug->mail('not-an-address', 'S', 'x'), 'valid email'],
+    'header injection in address' => [fn () => $mPlug->mail("a@example.com\r\nBcc: b@example.com", 'S', 'x'), 'valid email'],
+    'no recipients' => [fn () => $mPlug->mail([], 'S', 'x'), 'recipients'],
+    'too many recipients' => [fn () => $mPlug->mail(array_map(static fn ($i) => "u$i@example.com", range(1, 11)), 'S', 'x'), 'recipients'],
+    'empty subject' => [fn () => $mPlug->mail('a@example.com', ' ', 'x'), 'subject'],
+    'empty body' => [fn () => $mPlug->mail('a@example.com', 'S', '', ' '), 'empty'],
+    'bad reply-to' => [fn () => $mPlug->mail('a@example.com', 'S', 'x', '', ['reply_to' => 'nope']), 'reply_to'],
+] as $label => [$call, $needle]) {
+    try {
+        $call();
+        expect('mail ' . $label, false, true);
+    } catch (PluginException $e) {
+        expectContains('mail ' . $label, $e->getMessage(), $needle);
+    }
+}
+$mBefore = count($mSent);
+PluginUsage::record('mailer-p', 'mail.sent', Mailer::MAX_PER_DAY - 2);
+try {
+    $mPlug->mail('limit@example.com', 'S', 'x');
+    $mPlug->mail('limit@example.com', 'S', 'x');
+} catch (PluginException) {
+}
+try {
+    $mPlug->mail('limit@example.com', 'S', 'x');
+    expect('mail daily limit', false, true);
+} catch (PluginException $e) {
+    expectContains('mail daily limit', $e->getMessage(), 'limit');
+}
+Mailer::$transport = static fn (): bool => false;
+Database::pdo()->exec("DELETE FROM plugin_usage WHERE plugin_id = 'mailer-p'");
+expect('mail reports a refusal from the server', $mPlug->mail('a@example.com', 'S', 'x'), false);
+Mailer::$transport = null;
+$mNoCap = PluginApi::forPlugin(['id' => 'nomail', 'name' => 'N', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+try {
+    $mNoCap->mail('a@example.com', 'S', 'x');
+    expect('mail needs the capability', false, true);
+} catch (PluginException $e) {
+    expectContains('mail needs the capability', $e->getMessage(), 'capability mail');
+}
 
 // Background jobs
 $jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);

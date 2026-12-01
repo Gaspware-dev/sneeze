@@ -155,7 +155,16 @@ SQL);
         Database::pdo()->prepare('INSERT INTO form_submissions (form_id, page_url, data_json, ip_hash) VALUES (?, ?, ?, ?)')
             ->execute([$formId, $page, Json::encode($fields), $ipHash]);
 
+        $submissionId = (int) Database::pdo()->lastInsertId();
         Database::pdo()->exec('DELETE FROM form_submissions WHERE id <= (SELECT MAX(id) FROM form_submissions) - ' . self::MAX_ROWS);
+        PluginHooks::action(PluginHooks::FORMS_SUBMITTED, [
+            'submission_id' => $submissionId,
+            'form_id' => $formId,
+            'fields' => $fields,
+            'page_url' => $page,
+            'ip_hash' => $ipHash,
+            'created_at' => gmdate('Y-m-d H:i:s'),
+        ]);
         self::notify($settings['notify_email'], $formId, $page, $fields);
         return ['status' => 200, 'body' => ['ok' => true]];
     }
@@ -208,6 +217,44 @@ SQL);
         }, $stmt->fetchAll());
         $forms = Database::pdo()->query('SELECT form_id, COUNT(*) AS n FROM form_submissions GROUP BY form_id ORDER BY form_id')->fetchAll();
         return ['submissions' => $rows, 'forms' => $forms];
+    }
+
+    /**
+     * Stored submissions for plugins, oldest first when after_id is given, else newest first.
+     *
+     * @param array{form_id?: string, after_id?: int, unread?: bool, limit?: int} $filter
+     * @return list<array<string, mixed>>
+     */
+    public static function query(array $filter = []): array
+    {
+        $where = [];
+        $params = [];
+        if (isset($filter['form_id']) && $filter['form_id'] !== '') {
+            $where[] = 'form_id = ?';
+            $params[] = (string) $filter['form_id'];
+        }
+        $after = (int) ($filter['after_id'] ?? 0);
+        if ($after > 0) {
+            $where[] = 'id > ?';
+            $params[] = $after;
+        }
+        if (!empty($filter['unread'])) {
+            $where[] = 'read_at IS NULL';
+        }
+        $limit = max(1, min(500, (int) ($filter['limit'] ?? 100)));
+        $stmt = Database::pdo()->prepare(
+            'SELECT * FROM form_submissions' . ($where ? ' WHERE ' . implode(' AND ', $where) : '')
+            . ' ORDER BY id ' . ($after > 0 ? 'ASC' : 'DESC') . ' LIMIT ' . $limit
+        );
+        $stmt->execute($params);
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'],
+            'form_id' => (string) $r['form_id'],
+            'page_url' => (string) $r['page_url'],
+            'fields' => Json::object($r['data_json']),
+            'created_at' => (string) $r['created_at'],
+            'read' => $r['read_at'] !== null,
+        ], $stmt->fetchAll() ?: []);
     }
 
     public static function markRead(int $id): void
