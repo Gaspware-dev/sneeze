@@ -38,6 +38,8 @@ $user = Auth::user();
         <div class="studio-nav-section" data-nav-section="content">
           <p class="studio-nav-section__label">Content</p>
           <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn" data-workspace="dashboard">Dashboard</button>
+            <button type="button" class="studio-workspaces__btn" data-workspace="all-pages">Pages</button>
             <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
             <button type="button" class="studio-workspaces__btn pro-only admin-only hidden" data-workspace="library">Library</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
@@ -353,6 +355,59 @@ $user = Auth::user();
     </aside>
   </div>
 
+  <!-- Dashboard -->
+  <div class="workspace workspace--scroll" id="workspace-dashboard">
+    <div class="ws-head">
+      <div>
+        <h2>Dashboard</h2>
+        <p class="muted">Pick up where you left off.</p>
+      </div>
+      <div class="ws-head__actions">
+        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-tour">Take the tour</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-all">All pages</button>
+        <button type="button" class="btn btn--primary btn--sm" id="dashboard-new">New page</button>
+      </div>
+    </div>
+    <div id="dashboard-body" class="dash"></div>
+  </div>
+
+  <!-- Pages -->
+  <div class="workspace workspace--scroll" id="workspace-all-pages">
+    <div class="ws-head">
+      <div>
+        <h2>Pages</h2>
+        <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
+      </div>
+      <div class="ws-head__actions">
+        <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
+      </div>
+    </div>
+    <div class="pages-tools">
+      <label class="sr-only" for="pages-search">Search pages</label>
+      <input type="search" id="pages-search" placeholder="Search by title, address or folder" autocomplete="off">
+      <label class="sr-only" for="pages-status">Show</label>
+      <select id="pages-status">
+        <option value="active">Active</option>
+        <option value="published">Published</option>
+        <option value="draft">Drafts</option>
+        <option value="archived">Archived</option>
+        <option value="all">All</option>
+      </select>
+    </div>
+    <div class="pages-bar">
+      <label class="pages-bar__all"><input type="checkbox" id="pages-select-all"> <span>Select all</span></label>
+      <div class="pages-bulk hidden" id="pages-bulk">
+        <span id="pages-bulk-count" class="muted"></span>
+        <button type="button" class="btn btn--primary btn--sm" id="pages-bulk-publish">Publish</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-archive">Archive</button>
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="pages-bulk-restore">Restore</button>
+        <select id="pages-bulk-move" aria-label="Move selected pages to a folder"></select>
+        <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-clear">Clear</button>
+      </div>
+    </div>
+    <div id="pages-list" class="pages-list"></div>
+  </div>
+
   <!-- Library -->
   <div class="workspace workspace--scroll" id="workspace-library">
     <div class="library-layout">
@@ -545,7 +600,7 @@ $user = Auth::user();
         <label for="forms-filter">Form</label>
         <select id="forms-filter"><option value="">All forms</option></select>
       </div>
-      <p class="muted hidden" id="forms-empty">No submissions yet.</p>
+      <p class="muted hidden" id="forms-empty">No submissions yet. Add a Form block to a page and publish it: messages sent from it land here.</p>
       <div id="forms-list"></div>
     </section>
     <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">

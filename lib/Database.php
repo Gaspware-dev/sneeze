@@ -283,6 +283,7 @@ SQL);
         self::ensureHistoryTables($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
+        self::ensurePageFolders($pdo);
         self::ensureDeployTables($pdo);
         ActivityLog::ensureColumns($pdo);
         self::ensureAuthTables($pdo);
@@ -809,6 +810,17 @@ SQL);
      * page_id has no foreign key on purpose: unpublishing a deleted page still needs the rows
      * to remove its redirect files, and Publisher drops them afterwards.
      */
+    /** pages.folder groups pages in the Pages list; '' means no folder. Studio-only, never published. */
+    private static function ensurePageFolders(PDO $pdo): void
+    {
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            if ($col['name'] === 'folder') {
+                return;
+            }
+        }
+        $pdo->exec("ALTER TABLE pages ADD COLUMN folder TEXT NOT NULL DEFAULT ''");
+    }
+
     private static function ensurePublishedSlugs(PDO $pdo): void
     {
         $pdo->exec(<<<'SQL'

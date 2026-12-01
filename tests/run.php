@@ -4634,6 +4634,53 @@ $tApi->pageSettingsPanel(['id' => 'seo', 'label' => 'SEO helper', 'html' => '<p>
 expect('pageSettingsPanel contributes', array_column($tApi->contributions()['page_settings_panels'], 'id'), ['seo']);
 
 
+// Page folders, recent pages, studio tree/dashboard/tour wiring
+expect('folder name cleaned', PageRepository::normalizeFolder("  Blog / News\n2026 "), 'Blog News 2026');
+expect('folder name capped', mb_strlen(PageRepository::normalizeFolder(str_repeat('é', 100))), 60);
+$fPage = PageRepository::create(['title' => 'Folder page', 'slug' => 'folder-page']);
+expect('new page has no folder', $fPage['folder'], '');
+expect('setFolder counts pages', PageRepository::setFolder([(int) $fPage['id'], 999999], 'Docs'), 1);
+expect('folder stored', PageRepository::get((int) $fPage['id'], false)['folder'], 'Docs');
+$fSaved = PageRepository::update((int) $fPage['id'], ['title' => 'Folder page renamed']);
+expect('saving without folder keeps it', $fSaved['folder'], 'Docs');
+$fSaved = PageRepository::update((int) $fPage['id'], ['folder' => 'Help']);
+expect('saving with folder moves it', $fSaved['folder'], 'Help');
+PageRepository::setFolder([(int) $fPage['id']], '');
+expect('empty folder clears it', PageRepository::get((int) $fPage['id'], false)['folder'], '');
+$fRecent = PageRepository::recent(3);
+expect('recent is limited', count($fRecent) <= 3, true);
+expect('recent excludes archived', in_array((int) $archivedLink['id'], array_column($fRecent, 'id'), true), false);
+$bulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bulk->setAccessible(true);
+$bUser = ['id' => 1, 'role' => 'admin'];
+$b1 = PageRepository::create(['title' => 'Bulk one', 'slug' => 'bulk-one']);
+$b2 = PageRepository::create(['title' => 'Bulk two', 'slug' => 'bulk-two']);
+$ids = [(int) $b1['id'], (int) $b2['id']];
+$moved = $bulk->invoke(null, ['action' => 'move', 'ids' => $ids, 'folder' => 'Batch'], $bUser);
+expect('bulk move', [$moved['done'], PageRepository::get($ids[1], false)['folder']], [$ids, 'Batch']);
+$archived = $bulk->invoke(null, ['action' => 'archive', 'ids' => $ids], $bUser);
+expect('bulk archive', [$archived['done'], $archived['skipped']], [$ids, []]);
+$again = $bulk->invoke(null, ['action' => 'archive', 'ids' => $ids], $bUser);
+expect('bulk archive skips archived', array_column($again['skipped'], 'reason'), ['Already archived', 'Already archived']);
+$restored = $bulk->invoke(null, ['action' => 'restore', 'ids' => $ids], $bUser);
+expect('bulk restore', $restored['done'], $ids);
+$home = (int) Database::pdo()->query("SELECT id FROM pages WHERE slug = 'index'")->fetchColumn();
+if ($home) {
+    $homeTry = $bulk->invoke(null, ['action' => 'archive', 'ids' => [$home]], $bUser);
+    expect('bulk archive keeps home', array_column($homeTry['skipped'], 'reason'), ['The home page cannot be archived']);
+}
+$dash = new ReflectionMethod(Api::class, 'dashboard');
+$dash->setAccessible(true);
+$dashData = $dash->invoke(null, $bUser);
+expect('dashboard keys', array_keys($dashData), ['counts', 'recent', 'reviews', 'review_mode', 'drafts']);
+expect('dashboard recent has rows', count($dashData['recent']) > 0, true);
+$pagesJs = (string) file_get_contents(__DIR__ . '/../assets/js/pages-list.js');
+expectContains('pages list bulk endpoint', $pagesJs, "api('api/pages/bulk'");
+$adminView = (string) file_get_contents(__DIR__ . '/../views/admin.php');
+foreach (['workspace-dashboard', 'workspace-all-pages', 'pages-bulk-publish'] as $needle) {
+    expectContains("admin view has {$needle}", $adminView, $needle);
+}
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
