@@ -116,6 +116,62 @@ class Compiler
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
     }
 
+    /** Nesting limit for renderTree(): a plugin hook that renders blocks from inside a render stops here. */
+    private const MAX_RENDER_DEPTH = 6;
+
+    /**
+     * Render a block tree to HTML the way a published page does: global sections expand, the compile.blocks,
+     * block.data and block.html hooks run, and no preview chrome is added. For a plugin that puts Sneeze blocks
+     * inside its own document. Allowed from a hook, up to MAX_RENDER_DEPTH levels deep.
+     *
+     * @param list<array<string, mixed>> $tree nodes with block_type_id (or block_type.id), slot, data, children
+     * @param array<string, mixed> $page page the blocks belong to (id, slug, title, lang)
+     */
+    public function renderTree(array $tree, array $page = []): string
+    {
+        if (self::$compileDepth >= self::MAX_RENDER_DEPTH) {
+            throw new PluginException('Blocks are nested too deeply to render');
+        }
+        return $this->guarded(function () use ($tree, $page): string {
+            $page = $this->normalizePageAssetFields($page + ['slug' => 'index', 'title' => '']);
+            $blocks = $this->hydrateDraftTree($tree);
+            $blocks = $this->filterBlocks($this->expandGlobals($blocks, false), $page, false);
+            return $this->renderBlocks($blocks, 'content', false);
+        });
+    }
+
+    /**
+     * Render one global section as a published page would.
+     *
+     * @param array<string, mixed> $page
+     */
+    public function renderGlobalSection(int $sectionId, array $page = []): string
+    {
+        if (GlobalSections::lookup($sectionId) === null) {
+            throw new PluginException('Global section ' . $sectionId . ' does not exist');
+        }
+        return $this->renderTree(GlobalSections::tree($sectionId), $page);
+    }
+
+    /**
+     * HTML for one block of a type with the given data, for a card in a plugin's own editor. Runs the block's
+     * template and the block.data and block.html hooks, but not compile.blocks, and adds no editor chrome.
+     *
+     * @param array<string, mixed> $data
+     */
+    public function blockPreview(string $typeSlug, array $data): string
+    {
+        foreach (BlockTypeRepository::all() as $type) {
+            if (($type['slug'] ?? '') === $typeSlug) {
+                $node = ['block_type_id' => (int) $type['id'], 'slot' => 'content', 'data' => $data, 'children' => []];
+                return $this->guarded(function () use ($node): string {
+                    return $this->renderBlocks($this->hydrateDraftTree([$node]), 'content', false);
+                });
+            }
+        }
+        throw new PluginException('Block type "' . $typeSlug . '" does not exist');
+    }
+
     /**
      * Static thumbnail document for one block type: sample text in every field, no editor chrome.
      *
@@ -189,14 +245,38 @@ class Compiler
             'disabled_script_ids' => [],
         ];
         $page = $this->normalizePageAssetFields($page);
-        $context = $this->filterContext($this->siteContext($page), $page, $preview);
+        $subject = trim((string) ($spec['subject'] ?? ''));
+        $subject = $subject !== '' ? mb_substr($subject, 0, 80) : 'document';
+        $context = $this->filterContext($this->siteContext($page), $page, $preview, $subject);
         if (!isset($context['page']) || !is_array($context['page'])) {
             $context['page'] = [];
         }
-        foreach (['robots', 'canonical', 'og_image', 'json_ld'] as $key) {
+        foreach (['robots', 'canonical', 'og_image', 'json_ld', 'og_type'] as $key) {
             if (array_key_exists($key, $pageSpec) && is_scalar($pageSpec[$key])) {
                 $context['page'][$key] = (string) $pageSpec[$key];
             }
+        }
+        if (array_key_exists('og_type', $spec) && is_scalar($spec['og_type'])) {
+            $context['page']['og_type'] = (string) $spec['og_type'];
+        }
+        // A document has no page row, so its language and translations come from the spec.
+        $lang = Languages::cleanCode($pageSpec['lang'] ?? $spec['lang'] ?? '');
+        $alternates = [];
+        foreach (is_array($spec['alternates'] ?? null) ? $spec['alternates'] : [] as $alt) {
+            $altLang = is_array($alt) ? Languages::cleanCode($alt['lang'] ?? '') : '';
+            $url = is_array($alt) ? trim((string) ($alt['url'] ?? '')) : '';
+            if ($altLang !== '' && $url !== '') {
+                $alternates[] = ['hreflang' => $altLang, 'path' => $url];
+            }
+        }
+        if ($alternates !== []) {
+            $context['page']['alternates'] = $alternates;
+        }
+        if ($lang !== '') {
+            $context['lang'] = ['code' => $lang, 'label' => Languages::label($lang), 'multilingual' => Languages::enabled()]
+                + (is_array($context['lang'] ?? null) ? $context['lang'] : []);
+            $context['lang']['code'] = $lang;
+            $context['lang']['label'] = Languages::label($lang);
         }
         $context['_slots'] = [
             'content' => (string) ($spec['content'] ?? ''),
@@ -210,7 +290,9 @@ class Compiler
         }
         $assets = $this->compileLanguages($html, $assets);
 
-        return $this->sealDocument($html, $page, $assets, $preview, false);
+        // head.tags always runs. The core canonical, Open Graph and robots tags are added only when the spec asks
+        // (core_head_tags), so a plugin that already writes its own head keeps getting exactly that.
+        return $this->sealDocument($html, $page, $assets, $preview, false, $context['page'], $lang, !empty($spec['core_head_tags']));
     }
 
     /**
@@ -905,11 +987,12 @@ class Compiler
      * @param array<string, mixed> $page
      * @return array<string, mixed>
      */
-    private function filterContext(array $context, array $page, bool $preview): array
+    private function filterContext(array $context, array $page, bool $preview, string $subject = 'page'): array
     {
         $next = PluginHooks::filter(PluginHooks::COMPILE_CONTEXT, $context, [
             'page' => $page,
             'preview' => $preview,
+            'subject' => $subject,
         ]);
         return is_array($next) ? $next : $context;
     }
@@ -943,7 +1026,9 @@ class Compiler
         array $assets,
         bool $preview,
         bool $previewChrome,
-        ?array $meta = null
+        ?array $meta = null,
+        string $forceLang = '',
+        bool $coreHeadTags = true
     ): string {
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
@@ -958,11 +1043,13 @@ class Compiler
         }
         $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview);
         $html = MediaStore::applyToDocument($html, $preview, (string) ($page['slug'] ?? 'index'));
-        if (Languages::enabled() && !empty($page['id'])) {
+        if ($forceLang !== '') {
+            $html = $this->setHtmlLang($html, $forceLang);
+        } elseif (Languages::enabled() && !empty($page['id'])) {
             $html = $this->setHtmlLang($html, Languages::pageLang($page));
         }
         if ($meta !== null) {
-            $html = $this->injectHeadMeta($html, $meta, $preview);
+            $html = $this->injectHeadMeta($html, $meta, $preview, $coreHeadTags);
         }
         if ($previewChrome) {
             $html = $this->injectPreviewChrome($html);
@@ -990,7 +1077,7 @@ class Compiler
      *
      * @param array<string, mixed> $meta
      */
-    private function injectHeadMeta(string $html, array $meta, bool $preview): string
+    private function injectHeadMeta(string $html, array $meta, bool $preview, bool $core = true): string
     {
         if (stripos($html, '</head>') === false) {
             return $html;
@@ -1008,6 +1095,13 @@ class Compiler
         $image = MediaStore::shareUrl((string) ($meta['og_image'] ?? ''), $preview, $origin);
 
         $tags = [];
+        if (!$core) {
+            // Only the head.tags filter below adds tags.
+            $canonical = '';
+            $meta['alternates'] = [];
+            $title = $description = $image = '';
+            $meta['noindex'] = false;
+        }
         if (!empty($meta['noindex']) && !$has('name', 'robots')) {
             $tags[] = '<meta name="robots" content="noindex">';
         }
@@ -1024,12 +1118,15 @@ class Compiler
             }
         }
         $og = [
-            'og:type' => 'website',
+            'og:type' => trim((string) ($meta['og_type'] ?? '')) ?: 'website',
             'og:title' => $title,
             'og:description' => $description,
             'og:url' => $canonical,
             'og:image' => $image,
         ];
+        if (!$core) {
+            $og = [];
+        }
         foreach ($og as $property => $value) {
             if ($value !== '' && !$has('property', $property)) {
                 $tags[] = '<meta property="' . $property . '" content="' . $esc($value) . '">';
@@ -1041,6 +1138,9 @@ class Compiler
             'twitter:description' => $description,
             'twitter:image' => $image,
         ];
+        if (!$core) {
+            $twitter = [];
+        }
         foreach ($twitter as $name => $value) {
             if ($value !== '' && !$has('name', $name)) {
                 $tags[] = '<meta name="' . $name . '" content="' . $esc($value) . '">';

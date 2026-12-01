@@ -131,7 +131,10 @@ class PluginApi
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
             self::method('draft', 'removeBlock', 'Return a new tree without that block or its children. Does not write the database.', 'tree: list, id: int|string', 'list', null),
-            self::method('html', 'cleanHtml', 'Strip disallowed tags and attributes. Same cleaner the studio uses for rich text.', 'html: string', 'string', null),
+            self::method('html', 'cleanHtml', 'Strip disallowed tags and attributes. Same cleaner the studio uses for rich text. options.profile is "basic" (the default), "rich" (also keeps details, summary, mark, audio, video, source and track) or "embed" (rich, plus iframes whose https src host is in options.hosts; default YouTube no-cookie, Vimeo, Spotify and SoundCloud; the iframe keeps only src, size, title and allowfullscreen and gets loading=lazy and a strict referrer policy).', 'html: string, options?: {profile?: string, hosts?: list<string>}', 'string', null),
+            self::method('site.read', 'renderBlocks', 'Render a block tree to HTML the way a published page does: global sections expand, compile.blocks, block.data and block.html run, and no preview chrome is added. tree nodes are {block_type_id, slot, data, children}, as page().blocks or a draft snapshot has them. page ({id, slug, title, lang}) is passed to the hooks. Allowed inside a compile hook, but renders nested more than 6 deep throw.', 'tree: list, page?: array', 'string', 'site.read'),
+            self::method('site.read', 'renderGlobalSection', 'Render one global section as a published page does. Throws when the id is unknown.', 'id: int, page?: array', 'string', 'site.read'),
+            self::method('site.read', 'blockPreview', 'HTML for one block of a block type slug with the given data, for a card in a plugin editor. Runs the block template and the block.data and block.html hooks and adds no editor chrome. Throws for an unknown slug.', 'slug: string, data: array', 'string', 'site.read'),
             self::method('site.read', 'pages', 'Pages without block trees, including archived pages. Same rows as GET /api/pages, plus meta: this plugin\'s page fields as {key: value}. archived_at is null unless the page is archived. Pages of a plugin kind that hides them from the Pages list (see pageKind()) are left out unless filter.kind names that kind. filter: kind ("cms.post"), status (draft or published), lang, limit, offset.', 'filter?: {kind?: string, status?: string, lang?: string, limit?: int, offset?: int}', 'list', 'site.read'),
             self::method('site.read', 'page', 'One page, including its block tree. Same shape as GET /api/pages/{id}.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'globalSections', 'Global sections (reusable block trees placed on pages by a Global section block) with id, name, updated_at, uses, and the pages that use each. Same rows as GET /api/globals. They are not in pages().', '', 'list', 'site.read'),
@@ -160,7 +163,7 @@ class PluginApi
             self::method('site.write', 'deletePage', 'Delete a page and remove its published HTML. The home page cannot be deleted. Throws if called while compiling.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'archivePage', 'Archive a page, set it back to draft, and remove its published HTML. The page stays in the database. The home page cannot be archived. Throws if called while compiling.', 'id: int', 'array', 'site.write'),
             self::method('site.write', 'restorePage', 'Restore an archived page as a draft. Does not publish it or write HTML.', 'id: int', 'array', 'site.write'),
-            self::method('site.write', 'saveBlocks', 'Replace a page block tree. Returns the stored tree.', 'pageId: int, tree: list', 'list', 'site.write'),
+            self::method('site.write', 'saveBlocks', 'Replace a page block tree. Returns the stored tree. Fires page.saved.', 'pageId: int, tree: list', 'list', 'site.write'),
             self::method('site.write', 'saveTemplate', 'Create or update a template. Pass id to update.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteTemplate', 'Delete a template that no page uses.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'saveBlockType', 'Create or update a block type. Pass id to update. schema is the field schema object.', 'data: array', 'array', 'site.write'),
@@ -182,7 +185,7 @@ class PluginApi
             self::method('site.write', 'updateMediaFolder', 'Rename a media folder (name) and/or move it under another folder (parent_id, null for the top level).', 'id: int, data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteMediaFolder', 'Delete a media folder. Its files and subfolders move up to its parent; no file is deleted.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'saveToolchain', 'Save toolchain settings: typescript, tailwind, and tailwind_config_ts.', 'data: array', 'array', 'site.write'),
-            self::method('compile', 'compileDocument', 'Compile one HTML document from a template and the HTML placed in {{slot:content}}. Runs compile.context, site chrome, design tokens, global CSS and JS, template CSS and JS, extra_css, TypeScript, Tailwind, media URL rewrite for page.slug, and minify when preview is false, then compile.html. No block tree and no preview selection chrome. template_id is an optional int. template ({html, css?, js?}) is required when template_id is omitted. page accepts title, slug, seo_title, seo_description, robots, canonical, og_image, json_ld, header_mode, footer_mode, header_html, and footer_html. preview defaults to false. Throws if called while compiling.', 'spec: array', 'string', 'compile'),
+            self::method('compile', 'compileDocument', 'Compile one HTML document from a template and the HTML placed in {{slot:content}}. Runs compile.context, site chrome, design tokens, global CSS and JS, template CSS and JS, extra_css, TypeScript, Tailwind, media URL rewrite for page.slug, and minify when preview is false, then compile.html. No block tree and no preview selection chrome. template_id is an optional int. template ({html, css?, js?}) is required when template_id is omitted. page accepts title, slug, seo_title, seo_description, robots, canonical, og_image, og_type, json_ld, lang, header_mode, footer_mode, header_html, and footer_html. preview defaults to false. The head.tags filter always runs on the document. The core canonical, Open Graph, Twitter and robots tags are added only when core_head_tags is true; og_type (default website) sets og:type then. lang sets <html lang> and {{lang.code}}. alternates ([{lang, url}]) set page.alternates and, with core_head_tags, hreflang links. subject (a short string such as "cms.post:12") is passed to compile.context as context.subject, default "document". Throws if called while compiling.', 'spec: array', 'string', 'compile'),
             self::method('site.write', 'writeSiteFile', 'Write a file under the site root. Backs up an existing file, then renames the new file into place. Rejects ".." and paths outside the site root. Throws if called while compiling.', 'relativePath: string, content: string', 'void', 'site.write'),
             self::method('site.write', 'publish', 'Publish one page. Same result as POST /api/pages/{id}/publish. oldSlugAction says what happens to the file at the page\'s previous address after a rename: "redirect" (default, leaves a redirect page) or "delete". API 3 added oldSlugAction.', 'pageId: int, oldSlugAction?: string', 'array', 'site.write'),
             self::method('site.read', 'readSiteFile', 'Contents of a file under the site root, or null when it does not exist. Rejects ".." and paths outside the site root. Files over 5 MB throw. API 3.', 'relativePath: string', 'string|null', 'site.read'),
@@ -1135,10 +1138,46 @@ class PluginApi
         ];
     }
 
-    /** Strip disallowed tags and attributes. */
-    public function cleanHtml(string $html): string
+    /**
+     * Strip disallowed tags and attributes. options.profile: "basic" (default), "rich" (adds details, summary, mark,
+     * audio, video, source) or "embed" (rich plus iframes from https hosts in options.hosts, default YouTube
+     * no-cookie, Vimeo, Spotify and SoundCloud).
+     *
+     * @param array{profile?: string, hosts?: list<string>} $options
+     */
+    public function cleanHtml(string $html, array $options = []): string
     {
-        return (new Sanitizer())->clean($html);
+        $profile = (string) ($options['profile'] ?? 'basic');
+        if (!in_array($profile, ['basic', 'rich', 'embed'], true)) {
+            throw new PluginException('cleanHtml profile must be basic, rich or embed');
+        }
+        return (new Sanitizer($profile, array_values(array_map('strval', (array) ($options['hosts'] ?? [])))))->clean($html);
+    }
+
+    /**
+     * Render a block tree as a published page does, without editor chrome. See the method list.
+     *
+     * @param list<array<string, mixed>> $tree
+     * @param array<string, mixed> $page
+     */
+    public function renderBlocks(array $tree, array $page = []): string
+    {
+        $this->requireCapability('site.read');
+        return (new Compiler())->renderTree($tree, $page);
+    }
+
+    /** @param array<string, mixed> $page */
+    public function renderGlobalSection(int $id, array $page = []): string
+    {
+        $this->requireCapability('site.read');
+        return (new Compiler())->renderGlobalSection($id, $page);
+    }
+
+    /** @param array<string, mixed> $data */
+    public function blockPreview(string $slug, array $data): string
+    {
+        $this->requireCapability('site.read');
+        return (new Compiler())->blockPreview($slug, $data);
     }
 
     /**
@@ -1406,7 +1445,9 @@ class PluginApi
     public function saveBlocks(int $pageId, array $tree): array
     {
         $this->requireCapability('site.write');
-        return PageRepository::saveTree($pageId, $tree);
+        $saved = PageRepository::saveTree($pageId, $tree);
+        PageRepository::announceSaved($pageId);
+        return $saved;
     }
 
     /** @param array<string, mixed> $data */
@@ -1731,6 +1772,14 @@ class PluginApi
         }
         if (array_key_exists('extra_css', $spec) && !is_string($spec['extra_css'])) {
             throw new PluginException('compileDocument extra_css must be a string');
+        }
+        if (array_key_exists('alternates', $spec) && !is_array($spec['alternates'])) {
+            throw new PluginException('compileDocument alternates must be a list of {lang, url}');
+        }
+        foreach (['lang', 'og_type', 'subject'] as $key) {
+            if (array_key_exists($key, $spec) && !is_string($spec[$key])) {
+                throw new PluginException('compileDocument ' . $key . ' must be a string');
+            }
         }
         return (new Compiler())->compileDocument($spec);
     }
