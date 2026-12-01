@@ -23,6 +23,8 @@ class SiteSearch
         $notFound = SiteFiles::notFoundPageId();
         $entries = [];
         $multilingual = Languages::enabled();
+        $cache = self::loadCache();
+        $fresh = [];
         foreach (PageRepository::active() as $page) {
             $published = (string) ($page['published_slug'] ?? '');
             if ($published === '' || !empty($page['noindex']) || (int) $page['id'] === $notFound) {
@@ -36,7 +38,7 @@ class SiteSearch
                 't' => (string) $page['title'],
                 'u' => Compiler::pageUrl($published),
                 'd' => trim((string) ($page['seo_description'] ?? '')),
-                'x' => self::text($html),
+                'x' => $fresh[md5($html)] = $cache[md5($html)] ?? self::text($html),
             ];
             // On a multilingual site each entry carries its language so the search box
             // only offers pages in the language of the page it sits on.
@@ -45,7 +47,41 @@ class SiteSearch
             }
             $entries[] = $entry;
         }
+        if ($fresh !== $cache) {
+            self::saveCache($fresh);
+        }
         return self::pluginEntries($entries, $multilingual);
+    }
+
+    /**
+     * Extracted page text keyed by the page's HTML hash. Parsing every page on each publish is the
+     * slow part of a publish, and most pages have not changed since the last one.
+     *
+     * @return array<string, string>
+     */
+    private static function loadCache(): array
+    {
+        $raw = @file_get_contents(self::cachePath());
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($data) || ($data['v'] ?? 0) !== 1 || !is_array($data['text'] ?? null)) {
+            return [];
+        }
+        return array_filter($data['text'], 'is_string');
+    }
+
+    /** @param array<string, string> $text */
+    private static function saveCache(array $text): void
+    {
+        $path = self::cachePath();
+        $tmp = $path . '.' . bin2hex(random_bytes(4));
+        if (@file_put_contents($tmp, json_encode(['v' => 1, 'text' => $text], JSON_UNESCAPED_UNICODE)) !== false && !@rename($tmp, $path)) {
+            @unlink($tmp);
+        }
+    }
+
+    private static function cachePath(): string
+    {
+        return Config::dataDir() . '/search-text-cache.json';
     }
 
     /**

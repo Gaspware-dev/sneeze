@@ -28,7 +28,7 @@ class PluginMarketplace
     /**
      * Registry entries, validated.
      *
-     * @return list<array{id: string, name: string, description: string, repo: string}>
+     * @return list<array{id: string, name: string, description: string, repo: string, sha256?: string}>
      */
     public static function registry(): array
     {
@@ -62,6 +62,11 @@ class PluginMarketplace
                 'description' => mb_substr((string) ($row['description'] ?? ''), 0, 300),
                 'repo' => $repo,
             ];
+            // Optional pin: the registry can list the SHA-256 of the release zip it vouches for.
+            $pin = strtolower((string) ($row['sha256'] ?? ''));
+            if (preg_match('/^[a-f0-9]{64}$/', $pin) === 1) {
+                $out[array_key_last($out)]['sha256'] = $pin;
+            }
             if (count($out) >= self::MAX_ENTRIES) {
                 break;
             }
@@ -148,6 +153,9 @@ class PluginMarketplace
                 throw new PluginException($e->getMessage());
             }
             $size = is_file($zipPath) ? (int) filesize($zipPath) : 0;
+            if (isset($entry['sha256']) && !hash_equals($entry['sha256'], (string) hash_file('sha256', $zipPath))) {
+                throw new PluginException('The download does not match the checksum in the marketplace registry. Nothing was installed.');
+            }
             return Plugins::installZipFile($zipPath, $size, $id);
         } finally {
             if (is_file($zipPath)) {

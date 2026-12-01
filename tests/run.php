@@ -4766,6 +4766,75 @@ foreach (['workspace-dashboard', 'workspace-all-pages', 'pages-bulk-publish'] as
     expectContains("admin view has {$needle}", $adminView, $needle);
 }
 
+// Security review: sanitizer, scopes, repo names, forms abuse, marketplace pin, search cache
+$san = new Sanitizer();
+$dirty = $san->clean('<a href="javascript:alert(1)">a</a><a href=" jav&#x09;ascript:alert(2)">b</a><a href="jav&#x61;script:3">c</a>'
+    . '<img src="data:text/html,x"><a href="https://ok.test/x" target="_blank">d</a><a href="/rel#top">e</a><a href="mailto:a@b.test">f</a>');
+expect('sanitizer drops javascript: href', str_contains($dirty, 'javascript'), false);
+expect('sanitizer drops obfuscated javascript: href', str_contains(strtolower($dirty), 'script:'), false);
+expect('sanitizer drops data: src', str_contains($dirty, 'data:'), false);
+expectContains('sanitizer keeps https href', $dirty, 'href="https://ok.test/x"');
+expectContains('sanitizer keeps relative href', $dirty, 'href="/rel#top"');
+expectContains('sanitizer keeps mailto', $dirty, 'href="mailto:a@b.test"');
+expectContains('sanitizer adds noopener to _blank', $dirty, 'rel="noopener noreferrer"');
+expect('sanitizer drops url() style', str_contains($san->clean('<p style="background:url(//e.test/x)">x</p>'), 'style'), false);
+expect('sanitizer drops escaped url() style', str_contains($san->clean('<p style="background:u\\rl(x)">x</p>'), 'style'), false);
+expect('sanitizer drops fixed overlay style', str_contains($san->clean('<div style="position: fixed;top:0">x</div>'), 'style'), false);
+expectContains('sanitizer keeps plain style', $san->clean('<p style="color:red">x</p>'), 'style="color:red"');
+expect('safeUrl javascript', Sanitizer::safeUrl('JaVa' . "\t" . 'Script:alert(1)'), false);
+expect('safeUrl https', Sanitizer::safeUrl('https://example.com'), true);
+expect('safeUrl relative', Sanitizer::safeUrl('about.html'), true);
+expect('safeUrl data image only for images', [Sanitizer::safeUrl('data:image/png;base64,AA'), Sanitizer::safeUrl('data:image/png;base64,AA', true)], [false, true]);
+expect('safeUrl data html never', Sanitizer::safeUrl('data:text/html;base64,AA', true), false);
+
+foreach (['/api/backup', '/api/backup/download', '/api/settings', '/api/schedule', '/api/activity'] as $guarded) {
+    expect("scope: GET {$guarded} needs admin", ApiTokens::requiredScope('GET', $guarded), 'admin');
+}
+expect('scope: POST settings needs admin', ApiTokens::requiredScope('POST', '/api/settings'), 'admin');
+expect('scope: pages stay read', ApiTokens::requiredScope('GET', '/api/pages'), 'read');
+
+foreach (['../..', 'owner/..', './x', 'a/b/c', 'owner'] as $badRepo) {
+    expect("repo name rejected: {$badRepo}", GitHubUpdater::validRepo($badRepo), false);
+}
+expect('repo name accepted', GitHubUpdater::validRepo('Gaspware-dev/sneeze.v2'), true);
+
+$formIp = 100;
+$bigField = Forms::submit(['message' => str_repeat('x', 5000), 'b' => str_repeat('q', 5000), 'c' => str_repeat('q', 5000), 'd' => str_repeat('q', 5000), 'e' => str_repeat('q', 5000), '_elapsed' => '9000'], '10.9.0.' . $formIp++);
+expect('forms: oversized submission refused', $bigField['status'], 413);
+Database::pdo()->exec("DELETE FROM form_submissions");
+for ($n = 0; $n < Forms::GLOBAL_RATE_LIMIT; $n++) {
+    Forms::submit(['message' => 'hi ' . $n, '_elapsed' => '9000'], '10.8.' . intdiv($n, 200) . '.' . ($n % 200));
+}
+$flood = Forms::submit(['message' => 'one more', '_elapsed' => '9000'], '10.7.7.7');
+expect('forms: global rate limit', $flood['status'], 429);
+Database::pdo()->exec("DELETE FROM form_submissions");
+
+$memoPages = PageRepository::withActiveMemo(static fn () => [PageRepository::active(), PageRepository::active()]);
+expect('active memo gives one snapshot', $memoPages[0] === $memoPages[1] && count($memoPages[0]) > 0, true);
+$memoCreated = PageRepository::create(['title' => 'Memo probe', 'slug' => 'memo-probe', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+expect('active memo cleared after use', in_array((int) (is_array($memoCreated) ? $memoCreated['id'] : $memoCreated), array_map(static fn ($p) => (int) $p['id'], PageRepository::active()), true), true);
+
+$pin = hash('sha256', 'pinned zip');
+GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use ($pin): string {
+    return json_encode(['plugins' => [
+        ['id' => 'pinned', 'repo' => 'acme/pinned', 'sha256' => strtoupper($pin)],
+        ['id' => 'loose', 'repo' => 'acme/loose', 'sha256' => 'nope'],
+    ]]);
+};
+$pinRows = PluginMarketplace::registry();
+GitHubUpdater::$fetcher = null;
+expect('registry keeps a valid sha256 pin', $pinRows[0]['sha256'] ?? null, $pin);
+expect('registry ignores a malformed pin', isset($pinRows[1]['sha256']), false);
+
+SiteSearch::entries();
+$searchCache = Config::dataDir() . '/search-text-cache.json';
+expect('search text cache written', is_file($searchCache), true);
+$cacheBefore = (string) file_get_contents($searchCache);
+$firstEntries = SiteSearch::entries();
+expect('search cache stable between runs', (string) file_get_contents($searchCache), $cacheBefore);
+file_put_contents($searchCache, 'not json');
+expect('search cache survives corruption', SiteSearch::entries(), $firstEntries);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

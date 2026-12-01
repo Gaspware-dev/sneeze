@@ -1322,6 +1322,10 @@ class Api
     private static function settingsPayload(): array
     {
         $settings = Config::all();
+        // Secrets stay in config.json; the studio only needs to know whether they are set.
+        foreach (['forms_captcha_secret', 'cron_token'] as $secret) {
+            unset($settings[$secret]);
+        }
         $settings['version'] = Version::current();
         $settings['image_support'] = ImageOptimizer::support();
         return $settings;

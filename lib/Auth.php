@@ -20,11 +20,15 @@ class Auth
         }
 
         $basePath = self::cookiePath();
+        // Never accept a session id the server did not issue, and never read one from a URL.
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        ini_set('session.use_trans_sid', '0');
         session_name('SNEEZESESSID');
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => $basePath,
-            'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+            'secure' => self::isHttps(),
             'httponly' => true,
             'samesite' => 'Strict',
         ]);
@@ -33,6 +37,15 @@ class Auth
         if (!isset($_SESSION[self::CSRF_KEY])) {
             $_SESSION[self::CSRF_KEY] = bin2hex(random_bytes(32));
         }
+    }
+
+    /** HTTPS directly, or behind a proxy that says so. A spoofed header only makes the cookie stricter. */
+    private static function isHttps(): bool
+    {
+        if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+            return true;
+        }
+        return strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
     }
 
     private static function cookiePath(): string
@@ -197,7 +210,9 @@ class Auth
         $stmt->execute([trim($username)]);
         $row = $stmt->fetch();
 
-        if (!$row || !password_verify($password, $row['password_hash'])) {
+        // Hash against a dummy when the user is unknown, so response time does not reveal which usernames exist.
+        $hash = $row ? (string) $row['password_hash'] : self::dummyHash();
+        if (!password_verify($password, $hash) || !$row) {
             self::recordFailedAttempt($ip);
             ActivityLog::record($row ? (int) $row['id'] : 0, 'login_failed', $row ? null : substr(trim($username), 0, 60), [], $ip);
             Response::error('Invalid username or password', 401);
@@ -422,6 +437,11 @@ class Auth
     {
         unset($_SESSION[self::SESSION_KEY], $_SESSION[self::PASSWORD_KEY], $_SESSION[self::PENDING_KEY]);
         self::$current = null;
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            // A new id and CSRF token, so nothing captured before sign-out stays usable.
+            session_regenerate_id(true);
+            $_SESSION[self::CSRF_KEY] = bin2hex(random_bytes(32));
+        }
     }
 
     /**
@@ -549,6 +569,12 @@ class Auth
         Database::pdo()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
         self::$current = null;
         return $hash;
+    }
+
+    private static function dummyHash(): string
+    {
+        static $hash = null;
+        return $hash ??= password_hash('sneeze-dummy-password', PASSWORD_DEFAULT);
     }
 
     private static function passwordFingerprint(string $hash): string

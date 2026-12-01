@@ -57,10 +57,25 @@ class Publisher
     {
         $results = [];
         $pageIds = [];
-        foreach (PageRepository::active() as $page) {
-            $pageIds[] = (int) $page['id'];
-            // Publish all has no one to ask, so renamed pages keep a redirect at their old address.
-            $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
+        // One commit for the whole run instead of an fsync per statement. A failure part-way still
+        // commits what was published, matching the files already on disk.
+        $pdo = Database::pdo();
+        $batch = !$pdo->inTransaction() && $pdo->beginTransaction();
+        $commit = static function () use ($pdo, &$batch): void {
+            if ($batch && $pdo->inTransaction()) {
+                $pdo->commit();
+            }
+            $batch = false;
+        };
+        register_shutdown_function($commit);
+        try {
+            foreach (PageRepository::active() as $page) {
+                $pageIds[] = (int) $page['id'];
+                // Publish all has no one to ask, so renamed pages keep a redirect at their old address.
+                $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
+            }
+        } finally {
+            $commit();
         }
         $this->writeSitemap('all');
         $deploy = $this->finishPublish('all', $userId, $pageIds);

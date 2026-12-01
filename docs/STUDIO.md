@@ -104,7 +104,7 @@ Open **Security** in the header.
 | `read` | GET requests |
 | `write` | Changes (includes `read`) |
 | `publish` | Publish a page, a global section, or all; deploy runs |
-| `admin` | Plugins, server rules, forms and deploy settings. The owner must be an admin |
+| `admin` | Plugins, server rules, forms, deploy and site settings, backups (download and restore), the schedule token and the activity log. The owner must be an admin |
 
 Tokens never reach account endpoints: password, two-factor, token management and users need a browser session. An admin password reset revokes that user's tokens, and deleting a user removes theirs.
 
