@@ -73,7 +73,7 @@ class Compiler
         if (is_array($draft) && is_array($draft['template'] ?? null)) {
             $template = array_merge($template, $draft['template']);
         }
-        $blocks = $this->filterBlocks($page['blocks'] ?? [], $page, $preview);
+        $blocks = $this->filterBlocks($this->expandGlobals($page['blocks'] ?? [], $preview), $page, $preview);
 
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $slotHtml = [
@@ -98,7 +98,7 @@ class Compiler
     {
         $page['blocks'] = $blocks;
         $page = $this->normalizePageAssetFields($page);
-        $blocks = $this->filterBlocks($blocks, $page, $preview);
+        $blocks = $this->filterBlocks($this->expandGlobals($blocks, $preview), $page, $preview);
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $context['_slots'] = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
@@ -108,6 +108,44 @@ class Compiler
         $assets = $this->collectAssets($template, $blocks, $page);
         $assets = $this->compileLanguages($html, $assets);
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
+    }
+
+    /**
+     * Static thumbnail document for one block type: sample text in every field, no editor chrome.
+     *
+     * @param array<string, mixed> $type
+     */
+    public function compileBlockSample(array $type): string
+    {
+        $data = [];
+        foreach (($type['schema']['fields'] ?? []) as $field) {
+            $name = (string) ($field['name'] ?? '');
+            if ($name === '') {
+                continue;
+            }
+            $label = (string) ($field['label'] ?? $name);
+            $data[$name] = match ($field['type'] ?? 'text') {
+                'number' => $name === 'height' ? 48 : 0,
+                'textarea', 'richtext' => '<p>' . htmlspecialchars($label) . ': a short line of sample text.</p>',
+                'url', 'link' => '#',
+                'image', 'media', 'color' => '',
+                default => $label,
+            };
+        }
+        $templates = TemplateRepository::all();
+        if (!$templates) {
+            return '';
+        }
+        $block = [
+            'id' => 0, 'block_type_id' => (int) $type['id'], 'block_type' => $type,
+            'parent_id' => null, 'slot' => 'content', 'data' => $data, 'children' => [],
+        ];
+        return $this->compileDraft(
+            ['id' => null, 'title' => 'Sample', 'slug' => 'sample', 'header_mode' => 'none', 'footer_mode' => 'none'],
+            $templates[0],
+            [$block],
+            false
+        );
     }
 
     /**
@@ -266,6 +304,38 @@ class Compiler
             'custom' => $custom,
             default => $sitewide,
         };
+    }
+
+    /**
+     * Fill each Global section block with the blocks of the section it points at. A section
+     * that no longer exists is left out of the published page and shown as a notice in the
+     * preview. The blocks stay under the reference block, so asset collection sees them, and
+     * the reference is the only thing the Studio selects. Sections do not nest.
+     *
+     * @param list<array<string, mixed>> $nodes
+     * @return list<array<string, mixed>>
+     */
+    private function expandGlobals(array $nodes, bool $preview): array
+    {
+        $out = [];
+        foreach ($nodes as $node) {
+            if (!is_array($node)) {
+                continue;
+            }
+            if (($node['block_type']['slug'] ?? '') === GlobalSections::TYPE_SLUG) {
+                $sectionId = (int) (is_array($node['data'] ?? null) ? ($node['data']['section_id'] ?? 0) : 0);
+                $section = $sectionId > 0 ? GlobalSections::lookup($sectionId) : null;
+                if ($section === null && !$preview) {
+                    continue;
+                }
+                $node['_global'] = $section;
+                $node['children'] = $section === null ? [] : GlobalSections::tree($sectionId);
+            } elseif (!empty($node['children']) && is_array($node['children'])) {
+                $node['children'] = $this->expandGlobals($node['children'], $preview);
+            }
+            $out[] = $node;
+        }
+        return $out;
     }
 
     private function hydrateDraftTree(array $tree): array
@@ -481,6 +551,9 @@ class Compiler
         }
         $blockId = $block['id'] ?? 0;
         $children = $block['children'] ?? [];
+        if (($type['slug'] ?? '') === GlobalSections::TYPE_SLUG) {
+            return $this->renderGlobalReference($block, $type, $preview, $parentId, $slot, $index);
+        }
         $schemaSlots = $type['schema']['slots'] ?? [];
         $slots = [];
         if (is_array($schemaSlots)) {
@@ -546,6 +619,43 @@ class Compiler
             . '" data-sneeze-parent="' . $parentAttr
             . '" data-sneeze-slot="' . $slotAttr
             . '" data-sneeze-index="' . $index . '">' . $inner . '</div>';
+    }
+
+    /**
+     * A Global section block: the section's blocks rendered plainly in place. The preview
+     * wraps them in one selectable block (so the page's own block can be moved or removed)
+     * with a label; the section itself is edited by opening it from the inspector.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $type
+     */
+    private function renderGlobalReference(array $block, array $type, bool $preview, int|string $parentId, string $slot, int $index): string
+    {
+        $blockId = $block['id'] ?? 0;
+        $section = $block['_global'] ?? null;
+        $inner = '';
+        foreach ($block['children'] ?? [] as $i => $child) {
+            $inner .= $this->renderBlock($child, false, 0, 'content', $i);
+        }
+        $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+        $wrap = BlockOptions::wrapper($blockId, $data);
+        if ($wrap !== null) {
+            $inner = $wrap['open'] . $inner . '</div>';
+        }
+        if (!$preview) {
+            return $inner;
+        }
+
+        $e = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        $label = $section === null ? 'Global section not found' : 'Global section: ' . $section['name'];
+        $tools = $e((string) json_encode(['variants' => [], 'image' => false, 'global' => $section['id'] ?? 0], JSON_UNESCAPED_UNICODE));
+        return '<div class="sneeze-block sneeze-global" draggable="true" data-sneeze-block="' . $e((string) $blockId)
+            . '" data-sneeze-tools="' . $tools
+            . '" data-sneeze-type="' . $e((string) $type['slug'])
+            . '" data-sneeze-parent="' . $e((string) $parentId)
+            . '" data-sneeze-slot="' . $e($slot)
+            . '" data-sneeze-index="' . $index . '">'
+            . '<span class="sneeze-global__tag">' . $e($label) . '</span>' . $inner . '</div>';
     }
 
     /**
@@ -1015,6 +1125,8 @@ class Compiler
 .sneeze-block:hover { outline: 1px dashed #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-selected { outline: 2px solid #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-dragging { opacity: .45; }
+.sneeze-global { min-height: 2rem; }
+.sneeze-global__tag { position: absolute; z-index: 5; top: 0; left: 0; padding: 2px 8px; font: 600 11px/1.4 system-ui, sans-serif; color: #fff; background: #5b3fd0; border-radius: 0 0 6px 0; opacity: .9; pointer-events: none; }
 .sneeze-dropzone {
   border: 1px dashed rgba(208,76,76,.45);
   color: #8f3333;
@@ -1086,6 +1198,9 @@ class Compiler
 }
 .sneeze-pad--top { top: 0; }
 .sneeze-pad--bottom { bottom: 0; }
+.sneeze-pad--margin { background: #e8a33d; width: 32px; }
+.sneeze-pad--margin.sneeze-pad--top { top: -8px; }
+.sneeze-pad--margin.sneeze-pad--bottom { bottom: -8px; }
 .sneeze-pad-tip {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 56; padding: 2px 6px; border-radius: 6px;
   background: #2a2438; color: #fff; font: 600 11px system-ui, sans-serif; pointer-events: none;
@@ -1148,6 +1263,7 @@ class Compiler
       bar.appendChild(sel);
     });
     [
+      tools.global ? ["Edit", "edit-global", "Edit global section"] : null,
       tools.image ? ["Image", "image", "Change image"] : null,
       ["\u2191", "up", "Move up"],
       ["\u2193", "down", "Move down"],
@@ -1210,16 +1326,17 @@ class Compiler
   var guidesOn = false;
   function cap(side) { return side === "top" ? "Top" : "Bottom"; }
   function addPadHandles(block, id) {
-    ["top", "bottom"].forEach(function (side) {
+    [["padding", "top"], ["padding", "bottom"], ["margin", "top"], ["margin", "bottom"]].forEach(function (pair) {
+      var prop = pair[0], side = pair[1];
       var h = document.createElement("div");
-      h.className = "sneeze-pad sneeze-pad--" + side;
-      h.title = "Drag to change padding";
+      h.className = "sneeze-pad sneeze-pad--" + side + (prop === "margin" ? " sneeze-pad--margin" : "");
+      h.title = "Drag to change " + prop;
       h.setAttribute("contenteditable", "false");
       h.addEventListener("mousedown", function (e) {
         e.preventDefault();
         e.stopPropagation();
         var target = block.querySelector(".sz-b") || block;
-        var start = parseFloat(getComputedStyle(target)["padding" + cap(side)]) || 0;
+        var start = parseFloat(getComputedStyle(target)[prop + cap(side)]) || 0;
         var y0 = e.clientY;
         var value = start;
         var tip = document.createElement("div");
@@ -1229,14 +1346,14 @@ class Compiler
         function move(ev) {
           var d = ev.clientY - y0;
           value = Math.max(0, Math.round((side === "top" ? start + d : start - d) / 4) * 4);
-          target.style["padding" + cap(side)] = value + "px";
+          target.style[prop + cap(side)] = value + "px";
           tip.textContent = value + "px";
         }
         function up() {
           document.removeEventListener("mousemove", move, true);
           document.removeEventListener("mouseup", up, true);
           if (tip.parentNode) tip.parentNode.removeChild(tip);
-          post({ type: "sneeze:padding", id: id, side: side, value: value });
+          post({ type: "sneeze:padding", id: id, prop: prop, side: side, value: value });
         }
         document.addEventListener("mousemove", move, true);
         document.addEventListener("mouseup", up, true);

@@ -155,6 +155,28 @@ class Api
             Response::json(['plugin' => $installed]);
         }
 
+        if ($uri === '/api/plugins/marketplace' && $method === 'GET') {
+            Auth::requireAdmin();
+            try {
+                Response::json(PluginMarketplace::listing());
+            } catch (RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+        }
+
+        if ($uri === '/api/plugins/marketplace/install' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $id = (string) (self::jsonBody()['id'] ?? '');
+            try {
+                $installed = PluginMarketplace::install($id);
+            } catch (PluginException | RuntimeException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'install_plugin', $id . ' (marketplace ' . ($installed['version'] ?? '') . ')');
+            Response::json(['plugin' => $installed]);
+        }
+
         if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/(enable|disable)$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -215,6 +237,46 @@ class Api
                 Auth::verifyCsrf();
             }
             Plugins::dispatch($method, $uri);
+        }
+
+        if ($uri === '/api/globals' && $method === 'GET') {
+            Response::json(['sections' => GlobalSections::all()]);
+        }
+
+        if ($uri === '/api/globals' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $section = GlobalSections::create((string) ($body['name'] ?? ''), is_array($body['blocks'] ?? null) ? $body['blocks'] : []);
+            Auth::audit((int) $user['id'], 'create_global_section', $section['name']);
+            Response::json(['section' => $section]);
+        }
+
+        if (preg_match('#^/api/globals/(\d+)$#', $uri, $m)) {
+            $id = (int) $m[1];
+            if ($method === 'GET') {
+                Response::json(['section' => GlobalSections::get($id)]);
+            }
+            if ($method === 'PUT' || $method === 'POST') {
+                Auth::verifyCsrf();
+                $section = GlobalSections::rename($id, (string) (self::jsonBody()['name'] ?? ''));
+                Auth::audit((int) $user['id'], 'rename_global_section', $section['name']);
+                Response::json(['section' => $section]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                Auth::requireAdmin();
+                $section = GlobalSections::get($id);
+                GlobalSections::delete($id);
+                Auth::audit((int) $user['id'], 'delete_global_section', $section['name']);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if (preg_match('#^/api/globals/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $result = GlobalSections::publish((int) $m[1], (int) $user['id']);
+            Auth::audit((int) $user['id'], 'publish_global_section', $result['section']['name']);
+            Response::json($result);
         }
 
         if ($uri === '/api/pages' && $method === 'GET') {
@@ -423,6 +485,11 @@ class Api
 
         if ($uri === '/api/block-types' && $method === 'GET') {
             Response::json(['block_types' => BlockTypeRepository::all()]);
+        }
+
+        if (preg_match('#^/api/block-types/(\d+)/sample$#', $uri, $m) && $method === 'GET') {
+            $type = BlockTypeRepository::get((int) $m[1]);
+            Response::html((new Compiler())->compileBlockSample($type));
         }
 
         if ($uri === '/api/block-types' && $method === 'POST') {
@@ -662,6 +729,10 @@ class Api
             self::handleServer($method, $uri, $user);
         }
 
+        if ($uri === '/api/redirects' || str_starts_with($uri, '/api/redirects/')) {
+            self::handleRedirects($method, $uri, $user);
+        }
+
         if ($uri === '/api/deploy' || str_starts_with($uri, '/api/deploy/')) {
             self::handleDeploy($method, $uri, $user);
         }
@@ -755,6 +826,41 @@ class Api
             }
             Auth::audit((int) $user['id'], 'update_sneeze', $result['version'] . ' (GitHub ' . $result['tag'] . ')');
             Response::json($result);
+        }
+
+        if ($uri === '/api/theme/export' && $method === 'GET') {
+            Auth::requireAdmin();
+            $parts = isset($_GET['parts']) && $_GET['parts'] !== '' ? explode(',', (string) $_GET['parts']) : null;
+            $pack = ThemePack::export($parts, trim((string) ($_GET['name'] ?? '')));
+            $slug = TemplateRepository::slug((string) $pack['name']) ?: 'theme';
+            http_response_code(200);
+            header('Content-Type: application/json; charset=utf-8');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: no-store');
+            header('Content-Disposition: attachment; filename="' . $slug . '.sneeze-theme.json"');
+            echo json_encode($pack, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        if ($uri === '/api/theme/import' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $apply = !empty($body['apply']);
+            try {
+                $result = ThemePack::import(
+                    is_array($body['pack'] ?? null) ? $body['pack'] : [],
+                    isset($body['parts']) && is_array($body['parts']) ? $body['parts'] : null,
+                    (string) ($body['mode'] ?? 'skip'),
+                    $apply
+                );
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage());
+            }
+            if ($apply) {
+                Auth::audit((int) $user['id'], 'import_theme', (string) count($result['plan']));
+            }
+            Response::json($result + ['contents' => ThemePack::contents(is_array($body['pack'] ?? null) ? $body['pack'] : [])]);
         }
 
         if ($uri === '/api/backup' && $method === 'GET') {
@@ -945,6 +1051,67 @@ class Api
             }
             Auth::audit((int) $user['id'], $isSave ? 'save_htaccess' : 'restore_htaccess', $isSave ? '' : (string) ($body['backup'] ?? ''));
             Response::json(['htaccess' => $htaccess, 'rules' => ServerConfig::rules()]);
+        }
+
+        Response::error('Not found', 404);
+    }
+
+    /** Settings → Redirects: 301/302/410 rules, CSV import and export. */
+    private static function handleRedirects(string $method, string $uri, array $user): void
+    {
+        Auth::requireAdmin();
+
+        if ($uri === '/api/redirects' && $method === 'GET') {
+            Response::json(Redirects::payload());
+        }
+
+        if ($uri === '/api/redirects/export' && $method === 'GET') {
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="redirects.csv"');
+            header('X-Content-Type-Options: nosniff');
+            echo Redirects::toCsv();
+            exit;
+        }
+
+        if ($method === 'GET') {
+            Response::error('Not found', 404);
+        }
+        Auth::verifyCsrf();
+        $body = self::jsonBody();
+
+        try {
+            if ($uri === '/api/redirects/import' && $method === 'POST') {
+                $report = Redirects::importCsv((string) ($body['csv'] ?? ''));
+                Auth::audit((int) $user['id'], 'import_redirects', $report['added'] . ' added, ' . $report['updated'] . ' updated');
+                Response::json(Redirects::payload(Redirects::sync(), $report));
+            }
+            if ($uri === '/api/redirects' && $method === 'POST') {
+                $result = Redirects::upsert(
+                    (string) ($body['from'] ?? ''),
+                    (string) ($body['to'] ?? ''),
+                    $body['status'] ?? 301,
+                    'manual',
+                    null,
+                    false
+                );
+                Auth::audit((int) $user['id'], 'create_redirect', (string) $result['row']['from_path']);
+                Response::json(Redirects::payload(Redirects::sync()), 201);
+            }
+            if (preg_match('#^/api/redirects/(\d+)$#', $uri, $m) === 1) {
+                $id = (int) $m[1];
+                if ($method === 'PUT') {
+                    $row = Redirects::update($id, (string) ($body['from'] ?? ''), (string) ($body['to'] ?? ''), $body['status'] ?? 301);
+                    Auth::audit((int) $user['id'], 'update_redirect', (string) $row['from_path']);
+                    Response::json(Redirects::payload(Redirects::sync()));
+                }
+                if ($method === 'DELETE') {
+                    Redirects::delete($id);
+                    Auth::audit((int) $user['id'], 'delete_redirect', (string) $id);
+                    Response::json(Redirects::payload(Redirects::sync()));
+                }
+            }
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage());
         }
 
         Response::error('Not found', 404);

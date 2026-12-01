@@ -19,6 +19,9 @@ class Publisher
     public function publishPage(int $pageId, ?int $userId = null, string $oldSlugAction = self::OLD_SLUG_REDIRECT): array
     {
         $page = PageRepository::get($pageId, false);
+        if ($page['kind'] === 'global') {
+            Response::error('A global section is published through the pages that use it');
+        }
         if (($page['archived_at'] ?? null) !== null) {
             Response::error('Restore this page before publishing');
         }
@@ -26,6 +29,27 @@ class Publisher
         $this->writeSitemap('page');
         $deploy = $this->finishPublish('page', $userId, [$pageId]);
         return $deploy === [] ? $result : $result + ['deploy' => $deploy];
+    }
+
+    /**
+     * Publish a chosen set of pages in one go (one sitemap rewrite, one deploy), the way
+     * Publish all does for every page. Used when a global section changes.
+     *
+     * @param list<int> $pageIds
+     */
+    public function publishPages(array $pageIds, ?int $userId = null): array
+    {
+        $results = [];
+        foreach ($pageIds as $pageId) {
+            $results[] = $this->publishPageWithoutFeeds((int) $pageId, $userId);
+        }
+        if ($results !== []) {
+            $this->writeSitemap('pages');
+            $deploy = $this->finishPublish('pages', $userId, $pageIds);
+        } else {
+            $deploy = [];
+        }
+        return ['ok' => true, 'pages' => $results] + ($deploy === [] ? [] : ['deploy' => $deploy]);
     }
 
     public function publishAll(?int $userId = null): array
@@ -285,6 +309,7 @@ class Publisher
 
         // This page now owns the file at its own address, so nothing may redirect from it.
         $pdo->prepare('DELETE FROM page_redirects WHERE slug = ?')->execute([$slug]);
+        Redirects::pageNowLiveAt($slug);
 
         $moved = null;
         if ($old !== '' && $old !== $slug) {
@@ -312,6 +337,11 @@ class Publisher
         }
 
         $pdo->prepare('UPDATE pages SET published_slug = ? WHERE id = ?')->execute([$slug, $pageId]);
+        if ($old !== '' && $old !== $slug && ($moved['action'] ?? '') !== 'taken') {
+            // A real 301 for the old address, whether or not the small redirect page stays.
+            Redirects::pageRenamed($pageId, $old, $slug);
+        }
+        Redirects::sync();
         return $moved;
     }
 

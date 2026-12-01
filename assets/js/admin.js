@@ -4,15 +4,21 @@ import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { renderDesign, renderBlockSettings } from './inspector.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
+import {
+  GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
+  bindGlobalBanner, showGlobalBanner,
+} from './globals.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
+import { loadRedirects } from './redirects.js';
 import { loadDeploy } from './deploy.js';
 import {
   bindCodeTextarea,
@@ -27,6 +33,9 @@ const state = {
   pages: [],
   page: null,
   blockTypes: [],
+  globals: [],
+  returnPageId: null,
+  refKey: '',
   templates: [],
   selectedId: null,
   dirty: false,
@@ -97,8 +106,16 @@ function syncPageActions() {
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
   publishBtn.disabled = archived;
+  const isGlobal = page?.kind === 'global';
+  publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
+  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : '';
+  if (isGlobal) {
+    archiveBtn.disabled = true;
+    deleteBtn.disabled = true;
+    document.getElementById('btn-duplicate-page').disabled = true;
+  }
   const historyBtn = document.getElementById('btn-history');
-  historyBtn.disabled = !page || archived;
+  historyBtn.disabled = !page || archived || isGlobal;
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
@@ -144,6 +161,7 @@ async function init() {
     }
     bindShell();
     bindStudio();
+    bindGlobals();
     bindDrawerTabs();
     bindShortcuts();
     brand.bind();
@@ -161,6 +179,7 @@ async function init() {
     });
     await Promise.all([
       loadTypes(),
+      loadGlobals().catch(() => {}),
       loadTemplates(),
       loadLanguages().catch(() => {}),
       loadPages(),
@@ -733,7 +752,7 @@ function bindStudio() {
       return;
     }
     if (e.data?.type === 'sneeze:padding') {
-      setBlockPadding(e.data.id, e.data.side, e.data.value);
+      setBlockPadding(e.data.id, e.data.side, e.data.value, e.data.prop);
     }
   });
 
@@ -905,7 +924,11 @@ async function openPage(id) {
     live.classList.add('hidden');
   }
   setSaveState(pageStatusLabel(state.page));
+  if (state.page.kind !== 'global') state.returnPageId = null;
+  state.refKey = refKey(state.page.blocks);
   syncPageActions();
+  syncGlobalBanner();
+  renderGlobals();
   renderPalette();
   renderOutline();
   renderWrite();
@@ -915,12 +938,33 @@ async function openPage(id) {
 
 const SECTION_CATEGORIES = ['sections', 'content', 'media'];
 
+/** Scaled, lazy-loaded rendering of a section; the icon shows until it loads (or if it fails). */
+function sectionThumb(type) {
+  const wrap = document.createElement('span');
+  wrap.className = 'thumb';
+  wrap.setAttribute('aria-hidden', 'true');
+  const frame = document.createElement('iframe');
+  frame.loading = 'lazy';
+  frame.tabIndex = -1;
+  frame.setAttribute('sandbox', '');
+  frame.src = `api/block-types/${type.id}/sample`;
+  frame.addEventListener('load', () => {
+    const scale = (wrap.clientWidth || 120) / 1200;
+    frame.style.transform = `scale(${scale})`;
+    frame.style.height = `${Math.round(wrap.clientHeight / scale)}px`;
+    wrap.classList.add('is-loaded');
+  });
+  wrap.append(frame);
+  return wrap;
+}
+
 function renderPalette() {
   const sections = document.getElementById('block-palette');
   const primitives = document.getElementById('primitive-palette');
   sections.innerHTML = '';
   primitives.innerHTML = '';
   state.blockTypes.forEach((type) => {
+    if (type.slug === GLOBAL_SLUG) return;
     const isSection = SECTION_CATEGORIES.includes(type.category);
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -929,6 +973,7 @@ function renderPalette() {
       btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
       btn.querySelector('.palette__icon').textContent = type.icon || '■';
       btn.querySelector('.palette__name').textContent = type.name;
+      btn.prepend(sectionThumb(type));
     } else {
       btn.textContent = `${type.icon || ''} ${type.name}`.trim();
     }
@@ -1213,6 +1258,7 @@ function openAddSection({ parentId, slot, index }) {
       btn.innerHTML = '<span class="palette__icon"></span><span></span>';
       btn.firstChild.textContent = type.icon || '■';
       btn.lastChild.textContent = type.name;
+      btn.prepend(sectionThumb(type));
       btn.addEventListener('click', () => {
         document.getElementById('modal-add-section').close();
         addBlockAt(type.id, parentId, slot || 'content', index);
@@ -1222,8 +1268,9 @@ function openAddSection({ parentId, slot, index }) {
   document.getElementById('modal-add-section').showModal();
 }
 
-/** Pro canvas handle: set top/bottom padding for the breakpoint the preview is showing. */
-function setBlockPadding(id, side, px) {
+/** Pro canvas handle: set top/bottom padding or margin for the breakpoint the preview is showing. */
+function setBlockPadding(id, side, px, prop = 'padding') {
+  if (!['padding', 'margin'].includes(prop)) return;
   const node = findBlock(id);
   if (!node || !['top', 'bottom'].includes(side)) return;
   const width = document.querySelector('.preview-widths .is-active')?.dataset.width;
@@ -1231,9 +1278,9 @@ function setBlockPadding(id, side, px) {
   node.data = node.data || {};
   const design = node.data._design || {};
   const custom = design.custom || {};
-  const padding = { ...(custom.padding || {}) };
-  padding[bp] = { ...(padding[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
-  node.data._design = { ...design, custom: { ...custom, on: true, padding } };
+  const spacing = { ...(custom[prop] || {}) };
+  spacing[bp] = { ...(spacing[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
+  node.data._design = { ...design, custom: { ...custom, on: true, [prop]: spacing } };
   markDirty();
   renderInspector();
 }
@@ -1301,6 +1348,10 @@ function blockAction({ id, action, src }) {
   else if (action === 'duplicate') duplicateBlock(id);
   else if (action === 'remove') removeBlock(id);
   else if (action === 'image') changeBlockImage(id, src);
+  else if (action === 'edit-global') {
+    const node = findBlock(id);
+    if (node) editGlobal(Number(node.data?.section_id));
+  }
 }
 
 /** Swap an image: pick the field whose value matches the clicked src, else the first image field. */
@@ -1431,11 +1482,164 @@ function renderWrite() {
     return;
   }
   box.innerHTML = '';
+  if (isGlobalRef(node)) {
+    const section = state.globals.find((g) => g.id === Number(node.data?.section_id)) || null;
+    renderGlobalPanel(box, node, section, {
+      onEdit: editGlobal,
+      onDetach: () => detachGlobal(node.id),
+    });
+    return;
+  }
   renderFields(box, node.block_type?.schema, node.data || {}, (name, value) => {
     node.data = node.data || {};
     node.data[name] = value;
     markDirty();
   }, { pickMedia });
+  if (state.page?.kind !== 'global') {
+    renderMakeGlobal(box, node, { onMake: (name) => makeGlobal(node.id, name) });
+  }
+}
+
+/* ---- Global sections ---- */
+
+async function loadGlobals() {
+  state.globals = (await api('api/globals')).sections;
+  renderGlobals();
+  if (state.page) {
+    syncGlobalBanner();
+    // Re-render only when the panel shows section details; elsewhere it would steal focus mid-typing.
+    if (isGlobalRef(findBlock(state.selectedId))) renderWrite();
+  }
+}
+
+function renderGlobals() {
+  renderGlobalList(document.getElementById('global-list'), state.globals, {
+    onInsert: insertGlobal,
+    onEdit: editGlobal,
+    canInsert: () => !!state.page && state.page.kind !== 'global',
+  });
+}
+
+function currentGlobal() {
+  return state.page?.kind === 'global' ? state.globals.find((g) => g.id === state.page.id) || null : null;
+}
+
+function syncGlobalBanner() {
+  const back = state.returnPageId ? state.pages.find((p) => p.id === state.returnPageId) : null;
+  showGlobalBanner(currentGlobal(), state.page || {}, back?.title || '');
+}
+
+function bindGlobals() {
+  bindGlobalBanner({
+    onName: (value) => {
+      const field = document.getElementById('page-title');
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    onUpdate: () => updateGlobalPages(),
+    onBack: () => leaveGlobal(),
+    onDelete: () => deleteGlobal(),
+  });
+}
+
+async function leaveGlobal() {
+  const target = state.pages.find((p) => p.id === state.returnPageId) || state.pages.find((p) => !p.archived_at);
+  if (target) await openPage(target.id);
+}
+
+async function editGlobal(id) {
+  if (!id || !state.page) return;
+  if (state.page.kind !== 'global') state.returnPageId = state.page.id;
+  await openPage(id);
+}
+
+async function insertGlobal(section) {
+  const type = state.blockTypes.find((t) => t.slug === GLOBAL_SLUG);
+  if (!type || !state.page || state.page.kind === 'global') return;
+  const node = createBlockNode(type, null, 'content');
+  node.data = { section_id: section.id };
+  state.page.blocks = state.page.blocks || [];
+  const selected = state.selectedId ? locate(state.page.blocks, state.selectedId) : null;
+  if (selected && !selected.parent) selected.list.splice(selected.index + 1, 0, node);
+  else state.page.blocks.push(node);
+  state.selectedId = node.id;
+  markDirty();
+  renderOutline();
+  renderWrite();
+}
+
+async function makeGlobal(id, name) {
+  const found = locate(state.page.blocks || [], id);
+  const type = state.blockTypes.find((t) => t.slug === GLOBAL_SLUG);
+  if (!found || !type) return;
+  if (!name) {
+    showStatus(toast, 'Name the section first', true);
+    return;
+  }
+  try {
+    const data = await api('api/globals', { method: 'POST', body: JSON.stringify({ name, blocks: [found.node] }) });
+    Object.assign(found.node, {
+      block_type_id: type.id,
+      block_type: type,
+      data: { section_id: data.section.id },
+      children: [],
+    });
+    await loadGlobals();
+    markDirty();
+    renderOutline();
+    renderWrite();
+    showStatus(toast, `${name} is now a global section`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function detachGlobal(id) {
+  const found = locate(state.page.blocks || [], id);
+  if (!found) return;
+  try {
+    const data = await api(`api/pages/${Number(found.node.data?.section_id)}`);
+    const copies = (data.page.blocks || []).map((block) => cloneBlockNode(block, found.node.parent_id ?? null));
+    copies.forEach((copy) => { copy.slot = found.node.slot; });
+    found.list.splice(found.index, 1, ...copies);
+    state.selectedId = copies[0]?.id ?? null;
+    markDirty();
+    await loadGlobals();
+    renderOutline();
+    renderWrite();
+    showStatus(toast, 'Detached. This page now has its own copy.');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function updateGlobalPages() {
+  const section = currentGlobal();
+  if (!section) return;
+  await saveDraft(true);
+  try {
+    const data = await api(`api/globals/${section.id}/publish`, { method: 'POST', body: '{}' });
+    await loadGlobals();
+    const n = data.pages?.length || 0;
+    showStatus(toast, n ? `Updated ${n} published page${n === 1 ? '' : 's'}` : 'Saved. No published page uses it yet.');
+    setSaveState('Saved');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function deleteGlobal() {
+  const section = currentGlobal();
+  if (!section) return;
+  if (!window.confirm(`Delete the global section ${section.name}? This cannot be undone.`)) return;
+  try {
+    await api(`api/globals/${section.id}`, { method: 'DELETE' });
+    state.dirty = false;
+    await loadGlobals();
+    await leaveGlobal();
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
 }
 
 function renderCode() {
@@ -1631,6 +1835,11 @@ async function saveDraft(silent) {
     syncPageActions();
     await loadPages();
     renderOutline();
+    const key = refKey(state.page.blocks);
+    if (state.page.kind === 'global' || key !== state.refKey) {
+      state.refKey = key;
+      await loadGlobals().catch(() => {});
+    }
     emitStudio('saved', state.page);
     if (!silent) showStatus(toast, 'Draft saved');
   } catch (e) {
@@ -1797,6 +2006,7 @@ function movedMessage(moved) {
 }
 
 async function publishPage() {
+  if (state.page?.kind === 'global') return updateGlobalPages();
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
   if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
@@ -2821,6 +3031,7 @@ function bindImport() {
 }
 
 function bindPlugins() {
+  document.getElementById('btn-marketplace-browse')?.addEventListener('click', loadMarketplace);
   document.getElementById('btn-install-plugin')?.addEventListener('click', async () => {
     const input = document.getElementById('plugin-zip');
     const file = input?.files?.[0];
@@ -2838,6 +3049,75 @@ function bindPlugins() {
     } catch (error) {
       showStatus(toast, error.message, true);
     }
+  });
+}
+
+async function loadMarketplace() {
+  const list = document.getElementById('marketplace-list');
+  if (!list) return;
+  list.innerHTML = '<p class="muted">Loading…</p>';
+  let data;
+  try {
+    data = await api('api/plugins/marketplace');
+  } catch (error) {
+    list.innerHTML = '';
+    showStatus(toast, error.message, true);
+    return;
+  }
+  const source = document.getElementById('marketplace-source');
+  if (source) source.dataset.repo = data.repo;
+  list.innerHTML = '';
+  if (!data.plugins?.length) {
+    list.innerHTML = '<p class="muted">The marketplace list is empty.</p>';
+    return;
+  }
+  data.plugins.forEach((plugin) => {
+    const card = document.createElement('article');
+    card.className = 'card card--flat';
+    const head = document.createElement('div');
+    head.className = 'plugin-card__head';
+    const title = document.createElement('div');
+    title.innerHTML = '<strong></strong> <span class="muted"></span><p class="muted"></p>';
+    title.querySelector('strong').textContent = plugin.name;
+    const bits = [plugin.repo];
+    if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
+    if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
+    title.querySelector('span').textContent = bits.join(' · ');
+    title.querySelector('p').textContent = plugin.error || plugin.description || '';
+    head.appendChild(title);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--primary btn--sm';
+    if (plugin.bundled) {
+      button.textContent = 'Bundled';
+      button.disabled = true;
+    } else if (plugin.update_available) {
+      button.textContent = `Update to v${plugin.latest_version}`;
+    } else if (plugin.installed) {
+      button.textContent = 'Up to date';
+      button.disabled = true;
+    } else if (!plugin.latest_version) {
+      button.textContent = 'No release';
+      button.disabled = true;
+    } else {
+      button.textContent = 'Install';
+    }
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
+        showStatus(toast, plugin.installed ? `${plugin.name} updated` : `${plugin.name} installed. Enable it to load it.`);
+        await loadPlugins();
+        await mountPlugins(pluginHost());
+        await loadMarketplace();
+      } catch (error) {
+        button.disabled = false;
+        showStatus(toast, error.message, true);
+      }
+    });
+    head.appendChild(button);
+    card.appendChild(head);
+    list.appendChild(card);
   });
 }
 
@@ -3032,6 +3312,7 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindTheme(toast);
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
@@ -3128,6 +3409,7 @@ async function loadSettings() {
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
+  loadRedirects().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
   loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }

@@ -107,6 +107,8 @@ $user = Auth::user();
       <div class="drawer__body is-active" id="drawer-sections">
         <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
         <div class="palette palette--sections" id="block-palette"></div>
+        <div class="outline-head"><strong>Global sections</strong></div>
+        <div class="global-list" id="global-list"></div>
         <div class="pro-only">
           <div class="outline-head"><strong>Primitives</strong></div>
           <div class="palette" id="primitive-palette"></div>
@@ -142,6 +144,15 @@ $user = Auth::user();
     </aside>
 
     <section class="preview-pane">
+      <div class="global-banner hidden" id="global-banner" role="region" aria-label="Editing a global section">
+        <span class="global-banner__label">Global section</span>
+        <input type="text" id="global-name" aria-label="Global section name">
+        <span class="muted" id="global-uses"></span>
+        <span class="global-banner__spacer"></span>
+        <button type="button" class="btn btn--primary btn--sm" id="global-update">Update pages</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="global-back">Done</button>
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" id="global-delete" title="Delete this section (only when no page uses it)">Delete</button>
+      </div>
       <div class="preview-toolbar">
         <div class="history-controls">
           <button type="button" id="btn-undo" disabled title="Undo (Ctrl+Z)">Undo</button>
@@ -564,6 +575,14 @@ $user = Auth::user();
       </div>
       <div id="plugin-list" class="plugin-list"></div>
     </section>
+    <section class="card card--flat">
+      <h3>Marketplace</h3>
+      <p class="muted" id="marketplace-source">Install plugins from a GitHub-hosted list. Each plugin installs from its newest stable release and stays disabled until you enable it. Plugins are trusted PHP: only install ones you trust.</p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary btn--sm" id="btn-marketplace-browse">Browse marketplace</button>
+      </div>
+      <div id="marketplace-list" class="plugin-list"></div>
+    </section>
   </div>
 
   <!-- Settings -->
@@ -694,6 +713,37 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
     </section>
+    <section class="card card--flat" id="theme-settings" style="margin-top:1.5rem">
+      <h3>Theme import &amp; export</h3>
+      <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
+      <div class="contact-form__field">
+        <label for="theme-name">Theme name</label>
+        <input type="text" id="theme-name" placeholder="My theme">
+      </div>
+      <div class="contact-form__actions">
+        <a class="btn btn--primary" id="theme-export" href="#" download>Export theme</a>
+      </div>
+      <h4 style="margin-top:1.5rem">Import a theme</h4>
+      <div class="contact-form__field">
+        <label for="theme-file">Theme file (.json)</label>
+        <input type="file" id="theme-file" accept=".json,application/json">
+      </div>
+      <div class="contact-form__field">
+        <label for="theme-mode">When a template, block type, stylesheet or script already exists</label>
+        <select id="theme-mode">
+          <option value="skip">Keep mine</option>
+          <option value="overwrite">Replace mine</option>
+          <option value="rename">Import as a copy</option>
+        </select>
+      </div>
+      <fieldset class="contact-form__field" id="theme-parts" hidden></fieldset>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost" id="btn-theme-preview">Preview</button>
+        <button type="button" class="btn btn--primary" id="btn-theme-import" disabled>Import theme</button>
+      </div>
+      <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
+      <ul id="theme-plan" style="padding-left:1.25rem"></ul>
+    </section>
     <section class="card card--flat" id="backup-settings" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
@@ -797,6 +847,38 @@ $user = Auth::user();
         </div>
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
+    </section>
+    <section class="card card--flat redirects" id="redirects" style="margin-top:1.5rem">
+      <h3>Redirects</h3>
+      <p class="muted">Send visitors and search engines from an old address to a new one. Renaming a published page adds a 301 here by itself the next time you publish it. The rules are kept in a marked block of the site's <code>.htaccess</code>, and appear in the nginx, Caddy and Traefik rules below.</p>
+      <form class="server-rules__row" id="redirect-form" autocomplete="off">
+        <label class="sr-only" for="redirect-from">Old address</label>
+        <input type="text" id="redirect-from" placeholder="/old-page" required spellcheck="false">
+        <label class="sr-only" for="redirect-to">New address</label>
+        <input type="text" id="redirect-to" placeholder="/new-page or https://example.com/" spellcheck="false">
+        <label class="sr-only" for="redirect-status">Type</label>
+        <select id="redirect-status">
+          <option value="301">301 Moved permanently</option>
+          <option value="302">302 Found (temporary)</option>
+          <option value="307">307 Temporary</option>
+          <option value="308">308 Permanent</option>
+          <option value="410">410 Gone</option>
+        </select>
+        <button type="submit" class="btn btn--primary btn--sm" id="btn-redirect-add">Add</button>
+      </form>
+      <p class="contact-form__status hidden" id="redirects-status" role="status"></p>
+      <ul class="server-rules__warnings hidden" id="redirects-report"></ul>
+      <p class="muted" id="redirects-empty">No redirects yet.</p>
+      <table class="users-table hidden" id="redirects-table">
+        <thead><tr><th>Old address</th><th>New address</th><th>Type</th><th>Added by</th><th></th></tr></thead>
+        <tbody id="redirects-body"></tbody>
+      </table>
+      <div class="contact-form__actions">
+        <label class="btn btn--ghost btn--sm" for="redirects-file">Import CSV</label>
+        <input type="file" id="redirects-file" accept=".csv,text/csv,text/plain" class="sr-only">
+        <a class="btn btn--ghost btn--sm" id="redirects-export" href="#" download="redirects.csv">Export CSV</a>
+      </div>
+      <p class="muted">CSV columns: <code>from,to,status</code>. The status is optional and defaults to 301. Use 410 with an empty <code>to</code> for pages that are gone. Rows for an address that already has a redirect replace it.</p>
     </section>
     <section class="card card--flat server-rules" id="server-rules" style="margin-top:1.5rem">
       <h3>Server rules</h3>

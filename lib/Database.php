@@ -284,6 +284,7 @@ SQL);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
+        Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
@@ -292,6 +293,7 @@ SQL);
         }
         self::ensureSearchBlock($pdo);
         self::ensureHeroVariants($pdo);
+        self::ensureGlobalSections($pdo);
         Seed::ensureFormBlockType($pdo);
 
         DesignRepository::ensureChrome();
@@ -577,6 +579,36 @@ SQL);
             return;
         }
         $type = Seed::searchBlockType();
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare(
+            'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+        )->execute([
+            $type['name'], $type['slug'], $type['category'], $type['icon'],
+            Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
+        ]);
+    }
+
+    /**
+     * Global sections: pages.kind separates the hidden pages that hold a reusable block tree
+     * ('global') from real pages ('page'), and the system Global section block type is the
+     * reference a page places. Runs on every connect; no user_version step.
+     */
+    private static function ensureGlobalSections(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['kind'])) {
+            $pdo->exec("ALTER TABLE pages ADD COLUMN kind TEXT NOT NULL DEFAULT 'page'");
+        }
+        $has = $pdo->prepare('SELECT 1 FROM block_types WHERE slug = ?');
+        $has->execute([GlobalSections::TYPE_SLUG]);
+        if ($has->fetchColumn() !== false) {
+            return;
+        }
+        $type = Seed::globalSectionBlockType();
         $now = date('Y-m-d H:i:s');
         $pdo->prepare(
             'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)

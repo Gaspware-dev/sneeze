@@ -89,18 +89,20 @@ export function renderDesign(root, node, { changed, rerender }) {
         onclick: () => { breakpoint = key; rerender(); },
       }));
     });
-    pro.append(el('div', { class: 'contact-form__field' }, el('label', { text: 'Padding by breakpoint' }), tabs));
-    ['top', 'bottom'].forEach((side) => {
-      pro.append(field(`Padding ${side} (px, rem, em or %)`, el('input', {
-        type: 'text',
-        value: custom.padding?.[breakpoint]?.[side] || '',
-        placeholder: breakpoint === 'desktop' ? 'e.g. 64px' : 'inherits from desktop',
-        oninput: (e) => {
-          const padding = { ...(cur().padding || {}) };
-          padding[breakpoint] = { ...(padding[breakpoint] || {}), [side]: e.target.value.trim() };
-          setCustom({ padding });
-        },
-      })));
+    pro.append(el('div', { class: 'contact-form__field' }, el('label', { text: 'Spacing by breakpoint' }), tabs));
+    ['padding', 'margin'].forEach((prop) => {
+      ['top', 'bottom'].forEach((side) => {
+        pro.append(field(`${prop === 'padding' ? 'Padding' : 'Margin'} ${side} (px, rem, em or %)`, el('input', {
+          type: 'text',
+          value: custom[prop]?.[breakpoint]?.[side] || '',
+          placeholder: breakpoint === 'desktop' ? 'e.g. 64px' : 'inherits from desktop',
+          oninput: (e) => {
+            const spacing = { ...(cur()[prop] || {}) };
+            spacing[breakpoint] = { ...(spacing[breakpoint] || {}), [side]: e.target.value.trim() };
+            setCustom({ [prop]: spacing });
+          },
+        })));
+      });
     });
   }
   root.append(pro);

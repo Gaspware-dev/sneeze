@@ -6,13 +6,13 @@ class PageRepository
 {
     public static function all(): array
     {
-        return self::queryPages('');
+        return self::queryPages("WHERE p.kind = 'page'");
     }
 
     /** Pages that are not archived. Navigation, sitemap, and publish-all use this list. */
     public static function active(): array
     {
-        return self::queryPages('WHERE p.archived_at IS NULL');
+        return self::queryPages("WHERE p.kind = 'page' AND p.archived_at IS NULL");
     }
 
     private static function queryPages(string $where): array
@@ -50,6 +50,7 @@ class PageRepository
     public static function formatPage(array $row): array
     {
         $row['id'] = (int) $row['id'];
+        $row['kind'] = ($row['kind'] ?? 'page') === 'global' ? 'global' : 'page';
         $row['template_id'] = $row['template_id'] !== null ? (int) $row['template_id'] : null;
         $row['header_mode'] = self::normalizeMode($row['header_mode'] ?? 'inherit');
         $row['footer_mode'] = self::normalizeMode($row['footer_mode'] ?? 'inherit');
@@ -307,6 +308,9 @@ class PageRepository
 
         self::applyLanguage($id, $body, $lang);
         if (isset($body['blocks']) && is_array($body['blocks'])) {
+            if ($page['kind'] === 'global') {
+                GlobalSections::assertNoReferences($body['blocks']);
+            }
             self::saveTree($id, $body['blocks']);
         }
 
@@ -403,6 +407,9 @@ class PageRepository
         $page = self::get($id, false);
         if ($page['slug'] === 'index') {
             Response::error('Cannot delete the home page');
+        }
+        if ($page['kind'] === 'global') {
+            GlobalSections::assertUnused($id);
         }
         $pageId = (int) $page['id'];
         $slug = (string) $page['slug'];
