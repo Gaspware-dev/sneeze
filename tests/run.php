@@ -1507,6 +1507,23 @@ if ($imgSupport['gd']) {
     expect('small image has no srcset variants', str_contains($smallHtml, '-480w'), false);
     expect('small image still published', is_file(MediaStore::publishedAbs($smallMedia['storage_key'])), true);
 
+    // Focal point and art-direction crops.
+    $ms = new MediaStore();
+    $upd = $ms->update((int) $bigMedia['id'], [
+        'focal' => ['x' => 30, 'y' => 120],
+        'crops' => ['sm' => ['x' => 10, 'y' => 0, 'w' => 50, 'h' => 100], 'xx' => ['x' => 0, 'y' => 0, 'w' => 50, 'h' => 50], 'md' => ['x' => 0, 'y' => 0, 'w' => 1, 'h' => 1]],
+    ]);
+    expect('focal clamped', $upd['focal'], ['x' => 30.0, 'y' => 100.0]);
+    expect('crops keep valid breakpoints only', array_keys($upd['crops']), ['sm']);
+    $focalHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    expectContains('img gets object-position', $focalHtml, 'style="object-position:30% 100%"');
+    expect('focal not applied to own-srcset duplicate twice', substr_count($focalHtml, 'object-position'), 3);
+    $cropKey = $bigStem . '-crop-sm.jpg';
+    expect('crop file written at crop size', [@getimagesize(MediaStore::publishedAbs($cropKey))[0] ?? 0, @getimagesize(MediaStore::publishedAbs($cropKey))[1] ?? 0], [1200, 1200]);
+    expectContains('crop source with media query', $focalHtml, '<source media="(max-width: 640px)" srcset="');
+    $cleared = $ms->update((int) $bigMedia['id'], ['focal' => null, 'crops' => null]);
+    expect('focal and crops cleared', [$cleared['focal'], $cleared['crops']], [null, []]);
+
     (new MediaStore())->delete((int) $bigMedia['id']);
     expect('delete removes variants', ImageOptimizer::derivedFiles($bigKey), []);
 }

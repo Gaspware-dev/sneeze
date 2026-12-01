@@ -733,6 +733,9 @@ SQL);
             'height' => 'ALTER TABLE media ADD COLUMN height INTEGER',
             'sha1' => 'ALTER TABLE media ADD COLUMN sha1 TEXT',
             'updated_at' => 'ALTER TABLE media ADD COLUMN updated_at TEXT',
+            'focal_x' => 'ALTER TABLE media ADD COLUMN focal_x REAL',
+            'focal_y' => 'ALTER TABLE media ADD COLUMN focal_y REAL',
+            'crops' => 'ALTER TABLE media ADD COLUMN crops TEXT',
         ];
         foreach ($alters as $name => $sql) {
             if (!isset($cols[$name])) {

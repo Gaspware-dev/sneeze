@@ -417,7 +417,7 @@ Public URL for a page slug. The index slug is index.html.
 
 #### `media`
 
-Studio media library, newest first. With a filter, only matching items: folder_id (omit for all, 0 for no folder, or an id), recursive, tag (string or list, all must match), type (image, video, audio, document, font), q (text search over name, title, alt text, caption, and tags), ids, sort (newest, oldest, name, size), limit (1 to 500), offset. Each item has id, filename, path, storage_key, mime, type, ext, size, width, height, title, alt, caption, folder_id, tags, url, published, thumb, created_at, and updated_at.
+Studio media library, newest first. With a filter, only matching items: folder_id (omit for all, 0 for no folder, or an id), recursive, tag (string or list, all must match), type (image, video, audio, document, font), q (text search over name, title, alt text, caption, and tags), ids, sort (newest, oldest, name, size), limit (1 to 500), offset. Each item has id, filename, path, storage_key, mime, type, ext, size, width, height, title, alt, caption, folder_id, tags, focal ({x, y} in percent, or null), crops (breakpoint sm or md => {x, y, w, h} in percent of the image), url, published, thumb, created_at, and updated_at.
 
 - Params: `filter?: array`
 - Returns: `list`
@@ -640,7 +640,7 @@ Download an http or https URL into the media library. Same 10 MB and file-type l
 
 #### `updateMedia`
 
-Change media metadata. data accepts filename (display name only; the stored file and its URL stay), title, alt, caption, folder_id (null for no folder), tags (replaces all), add_tags, and remove_tags. Keys left out keep their value. Fires media.updated.
+Change media metadata. data accepts filename (display name only; the stored file and its URL stay), title, alt, caption, folder_id (null for no folder), tags (replaces all), add_tags, remove_tags, focal ({x, y} in percent 0 to 100, null clears), and crops (map of sm (up to 640px) and md (up to 1024px) to {x, y, w, h} in percent, null clears; replaces all crops). Keys left out keep their value. Fires media.updated with focal or crops in changes.
 
 - Params: `id: int, data: array`
 - Returns: `array`

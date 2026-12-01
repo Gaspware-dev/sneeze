@@ -1229,6 +1229,20 @@ $user = Auth::user();
               <label for="media-detail-alt">Alt text</label>
               <input type="text" id="media-detail-alt" maxlength="500" placeholder="Describe the image for screen readers">
             </div>
+            <fieldset class="contact-form__field media-focus hidden" id="media-detail-focus-field">
+              <legend>Focal point and crops</legend>
+              <p class="muted media-focus__hint">Click the image to set the focal point. Pages that show the image cropped (object-fit: cover) keep it in view.</p>
+              <div class="media-focus__row">
+                <span class="muted" id="media-detail-focal-label">No focal point</span>
+                <button type="button" class="btn btn--ghost btn--sm" id="media-detail-focal-clear">Clear</button>
+              </div>
+              <div class="media-focus__crops">
+                <label for="media-detail-crop-sm">Phone crop (up to 640px)</label>
+                <select id="media-detail-crop-sm" data-crop="sm"></select>
+                <label for="media-detail-crop-md">Tablet crop (up to 1024px)</label>
+                <select id="media-detail-crop-md" data-crop="md"></select>
+              </div>
+            </fieldset>
             <div class="contact-form__field">
               <label for="media-detail-caption">Caption</label>
               <textarea id="media-detail-caption" rows="2" maxlength="2000"></textarea>
