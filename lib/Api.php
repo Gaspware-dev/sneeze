@@ -62,11 +62,26 @@ class Api
         if ($uri === '/api/auth/login' && $method === 'POST') {
             $body = self::jsonBody();
             $user = Auth::login(self::stringField($body, 'username'), self::stringField($body, 'password'));
+            if (!empty($user['two_factor'])) {
+                Response::json(['two_factor' => true]);
+            }
+            Auth::audit((int) $user['id'], 'login', $user['username']);
+            Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
+        }
+
+        if ($uri === '/api/auth/login/2fa' && $method === 'POST') {
+            $body = self::jsonBody();
+            $user = Auth::completeTwoFactor(self::stringField($body, 'code'));
+            Auth::audit((int) $user['id'], 'login', $user['username']);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
         }
 
         if ($uri === '/api/auth/logout' && $method === 'POST') {
             Auth::verifyCsrf();
+            $leaving = Auth::user();
+            if ($leaving) {
+                Auth::audit((int) $leaving['id'], 'logout', $leaving['username']);
+            }
             Auth::logout();
             Response::json(['ok' => true]);
         }
@@ -76,6 +91,7 @@ class Api
             if (!$user) {
                 Response::json(['user' => null]);
             }
+            $user['two_factor'] = Auth::twoFactorStatus((int) $user['id'])['enabled'];
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken(), 'config' => self::publicConfig()]);
         }
 
@@ -88,7 +104,12 @@ class Api
         }
 
         $user = Auth::requireAuth();
+        Auth::enforceScope($method, $uri);
         Scheduler::maybeRun();
+
+        if (str_starts_with($uri, '/api/auth/2fa') || str_starts_with($uri, '/api/tokens')) {
+            self::handleAccountSecurity($method, $uri, $user);
+        }
 
         if ($uri === '/api/forms/submissions' && $method === 'GET') {
             Response::json(Forms::list(isset($_GET['form']) ? (string) $_GET['form'] : null));
@@ -329,8 +350,12 @@ class Api
             }
             if ($method === 'PUT' || $method === 'POST') {
                 Auth::verifyCsrf();
+                $before = PageRepository::get($id, false);
                 $page = PageRepository::update($id, self::jsonBody());
-                Auth::audit((int) $user['id'], 'save_page', $page['slug']);
+                Auth::audit((int) $user['id'], 'save_page', $page['slug'], self::changes($before, $page, [
+                    'title', 'slug', 'template_id', 'lang', 'seo_title', 'seo_description', 'status', 'noindex',
+                    'og_title', 'og_image', 'canonical_url', 'publish_at', 'unpublish_at',
+                ]) + ['page_id' => $id]);
                 Response::json(['page' => $page]);
             }
             if ($method === 'DELETE') {
@@ -357,6 +382,15 @@ class Api
 
         if (preg_match('#^/api/pages/(\d+)/link-check$#', $uri, $m) && $method === 'GET') {
             Response::json(['pages' => [(new LinkChecker())->checkPage((int) $m[1])]]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/a11y-check$#', $uri, $m) && $method === 'GET') {
+            Response::json(['pages' => [(new AccessibilityChecker())->checkPage((int) $m[1])]]);
+        }
+
+        if ($uri === '/api/a11y-check' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['pages' => (new AccessibilityChecker())->checkAll()]);
         }
 
         if ($uri === '/api/link-check' && $method === 'GET') {
@@ -442,6 +476,84 @@ class Api
             ));
         }
 
+        if (preg_match('#^/api/pages/(\d+)/comments$#', $uri, $m)) {
+            $pageId = (int) $m[1];
+            if ($method === 'GET') {
+                Response::json(['comments' => Collaboration::comments($pageId)]);
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                $body = self::jsonBody();
+                $comment = Collaboration::addComment(
+                    $pageId,
+                    (int) $user['id'],
+                    self::stringField($body, 'body'),
+                    isset($body['block_id']) ? (int) $body['block_id'] : null,
+                    isset($body['parent_id']) ? (int) $body['parent_id'] : null
+                );
+                Response::json(['comment' => $comment]);
+            }
+        }
+
+        if (preg_match('#^/api/comments/(\d+)$#', $uri, $m)) {
+            $id = (int) $m[1];
+            if ($method === 'PUT' || $method === 'POST') {
+                Auth::verifyCsrf();
+                Response::json(['comment' => Collaboration::editComment($id, $user, self::stringField(self::jsonBody(), 'body'))]);
+            }
+            if ($method === 'DELETE') {
+                Auth::verifyCsrf();
+                Collaboration::deleteComment($id, $user);
+                Response::json(['ok' => true]);
+            }
+        }
+
+        if (preg_match('#^/api/comments/(\d+)/resolve$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            $resolved = (self::jsonBody()['resolved'] ?? true) !== false;
+            Response::json(['comment' => Collaboration::resolveComment((int) $m[1], (int) $user['id'], $resolved)]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/review$#', $uri, $m)) {
+            $pageId = (int) $m[1];
+            if ($method === 'GET') {
+                Response::json(Collaboration::reviewStatus($pageId, $user));
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                $body = self::jsonBody();
+                $action = self::stringField($body, 'action');
+                $note = self::stringField($body, 'note');
+                if ($action === 'request') {
+                    Collaboration::requestReview($pageId, (int) $user['id'], $note);
+                    Auth::audit((int) $user['id'], 'request_review', PageRepository::get($pageId, false)['slug']);
+                } elseif ($action === 'approve' || $action === 'changes') {
+                    Auth::requireAdmin();
+                    Collaboration::decide($pageId, (int) $user['id'], $action === 'approve', $note);
+                    Auth::audit((int) $user['id'], $action === 'approve' ? 'approve_page' : 'request_page_changes', PageRepository::get($pageId, false)['slug']);
+                } elseif ($action === 'cancel') {
+                    Collaboration::cancelReview($pageId, $user);
+                } else {
+                    Response::error('Unknown review action');
+                }
+                Response::json(Collaboration::reviewStatus($pageId, $user));
+            }
+        }
+
+        if ($uri === '/api/reviews' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['reviews' => Collaboration::pendingReviews()]);
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/presence$#', $uri, $m) && in_array($method, ['POST', 'DELETE'], true)) {
+            Auth::verifyCsrf();
+            if ($method === 'DELETE') {
+                Collaboration::leave((int) $m[1], (int) $user['id']);
+                Response::json(['ok' => true]);
+            }
+            Response::json(Collaboration::heartbeat((int) $m[1], (int) $user['id']));
+        }
+
         if ($uri === '/api/publish-all' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -455,13 +567,17 @@ class Api
         if ($uri === '/api/templates' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['template' => TemplateRepository::save(self::jsonBody())]);
+            $template = TemplateRepository::save(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_template', (string) ($template['name'] ?? $template['slug'] ?? ''), ['template_id' => (int) ($template['id'] ?? 0)]);
+            Response::json(['template' => $template]);
         }
 
         if (preg_match('#^/api/templates/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['template' => TemplateRepository::duplicate((int) $m[1])]);
+            $template = TemplateRepository::duplicate((int) $m[1]);
+            Auth::audit((int) $user['id'], 'save_template', (string) ($template['name'] ?? $template['slug'] ?? ''), ['duplicated_from' => (int) $m[1]]);
+            Response::json(['template' => $template]);
         }
 
         if (preg_match('#^/api/templates/(\d+)$#', $uri, $m)) {
@@ -474,11 +590,15 @@ class Api
                 Auth::verifyCsrf();
                 $body = self::jsonBody();
                 $body['id'] = $id;
-                Response::json(['template' => TemplateRepository::save($body)]);
+                $template = TemplateRepository::save($body);
+                Auth::audit((int) $user['id'], 'save_template', (string) ($template['name'] ?? $template['slug'] ?? ''), ['template_id' => $id]);
+                Response::json(['template' => $template]);
             }
             if ($method === 'DELETE') {
                 Auth::verifyCsrf();
+                $gone = TemplateRepository::get($id);
                 TemplateRepository::delete($id);
+                Auth::audit((int) $user['id'], 'delete_template', (string) ($gone['name'] ?? $gone['slug'] ?? $id));
                 Response::json(['ok' => true]);
             }
         }
@@ -495,13 +615,17 @@ class Api
         if ($uri === '/api/block-types' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['block_type' => BlockTypeRepository::save(self::jsonBody())]);
+            $type = BlockTypeRepository::save(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_block_type', (string) ($type['name'] ?? $type['slug'] ?? ''), ['block_type_id' => (int) ($type['id'] ?? 0)]);
+            Response::json(['block_type' => $type]);
         }
 
         if (preg_match('#^/api/block-types/(\d+)/duplicate$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['block_type' => BlockTypeRepository::duplicate((int) $m[1])]);
+            $type = BlockTypeRepository::duplicate((int) $m[1]);
+            Auth::audit((int) $user['id'], 'save_block_type', (string) ($type['name'] ?? $type['slug'] ?? ''), ['duplicated_from' => (int) $m[1]]);
+            Response::json(['block_type' => $type]);
         }
 
         if (preg_match('#^/api/block-types/(\d+)$#', $uri, $m)) {
@@ -514,12 +638,16 @@ class Api
                 Auth::requireAdmin();
                 $body = self::jsonBody();
                 $body['id'] = $id;
-                Response::json(['block_type' => BlockTypeRepository::save($body)]);
+                $type = BlockTypeRepository::save($body);
+                Auth::audit((int) $user['id'], 'save_block_type', (string) ($type['name'] ?? $type['slug'] ?? ''), ['block_type_id' => $id]);
+                Response::json(['block_type' => $type]);
             }
             if ($method === 'DELETE') {
                 Auth::verifyCsrf();
                 Auth::requireAdmin();
+                $gone = BlockTypeRepository::get($id);
                 BlockTypeRepository::delete($id);
+                Auth::audit((int) $user['id'], 'delete_block_type', (string) ($gone['name'] ?? $gone['slug'] ?? $id));
                 Response::json(['ok' => true]);
             }
         }
@@ -543,6 +671,7 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             NavRepository::save(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_navigation');
             Response::json(self::navigationPayload());
         }
 
@@ -554,7 +683,9 @@ class Api
         if ($uri === '/api/design/chrome' && $method === 'PUT') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['chrome' => DesignRepository::saveChrome(self::jsonBody())]);
+            $chrome = DesignRepository::saveChrome(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_chrome', 'header & footer');
+            Response::json(['chrome' => $chrome]);
         }
 
         if ($uri === '/api/design/chrome/render' && $method === 'POST') {
@@ -572,19 +703,25 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             $body = self::jsonBody();
-            Response::json(['tokens' => DesignRepository::saveTokens($body['tokens'] ?? $body)]);
+            $tokens = DesignRepository::saveTokens($body['tokens'] ?? $body);
+            Auth::audit((int) $user['id'], 'save_tokens', 'design tokens');
+            Response::json(['tokens' => $tokens]);
         }
 
         if ($uri === '/api/design/toolchain' && $method === 'PUT') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['toolchain' => ToolchainRepository::save(self::jsonBody())]);
+            $toolchain = ToolchainRepository::save(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_toolchain');
+            Response::json(['toolchain' => $toolchain]);
         }
 
         if ($uri === '/api/design/stylesheets' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['stylesheet' => DesignRepository::saveStylesheet(self::jsonBody())]);
+            $sheet = DesignRepository::saveStylesheet(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_stylesheet', (string) ($sheet['name'] ?? ''));
+            Response::json(['stylesheet' => $sheet]);
         }
 
         if (preg_match('#^/api/design/stylesheets/(\d+)$#', $uri, $m) && ($method === 'PUT' || $method === 'POST')) {
@@ -592,20 +729,25 @@ class Api
             Auth::requireAdmin();
             $body = self::jsonBody();
             $body['id'] = (int) $m[1];
-            Response::json(['stylesheet' => DesignRepository::saveStylesheet($body)]);
+            $sheet = DesignRepository::saveStylesheet($body);
+            Auth::audit((int) $user['id'], 'save_stylesheet', (string) ($sheet['name'] ?? ''));
+            Response::json(['stylesheet' => $sheet]);
         }
 
         if (preg_match('#^/api/design/stylesheets/(\d+)$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
             DesignRepository::deleteStylesheet((int) $m[1]);
+            Auth::audit((int) $user['id'], 'delete_stylesheet', (string) $m[1]);
             Response::json(['ok' => true]);
         }
 
         if ($uri === '/api/design/scripts' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
-            Response::json(['script' => DesignRepository::saveScript(self::jsonBody())]);
+            $script = DesignRepository::saveScript(self::jsonBody());
+            Auth::audit((int) $user['id'], 'save_script', (string) ($script['name'] ?? ''));
+            Response::json(['script' => $script]);
         }
 
         if (preg_match('#^/api/design/scripts/(\d+)$#', $uri, $m) && ($method === 'PUT' || $method === 'POST')) {
@@ -613,13 +755,16 @@ class Api
             Auth::requireAdmin();
             $body = self::jsonBody();
             $body['id'] = (int) $m[1];
-            Response::json(['script' => DesignRepository::saveScript($body)]);
+            $script = DesignRepository::saveScript($body);
+            Auth::audit((int) $user['id'], 'save_script', (string) ($script['name'] ?? ''));
+            Response::json(['script' => $script]);
         }
 
         if (preg_match('#^/api/design/scripts/(\d+)$#', $uri, $m) && $method === 'DELETE') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
             DesignRepository::deleteScript((int) $m[1]);
+            Auth::audit((int) $user['id'], 'delete_script', (string) $m[1]);
             Response::json(['ok' => true]);
         }
 
@@ -677,8 +822,15 @@ class Api
 
         if ($uri === '/api/users' && $method === 'GET') {
             Auth::requireAdmin();
-            $stmt = Database::pdo()->query('SELECT id, username, role, created_at FROM users ORDER BY username');
-            Response::json(['users' => $stmt->fetchAll()]);
+            $stmt = Database::pdo()->query(
+                'SELECT id, username, role, created_at, (totp_enabled_at IS NOT NULL) AS two_factor FROM users ORDER BY username'
+            );
+            $users = $stmt->fetchAll();
+            foreach ($users as &$u) {
+                $u['two_factor'] = (bool) $u['two_factor'];
+            }
+            unset($u);
+            Response::json(['users' => $users]);
         }
 
         if ($uri === '/api/users' && $method === 'POST') {
@@ -700,6 +852,14 @@ class Api
             $body = self::jsonBody();
             $target = Auth::resetPassword((int) $user['id'], (int) $m[1], (string) ($body['password'] ?? ''));
             Auth::audit((int) $user['id'], 'reset_password', $target['username']);
+            Response::json(['ok' => true]);
+        }
+
+        if (preg_match('#^/api/users/(\d+)/2fa/reset$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $target = Auth::resetTwoFactor((int) $user['id'], (int) $m[1]);
+            Auth::audit((int) $user['id'], 'reset_2fa', $target['username']);
             Response::json(['ok' => true]);
         }
 
@@ -828,6 +988,32 @@ class Api
             Response::json($result);
         }
 
+        if ($uri === '/api/activity' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(ActivityLog::query($_GET) + ActivityLog::facets());
+        }
+
+        if ($uri === '/api/activity/export' && $method === 'GET') {
+            Auth::requireAdmin();
+            Auth::audit((int) $user['id'], 'export_activity');
+            $out = fopen('php://temp', 'w+');
+            fputcsv($out, ['time (UTC)', 'user', 'category', 'source', 'action', 'target', 'ip', 'details'], ',', '"', '');
+            foreach (ActivityLog::export($_GET) as $e) {
+                // A leading = + - @ would be run as a formula by a spreadsheet.
+                $cell = static fn ($v) => is_string($v) && $v !== '' && strpbrk($v[0], "=+-@\t\r") !== false ? "'" . $v : (string) $v;
+                fputcsv($out, [
+                    $e['created_at'], $cell($e['username'] ?? ''), $e['category'], $e['source'], $cell($e['action']),
+                    $cell($e['target'] ?? ''), $e['ip'], $e['details'] ? $cell(json_encode($e['details'], JSON_UNESCAPED_UNICODE)) : '',
+                ], ',', '"', '');
+            }
+            rewind($out);
+            $csv = (string) stream_get_contents($out);
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="sneeze-activity-' . gmdate('Ymd') . '.csv"');
+            echo $csv;
+            exit;
+        }
+
         if ($uri === '/api/theme/export' && $method === 'GET') {
             Auth::requireAdmin();
             $parts = isset($_GET['parts']) && $_GET['parts'] !== '' ? explode(',', (string) $_GET['parts']) : null;
@@ -940,6 +1126,9 @@ class Api
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
             }
+            if (array_key_exists('review_mode', $body)) {
+                Config::set('review_mode', Collaboration::normalizeMode($body['review_mode']));
+            }
             if (array_key_exists('studio_pro_for_editors', $body)) {
                 Config::set('studio_pro_for_editors', (bool) $body['studio_pro_for_editors']);
             }
@@ -965,6 +1154,75 @@ class Api
      * error page. Validation errors keep their message; anything unexpected is
      * logged and reported without internals (no SQL or stack traces).
      */
+    /** Two-factor login and API token management. Browser sessions only (see Auth::enforceScope). */
+    private static function handleAccountSecurity(string $method, string $uri, array $user): void
+    {
+        $uid = (int) $user['id'];
+
+        if ($uri === '/api/auth/2fa' && $method === 'GET') {
+            Response::json(Auth::twoFactorStatus($uid));
+        }
+        if ($uri === '/api/auth/2fa/setup' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            Response::json(Auth::beginTwoFactor($uid, (string) ($body['password'] ?? ''), (string) Config::get('site_title', 'Sneeze')));
+        }
+        if ($uri === '/api/auth/2fa/enable' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $codes = Auth::enableTwoFactor($uid, (string) ($body['code'] ?? ''));
+            Auth::audit($uid, 'enable_2fa');
+            Response::json(['ok' => true, 'recovery_codes' => $codes]);
+        }
+        if ($uri === '/api/auth/2fa/recovery' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $codes = Auth::regenerateRecoveryCodes($uid, (string) ($body['password'] ?? ''), (string) ($body['code'] ?? ''));
+            Auth::audit($uid, 'regenerate_recovery_codes');
+            Response::json(['recovery_codes' => $codes]);
+        }
+        if ($uri === '/api/auth/2fa/disable' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            Auth::disableTwoFactor($uid, (string) ($body['password'] ?? ''), (string) ($body['code'] ?? ''));
+            Auth::audit($uid, 'disable_2fa');
+            Response::json(['ok' => true]);
+        }
+
+        if ($uri === '/api/tokens' && $method === 'GET') {
+            $all = ($_GET['all'] ?? '') === '1';
+            if ($all) {
+                Auth::requireAdmin();
+            }
+            Response::json(['tokens' => ApiTokens::listFor($all ? null : $uid), 'scopes' => ApiTokens::SCOPES]);
+        }
+        if ($uri === '/api/tokens' && $method === 'POST') {
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            $days = isset($body['expires_in_days']) && $body['expires_in_days'] !== '' && $body['expires_in_days'] !== null
+                ? (int) $body['expires_in_days'] : null;
+            $made = ApiTokens::create(
+                $user,
+                self::stringField($body, 'name'),
+                is_array($body['scopes'] ?? null) ? $body['scopes'] : [],
+                $days
+            );
+            Auth::audit($uid, 'create_api_token', (string) $made['token']['name']);
+            Response::json(['token' => $made['token'], 'secret' => $made['secret']]);
+        }
+        if (preg_match('#^/api/tokens/(\d+)$#', $uri, $m) && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            $token = ApiTokens::find((int) $m[1]);
+            if (!$token || ($token['user_id'] !== $uid && $user['role'] !== 'admin')) {
+                Response::error('Not found', 404);
+            }
+            ApiTokens::revoke($token['id']);
+            Auth::audit($uid, 'revoke_api_token', $token['name'] . ' (' . $token['username'] . ')');
+            Response::json(['ok' => true]);
+        }
+        Response::error('Not found', 404);
+    }
+
     public static function failed(Throwable $e): void
     {
         if ($e instanceof PluginException || $e instanceof InvalidArgumentException) {
@@ -1287,7 +1545,9 @@ class Api
             if ($data === null) {
                 Response::error('action must be move, tag, untag, or delete');
             }
-            Response::json(['items' => $media->updateMany($ids, $data)]);
+            $items = $media->updateMany($ids, $data);
+            Auth::audit($userId, 'media_bulk', $action . ' ' . count($ids) . ' item(s)', ['ids' => array_slice(array_map('intval', $ids), 0, 50)]);
+            Response::json(['items' => $items]);
         }
 
         if ($uri === '/api/media/folders' && $method === 'GET') {
@@ -1298,17 +1558,22 @@ class Api
             Auth::verifyCsrf();
             $body = self::jsonBody();
             $parent = isset($body['parent_id']) && (int) $body['parent_id'] > 0 ? (int) $body['parent_id'] : null;
-            Response::json(['folder' => MediaStore::createFolder((string) ($body['name'] ?? ''), $parent)]);
+            $folder = MediaStore::createFolder((string) ($body['name'] ?? ''), $parent);
+            Auth::audit($userId, 'media_folder', 'create ' . (string) ($folder['name'] ?? ''));
+            Response::json(['folder' => $folder]);
         }
 
         if (preg_match('#^/api/media/folders/(\d+)$#', $uri, $m)) {
             if ($method === 'PUT') {
                 Auth::verifyCsrf();
-                Response::json(['folder' => MediaStore::updateFolder((int) $m[1], self::jsonBody())]);
+                $folder = MediaStore::updateFolder((int) $m[1], self::jsonBody());
+                Auth::audit($userId, 'media_folder', 'update ' . (string) ($folder['name'] ?? $m[1]));
+                Response::json(['folder' => $folder]);
             }
             if ($method === 'DELETE') {
                 Auth::verifyCsrf();
                 MediaStore::deleteFolder((int) $m[1]);
+                Auth::audit($userId, 'media_folder', 'delete #' . $m[1]);
                 Response::json(['ok' => true]);
             }
         }
@@ -1337,7 +1602,9 @@ class Api
             }
             if ($method === 'PUT') {
                 Auth::verifyCsrf();
-                Response::json(['item' => $media->update((int) $m[1], self::jsonBody())]);
+                $item = $media->update((int) $m[1], self::jsonBody());
+                Auth::audit($userId, 'update_media', (string) ($item['path'] ?? $m[1]), ['media_id' => (int) $m[1]]);
+                Response::json(['item' => $item]);
             }
             if ($method === 'DELETE') {
                 Auth::verifyCsrf();
@@ -1383,6 +1650,29 @@ class Api
         return $filter;
     }
 
+    /**
+     * Field-by-field before/after for the activity log. Long strings are shortened.
+     *
+     * @param list<string> $keys
+     * @return array{changes?: array<string, array{0: mixed, 1: mixed}>}
+     */
+    private static function changes(array $before, array $after, array $keys): array
+    {
+        $out = [];
+        foreach ($keys as $key) {
+            $a = $before[$key] ?? null;
+            $b = $after[$key] ?? null;
+            if ($a == $b) {
+                continue;
+            }
+            $out[$key] = [
+                is_string($a) ? mb_substr($a, 0, 120) : $a,
+                is_string($b) ? mb_substr($b, 0, 120) : $b,
+            ];
+        }
+        return $out === [] ? [] : ['changes' => $out];
+    }
+
     private static function jsonBody(): array
     {
         $raw = file_get_contents('php://input') ?: '';
@@ -1409,6 +1699,7 @@ class Api
             'draft_upload_dir' => 'sneeze/data/uploads',
             'visual_editors' => Config::get('visual_editors', true) !== false,
             'studio_pro_for_editors' => Config::get('studio_pro_for_editors', true) !== false,
+            'review_mode' => Collaboration::mode(),
             'version' => Version::current(),
         ];
     }

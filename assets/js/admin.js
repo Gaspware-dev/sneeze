@@ -1,6 +1,7 @@
 import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
-import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
-import { emitStudio, mountPlugins } from './plugins.js';
+import { defaultData, renderFields, flattenTokens, unflattenTokens, activeFieldSelection, replaceActiveSelection } from './fields.js';
+import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldAction } from './plugins.js';
+import { renderPageFields } from './page-fields.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { renderDesign, renderBlockSettings } from './inspector.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
@@ -8,9 +9,12 @@ import {
   GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
   bindGlobalBanner, showGlobalBanner,
 } from './globals.js';
+import { createCollab } from './collab.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindActivity, loadActivity } from './activity.js';
+import { bindSecurity } from './security.js';
 import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { parseRoute, writeRoute } from './routes.js';
@@ -106,10 +110,10 @@ function syncPageActions() {
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
-  publishBtn.disabled = archived;
+  publishBtn.disabled = archived || collab.publishBlocked();
   const isGlobal = page?.kind === 'global';
   publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
-  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : '';
+  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : collab.publishHint();
   if (isGlobal) {
     archiveBtn.disabled = true;
     deleteBtn.disabled = true;
@@ -169,6 +173,7 @@ async function init() {
     bindStudio();
     bindGlobals();
     bindDrawerTabs();
+    collab.bind({ flush: () => saveDraft(true) });
     bindShortcuts();
     brand.bind();
     brand.load().catch((err) => showStatus(toast, err.message, true));
@@ -203,6 +208,29 @@ async function init() {
     window.location.href = apiUrl('login');
   }
 }
+
+const collab = createCollab({
+  api,
+  toast,
+  showStatus,
+  getPage: () => state.page,
+  getUser: () => state.user,
+  hasBlock: (id) => Boolean(findBlock(id)),
+  selectBlock: (id) => {
+    showDrawer('outline');
+    selectBlock(id);
+  },
+  getSelection: () => {
+    const node = state.selectedId ? findBlock(state.selectedId) : null;
+    if (!node) return null;
+    const type = state.blockTypes.find((t) => Number(t.id) === Number(node.block_type_id));
+    return { id: Number(node.id), label: type?.name || 'Block' };
+  },
+  showDrawer,
+  openPage: (id) => openPage(id),
+  reloadPage: () => openPage(state.page.id),
+  onReviewChange: () => syncPageActions(),
+});
 
 const brand = createBrand({
   api,
@@ -367,7 +395,7 @@ async function applyRoute(target, push) {
   switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
 }
 
-const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'themes', 'updates'];
+const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
 
 function switchWorkspace(name, sub = null, { push = true } = {}) {
   const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
@@ -421,7 +449,63 @@ function pluginHost() {
     notify: (message, isError) => showStatus(toast, message, !!isError),
     pickMedia: (options) => media.pick(options || {}),
     uploadMedia: (files, options) => media.upload(files, options || {}),
+    getSelection: () => {
+      const sel = activeFieldSelection();
+      return sel ? { blockId: state.selectedId, ...sel } : null;
+    },
+    replaceSelection: (text, options) => {
+      if (options?.checkpoint !== false) pushCheckpoint();
+      return replaceActiveSelection(text);
+    },
+    setPageField: (pluginId, key, value) => setPageMetaValue(pluginId, key, value),
+    pluginsMounted: () => renderPageFieldsUi(),
   };
+}
+
+function setPageMetaValue(pluginId, key, value, rerender = true) {
+  if (!state.page) return false;
+  const meta = state.page.meta && typeof state.page.meta === 'object' ? state.page.meta : {};
+  state.page.meta = { ...meta, [pluginId]: { ...(meta[pluginId] || {}), [key]: value } };
+  markDirty();
+  if (rerender) renderPageFieldsUi();
+  return true;
+}
+
+function renderPageFieldsUi() {
+  renderPageFields(
+    document.getElementById('page-plugin-fields'),
+    getPageFields(),
+    state.page,
+    (pluginId, key, value) => setPageMetaValue(pluginId, key, value, false),
+    { pickMedia: (cb) => pickMedia(cb) }
+  );
+}
+
+async function onFieldAction(action, field, button) {
+  const node = findBlock(state.selectedId);
+  if (!node) return;
+  const selection = activeFieldSelection();
+  const value = node.data?.[field.name] ?? '';
+  const context = {
+    blockId: node.id,
+    blockType: node.block_type?.slug || '',
+    field: { name: field.name, label: field.label || field.name, type: field.type || 'text' },
+    value,
+    selection: selection && selection.field === field.name ? selection : null,
+    page: { id: state.page?.id, title: state.page?.title, slug: state.page?.slug },
+  };
+  button.disabled = true;
+  try {
+    const result = await runFieldAction(action, context);
+    if (typeof result === 'string') {
+      if (context.selection) replaceActiveSelection(result);
+      else pluginPatchBlockData(node.id, { [field.name]: result });
+    }
+  } catch (error) {
+    showStatus(toast, error.message || 'Action failed', true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function syncDraftForm() {
@@ -435,6 +519,7 @@ function syncDraftForm() {
   setCodeValue(document.getElementById('page-header-html'), state.page.header_html || '');
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html || '');
   syncChromeModeUi();
+  renderPageFieldsUi();
 }
 
 function syncLanguageForm() {
@@ -965,6 +1050,7 @@ async function openPage(id, { silent = false } = {}) {
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html);
   syncChromeModeUi();
   renderPageAssetExcludes();
+  renderPageFieldsUi();
   const live = document.getElementById('btn-live');
   if (state.page.status === 'published' && !isArchivedPage(state.page)) {
     live.href = appUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
@@ -976,6 +1062,7 @@ async function openPage(id, { silent = false } = {}) {
   if (state.page.kind !== 'global') state.returnPageId = null;
   state.refKey = refKey(state.page.blocks);
   syncPageActions();
+  collab.pageOpened(state.page);
   syncGlobalBanner();
   renderGlobals();
   renderPalette();
@@ -1469,6 +1556,7 @@ function selectBlock(id) {
   renderWrite();
   const frame = document.getElementById('preview-frame');
   frame.contentWindow?.postMessage({ type: 'sneeze:highlight', id: String(id) }, '*');
+  collab.selectionChanged();
   emitStudio('selection', { id, block: findBlock(id) });
 }
 
@@ -1548,7 +1636,7 @@ function renderWrite() {
     live.data = live.data || {};
     live.data[name] = value;
     markDirty();
-  }, { pickMedia });
+  }, { pickMedia, fieldActions: getFieldActions(), runFieldAction: onFieldAction });
   if (state.page?.kind !== 'global') {
     renderMakeGlobal(box, node, { onMake: (name) => makeGlobal(node.id, name) });
   }
@@ -1877,6 +1965,7 @@ async function saveDraft(silent) {
         disabled_script_ids: state.page.disabled_script_ids || [],
         ...(state.page.lang !== undefined ? { lang: state.page.lang } : {}),
         ...(state.page.translation_of !== undefined ? { translation_of: state.page.translation_of } : {}),
+        ...(state.page.meta ? { meta: state.page.meta } : {}),
         blocks: state.page.blocks,
       }),
     });
@@ -1902,6 +1991,7 @@ async function saveDraft(silent) {
       state.refKey = key;
       await loadGlobals().catch(() => {});
     }
+    collab.noteSaved(state.page);
     emitStudio('saved', state.page);
     if (!silent) showStatus(toast, 'Draft saved');
   } catch (e) {
@@ -2021,7 +2111,7 @@ function askOldSlugAction(page) {
  * Warn about broken links before publishing. Resolves true to go ahead. A failed check never
  * blocks publishing.
  */
-async function confirmLinks(url) {
+async function confirmLinks(url, kind = 'links') {
   let pages;
   try {
     pages = (await api(url)).pages.filter((p) => p.issues.length);
@@ -2029,18 +2119,33 @@ async function confirmLinks(url) {
     return true;
   }
   if (!pages.length) return true;
-  const labels = {
+  const a11y = kind === 'a11y';
+  const labels = a11y ? {
+    missing_alt: 'Missing alt text',
+    skipped_heading: 'Skipped heading level',
+    multiple_h1: 'Several main headings',
+    empty_link: 'Link without text',
+    empty_button: 'Button without text',
+    vague_link: 'Vague link text',
+    unlabelled_field: 'Field without label',
+    missing_lang: 'No page language',
+    low_contrast: 'Low contrast',
+  } : {
     missing_page: 'No such page',
     archived_page: 'Archived page',
     unpublished_page: 'Not published yet',
     missing_media: 'Missing media',
     missing_file: 'Missing file',
   };
+  document.getElementById('link-check-title').textContent = a11y ? 'Some accessibility issues found' : 'Some links look broken';
+  document.getElementById('link-check-lead').textContent = a11y
+    ? 'These can make the page hard to use for some visitors. You can still publish and fix them later.'
+    : 'Visitors would hit these after publishing. You can still publish and fix them later.';
   const list = document.getElementById('link-check-list');
   list.innerHTML = pages.map((p) => `
     <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
     <ul class="media-detail__usage">${p.issues.map((i) =>
-      `<li><strong>${labels[i.type] ?? 'Broken'}</strong> <code>${escapeHtml(i.url)}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
+      `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
     ).join('')}</ul>`).join('');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
@@ -2072,6 +2177,7 @@ async function publishPage() {
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
   if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
+  if (!(await confirmLinks(`api/pages/${state.page.id}/a11y-check`, 'a11y'))) return;
   const oldSlugAction = await askOldSlugAction(state.page);
   if (!oldSlugAction) return;
   try {
@@ -2869,6 +2975,7 @@ function openResetPassword(user) {
 
 function bindUsers() {
   bindPasswordForms();
+  bindSecurity(toast);
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -2962,7 +3069,7 @@ async function loadUsers() {
   tbody.innerHTML = '';
   data.users.forEach((u) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
+    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -2970,6 +3077,23 @@ async function loadUsers() {
       reset.textContent = 'Reset password';
       reset.addEventListener('click', () => openResetPassword(u));
       tr.lastChild.appendChild(reset);
+      if (u.two_factor) {
+        const off = document.createElement('button');
+        off.type = 'button';
+        off.className = 'btn btn--ghost btn--sm';
+        off.textContent = 'Reset 2FA';
+        off.addEventListener('click', async () => {
+          if (!window.confirm(`Turn off two-factor login for ${u.username}? They can sign in with a password alone until they set it up again.`)) return;
+          try {
+            await api(`api/users/${u.id}/2fa/reset`, { method: 'POST' });
+            showStatus(toast, `Two-factor login reset for ${u.username}`);
+            await loadUsers();
+          } catch (err) {
+            showStatus(toast, err.message, true);
+          }
+        });
+        tr.lastChild.appendChild(off);
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--ghost btn--sm';
@@ -3353,6 +3477,7 @@ function bindSettings() {
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
           studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
+          review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
@@ -3363,6 +3488,7 @@ function bindSettings() {
       if (data.settings?.version) {
         document.getElementById('settings-version').textContent = `Sneeze v${data.settings.version}`;
       }
+      if (state.page) collab.pageOpened(state.page);
       showStatus(toast, 'Settings saved');
     } catch (err) {
       showStatus(toast, err.message, true);
@@ -3370,6 +3496,7 @@ function bindSettings() {
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
     if (!(await confirmLinks('api/link-check'))) return;
+    if (!(await confirmLinks('api/a11y-check', 'a11y'))) return;
     try {
       const data = await api('api/publish-all', { method: 'POST' });
       showStatus(toast, `Published ${data.pages.length} pages`);
@@ -3379,6 +3506,7 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindActivity();
   bindTheme(toast);
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
@@ -3465,6 +3593,7 @@ async function loadSettings() {
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
   document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
+  document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
@@ -3472,6 +3601,7 @@ async function loadSettings() {
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();
+  loadActivity();
   loadSchedule();
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));

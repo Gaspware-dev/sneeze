@@ -10,7 +10,96 @@ export function defaultData(schema) {
   return data;
 }
 
+/**
+ * The field the person last edited in the Write tab and what is selected in it. Plugins read it through
+ * sneeze.studio.getSelection() and change it with replaceSelection().
+ */
+let activeField = null;
+
+function trackField(name, type, el, quill) {
+  const state = { name, type, el, quill, start: 0, end: 0 };
+  const remember = () => {
+    activeField = state;
+    if (el) {
+      state.start = el.selectionStart ?? 0;
+      state.end = el.selectionEnd ?? state.start;
+    }
+  };
+  if (el) {
+    ['focus', 'select', 'keyup', 'mouseup', 'input', 'blur'].forEach((evt) => el.addEventListener(evt, remember));
+  }
+  if (quill) {
+    quill.on('selection-change', (range) => {
+      if (!range) return;
+      activeField = state;
+      state.start = range.index;
+      state.end = range.index + range.length;
+    });
+  }
+  return state;
+}
+
+export function activeFieldSelection() {
+  const f = activeField;
+  if (!f || !f.name) return null;
+  const connected = f.el ? f.el.isConnected : f.quill?.root?.isConnected;
+  if (!connected) return null;
+  const value = f.el ? f.el.value : f.quill.getText().replace(/\n$/, '');
+  return {
+    field: f.name,
+    type: f.type,
+    start: f.start,
+    end: f.end,
+    text: value.slice(f.start, f.end),
+    value: f.el ? value : (f.quill.root.innerHTML === '<p><br></p>' ? '' : f.quill.root.innerHTML),
+  };
+}
+
+/** Replace the remembered selection, or the whole text when nothing is selected. Returns false when no field is active. */
+export function replaceActiveSelection(text) {
+  const f = activeField;
+  if (!f || !(f.el?.isConnected || f.quill?.root?.isConnected)) return false;
+  const insert = String(text ?? '');
+  if (f.el) {
+    const whole = f.start === f.end;
+    f.el.focus();
+    f.el.setSelectionRange(whole ? 0 : f.start, whole ? f.el.value.length : f.end);
+    f.el.setRangeText(insert, whole ? 0 : f.start, whole ? f.el.value.length : f.end, 'end');
+    f.el.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  const q = f.quill;
+  const length = q.getLength();
+  const whole = f.start === f.end;
+  const index = whole ? 0 : f.start;
+  const span = whole ? Math.max(length - 1, 0) : f.end - f.start;
+  q.deleteText(index, span, 'user');
+  q.insertText(index, insert, 'user');
+  return true;
+}
+
+function actionButtons(wrap, label, field, data, helpers) {
+  const actions = (helpers?.fieldActions || []).filter((a) => !a.types?.length || a.types.includes(field.type || 'text'));
+  if (!actions.length) return;
+  const bar = document.createElement('span');
+  bar.className = 'field-actions';
+  for (const action of actions) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn--ghost btn--sm field-actions__btn';
+    btn.dataset.fieldAction = `${action.plugin_id}:${action.id}`;
+    btn.textContent = action.icon ? `${action.icon} ${action.label}` : action.label;
+    btn.title = action.label;
+    // Keep the text selection: a mousedown on a button would blur the field first.
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('click', () => helpers.runFieldAction?.(action, field, btn));
+    bar.appendChild(btn);
+  }
+  label.appendChild(bar);
+}
+
 export function renderFields(container, schema, data, onChange, helpers) {
+  activeField = null;
   container.innerHTML = '';
   const fields = schema?.fields || [];
   if (!fields.length) {
@@ -24,6 +113,7 @@ export function renderFields(container, schema, data, onChange, helpers) {
     const label = document.createElement('label');
     label.textContent = field.label || field.name;
     wrap.appendChild(label);
+    actionButtons(wrap, label, field, data, helpers);
 
     const value = data[field.name] ?? '';
     const type = field.type || 'text';
@@ -32,12 +122,14 @@ export function renderFields(container, schema, data, onChange, helpers) {
       const quill = createQuillEditor(value, (html) => onChange(field.name, html), helpers?.pickMedia);
       if (quill) {
         wrap.appendChild(quill);
+        trackField(field.name, type, null, quill._quill);
       } else {
         const el = document.createElement('textarea');
         el.rows = type === 'richtext' ? 8 : 4;
         el.value = value;
         el.addEventListener('input', () => onChange(field.name, el.value));
         wrap.appendChild(el);
+        trackField(field.name, type, el, null);
       }
     } else if (type === 'select') {
       const el = document.createElement('select');
@@ -58,6 +150,7 @@ export function renderFields(container, schema, data, onChange, helpers) {
       el.value = value;
       el.placeholder = 'uploads/…';
       el.addEventListener('input', () => onChange(field.name, el.value));
+      trackField(field.name, type, el, null);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--ghost btn--sm';
@@ -90,6 +183,7 @@ export function renderFields(container, schema, data, onChange, helpers) {
       el.value = value;
       el.addEventListener('input', () => onChange(field.name, el.value));
       wrap.appendChild(el);
+      trackField(field.name, type, el, null);
     }
 
     container.appendChild(wrap);

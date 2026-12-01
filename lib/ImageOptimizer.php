@@ -14,6 +14,15 @@ class ImageOptimizer
     /** Candidate srcset widths. Only widths below the published width are written. */
     public const WIDTHS = [480, 960, 1440];
 
+    /**
+     * Art-direction crops: breakpoint name => max viewport width in px the crop is used up to.
+     * Ordered narrowest first so the first matching <source> wins.
+     */
+    public const CROP_BREAKPOINTS = ['sm' => 640, 'md' => 1024];
+
+    /** Widest a cropped file is written. */
+    private const CROP_MAX_WIDTH = 1200;
+
     private const QUALITY = 82;
     private const WEBP_QUALITY = 80;
 
@@ -121,6 +130,8 @@ class ImageOptimizer
             imagedestroy($image);
         }
 
+        $cropResults = self::publishCrops($row, $src, $key, $stem, $ext, $mime, $orientation, $srcW, $srcH, $webp);
+
         // Keep WebP only when it actually saves bytes over the full-size file.
         if ($webps !== []) {
             $mainSize = @filesize(MediaStore::publishedAbs($key));
@@ -131,7 +142,98 @@ class ImageOptimizer
         }
         ksort($variants);
         ksort($webps);
-        return ['width' => $mainW, 'variants' => $variants, 'webp' => $webps];
+        return ['width' => $mainW, 'variants' => $variants, 'webp' => $webps, 'crops' => $cropResults];
+    }
+
+    /**
+     * Write one cropped file (and a WebP copy) per art-direction crop of the row.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, array{max: int, width: int, file: string, webp: ?string}>
+     */
+    private static function publishCrops(array $row, string $src, string $key, string $stem, string $ext, string $mime, int $orientation, int $srcW, int $srcH, bool $webp): array
+    {
+        $crops = MediaStore::cropsOf($row);
+        if ($crops === []) {
+            return [];
+        }
+        $updated = strtotime((string) ($row['updated_at'] ?? '') . ' UTC') ?: 0;
+        $image = null;
+        $out = [];
+        foreach (self::CROP_BREAKPOINTS as $name => $max) {
+            if (!isset($crops[$name])) {
+                continue;
+            }
+            $box = $crops[$name];
+            $cx = (int) round($srcW * $box['x'] / 100);
+            $cy = (int) round($srcH * $box['y'] / 100);
+            $cw = max(1, min($srcW - $cx, (int) round($srcW * $box['w'] / 100)));
+            $ch = max(1, min($srcH - $cy, (int) round($srcH * $box['h'] / 100)));
+            $outW = min($cw, self::CROP_MAX_WIDTH);
+            $outH = max(1, (int) round($ch * $outW / $cw));
+            $file = $stem . '-crop-' . $name . '.' . $ext;
+            $targets = [[$file, $mime]];
+            if ($webp) {
+                $targets[] = [$stem . '-crop-' . $name . '.webp', 'image/webp'];
+            }
+            foreach ($targets as [$outKey, $outMime]) {
+                $dest = MediaStore::publishedAbs($outKey);
+                $fresh = is_file($dest) && filemtime($dest) >= max((int) filemtime($src), $updated)
+                    && (@getimagesize($dest)[0] ?? 0) === $outW && (@getimagesize($dest)[1] ?? 0) === $outH;
+                if ($fresh) {
+                    continue;
+                }
+                if ($image === null) {
+                    $image = self::load($src, $orientation);
+                    if ($image === null) {
+                        return $out;
+                    }
+                }
+                $region = imagecrop($image, ['x' => $cx, 'y' => $cy, 'width' => $cw, 'height' => $ch]);
+                if ($region === false || !self::write($region, $outW, $outH, $dest, $outMime)) {
+                    return $out;
+                }
+                imagedestroy($region);
+            }
+            $out[$name] = [
+                'max' => $max,
+                'width' => $outW,
+                'file' => $file,
+                'webp' => $webp ? $stem . '-crop-' . $name . '.webp' : null,
+            ];
+        }
+        if ($image !== null) {
+            imagedestroy($image);
+        }
+        return $out;
+    }
+
+    /**
+     * Add object-position to <img> tags pointing at $target so a cover-fit crop keeps the focal
+     * point in view. A tag that already sets object-position is left alone.
+     *
+     * @param array{x: float, y: float} $focal
+     */
+    public static function applyFocal(string $html, string $target, array $focal): string
+    {
+        $pos = rtrim(rtrim(number_format($focal['x'], 2, '.', ''), '0'), '.') . '% '
+            . rtrim(rtrim(number_format($focal['y'], 2, '.', ''), '0'), '.') . '%';
+        return (string) preg_replace_callback('/<img\b[^>]*>/i', static function (array $m) use ($target, $pos): string {
+            $tag = $m[0];
+            if (!preg_match('/\ssrc\s*=\s*(["\'])(.*?)\1/i', $tag, $src) || html_entity_decode($src[2]) !== $target) {
+                return $tag;
+            }
+            if (preg_match('/\sstyle\s*=\s*(["\'])(.*?)\1/is', $tag, $style, PREG_OFFSET_CAPTURE)) {
+                if (stripos($style[2][0], 'object-position') !== false) {
+                    return $tag;
+                }
+                $existing = rtrim(trim($style[2][0]), ';');
+                $new = ($existing === '' ? '' : $existing . ';') . 'object-position:' . $pos;
+                return substr($tag, 0, $style[2][1]) . htmlspecialchars(html_entity_decode($new), ENT_QUOTES) . substr($tag, $style[2][1] + strlen($style[2][0]));
+            }
+            $selfClosing = str_ends_with($tag, '/>');
+            return rtrim(substr($tag, 0, $selfClosing ? -2 : -1)) . ' style="object-position:' . $pos . '"' . ($selfClosing ? ' />' : '>');
+        }, $html);
     }
 
     /**
@@ -142,7 +244,8 @@ class ImageOptimizer
      */
     public static function rewriteImgTags(string $html, string $target, array $result, string $fromFile): string
     {
-        if (count($result['variants']) < 2 && $result['webp'] === []) {
+        $crops = $result['crops'] ?? [];
+        if (count($result['variants']) < 2 && $result['webp'] === [] && $crops === []) {
             return $html;
         }
         $srcset = self::srcset($result['variants'], $fromFile);
@@ -168,9 +271,20 @@ class ImageOptimizer
             }
             $selfClosing = str_ends_with($tag, '/>');
             $newTag = rtrim(substr($tag, 0, $selfClosing ? -2 : -1)) . $attrs . ($selfClosing ? ' />' : '>');
-            if ($webpSet !== '' && !self::insidePicture($html, $offset)) {
-                $newTag = '<picture><source type="image/webp" srcset="' . htmlspecialchars($webpSet, ENT_QUOTES)
-                    . '" sizes="' . htmlspecialchars($tagSizes, ENT_QUOTES) . '">' . $newTag . '</picture>';
+            if (($webpSet !== '' || $crops !== []) && !self::insidePicture($html, $offset)) {
+                $sources = '';
+                foreach ($crops as $crop) {
+                    $media = ' media="(max-width: ' . $crop['max'] . 'px)"';
+                    if ($crop['webp'] !== null) {
+                        $sources .= '<source type="image/webp"' . $media . ' srcset="' . htmlspecialchars(self::relative($crop['webp'], $fromFile), ENT_QUOTES) . '">';
+                    }
+                    $sources .= '<source' . $media . ' srcset="' . htmlspecialchars(self::relative($crop['file'], $fromFile), ENT_QUOTES) . '">';
+                }
+                if ($webpSet !== '') {
+                    $sources .= '<source type="image/webp" srcset="' . htmlspecialchars($webpSet, ENT_QUOTES)
+                        . '" sizes="' . htmlspecialchars($tagSizes, ENT_QUOTES) . '">';
+                }
+                $newTag = '<picture>' . $sources . $newTag . '</picture>';
             }
             $out .= substr($html, $pos, $offset - $pos) . $newTag;
             $pos = $offset + strlen($tag);
@@ -192,6 +306,7 @@ class ImageOptimizer
         }
         $stem = substr(MediaStore::publishedAbs($key), 0, -strlen($ext) - 1);
         $files = glob($stem . '-*w.{' . $ext . ',webp}', GLOB_BRACE) ?: [];
+        $files = array_merge($files, glob($stem . '-crop-*.{' . $ext . ',webp}', GLOB_BRACE) ?: []);
         if (strtolower($ext) !== 'webp' && is_file($stem . '.webp')) {
             $files[] = $stem . '.webp';
         }
@@ -201,6 +316,11 @@ class ImageOptimizer
     /**
      * @param array<int, string> $set width => storage key
      */
+    private static function relative(string $key, string $fromFile): string
+    {
+        return Publisher::relativeUrlTo($fromFile, MediaStore::publicPath($key));
+    }
+
     private static function srcset(array $set, string $fromFile): string
     {
         $parts = [];

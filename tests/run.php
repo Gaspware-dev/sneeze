@@ -767,6 +767,125 @@ foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset
 $resetChunk = substr($apiSource, (int) strpos($apiSource, "/password\$#'"), 400);
 expectContains('reset password route requires admin', $resetChunk, 'Auth::requireAdmin();');
 
+// --- Two-factor login and API tokens ---
+expect('totp rfc6238 vector', TwoFactor::code('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', intdiv(59, 30)), '287082');
+expect('totp rfc6238 vector 2', TwoFactor::code('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', intdiv(1111111109, 30)), '081804');
+expect('base32 roundtrip', TwoFactor::base32Decode(TwoFactor::base32Encode("hello\x00\xff")), "hello\x00\xff");
+expect('totp accepts drift of one step', TwoFactor::matchStep('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '287082', 59 + 30), 1);
+expect('totp refuses two steps of drift', TwoFactor::matchStep('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '287082', 59 + 90), null);
+expect('totp refuses non-numeric', TwoFactor::matchStep('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 'abcdef', 59), null);
+
+Database::pdo()->exec('DELETE FROM login_attempts');
+$tfUser = Auth::createUser('tf-user', 'tf-pass-123', 'editor');
+$tfAdmin = Auth::createUser('tf-admin', 'tf-admin-123', 'admin');
+$_SESSION = [];
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+$begin = Auth::beginTwoFactor((int) $tfUser['id'], 'tf-pass-123', 'Test Site');
+expect('2fa setup returns a secret', strlen($begin['secret']), 32);
+expectContains('2fa setup returns an otpauth uri', $begin['uri'], 'otpauth://totp/Test%20Site%3Atf-user?secret=' . $begin['secret']);
+$rawSecret = (string) Database::pdo()->query("SELECT totp_pending FROM users WHERE username = 'tf-user'")->fetchColumn();
+expect('2fa secret is not stored in plain text', str_contains($rawSecret, $begin['secret']), false);
+$stepNow = intdiv(time(), 30);
+$recovery = Auth::enableTwoFactor((int) $tfUser['id'], TwoFactor::code($begin['secret'], $stepNow));
+expect('2fa enable returns recovery codes', count($recovery), 10);
+expect('2fa status on', Auth::twoFactorStatus((int) $tfUser['id'])['enabled'], true);
+$hashes = Database::pdo()->query('SELECT code_hash FROM recovery_codes')->fetchAll(PDO::FETCH_COLUMN);
+expect('recovery codes are hashed at rest', in_array($recovery[0], $hashes, true), false);
+
+$_SESSION = [];
+$step1 = Auth::login('tf-user', 'tf-pass-123');
+expect('login with 2fa asks for a code', $step1, ['two_factor' => true]);
+expect('login with 2fa gives no session yet', Auth::user(), null);
+// Same time step as the one used to enable: replay must be refused, so use the next step's code.
+$next = TwoFactor::code($begin['secret'], $stepNow + 1);
+$done = Auth::completeTwoFactor($next);
+expect('2fa code completes sign-in', $done['username'], 'tf-user');
+expect('2fa sign-in gives a session', Auth::user()['username'] ?? null, 'tf-user');
+
+$pendingFor = static fn (int $id): string => '$_SESSION = ["sneeze_2fa_pending" => ["id" => ' . $id . ', "at" => time(), "tries" => 0]];';
+expectRejected('2fa code cannot be replayed', $installDir, $pendingFor((int) $tfUser['id']) . 'Auth::completeTwoFactor(' . var_export($next, true) . ');', 'Invalid code');
+expectRejected('wrong 2fa code is refused', $installDir, $pendingFor((int) $tfUser['id']) . 'Auth::completeTwoFactor("000000");', 'Invalid code');
+$_SESSION = [];
+Auth::login('tf-user', 'tf-pass-123');
+Auth::completeTwoFactor($recovery[0]);
+expect('recovery code signs in', Auth::user()['username'] ?? null, 'tf-user');
+expect('recovery code is used up', Auth::twoFactorStatus((int) $tfUser['id'])['recovery_remaining'], 9);
+expectRejected('used recovery code is refused', $installDir, $pendingFor((int) $tfUser['id']) . 'Auth::completeTwoFactor(' . var_export($recovery[0], true) . ');', 'Invalid code');
+expectRejected('completing 2fa needs a pending sign-in', $installDir, 'Auth::completeTwoFactor("123456");', 'Sign in with your password first');
+Database::pdo()->exec('DELETE FROM login_attempts');
+
+$newCodes = Auth::regenerateRecoveryCodes((int) $tfUser['id'], 'tf-pass-123', $recovery[1]);
+expect('regenerated recovery codes', count($newCodes), 10);
+expect('old recovery codes stop working', Auth::twoFactorStatus((int) $tfUser['id'])['recovery_remaining'], 10);
+$oldMatch = Database::pdo()->prepare('SELECT COUNT(*) FROM recovery_codes WHERE code_hash = ?');
+$oldMatch->execute([TwoFactor::hashRecoveryCode($recovery[2])]);
+$oldCount = (int) $oldMatch->fetchColumn();
+$oldMatch->closeCursor();
+expect("old recovery code is gone", $oldCount, 0);
+
+expectRejected('admin cannot reset own 2fa', $installDir, 'Auth::resetTwoFactor(' . $tfUser['id'] . ', ' . $tfUser['id'] . ');', 'own account settings');
+Auth::resetTwoFactor((int) $tfAdmin['id'], (int) $tfUser['id']);
+expect('admin reset turns 2fa off', Auth::twoFactorStatus((int) $tfUser['id']), ['enabled' => false, 'enabled_at' => null, 'recovery_remaining' => 0]);
+$_SESSION = [];
+expect('login without 2fa after reset', Auth::login('tf-user', 'tf-pass-123')['username'], 'tf-user');
+
+// API tokens
+$_SESSION = [];
+$made = ApiTokens::create($tfUser, 'ci script', ['write'], 30);
+expect('token has prefix', str_starts_with($made['secret'], 'snz_'), true);
+expect('token not stored in plain text', (int) Database::pdo()->query("SELECT COUNT(*) FROM api_tokens WHERE token_hash = '" . $made['secret'] . "'")->fetchColumn(), 0);
+expect('token hint is shown', $made['token']['hint'], substr($made['secret'], 0, 8));
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $made['secret'];
+$tokUser = Auth::user();
+expect('bearer token signs in its owner', $tokUser['username'] ?? null, 'tf-user');
+expect('bearer request is flagged', Auth::viaToken(), true);
+expect('bearer scopes', Auth::tokenScopes(), ['write']);
+Auth::verifyCsrf();
+expect('bearer skips csrf', true, true);
+expect('last_used_at is recorded', ApiTokens::find((int) $made['token']['id'])['last_used_at'] !== null, true);
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer snz_wrongwrongwrong';
+expect('unknown bearer token is refused', ApiTokens::authenticate('snz_wrongwrongwrong'), null);
+expect('required scope: read', ApiTokens::requiredScope('GET', '/api/pages'), 'read');
+expect('required scope: write', ApiTokens::requiredScope('POST', '/api/pages'), 'write');
+expect('required scope: publish', ApiTokens::requiredScope('POST', '/api/pages/3/publish'), 'publish');
+expect('required scope: publish all', ApiTokens::requiredScope('POST', '/api/publish-all'), 'publish');
+expect('required scope: admin for plugins', ApiTokens::requiredScope('GET', '/api/plugins'), 'admin');
+expect('required scope: tokens are session only', ApiTokens::requiredScope('GET', '/api/tokens'), null);
+expect('required scope: password is session only', ApiTokens::requiredScope('POST', '/api/auth/password'), null);
+expect('required scope: users are session only', ApiTokens::requiredScope('GET', '/api/users'), null);
+expect('write implies read', ApiTokens::allows(['write'], 'read'), true);
+expect('read does not imply write', ApiTokens::allows(['read'], 'write'), false);
+expect('write does not imply publish', ApiTokens::allows(['write'], 'publish'), false);
+$expired = ApiTokens::create($tfUser, 'old', ['read'], 1);
+Database::pdo()->prepare("UPDATE api_tokens SET expires_at = datetime('now', '-1 hour') WHERE id = ?")->execute([$expired['token']['id']]);
+expect('expired token is refused', ApiTokens::authenticate($expired['secret']), null);
+
+$tokenEnv = ['HTTP_AUTHORIZATION' => 'Bearer ' . $made['secret']];
+$scopeCall = static fn (string $m, string $u): string => 'Auth::user(); Auth::enforceScope(' . var_export($m, true) . ', ' . var_export($u, true) . '); echo json_encode(["error" => "allowed"]);';
+$setHeader = '$_SERVER["HTTP_AUTHORIZATION"] = ' . var_export($tokenEnv['HTTP_AUTHORIZATION'], true) . ';';
+expectRejected('write token cannot publish', $installDir, $setHeader . $scopeCall('POST', '/api/pages/1/publish'), "needs the 'publish' scope");
+expectRejected('token cannot reach account endpoints', $installDir, $setHeader . $scopeCall('POST', '/api/auth/password'), 'Not available to API tokens');
+expectRejected('write token can edit', $installDir, $setHeader . $scopeCall('POST', '/api/pages'), 'allowed');
+unset($_SERVER['HTTP_AUTHORIZATION']);
+
+expectRejected('editor cannot make admin token', $installDir, 'ApiTokens::create(Auth::createUser("ed-tok", "ed-tok-pass1"), "x", ["admin"], null);', 'Only admins');
+expectRejected('token needs a scope', $installDir, 'ApiTokens::create(["id" => ' . $tfUser['id'] . ', "role" => "editor"], "x", [], null);', 'Choose at least one scope');
+ApiTokens::revoke((int) $made['token']['id']);
+expect('revoked token is refused', ApiTokens::authenticate($made['secret']), null);
+$withTok = ApiTokens::create($tfUser, 'again', ['read'], null);
+Auth::resetPassword((int) $tfAdmin['id'], (int) $tfUser['id'], 'tf-pass-456');
+expect('admin password reset revokes tokens', ApiTokens::authenticate($withTok['secret']), null);
+
+$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+foreach (['/api/auth/2fa/setup', '/api/auth/2fa/enable', '/api/auth/2fa/disable', '/api/auth/2fa/recovery'] as $route) {
+    $chunk = substr($apiSource, (int) strpos($apiSource, "'{$route}'"), 160);
+    expectContains("2fa route {$route} checks csrf", $chunk, 'Auth::verifyCsrf();');
+}
+expectContains('token routes enforce scope', $apiSource, 'Auth::enforceScope($method, $uri);');
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$_SESSION = [];
+Database::pdo()->exec('DELETE FROM login_attempts');
+
 $hidden = PageRepository::create([
     'title' => 'Hidden',
     'slug' => 'hidden',
@@ -1506,6 +1625,23 @@ if ($imgSupport['gd']) {
     $smallHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $smallTpl]);
     expect('small image has no srcset variants', str_contains($smallHtml, '-480w'), false);
     expect('small image still published', is_file(MediaStore::publishedAbs($smallMedia['storage_key'])), true);
+
+    // Focal point and art-direction crops.
+    $ms = new MediaStore();
+    $upd = $ms->update((int) $bigMedia['id'], [
+        'focal' => ['x' => 30, 'y' => 120],
+        'crops' => ['sm' => ['x' => 10, 'y' => 0, 'w' => 50, 'h' => 100], 'xx' => ['x' => 0, 'y' => 0, 'w' => 50, 'h' => 50], 'md' => ['x' => 0, 'y' => 0, 'w' => 1, 'h' => 1]],
+    ]);
+    expect('focal clamped', $upd['focal'], ['x' => 30.0, 'y' => 100.0]);
+    expect('crops keep valid breakpoints only', array_keys($upd['crops']), ['sm']);
+    $focalHtml = (new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]);
+    expectContains('img gets object-position', $focalHtml, 'style="object-position:30% 100%"');
+    expect('focal not applied to own-srcset duplicate twice', substr_count($focalHtml, 'object-position'), 3);
+    $cropKey = $bigStem . '-crop-sm.jpg';
+    expect('crop file written at crop size', [@getimagesize(MediaStore::publishedAbs($cropKey))[0] ?? 0, @getimagesize(MediaStore::publishedAbs($cropKey))[1] ?? 0], [1200, 1200]);
+    expectContains('crop source with media query', $focalHtml, '<source media="(max-width: 640px)" srcset="');
+    $cleared = $ms->update((int) $bigMedia['id'], ['focal' => null, 'crops' => null]);
+    expect('focal and crops cleared', [$cleared['focal'], $cleared['crops']], [null, []]);
 
     (new MediaStore())->delete((int) $bigMedia['id']);
     expect('delete removes variants', ImageOptimizer::derivedFiles($bigKey), []);
@@ -3240,6 +3376,41 @@ try {
     $threwAction = true;
 }
 expect('plugin audit rejects odd action', $threwAction, true);
+
+// Activity log
+$api3->audit('synced', 'feed.json', ['label' => 'Synced the feed', 'changes' => ['items' => [3, 5]]]);
+$act = $api3->activity(['source' => 'apithree']);
+expect('activity filters by plugin source', array_column($act['entries'], 'action'), ['apithree.synced', 'apithree.exported']);
+expect('activity newest first', $act['entries'][0]['action'], 'apithree.synced');
+expect('activity keeps plugin details', $act['entries'][0]['details']['label'] ?? null, 'Synced the feed');
+expect('activity category for plugin', $act['entries'][0]['category'], 'plugins');
+expect('plugin activity hides ip', array_key_exists('ip', $act['entries'][0]), false);
+$threwActCap = false;
+try {
+    PluginApi::forPlugin(['id' => 'noact', 'version' => '1', 'capabilities' => []], $installDir)->activity();
+} catch (PluginException $e) {
+    $threwActCap = true;
+}
+expect('activity needs site.read', $threwActCap, true);
+Auth::audit(1, 'save_page', 'about', ['changes' => ['title' => ['A', 'B']]]);
+Auth::audit(1, 'publish', 'about.html');
+$byCat = ActivityLog::query(['category' => 'publishing']);
+expect('activity filters by category', array_unique(array_column($byCat['entries'], 'category')), ['publishing']);
+$byQ = ActivityLog::query(['q' => 'about']);
+expect('activity text search covers target', $byQ['total'] >= 2, true);
+$byDetails = ActivityLog::query(['q' => '"title"']);
+expect('activity text search covers details', $byDetails['entries'][0]['action'] ?? null, 'save_page');
+expect('activity records username', ActivityLog::query(['user_id' => 1, 'action' => 'save_page'])['entries'][0]['username'] !== null, true);
+expect('activity pages', count(ActivityLog::query(['limit' => 2])['entries']), 2);
+expect('activity date filter excludes the future', ActivityLog::query(['from' => '2999-01-01'])['total'], 0);
+expect('activity facets list categories', isset(ActivityLog::facets()['categories']['pages']), true);
+expect('activity legacy row categorised', ActivityLog::categoryFor('core', 'rollback'), 'publishing');
+expect('activity unknown action is other', ActivityLog::categoryFor('core', 'mystery'), 'other');
+expect('review actions categorised', ActivityLog::categoryFor('core', 'approve_page'), 'publishing');
+expect('2fa actions categorised', ActivityLog::categoryFor('core', 'enable_2fa'), 'users');
+expect('token actions categorised', ActivityLog::categoryFor('core', 'create_api_token'), 'users');
+Database::pdo()->exec("INSERT INTO audit_log (user_id, action, created_at) VALUES (NULL, 'ancient', datetime('now', '-400 days'))");
+expect('activity prune removes old rows', ActivityLog::prune(365) >= 1, true);
 $_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';
 unset($_SERVER['REQUEST_URI']);
 expect('studioUrl', $api3->studioUrl('api/plugin/apithree/export'), '/sneeze/api/plugin/apithree/export');
@@ -3564,6 +3735,20 @@ PageRepository::archive((int) $archivedLink['id']);
 $archivedIssues = (new LinkChecker())->checkHtml('<a href="/linkcheck-archived.html">x</a>', 'index');
 expect('link check archived page', array_column($archivedIssues, 'type'), [LinkChecker::ARCHIVED_PAGE]);
 expect('link check page result', $linkCheck->checkPage((int) $linkPage['id'])['slug'], $linkPage['slug']);
+
+// Accessibility check
+$a11y = new AccessibilityChecker();
+$a11yIssues = $a11y->checkHtml('<html><body><h1>A</h1><h3>Skip</h3><img src="a.png"><img src="b.png" alt="">'
+    . '<a href="/x"></a><a href="/y">click here</a><button></button><input name="q">'
+    . '<label for="e">E</label><input id="e" name="e"><p style="color:#999;background-color:#fff">low</p>'
+    . '<p style="color:#000;background-color:#fff">fine</p></body></html>');
+expect('a11y issue types', array_column($a11yIssues, 'type'), [
+    AccessibilityChecker::MISSING_LANG, AccessibilityChecker::SKIPPED_HEADING, AccessibilityChecker::MISSING_ALT,
+    AccessibilityChecker::EMPTY_LINK, AccessibilityChecker::VAGUE_LINK, AccessibilityChecker::EMPTY_BUTTON,
+    AccessibilityChecker::UNLABELLED_FIELD, AccessibilityChecker::LOW_CONTRAST,
+]);
+expect('a11y clean html', $a11y->checkHtml('<html lang="en"><body><h1>A</h1><h2>B</h2><img src="a" alt="x"></body></html>'), []);
+expect('a11y page result', $a11y->checkPage((int) $linkPage['id'])['slug'], $linkPage['slug']);
 
 // Scheduled publish / unpublish
 $schedPage = PageRepository::create(['title' => 'Sched', 'slug' => 'sched-test', 'template_id' => (int) $home['template_id']]);
@@ -3997,6 +4182,265 @@ foreach ([$gPageA, $gPageB] as $gPage) {
 GlobalSections::delete($gSection['id']);
 expect('unused section deleted', GlobalSections::all(), []);
 
+// Spark/Tissue API additions: secrets, outbound http, page fields, block.data
+$sparkDir = $installDir . '/spark-plugin';
+mkdir($sparkDir, 0755, true);
+$sparkManifest = [
+    'id' => 'spark', 'name' => 'Spark', 'version' => '1', 'capabilities' => ['site.read', 'site.write', 'studio', 'http'],
+    'http_hosts' => ['api.example.com', '*.llm.test'],
+    'settings' => [['key' => 'api_key', 'label' => 'API key', 'type' => 'secret'], ['key' => 'model', 'label' => 'Model', 'type' => 'text']],
+];
+$sparkApi = PluginApi::forPlugin($sparkManifest, $sparkDir);
+$sparkApi->setOption('api_key', 'sk-test-123');
+$rawKey = (string) json_decode((string) Database::pdo()->query("SELECT value_json FROM plugin_options WHERE plugin_id = 'spark' AND option_key = 'api_key'")->fetchColumn(), true);
+expect('secret setting stored encrypted', str_starts_with($rawKey, 'v1:') && !str_contains($rawKey, 'sk-test-123'), true);
+expect('secret setting read as plain text', $sparkApi->option('api_key'), 'sk-test-123');
+expect('options() decrypts secret setting', $sparkApi->options()['api_key'], 'sk-test-123');
+$sparkApi->setOption('model', 'plain');
+expect('non-secret setting stays plain', $sparkApi->option('model'), 'plain');
+$sparkApi->setSecret('token', 'tok-abc');
+expect('secret roundtrip', $sparkApi->secret('token'), 'tok-abc');
+expect('secret() unset is null', $sparkApi->secret('missing'), null);
+$rawToken = (string) Database::pdo()->query("SELECT value_json FROM plugin_options WHERE plugin_id = 'spark' AND option_key = 'token'")->fetchColumn();
+expect('setSecret does not store plain text', str_contains($rawToken, 'tok-abc'), false);
+$sparkApi->setSecret('token', null);
+expect('setSecret null deletes', $sparkApi->secret('token'), null);
+Database::pdo()->prepare("INSERT INTO plugin_options (plugin_id, option_key, value_json) VALUES ('spark', 'legacy', ?)")->execute([json_encode('plain-legacy')]);
+expect('secret() reads legacy plain value', $sparkApi->secret('legacy'), 'plain-legacy');
+
+$httpSeen = [];
+PluginHttp::$handler = static function (array $req) use (&$httpSeen): array {
+    $httpSeen = $req;
+    return ['status' => 200, 'headers' => ['content-type' => 'application/json'], 'body' => '{"ok":true}'];
+};
+$httpRes = $sparkApi->http('post', 'https://api.example.com/v1/messages', ['json' => ['q' => 1], 'headers' => ['Authorization' => 'Bearer x']]);
+expect('http returns status', $httpRes['status'], 200);
+expect('http decodes json', $httpRes['json'], ['ok' => true]);
+expect('http sends json body', $httpSeen['body'], '{"q":1}');
+expect('http sets content type', $httpSeen['headers']['Content-Type'], 'application/json');
+expect('http upcases method', $httpSeen['method'], 'POST');
+expect('http wildcard host allowed', $sparkApi->http('GET', 'https://eu.llm.test/x')['status'], 200);
+foreach ([
+    'unlisted host' => 'https://evil.example.org/x',
+    'plain http' => 'http://api.example.com/x',
+    'credentials in url' => 'https://u:p@api.example.com/x',
+    'bare wildcard parent' => 'https://llm.test/x',
+] as $label => $badUrl) {
+    try {
+        $sparkApi->http('GET', $badUrl);
+        expect('http rejects ' . $label, false, true);
+    } catch (PluginException $e) {
+        expect('http rejects ' . $label, true, true);
+    }
+}
+try {
+    PluginApi::forPlugin(['id' => 'nohttp', 'version' => '1', 'capabilities' => ['site.read']], $sparkDir)->http('GET', 'https://api.example.com/');
+    expect('http needs capability', false, true);
+} catch (PluginException $e) {
+    expectContains('http needs capability', $e->getMessage(), 'missing capability http');
+}
+$chunks = [];
+PluginHttp::$handler = static function (array $req): array {
+    ($req['on_chunk'])('data: a');
+    ($req['on_chunk'])('data: b');
+    return ['status' => 200, 'headers' => [], 'body' => ''];
+};
+$sparkApi->http('POST', 'https://api.example.com/stream', ['on_chunk' => static function (string $c) use (&$chunks): void { $chunks[] = $c; }]);
+expect('http streams chunks', $chunks, ['data: a', 'data: b']);
+PluginHttp::$handler = null;
+try {
+    PluginHttp::request(['localhost.example.com'], 'GET', 'https://127.0.0.1/');
+    expect('http refuses unlisted ip host', false, true);
+} catch (PluginException $e) {
+    expect('http refuses unlisted ip host', true, true);
+}
+expect('http host match is exact', PluginHttp::hostAllowed('api.example.com.evil.test', ['api.example.com']), false);
+expect('http wildcard needs subdomain', PluginHttp::hostAllowed('llm.test', ['*.llm.test']), false);
+expect('http wildcard matches subdomain', PluginHttp::hostAllowed('a.b.llm.test', ['*.llm.test']), true);
+
+$httpFixture = $installDir . '/manifest-fixtures/http-plugin';
+mkdir($httpFixture, 0755, true);
+file_put_contents($httpFixture . '/Plugin.php', "<?php\nclass HttpPlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+$httpJson = ['id' => 'http-plugin', 'name' => 'H', 'version' => '1', 'description' => '', 'api' => 5, 'entry' => 'Plugin.php', 'class' => 'HttpPlugin', 'capabilities' => ['http']];
+file_put_contents($httpFixture . '/plugin.json', json_encode($httpJson));
+try {
+    PluginManifest::parse($httpFixture);
+    expect('manifest http needs hosts', false, true);
+} catch (PluginException $e) {
+    expectContains('manifest http needs hosts', $e->getMessage(), 'http_hosts');
+}
+file_put_contents($httpFixture . '/plugin.json', json_encode($httpJson + ['http_hosts' => ['API.Example.com', '*.llm.test']]));
+expect('manifest parses http hosts', PluginManifest::parse($httpFixture)['http_hosts'], ['api.example.com', '*.llm.test']);
+file_put_contents($httpFixture . '/plugin.json', json_encode($httpJson + ['http_hosts' => ['*']]));
+try {
+    PluginManifest::parse($httpFixture);
+    expect('manifest rejects bare wildcard host', false, true);
+} catch (PluginException $e) {
+    expect('manifest rejects bare wildcard host', true, true);
+}
+
+// Page fields (Tissue)
+$metaPage = PageRepository::create(['title' => 'Meta page', 'slug' => 'meta-page', 'template_id' => (int) $home['template_id']]);
+$metaId = (int) $metaPage['id'];
+$sparkApi->pageField(['key' => 'author', 'label' => 'Author']);
+$sparkApi->pageField(['key' => 'level', 'label' => 'Level', 'type' => 'select', 'options' => ['a', 'b']]);
+$sparkApi->pageField(['key' => 'featured', 'label' => 'Featured', 'type' => 'checkbox']);
+expect('contributions list page fields', array_column($sparkApi->contributions()['page_fields'], 'key'), ['author', 'level', 'featured']);
+try {
+    $sparkApi->pageField(['key' => 'Bad Key', 'label' => 'x']);
+    expect('page field rejects bad key', false, true);
+} catch (PluginException $e) {
+    expect('page field rejects bad key', true, true);
+}
+$metaSaved = PageRepository::update($metaId, ['meta' => ['spark' => ['author' => 'Ada', 'level' => 'zzz', 'featured' => true, 'undeclared' => 'x'], 'other' => ['author' => 'no']]]);
+expect('page meta saved from studio', $metaSaved['meta']['spark']['author'] ?? null, 'Ada');
+expect('page meta select rejects unknown option', isset($metaSaved['meta']['spark']['level']), false);
+expect('page meta checkbox saved', $metaSaved['meta']['spark']['featured'] ?? null, true);
+expect('page meta ignores undeclared key', isset($metaSaved['meta']['spark']['undeclared']), false);
+expect('page meta ignores other plugin', isset($metaSaved['meta']['other']), false);
+expect('pageMeta reads own values', $sparkApi->pageMeta($metaId), ['author' => 'Ada', 'featured' => true]);
+$sparkApi->setPageMeta($metaId, 'rank', 5);
+expect('setPageMeta writes any key', $sparkApi->pageMeta($metaId)['rank'], 5);
+expect('pages() carries meta', array_column($sparkApi->pages(), 'meta', 'id')[$metaId]['author'], 'Ada');
+$sparkApi->setPageMeta($metaId, 'rank', null);
+expect('setPageMeta null deletes', isset($sparkApi->pageMeta($metaId)['rank']), false);
+PageRepository::update($metaId, ['title' => 'Meta page 2']);
+expect('page meta survives update without meta', $sparkApi->pageMeta($metaId)['author'], 'Ada');
+expectContains('page meta reaches templates', json_encode((new ReflectionMethod(Compiler::class, 'siteContext'))->invoke(new Compiler(), PageRepository::get($metaId)))   ?: '', '"author":"Ada"');
+try {
+    $sparkApi->fieldAction(['id' => 'improve', 'label' => 'Improve', 'types' => ['text', 'textarea']]);
+    expect('fieldAction registers', $sparkApi->contributions()['field_actions'][0]['types'], ['text', 'textarea']);
+} catch (PluginException $e) {
+    expect('fieldAction registers', $e->getMessage(), '');
+}
+PageRepository::delete($metaId);
+expect('page meta removed with page', (int) Database::pdo()->query('SELECT COUNT(*) FROM page_meta WHERE page_id = ' . $metaId)->fetchColumn(), 0);
+PageMeta::reset();
+
+// block.data (Tissue dynamic blocks)
+$dynType = BlockTypeRepository::save([
+    'name' => 'Dyn',
+    'slug' => 'dyn-block',
+    'schema' => ['fields' => [['name' => 'text', 'type' => 'text']]],
+    'html' => '<p class="dyn">{{text}} / {{extra}}</p>',
+]);
+$dynPage = PageRepository::create(['title' => 'Dyn page', 'slug' => 'dyn-page', 'template_id' => (int) $home['template_id']]);
+PageRepository::update((int) $dynPage['id'], ['blocks' => [
+    ['block_type_id' => (int) $dynType['id'], 'slot' => 'content', 'data' => ['text' => 'hello'], 'children' => []],
+]]);
+$dynSeen = [];
+PluginHooks::listen(PluginHooks::BLOCK_DATA, static function (array $data, array $context) use (&$dynSeen): array {
+    if (($context['block']['slug'] ?? '') === 'dyn-block') {
+        $dynSeen = $context;
+        $data['extra'] = 'computed for ' . ($context['page']['slug'] ?? '?');
+    }
+    return $data;
+}, 10, 'block-data-test', 'filter');
+$dynHtml = (new Compiler())->compilePage((int) $dynPage['id'], false);
+expectContains('block.data adds keys for the template', $dynHtml, 'hello / computed for dyn-page');
+expect('block.data context has block slug', $dynSeen['block']['slug'] ?? null, 'dyn-block');
+expect('block.data context has preview flag', $dynSeen['preview'] ?? null, false);
+PluginHooks::forget('block-data-test');
+expect('block.data listener removed', str_contains((new Compiler())->compilePage((int) $dynPage['id'], false), 'computed for'), false);
+expect('block.data in hook catalog', in_array('block.data', array_column(PluginHooks::catalog(), 'name'), true), true);
+PageRepository::delete((int) $dynPage['id']);
+BlockTypeRepository::delete((int) $dynType['id']);
+
+
+// Collaboration: comments, review before publishing, presence
+$collabPage = PageRepository::create(['title' => 'Collab page', 'template_id' => $reviewTemplate]);
+$collabId = (int) $collabPage['id'];
+$collabBlocks = PageRepository::saveTree($collabId, [['block_type_id' => $typeId, 'data' => [], 'children' => []]]);
+$collabBlock = (int) $collabBlocks[0]['id'];
+$adminId = (int) $pwAdmin['id'];
+$editorId = (int) $pwEditor['id'];
+$commentEvents = [];
+PluginHooks::listen(PluginHooks::COMMENT_CREATED, static function (array $context) use (&$commentEvents): void {
+    $commentEvents[] = $context;
+}, 10, 'collab-test', 'action');
+$pageNote = Collaboration::addComment($collabId, $editorId, '  Check the headline  ');
+expect('comment body is trimmed', $pageNote['body'], 'Check the headline');
+expect('page comment has no block', $pageNote['block_id'], null);
+$blockNote = Collaboration::addComment($collabId, $adminId, 'Wrong image', $collabBlock);
+expect('block comment keeps block', $blockNote['block_id'], $collabBlock);
+expect('block comment labelled with block type', $blockNote['block_label'] !== '', true);
+expect('block comment knows its block exists', $blockNote['block_exists'], true);
+$reply = Collaboration::addComment($collabId, $editorId, 'Fixed', null, $blockNote['id']);
+$reply2 = Collaboration::addComment($collabId, $adminId, 'Thanks', null, $reply['id']);
+expect('reply inherits block', $reply['block_id'], $collabBlock);
+expect('reply to a reply stays one level deep', $reply2['parent_id'], $blockNote['id']);
+expect('comment.created fired for each', count($commentEvents), 4);
+$threads = Collaboration::comments($collabId);
+expect('two threads', count($threads), 2);
+expect('replies nest under thread', count($threads[1]['replies']), 2);
+expect('open count counts threads', Collaboration::openCount($collabId), 2);
+Collaboration::resolveComment($blockNote['id'], $adminId, true);
+expect('resolved thread leaves open count', Collaboration::openCount($collabId), 1);
+expect('open-only listing hides resolved', count(Collaboration::comments($collabId, false)), 1);
+Collaboration::resolveComment($blockNote['id'], $adminId, false);
+expect('reopened thread counts again', Collaboration::openCount($collabId), 2);
+expectRejected('empty comment refused', $installDir, 'Collaboration::addComment(' . $collabId . ', 1, "   ");', 'Write a comment');
+expectRejected('comment on foreign block refused', $installDir, 'Collaboration::addComment(' . $collabId . ', 1, "x", 99999);', 'not on this page');
+expectRejected('only the author edits', $installDir, 'Collaboration::editComment(' . $pageNote['id'] . ', ["id" => 999, "role" => "admin"], "x");', 'Only the author');
+expect('author edits', Collaboration::editComment($pageNote['id'], ['id' => $editorId, 'role' => 'editor'], 'Check the title')['body'], 'Check the title');
+PageRepository::saveTree($collabId, []);
+expect('comment outlives its removed block', Collaboration::comments($collabId)[1]['block_exists'], false);
+$apiComments = PluginApi::forPlugin(['id' => 'collabread', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
+expect('plugin api reads comments', count($apiComments->comments($collabId)), 2);
+
+// Review gate
+Config::set('review_mode', 'off');
+Collaboration::assertCanPublish($collabId, $editorId);
+expect('review off lets editors publish', true, true);
+Config::set('review_mode', 'editors');
+$gateError = static function (callable $fn): string {
+    try {
+        $fn();
+    } catch (InvalidArgumentException $e) {
+        return $e->getMessage();
+    }
+    return '';
+};
+expectContains('editor blocked before review', $gateError(static fn () => Collaboration::assertCanPublish($collabId, $editorId)), 'approval');
+Collaboration::assertCanPublish($collabId, $adminId);
+expect('admin publishes without review', true, true);
+$requested = Collaboration::requestReview($collabId, $editorId, 'Ready?');
+expect('request is open', $requested['state'], 'requested');
+expectContains('request alone does not unlock', $gateError(static fn () => Collaboration::assertCanPublish($collabId, $editorId)), 'approval');
+expect('editor cannot publish yet', Collaboration::reviewStatus($collabId, ['id' => $editorId, 'role' => 'editor'])['can_publish'], false);
+expect('admin sees pending queue', array_column(Collaboration::pendingReviews(), 'page_id'), [$collabId]);
+$sentBack = Collaboration::decide($collabId, $adminId, false, 'Fix the title');
+expect('sent back', $sentBack['state'], 'changes_requested');
+expect('queue empty after decision', Collaboration::pendingReviews(), []);
+Collaboration::requestReview($collabId, $editorId);
+$approved = Collaboration::decide($collabId, $adminId, true);
+expect('approved', $approved['state'], 'approved');
+Collaboration::assertCanPublish($collabId, $editorId);
+expect('approval unlocks the editor', Collaboration::reviewStatus($collabId, ['id' => $editorId, 'role' => 'editor'])['can_publish'], true);
+Collaboration::assertApproved($collabId);
+PageRepository::update($collabId, ['title' => 'Collab page changed']);
+expectContains('edit after approval needs a new review', $gateError(static fn () => Collaboration::assertCanPublish($collabId, $editorId)), 'changed after');
+expectContains('scheduler waits for approval', $gateError(static fn () => Collaboration::assertApproved($collabId)), 'changed after');
+Collaboration::decide($collabId, $adminId, true);
+Collaboration::assertCanPublish($collabId, $editorId);
+expect('admin can approve a draft nobody asked about', true, true);
+expect('plugin api reads review', $apiComments->review($collabId)['approved'], true);
+Collaboration::requestReview($collabId, $editorId);
+Collaboration::cancelReview($collabId, ['id' => $editorId, 'role' => 'editor']);
+expect('withdrawn request leaves queue', Collaboration::pendingReviews(), []);
+Config::set('review_mode', 'off');
+
+// Presence
+$beatA = Collaboration::heartbeat($collabId, $editorId);
+expect('alone on the page', $beatA['editors'], []);
+$beatB = Collaboration::heartbeat($collabId, $adminId);
+expect('second user sees the first', array_column($beatB['editors'], 'username'), ['pw-editor']);
+expect('first user sees the second', array_column(Collaboration::editors($collabId, $editorId), 'username'), ['pw-admin']);
+Database::pdo()->prepare('UPDATE page_presence SET last_seen = ? WHERE user_id = ?')->execute([gmdate('Y-m-d H:i:s', time() - 120), $editorId]);
+expect('stale presence expires', Collaboration::editors($collabId, $adminId), []);
+Collaboration::leave($collabId, $adminId);
+expect('leaving removes presence', Collaboration::editors($collabId, $editorId), []);
+expect('plugin hook catalog lists collaboration hooks', array_intersect(['comment.created', 'comment.resolved', 'review.requested', 'review.decided'], PluginHooks::names()), ['comment.created', 'comment.resolved', 'review.requested', 'review.decided']);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

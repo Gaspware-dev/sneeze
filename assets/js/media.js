@@ -65,7 +65,8 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     loadToken: 0,
   };
   const pickState = { resolve: null, items: [], total: 0, q: '', type: '', folder: 'all', token: 0 };
-  const detail = { item: null, usedOn: null, token: 0, list: [] };
+  const detail = { item: null, usedOn: null, token: 0, list: [], focal: null, crops: {} };
+  const CROP_RATIOS = [['', 'Same as image'], ['1/1', 'Square 1:1'], ['4/5', 'Portrait 4:5'], ['3/4', 'Portrait 3:4'], ['16/9', 'Wide 16:9'], ['4/3', 'Landscape 4:3']];
   let bound = false;
 
   // ---- Library data ---------------------------------------------------------------------
@@ -421,6 +422,13 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     $('media-detail-title').value = item.title || '';
     $('media-detail-alt').value = item.alt || '';
     $('media-detail-alt-field').classList.toggle('hidden', item.type !== 'image');
+    detail.focal = item.focal || null;
+    detail.crops = JSON.parse(JSON.stringify(item.crops || {}));
+    $('media-detail-focus-field').classList.toggle('hidden', item.type !== 'image');
+    for (const select of document.querySelectorAll('#media-detail-focus-field select[data-crop]')) {
+      select.innerHTML = CROP_RATIOS.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+      select.value = cropRatioOf(item, detail.crops[select.dataset.crop]);
+    }
     $('media-detail-caption').value = item.caption || '';
     fillSelect($('media-detail-folder'), item.folder_id ?? 'none', { none: true });
     $('media-detail-tags').value = (item.tags || []).join(', ');
@@ -444,7 +452,8 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     const url = `${item.url}`;
     box.className = `media-detail__preview media-detail__preview--${item.type}`;
     if (item.type === 'image') {
-      box.innerHTML = `<img src="${esc(url)}" alt="${esc(item.alt)}">`;
+      box.innerHTML = `<div class="media-focus__stage"><img src="${esc(url)}" alt="${esc(item.alt)}"><span class="media-focus__crop" data-crop-box="md" hidden></span><span class="media-focus__crop" data-crop-box="sm" hidden></span><span class="media-focus__dot" hidden></span></div>`;
+      drawFocus();
     } else if (item.type === 'video') {
       box.innerHTML = `<video controls preload="metadata" src="${esc(url)}"></video>`;
     } else if (item.type === 'audio') {
@@ -482,6 +491,74 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     if (next) openDetail(next, detail.list);
   }
 
+  function cropRatioOf(item, box) {
+    if (!box || !item.width || !item.height) return '';
+    const ratio = (box.w * item.width) / (box.h * item.height);
+    for (const [value] of CROP_RATIOS) {
+      if (!value) continue;
+      const [a, b] = value.split('/').map(Number);
+      if (Math.abs(a / b - ratio) < 0.02) return value;
+    }
+    return '';
+  }
+
+  // Largest box of the ratio that fits the image, centred on the focal point (or the middle).
+  function cropBox(item, ratio) {
+    if (!ratio || !item.width || !item.height) return null;
+    const [a, b] = ratio.split('/').map(Number);
+    const target = a / b;
+    const current = item.width / item.height;
+    let w = 100;
+    let h = 100;
+    if (target > current) h = (100 * current) / target;
+    else w = (100 * target) / current;
+    const fx = detail.focal ? detail.focal.x : 50;
+    const fy = detail.focal ? detail.focal.y : 50;
+    const x = Math.max(0, Math.min(100 - w, fx - w / 2));
+    const y = Math.max(0, Math.min(100 - h, fy - h / 2));
+    return { x: +x.toFixed(2), y: +y.toFixed(2), w: +w.toFixed(2), h: +h.toFixed(2) };
+  }
+
+  function recomputeCrops() {
+    const item = detail.item;
+    if (!item) return;
+    detail.crops = {};
+    for (const select of document.querySelectorAll('#media-detail-focus-field select[data-crop]')) {
+      const box = cropBox(item, select.value);
+      if (box) detail.crops[select.dataset.crop] = box;
+    }
+  }
+
+  function drawFocus() {
+    const stage = $('media-detail-preview').querySelector('.media-focus__stage');
+    if (!stage) return;
+    const dot = stage.querySelector('.media-focus__dot');
+    dot.hidden = !detail.focal;
+    if (detail.focal) {
+      dot.style.left = `${detail.focal.x}%`;
+      dot.style.top = `${detail.focal.y}%`;
+    }
+    for (const el of stage.querySelectorAll('[data-crop-box]')) {
+      const box = detail.crops[el.dataset.cropBox];
+      el.hidden = !box;
+      if (box) Object.assign(el.style, { left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` });
+    }
+    $('media-detail-focal-label').textContent = detail.focal
+      ? `Focal point ${Math.round(detail.focal.x)}% across, ${Math.round(detail.focal.y)}% down`
+      : 'No focal point';
+  }
+
+  function setFocal(event) {
+    const img = event.target.closest('.media-focus__stage img');
+    if (!img) return;
+    const rect = img.getBoundingClientRect();
+    const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
+    detail.focal = { x: +x.toFixed(2), y: +y.toFixed(2) };
+    recomputeCrops();
+    drawFocus();
+  }
+
   async function saveDetail(event) {
     event.preventDefault();
     const item = detail.item;
@@ -499,6 +576,7 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
           caption: $('media-detail-caption').value,
           folder_id: folder === 'none' ? null : Number(folder),
           tags: splitTags($('media-detail-tags').value),
+          ...(item.type === 'image' ? { focal: detail.focal, crops: detail.crops } : {}),
         }),
       });
       replaceInLists(data.item);
@@ -852,6 +930,18 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     });
 
     $('media-detail-form').addEventListener('submit', saveDetail);
+    $('media-detail-preview').addEventListener('click', setFocal);
+    $('media-detail-focal-clear').addEventListener('click', () => {
+      detail.focal = null;
+      recomputeCrops();
+      drawFocus();
+    });
+    for (const select of document.querySelectorAll('#media-detail-focus-field select[data-crop]')) {
+      select.addEventListener('change', () => {
+        recomputeCrops();
+        drawFocus();
+      });
+    }
     $('media-replace').addEventListener('change', replaceFile);
     $('btn-media-copy').addEventListener('click', copyPath);
     $('btn-media-delete').addEventListener('click', deleteDetail);

@@ -117,6 +117,36 @@ class PluginClient
                 'signature' => '(files: File[] | FileList, options?: { folderId?: number, tags?: string[] }): Promise<object[]>',
             ],
             [
+                'name' => 'sneeze.studio.getSelection',
+                'summary' => 'The Write field the person last edited and what is selected in it: {blockId, field, type, start, end, text, value}, or null when no field of the open block was touched. Selection offsets count plain text. Use it to send the selected text to an AI service.',
+                'signature' => '(): { blockId: number | string, field: string, type: string, start: number, end: number, text: string, value: string } | null',
+            ],
+            [
+                'name' => 'sneeze.studio.replaceSelection',
+                'summary' => 'Replace the selected text of that field, or the whole field value when nothing is selected, and mark the draft unsaved. Works for text, textarea and rich text fields. Pushes an undo checkpoint unless options.checkpoint is false. Returns false when there is no active field.',
+                'signature' => '(text: string, options?: { checkpoint?: boolean }): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.setField',
+                'summary' => 'Set one field of one block by name, for example the alt text field next to an image. Same as patchBlockData(blockId, {[key]: value}). Pushes an undo checkpoint unless options.checkpoint is false.',
+                'signature' => '(blockId: number | string, key: string, value: any, options?: { checkpoint?: boolean }): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.onFieldAction',
+                'summary' => 'Register the handler for a fieldAction() button of this plugin. The handler gets {blockId, blockType, field: {name, label, type}, value, selection, page: {id, title, slug}} and may be async. Return a string to replace the selection (or the whole field when nothing is selected). The button is disabled while the handler runs, and a thrown error shows as a toast. Returns an unregister function.',
+                'signature' => '(id: string, handler: (context: object) => string | void | Promise<string | void>): () => void',
+            ],
+            [
+                'name' => 'sneeze.studio.getPageField',
+                'summary' => 'Value of a page field this plugin declared with pageField() on the open page, or undefined.',
+                'signature' => '(key: string): any',
+            ],
+            [
+                'name' => 'sneeze.studio.setPageField',
+                'summary' => 'Set a page field of this plugin on the open page and mark the draft unsaved. The value is saved with the page.',
+                'signature' => '(key: string, value: any): boolean',
+            ],
+            [
                 'name' => 'sneeze.studio.on',
                 'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode). Returns an unsubscribe function.',
                 'signature' => '(event: "page" | "selection" | "saved" | "mode", fn: (payload: any) => void): () => void',

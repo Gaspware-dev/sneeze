@@ -460,13 +460,13 @@ class SiteBackup
     private static function recordAudit(array $manifest, string $safetyName): void
     {
         $made = (string) ($manifest['created_at'] ?? 'unknown date');
-        Database::pdo()->prepare(
-            'INSERT INTO audit_log (user_id, action, target_path, ip) VALUES (NULL, ?, ?, ?)'
-        )->execute([
+        // The restored database may predate the activity-log columns.
+        ActivityLog::ensureColumns(Database::pdo());
+        ActivityLog::record(
+            0,
             'restore_site_backup',
-            'backup from ' . substr($made, 0, 40) . '; safety backup ' . $safetyName,
-            $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0',
-        ]);
+            'backup from ' . substr($made, 0, 40) . '; safety backup ' . $safetyName
+        );
     }
 
     private static function schemaVersion(PDO $pdo): int

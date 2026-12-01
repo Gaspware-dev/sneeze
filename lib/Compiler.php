@@ -12,6 +12,9 @@ class Compiler
     /** @var list<string> Preset header/footer JS used by the page being compiled. */
     private array $chromeJs = [];
 
+    /** @var array<string, mixed> Page being compiled, passed to the block.data hook. */
+    private array $currentPage = [];
+
     public function __construct(?Interpolator $interpolator = null)
     {
         $this->interpolator = $interpolator ?? new Interpolator();
@@ -48,6 +51,9 @@ class Compiler
     private function compilePageNow(int $pageId, bool $preview = false, ?array $draft = null): string
     {
         $page = PageRepository::get($pageId, $draft === null || !isset($draft['blocks']));
+        if (!isset($page['meta'])) {
+            $page['meta'] = PageMeta::forPage($pageId);
+        }
         if ($draft) {
             foreach ([
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
@@ -425,6 +431,7 @@ class Compiler
                 'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
                 'noindex' => $noindex,
                 'robots' => $noindex ? 'noindex' : '',
+                'meta' => is_array($page['meta'] ?? null) ? $page['meta'] : [],
                 'alternates' => $multilingual && !empty($page['id']) ? Languages::alternates($page) : [],
             ],
             'lang' => [
@@ -534,6 +541,27 @@ class Compiler
         return $html;
     }
 
+    /**
+     * Let plugins compute or change the data a block renders with (the block.data hook).
+     *
+     * @param array<string, mixed> $data
+     * @param array<string, mixed> $type
+     * @return array<string, mixed>
+     */
+    private function filterBlockData(array $data, array $type, int|string $blockId, string $slot, bool $preview): array
+    {
+        $next = PluginHooks::filter(PluginHooks::BLOCK_DATA, $data, [
+            'preview' => $preview,
+            'page' => $this->currentPage,
+            'block' => [
+                'id' => $blockId,
+                'slug' => (string) ($type['slug'] ?? ''),
+                'slot' => $slot,
+            ],
+        ]);
+        return is_array($next) ? $next : $data;
+    }
+
     private function dropzoneHtml(int|string $parentId, string $slot, int $index, string $label): string
     {
         $labelAttr = $label !== '' ? htmlspecialchars($label, ENT_QUOTES, 'UTF-8') : 'Drop here';
@@ -578,6 +606,7 @@ class Compiler
             $variants
         ));
         $data = $this->prepareData($type, $data, $preview);
+        $data = $this->filterBlockData($data, $type, $blockId, $slot, $preview);
         $data['_slots'] = $slots;
 
         $templateHtml = $this->promoteHtmlFields((string) ($type['html'] ?? ''), $type, $preview);
@@ -892,6 +921,7 @@ class Compiler
      */
     private function filterBlocks(array $blocks, array $page, bool $preview): array
     {
+        $this->currentPage = $page;
         $next = PluginHooks::filter(PluginHooks::COMPILE_BLOCKS, $blocks, [
             'page' => $page,
             'preview' => $preview,

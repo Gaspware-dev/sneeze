@@ -70,3 +70,27 @@ Shortcuts leave text fields alone, except Ctrl/Cmd+S.
 ## Section previews
 
 Section cards (left drawer and "+ Add section") show a scaled, lazy-loaded render of the section with sample text, served by `GET /api/block-types/{id}/sample`. The icon shows until it loads.
+
+## Two-factor login and API tokens
+
+Open **Security** in the header.
+
+**Two-factor login.** Enter your password, add the shown key to an authenticator app (TOTP, 6 digits), then confirm with a code. You get 10 one-time recovery codes, shown once and stored hashed. Sign-in then asks for a code after the password; a recovery code works instead of an app code. The secret is encrypted at rest with `data/deploy.key`, so a copy of `sneeze.db` alone does not carry it. An admin who is locked out can be helped from Users → **Reset 2FA** (not available for your own account; turn it off from Security).
+
+**API tokens.** Create a token with a name, scopes and an optional expiry. It is shown once; only a SHA-256 hash is stored. Send it as `Authorization: Bearer snz_…` to any `/api/` route (no CSRF header needed).
+
+| Scope | Allows |
+|-------|--------|
+| `read` | GET requests |
+| `write` | Changes (includes `read`) |
+| `publish` | Publish a page, a global section, or all; deploy runs |
+| `admin` | Plugins, server rules, forms and deploy settings. The owner must be an admin |
+
+Tokens never reach account endpoints: password, two-factor, token management and users need a browser session. An admin password reset revokes that user's tokens, and deleting a user removes theirs.
+
+## Collaboration
+
+- **Comments** (left drawer, Comments tab): comment on the whole page or on the selected block, reply, resolve and reopen. Clicking a block tag selects that block. A comment outlives its block and is marked "removed".
+- **Review before publishing** (Settings → General): with it on, an editor's Publish needs an admin's approval. Editors use Request review; admins Approve or Send back with a note. An approval only counts for the draft it was given on, so any later change needs a new one. Admins publish without review. Scheduled publishing waits for approval too.
+- **Presence**: the studio pings the page every 15 seconds. A banner says who else has the page open, and warns when someone else saved it after you opened it (Reload page).
+- API: `GET/POST /api/pages/{id}/comments`, `PUT/DELETE /api/comments/{id}`, `POST /api/comments/{id}/resolve`, `GET/POST /api/pages/{id}/review`, `GET /api/reviews` (admin), `POST/DELETE /api/pages/{id}/presence`. Plugins get the `comment.created`, `comment.resolved`, `review.requested` and `review.decided` hooks plus `comments()`, `review()`, `editors()` and `addComment()` (Plugin API stays at version 5).

@@ -125,6 +125,8 @@ class Scheduler
                         $result['unpublished'][] = $id;
                         continue;
                     }
+                    // With review on, a scheduled publish waits for an admin's approval of the draft.
+                    Collaboration::assertApproved($id);
                     $publisher->publishPage($id);
                     $clear->execute([null, $unpublishAt, $id]);
                     $result['published'][] = $id;
