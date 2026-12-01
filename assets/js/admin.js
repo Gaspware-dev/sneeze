@@ -21,6 +21,7 @@ import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
+import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
@@ -48,6 +49,7 @@ const state = {
   previewTimer: null,
   saveTimer: null,
   tempId: -1,
+  device: 'desktop',
   checkpoints: [],
   undoStack: [],
   redoStack: [],
@@ -842,13 +844,9 @@ function bindStudio() {
     }
   });
 
-  document.querySelectorAll('.preview-widths button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.preview-widths button').forEach((b) => b.classList.remove('is-active'));
-      btn.classList.add('is-active');
-      document.getElementById('preview-frame').style.width = btn.dataset.width;
-    });
-  });
+  bindDevicePreview();
+  bindBlockClipboard();
+  bindFileDrops();
 
   window.addEventListener('message', (e) => {
     if (e.data?.type === 'sneeze:select') {
@@ -883,6 +881,14 @@ function bindStudio() {
     }
     if (e.data?.type === 'sneeze:key') {
       handleShortcut(e.data, !!e.data.editing);
+      return;
+    }
+    if (e.data?.type === 'sneeze:paste') {
+      pasteBlocks(e.data.text);
+      return;
+    }
+    if (e.data?.type === 'sneeze:drop-files') {
+      dropFilesOnBlock(e.data);
       return;
     }
     if (e.data?.type === 'sneeze:padding') {
@@ -1410,8 +1416,7 @@ function setBlockPadding(id, side, px, prop = 'padding') {
   if (!['padding', 'margin'].includes(prop)) return;
   const node = findBlock(id);
   if (!node || !['top', 'bottom'].includes(side)) return;
-  const width = document.querySelector('.preview-widths .is-active')?.dataset.width;
-  const bp = width === '768px' ? 'tablet' : width === '390px' ? 'mobile' : 'desktop';
+  const bp = { phone: 'mobile', tablet: 'tablet' }[state.device] || 'desktop';
   node.data = node.data || {};
   const design = node.data._design || {};
   const custom = design.custom || {};
@@ -1483,6 +1488,7 @@ function blockAction({ id, action, src }) {
   if (action === 'up') moveBlock(id, -1);
   else if (action === 'down') moveBlock(id, 1);
   else if (action === 'duplicate') duplicateBlock(id);
+  else if (action === 'copy') copyBlock(id, false);
   else if (action === 'remove') removeBlock(id);
   else if (action === 'image') changeBlockImage(id, src);
   else if (action === 'edit-global') {
@@ -1491,16 +1497,272 @@ function blockAction({ id, action, src }) {
   }
 }
 
+/** The image field a clicked or dropped image belongs to: the one whose value matches `src`, else the first. */
+function imageFieldOf(node, src) {
+  const fields = (node?.block_type?.schema?.fields || []).filter((f) => f.type === 'image');
+  if (!fields.length) return null;
+  const base = (v) => String(v || '').split('?')[0].split('/').pop();
+  return fields.find((f) => src && base(node.data?.[f.name]) === base(src)) || fields[0];
+}
+
+/** Set an image field and refresh the canvas (unlike typed text, an image change needs a re-render). */
+function setBlockImage(node, field, url) {
+  node.data = node.data || {};
+  if (node.data[field.name] === url) return;
+  node.data[field.name] = url;
+  markDirty();
+  if (String(state.selectedId) === String(node.id)) renderWrite();
+}
+
 /** Swap an image: pick the field whose value matches the clicked src, else the first image field. */
 function changeBlockImage(id, src) {
   const node = findBlock(id);
-  const fields = (node?.block_type?.schema?.fields || []).filter((f) => f.type === 'image');
-  if (!node || !fields.length) return;
-  const base = (v) => String(v || '').split('?')[0].split('/').pop();
-  const field = fields.find((f) => src && base(node.data?.[f.name]) === base(src)) || fields[0];
-  pickMedia((url) => {
-    applyInlineEdit(node.id, field.name, url);
-    renderWrite();
+  const field = imageFieldOf(node, src);
+  if (!field) return;
+  pickMedia((url) => setBlockImage(node, field, url));
+}
+
+// ---- Device preview --------------------------------------------------------------------
+
+/** Canvas widths. Phone and tablet sit inside the focal-crop breakpoints (ImageOptimizer::CROP_BREAKPOINTS). */
+const DEVICES = { desktop: '100%', tablet: '768px', phone: '390px' };
+const CROP_BREAKPOINTS = { sm: 640, md: 1024 };
+const DEVICE_KEY = 'sneeze.studio.device';
+
+function cropLabel(width) {
+  if (width <= CROP_BREAKPOINTS.sm) return 'small crop';
+  if (width <= CROP_BREAKPOINTS.md) return 'medium crop';
+  return 'full image';
+}
+
+function setDevice(device, { remember = true } = {}) {
+  if (!DEVICES[device]) return;
+  state.device = device;
+  document.body.dataset.device = device;
+  document.querySelectorAll('.preview-widths button').forEach((b) => {
+    const on = b.dataset.device === device;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.getElementById('preview-frame').closest('.preview-stage')?.classList.toggle('is-device', device !== 'desktop');
+  fitPreview();
+  if (remember) {
+    try {
+      localStorage.setItem(DEVICE_KEY, device);
+    } catch {
+      /* storage can be unavailable */
+    }
+  }
+  updatePreviewSize();
+  emitStudio('device', device);
+}
+
+/**
+ * Phone and tablet previews keep their real width, so the page's media queries (and the focal-crop
+ * breakpoints) match a device even when the canvas pane is narrower; the frame is scaled down to fit.
+ */
+function fitPreview() {
+  const frame = document.getElementById('preview-frame');
+  const stage = document.getElementById('preview-stage');
+  if (!frame || !stage) return;
+  const css = DEVICES[state.device];
+  if (state.device === 'desktop') {
+    Object.assign(frame.style, { width: css, height: '', transform: '', transformOrigin: '', flex: '' });
+  } else {
+    const room = stage.clientWidth - 24;
+    const scale = Math.min(1, room > 0 ? room / parseInt(css, 10) : 1);
+    Object.assign(frame.style, {
+      width: css,
+      flex: 'none',
+      transformOrigin: 'top center',
+      transform: scale < 1 ? `scale(${scale})` : '',
+      height: scale < 1 ? `${Math.floor(stage.clientHeight / scale)}px` : '',
+    });
+  }
+  updatePreviewSize();
+}
+
+function updatePreviewSize() {
+  const label = document.getElementById('preview-size');
+  const stage = document.getElementById('preview-stage');
+  if (!label || !stage) return;
+  // Worked out from the target width: the frame itself animates between sizes.
+  const room = Math.max(0, stage.clientWidth - 24);
+  const width = state.device === 'desktop' ? room : parseInt(DEVICES[state.device], 10);
+  const scale = state.device === 'desktop' || !room ? 1 : Math.min(1, room / width);
+  const zoom = scale < 0.995 ? ` · shown at ${Math.round(scale * 100)}%` : '';
+  label.textContent = width ? `${width}px${zoom} · ${cropLabel(width)}` : '';
+}
+
+function bindDevicePreview() {
+  document.querySelectorAll('.preview-widths button').forEach((btn) => {
+    btn.addEventListener('click', () => setDevice(btn.dataset.device));
+  });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fitPreview).observe(document.getElementById('preview-stage'));
+  else window.addEventListener('resize', fitPreview);
+  let saved = '';
+  try {
+    saved = localStorage.getItem(DEVICE_KEY) || '';
+  } catch {
+    /* storage can be unavailable */
+  }
+  setDevice(DEVICES[saved] ? saved : 'desktop', { remember: false });
+}
+
+// ---- Copy and paste blocks ----------------------------------------------------------------
+
+const CLIP_FALLBACK_KEY = 'sneeze.studio.clip';
+
+function inTextField(target) {
+  return !!target?.closest?.('input, textarea, select, [contenteditable="true"], .CodeMirror, .ql-editor');
+}
+
+/** Block clip text for the selected block (or `id`), or null. Cut also removes it. */
+function copyBlock(id, cut, viaEvent = false) {
+  const node = findBlock(id || state.selectedId);
+  if (!node || !state.page) return null;
+  const text = serializeBlocks(node);
+  try {
+    localStorage.setItem(CLIP_FALLBACK_KEY, text);
+  } catch {
+    /* storage can be unavailable */
+  }
+  // Best effort for the Copy button; real Ctrl+C writes through the copy event instead.
+  if (!viaEvent && !cut && navigator.clipboard?.writeText && document.hasFocus()) navigator.clipboard.writeText(text).catch(() => {});
+  if (cut) removeBlock(node.id);
+  showStatus(toast, cut ? 'Block cut. Paste it on any page.' : 'Block copied. Paste it on any page.');
+  return text;
+}
+
+/** Paste block clip text after the selected block, or at the end of the page. */
+async function pasteBlocks(text) {
+  const entries = parseClip(text);
+  if (!entries || !state.page) return false;
+  const isGlobalPage = state.page.kind === 'global';
+  const selected = findBlock(state.selectedId);
+  const found = selected ? locate(state.page.blocks || [], selected.id) : null;
+  const parentId = found?.node.parent_id ?? found?.parent?.id ?? null;
+  if (parentId && !(await ensureUnlocked(parentId))) return false;
+  const { nodes, skipped } = inflateBlocks(entries, {
+    parentId,
+    slot: found ? (found.node.slot || 'content') : 'content',
+    nextId: () => state.tempId--,
+    resolveType: (entry) => state.blockTypes.find((t) => t.slug === entry.type_slug)
+      || state.blockTypes.find((t) => Number(t.id) === Number(entry.type_id) && !entry.type_slug) || null,
+    accept: (type, entry) => type.slug !== GLOBAL_SLUG
+      || (!isGlobalPage && state.globals.some((g) => g.id === Number(entry.data?.section_id))),
+  });
+  if (!nodes.length) {
+    showStatus(toast, 'Nothing to paste: those blocks do not exist on this site.', true);
+    return false;
+  }
+  const list = found ? found.list : (state.page.blocks = state.page.blocks || []);
+  list.splice(found ? found.index + 1 : list.length, 0, ...nodes);
+  state.selectedId = nodes[nodes.length - 1].id;
+  markDirty();
+  renderOutline();
+  renderWrite();
+  selectBlock(state.selectedId);
+  showStatus(toast, skipped ? `Pasted. ${skipped} ${skipped === 1 ? 'block was' : 'blocks were'} skipped (not available here).` : 'Pasted.');
+  return true;
+}
+
+function bindBlockClipboard() {
+  // The canvas iframe is same-origin srcdoc, so it can ask for the clip text inside its own copy event.
+  window.sneezeClipboard = {
+    copy: (cut) => (studioActive() && state.selectedId ? copyBlock(state.selectedId, !!cut, true) : null),
+  };
+  const studioActive = () => document.getElementById('workspace-studio')?.classList.contains('is-active')
+    && !document.querySelector('dialog[open]');
+  const hasTextSelection = () => {
+    const sel = window.getSelection?.();
+    return !!sel && !sel.isCollapsed && String(sel).length > 0;
+  };
+  ['copy', 'cut'].forEach((name) => {
+    document.addEventListener(name, (e) => {
+      if (!studioActive() || inTextField(e.target) || hasTextSelection() || !state.selectedId) return;
+      const text = copyBlock(state.selectedId, name === 'cut', true);
+      if (!text) return;
+      e.clipboardData?.setData('text/plain', text);
+      e.preventDefault();
+    });
+  });
+  document.addEventListener('paste', (e) => {
+    if (!studioActive() || inTextField(e.target)) return;
+    const text = e.clipboardData?.getData('text/plain') || '';
+    if (!parseClip(text)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation(); // media.js would otherwise look at the clipboard too
+    pasteBlocks(text);
+  }, true);
+  document.getElementById('btn-paste-block')?.addEventListener('click', async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      /* permission denied or unsupported: use the last copy from this browser */
+    }
+    if (!parseClip(text)) {
+      try {
+        text = localStorage.getItem(CLIP_FALLBACK_KEY) || '';
+      } catch {
+        text = '';
+      }
+    }
+    if (!(await pasteBlocks(text))) showStatus(toast, 'No copied block to paste. Select a block and press Ctrl+C first.', true);
+  });
+}
+
+// ---- Drop files to upload -----------------------------------------------------------------
+
+function hasFileDrag(e) {
+  return Array.from(e.dataTransfer?.types || []).includes('Files');
+}
+
+/** Upload dropped files; resolves with the stored media items. Rows and totals show in the toast. */
+async function uploadDropped(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return [];
+  showStatus(toast, `Uploading ${list.length} ${list.length === 1 ? 'file' : 'files'}…`);
+  const items = await media.upload(list, {});
+  if (items.length < list.length) {
+    showStatus(toast, `${list.length - items.length} of ${list.length} files were not uploaded. See Media for details.`, true);
+  }
+  return items;
+}
+
+/** A file dropped on the canvas: replace the image of the block under the cursor, or just upload. */
+async function dropFilesOnBlock({ id, src, files }) {
+  const all = Array.from(files || []);
+  const images = all.filter((f) => String(f.type).startsWith('image/'));
+  const items = await uploadDropped(images.length ? images : all);
+  const url = items[0]?.path || items[0]?.url;
+  if (!url || !images.length || !id) return;
+  // Walk up from the block under the cursor to the first block that has an image field.
+  const path = blockPath(id).reverse();
+  const node = path.find((n) => imageFieldOf(n, src));
+  if (!node) {
+    showStatus(toast, 'Uploaded to Media. That block has no image to replace.');
+    return;
+  }
+  setBlockImage(node, imageFieldOf(node, String(node.id) === String(id) ? src : ''), url);
+  selectBlock(node.id);
+  showStatus(toast, items.length > 1 ? `Image replaced. ${items.length - 1} more added to Media.` : 'Image replaced.');
+}
+
+/** Dropping files anywhere in the Studio uploads them instead of letting the browser open them. */
+function bindFileDrops() {
+  const active = () => document.getElementById('workspace-studio')?.classList.contains('is-active');
+  document.addEventListener('dragover', (e) => {
+    if (active() && hasFileDrag(e) && !e.target.closest?.('dialog')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  });
+  document.addEventListener('drop', (e) => {
+    if (!active() || !hasFileDrag(e) || e.target.closest?.('dialog')) return;
+    e.preventDefault();
+    uploadDropped(e.dataTransfer.files);
   });
 }
 
@@ -1636,7 +1898,7 @@ function renderWrite() {
     live.data = live.data || {};
     live.data[name] = value;
     markDirty();
-  }, { pickMedia, fieldActions: getFieldActions(), runFieldAction: onFieldAction });
+  }, { pickMedia, uploadMedia: uploadDropped, fieldActions: getFieldActions(), runFieldAction: onFieldAction });
   if (state.page?.kind !== 'global') {
     renderMakeGlobal(box, node, { onMake: (name) => makeGlobal(node.id, name) });
   }

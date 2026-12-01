@@ -341,7 +341,8 @@ body[data-mode="simple"] .pro-only {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
   padding: 0.5rem 0.75rem;
   color: rgba(255, 255, 255, 0.8);
   font-size: 0.8125rem;
@@ -355,6 +356,12 @@ body[data-mode="simple"] .pro-only {
 
 .preview-widths {
   margin-left: auto;
+}
+
+.preview-size {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.6);
+  white-space: nowrap;
 }
 
 .history-controls button,
@@ -398,6 +405,14 @@ body[data-mode="simple"] .pro-only {
   background: var(--color-white);
   border-radius: 8px;
   transition: width 0.2s;
+}
+
+.preview-stage.is-device {
+  overflow: hidden;
+}
+
+.preview-stage.is-device iframe {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
 .side-pane {
@@ -1636,4 +1651,9 @@ button.collab-anchor { cursor: pointer; }
   border-radius: 999px;
   border: 1px solid currentColor;
   font-size: 0.75rem;
+}
+
+.image-field.is-dropping {
+  outline: 2px dashed var(--color-gold-light, #d04c4c);
+  outline-offset: 2px;
 }

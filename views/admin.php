@@ -192,11 +192,13 @@ $user = Auth::user();
           <button type="button" id="btn-undo" disabled title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" id="btn-redo" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
         </div>
-        <div class="preview-widths">
-          <button type="button" class="is-active" data-width="100%">Desktop</button>
-          <button type="button" data-width="768px">Tablet</button>
-          <button type="button" data-width="390px">Phone</button>
+        <div class="preview-widths" role="group" aria-label="Preview width">
+          <button type="button" class="is-active" data-device="desktop" aria-pressed="true" title="Desktop (full width)">Desktop</button>
+          <button type="button" data-device="tablet" aria-pressed="false" title="Tablet, 768px (images use the medium crop up to 1024px)">Tablet</button>
+          <button type="button" data-device="phone" aria-pressed="false" title="Phone, 390px (images use the small crop up to 640px)">Phone</button>
         </div>
+        <span class="preview-size muted" id="preview-size" aria-live="polite"></span>
+        <button type="button" id="btn-paste-block" class="preview-tool" title="Paste a copied block after the selected one (Ctrl+V)">Paste block</button>
         <button type="button" id="btn-versions" class="preview-tool" title="Browse earlier versions and revert">Versions</button>
         <button type="button" id="btn-guides" class="preview-tool pro-only" aria-pressed="false" title="Show column guides">Guides</button>
         <a href="#" class="preview-live hidden" id="btn-live" target="_blank" rel="noopener">Open published</a>
