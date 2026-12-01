@@ -1971,15 +1971,19 @@ if (class_exists('ZipArchive')) {
             return json_encode(['plugins' => [
                 ['id' => 'note', 'name' => 'Note', 'description' => 'From the marketplace', 'repo' => 'acme/sneeze-note'],
                 ['id' => 'example', 'name' => 'Clash', 'repo' => 'acme/clash'],
+                ['id' => 'beta', 'name' => 'Beta', 'repo' => 'acme/beta'],
                 ['id' => '../bad', 'repo' => 'acme/bad'],
                 ['id' => 'nope', 'repo' => 'not a repo'],
             ]]);
         }
         if (str_contains($url, '/repos/acme/sneeze-note/releases')) {
             return json_encode([
-                ['tag_name' => 'v9.0.0-beta.1', 'prerelease' => true, 'draft' => false],
+                ['tag_name' => 'v0.1.0-beta.1', 'prerelease' => true, 'draft' => false],
                 ['tag_name' => 'v' . $mpVersion, 'prerelease' => false, 'draft' => false],
             ]);
+        }
+        if (str_contains($url, '/repos/acme/beta/releases')) {
+            return json_encode([['tag_name' => 'v0.2.0-rc.1', 'prerelease' => true, 'draft' => false]]);
         }
         if (str_contains($url, '/repos/acme/clash/releases')) {
             return json_encode([['tag_name' => 'v1.0.0', 'prerelease' => false, 'draft' => false]]);
@@ -1995,9 +1999,10 @@ if (class_exists('ZipArchive')) {
     expect('marketplace blank registry', PluginMarketplace::listing()['plugins'], []);
     GitHubUpdater::$fetcher = $mpFull;
     $mpList = PluginMarketplace::listing();
-    expect('marketplace skips invalid entries', array_column($mpList['plugins'], 'id'), ['note', 'example']);
+    expect('marketplace skips invalid entries', array_column($mpList['plugins'], 'id'), ['note', 'example', 'beta']);
     expect('marketplace note not installed', $mpList['plugins'][0]['installed'], false);
-    expect('marketplace latest skips prerelease', $mpList['plugins'][0]['latest_version'], '0.1.0');
+    expect('marketplace stable outranks its prerelease', $mpList['plugins'][0]['latest_version'], '0.1.0');
+    expect('marketplace offers prerelease-only plugin', $mpList['plugins'][2]['latest_version'], '0.2.0-rc.1');
     expect('marketplace bundled flagged', $mpList['plugins'][1]['bundled'], true);
     expect('marketplace bundled no update', $mpList['plugins'][1]['update_available'], false);
     $mpThrew = '';
