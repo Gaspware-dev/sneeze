@@ -216,6 +216,28 @@ class MediaStore
             }
         }
 
+        if (array_key_exists('focal', $data)) {
+            $focal = self::normalizeFocal($data['focal']);
+            $fx = $focal['x'] ?? null;
+            $fy = $focal['y'] ?? null;
+            $oldX = isset($row['focal_x']) ? (float) $row['focal_x'] : null;
+            $oldY = isset($row['focal_y']) ? (float) $row['focal_y'] : null;
+            if ($fx !== $oldX || $fy !== $oldY) {
+                array_push($sets, 'focal_x = ?', 'focal_y = ?');
+                array_push($params, $fx, $fy);
+                $changes[] = 'focal';
+            }
+        }
+        if (array_key_exists('crops', $data)) {
+            $crops = self::normalizeCrops($data['crops']);
+            $json = $crops === [] ? null : json_encode($crops, JSON_UNESCAPED_SLASHES);
+            if ($json !== (($row['crops'] ?? '') === '' ? null : $row['crops'])) {
+                $sets[] = 'crops = ?';
+                $params[] = $json;
+                $changes[] = 'crops';
+            }
+        }
+
         $pdo = Database::pdo();
         $pdo->beginTransaction();
         try {
@@ -686,6 +708,83 @@ class MediaStore
      *
      * @return list<string>
      */
+    /**
+     * Focal point as percentages of the image (0 to 100 from the left and top), or [] for none.
+     * Accepts {x, y} or null/''.
+     *
+     * @return array{x?: float, y?: float}
+     */
+    public static function normalizeFocal(mixed $value): array
+    {
+        if (!is_array($value) || !isset($value['x'], $value['y']) || !is_numeric($value['x']) || !is_numeric($value['y'])) {
+            return [];
+        }
+        return [
+            'x' => round(max(0.0, min(100.0, (float) $value['x'])), 2),
+            'y' => round(max(0.0, min(100.0, (float) $value['y'])), 2),
+        ];
+    }
+
+    /**
+     * Art-direction crops keyed by breakpoint (see ImageOptimizer::CROP_BREAKPOINTS). Each box is
+     * {x, y, w, h} in percent of the image. Unknown breakpoints and boxes under 5% are dropped.
+     *
+     * @return array<string, array{x: float, y: float, w: float, h: float}>
+     */
+    public static function normalizeCrops(mixed $value): array
+    {
+        if (!is_array($value)) {
+            return [];
+        }
+        $out = [];
+        foreach (ImageOptimizer::CROP_BREAKPOINTS as $name => $max) {
+            $box = $value[$name] ?? null;
+            if (!is_array($box)) {
+                continue;
+            }
+            foreach (['x', 'y', 'w', 'h'] as $k) {
+                if (!isset($box[$k]) || !is_numeric($box[$k])) {
+                    continue 2;
+                }
+            }
+            $w = max(0.0, min(100.0, (float) $box['w']));
+            $h = max(0.0, min(100.0, (float) $box['h']));
+            $x = max(0.0, min(100.0 - $w, (float) $box['x']));
+            $y = max(0.0, min(100.0 - $h, (float) $box['y']));
+            if ($w < 5.0 || $h < 5.0) {
+                continue;
+            }
+            $out[$name] = ['x' => round($x, 2), 'y' => round($y, 2), 'w' => round($w, 2), 'h' => round($h, 2)];
+        }
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{x: float, y: float}|null
+     */
+    public static function focalOf(array $row): ?array
+    {
+        if (!isset($row['focal_x'], $row['focal_y'])) {
+            return null;
+        }
+        return ['x' => (float) $row['focal_x'], 'y' => (float) $row['focal_y']];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, array{x: float, y: float, w: float, h: float}>
+     */
+    public static function cropsOf(array $row): array
+    {
+        $raw = (string) ($row['crops'] ?? '');
+        if ($raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        return self::normalizeCrops($decoded);
+    }
+
     public static function normalizeTags(mixed $tags): array
     {
         if (is_string($tags)) {
@@ -839,6 +938,10 @@ class MediaStore
                 }
             }
             $html = self::replaceRefs($html, $id, $key, $target);
+            $focal = self::focalOf($row);
+            if ($focal !== null) {
+                $html = ImageOptimizer::applyFocal($html, $target, $focal);
+            }
             if ($optimized !== null) {
                 $html = ImageOptimizer::rewriteImgTags($html, $target, $optimized, Compiler::outputPath($slug));
             }
@@ -1157,6 +1260,8 @@ class MediaStore
             'tags' => $tags,
             'url' => self::fileUrl($id),
             'published' => is_file(self::publishedAbs($key)),
+            'focal' => self::focalOf($row),
+            'crops' => self::cropsOf($row),
             'uploaded_by' => isset($row['uploaded_by']) ? (int) $row['uploaded_by'] : null,
             'created_at' => $row['created_at'] ?? null,
             'updated_at' => $row['updated_at'] ?? null,
