@@ -2087,7 +2087,7 @@ async function publishPage() {
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
-    live.href = data.url;
+    live.href = liveHref(data.url);
     live.classList.remove('hidden');
     showStatus(toast, `Published to ${data.path}.${movedMessage(data.moved)}`);
   } catch (e) {
@@ -2126,6 +2126,11 @@ function renderHistoryList() {
       <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${pin}${htmlOnly}</span>
     </button></li>`;
   }).join('');
+}
+
+/** Published address as a full URL: relative ones (about.html) belong to the site, not to the studio panel URL. */
+function liveHref(url) {
+  return new URL(url, siteBaseHref()).href;
 }
 
 function siteBaseHref() {
@@ -2224,7 +2229,7 @@ async function rollBackToSelected() {
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
-    live.href = data.url;
+    live.href = liveHref(data.url);
     live.classList.remove('hidden');
     await loadPages();
     await selectRevision(revisionHistory.revisions[0]?.id ?? id);
