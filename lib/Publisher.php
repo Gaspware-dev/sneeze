@@ -402,6 +402,7 @@ class Publisher
     ): array {
         PluginHooks::action(PluginHooks::PUBLISH_BEFORE, [
             'page_id' => $pageId,
+            'page_kind' => PageRepository::kindOf($pageId),
             'user_id' => $userId,
         ]);
         $page = PageRepository::get($pageId, false);
@@ -424,6 +425,7 @@ class Publisher
         ];
         PluginHooks::action(PluginHooks::PUBLISH_AFTER, [
             'page_id' => $pageId,
+            'page_kind' => PageRepository::kindOf($pageId),
             'user_id' => $userId,
             'result' => $result,
         ]);

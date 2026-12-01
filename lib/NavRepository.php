@@ -135,7 +135,7 @@ class NavRepository
             $out = [];
             $notFound = SiteFiles::notFoundPageId();
             foreach ($active as $page) {
-                if ((int) $page['id'] === $notFound || ($lang !== null && Languages::pageLang($page) !== $lang)) {
+                if ((int) $page['id'] === $notFound || !PageKinds::listed((string) ($page['page_kind'] ?? ''), 'nav_picker') || ($lang !== null && Languages::pageLang($page) !== $lang)) {
                     continue;
                 }
                 $out[] = self::item($page, '', [], $currentPage, $webBase);

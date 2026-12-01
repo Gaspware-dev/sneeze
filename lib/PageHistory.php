@@ -19,6 +19,7 @@ class PageHistory
     public const KIND_AUTO = 'auto';
     public const KIND_MANUAL = 'manual';
     public const KIND_BEFORE_RESTORE = 'before-restore';
+    public const KIND_IMPORTED = 'imported';
 
     // ---- Names and pins -------------------------------------------------------------
 
@@ -222,6 +223,35 @@ class PageHistory
         if ($drop) {
             $pdo->exec('DELETE FROM draft_checkpoints WHERE id IN (' . implode(',', array_map('intval', $drop)) . ')');
         }
+        return self::checkpointRow($pageId, $id, false);
+    }
+
+    /**
+     * Store a checkpoint made elsewhere, with its own date and author, for moving history into Sneeze. The page's
+     * draft is not touched. The snapshot must have a blocks list; block types that no longer exist are skipped when
+     * the checkpoint is restored, like any other.
+     *
+     * @param array<string, mixed> $snapshot
+     * @return array<string, mixed> the checkpoint without its snapshot
+     */
+    public static function importCheckpoint(int $pageId, array $snapshot, string $createdAt, ?int $userId = null): array
+    {
+        PageRepository::get($pageId, false);
+        if (!isset($snapshot['blocks']) || !is_array($snapshot['blocks'])) {
+            throw new PluginException('importCheckpoint() needs a snapshot with a blocks list');
+        }
+        $when = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $createdAt, new DateTimeZone('UTC'));
+        if ($when === false || $when->format('Y-m-d H:i:s') !== $createdAt) {
+            throw new PluginException('importCheckpoint() created_at must look like "2026-12-01 09:30:00" (UTC)');
+        }
+        $snapshot = ['version' => (int) ($snapshot['version'] ?? 1), 'page' => (array) ($snapshot['page'] ?? []), 'blocks' => $snapshot['blocks']];
+        $json = Json::encode($snapshot);
+        $pdo = Database::pdo();
+        $pdo->prepare(
+            'INSERT INTO draft_checkpoints (page_id, kind, label, snapshot_json, snapshot_hash, created_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$pageId, self::KIND_IMPORTED, 'Imported', $json, sha1($json), $userId, $createdAt]);
+        $id = (int) $pdo->lastInsertId();
         return self::checkpointRow($pageId, $id, false);
     }
 

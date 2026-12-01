@@ -25,7 +25,7 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     const row = el('li', 'dash-item');
     const open = el('button', 'dash-item__title', page.title || page.page_title);
     open.type = 'button';
-    open.addEventListener('click', () => openPage(page.id ?? page.page_id));
+    open.addEventListener('click', () => openPage(page.id ?? page.page_id, page.page_kind));
     row.appendChild(open);
     if (extra) row.appendChild(el('span', 'badge badge--review', extra));
     if (page.status) {

@@ -301,7 +301,12 @@ class Api
         }
 
         if ($uri === '/api/pages' && $method === 'GET') {
-            Response::json(['pages' => PageRepository::all()]);
+            // Pages a plugin kind keeps out of the page editor stay out unless ?kind= asks for that kind.
+            $kind = PageKinds::clean($_GET['kind'] ?? '');
+            Response::json([
+                'pages' => $kind !== '' ? PageRepository::ofKind($kind) : PageRepository::listed('pages'),
+                'kinds' => array_values(PageKinds::all()),
+            ]);
         }
 
         if ($uri === '/api/pages' && $method === 'POST') {
@@ -1774,7 +1779,11 @@ class Api
         $userId = (int) $user['id'];
         if ($action === 'move') {
             $folder = PageRepository::normalizeFolder($body['folder'] ?? '');
-            $n = PageRepository::setFolder($ids, $folder);
+            $hidden = array_flip(array_map(static fn (array $p): int => $p['id'], array_filter(
+                PageRepository::all(),
+                static fn (array $p): bool => !PageKinds::listed($p['page_kind'], 'pages')
+            )));
+            $n = PageRepository::setFolder(array_values(array_filter($ids, static fn (int $id): bool => !isset($hidden[$id]))), $folder);
             Auth::audit($userId, 'move_pages', $folder === '' ? '(no folder)' : $folder, ['count' => $n]);
             return ['done' => $ids, 'skipped' => [], 'folder' => $folder];
         }
@@ -1792,6 +1801,8 @@ class Api
             $reason = null;
             if ($page['kind'] !== 'page') {
                 $reason = 'Not a page';
+            } elseif (!PageKinds::listed($page['page_kind'], 'pages')) {
+                $reason = 'Managed by a plugin';
             } elseif ($action === 'publish') {
                 if ($archived) {
                     $reason = 'Archived. Restore it first';
@@ -1841,7 +1852,7 @@ class Api
      */
     private static function dashboard(array $user): array
     {
-        $pages = PageRepository::all();
+        $pages = PageRepository::listed('pages');
         $counts = ['pages' => 0, 'published' => 0, 'drafts' => 0, 'archived' => 0];
         foreach ($pages as $page) {
             if ($page['archived_at'] !== null) {
@@ -1863,6 +1874,7 @@ class Api
             'id' => $p['id'],
             'title' => $p['title'],
             'slug' => $p['slug'],
+            'page_kind' => $p['page_kind'],
             'status' => $p['status'],
             'folder' => $p['folder'],
             'updated_at' => $p['updated_at'],

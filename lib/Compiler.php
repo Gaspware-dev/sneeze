@@ -393,7 +393,7 @@ class Compiler
         }
         $pages = [];
         foreach (PageRepository::active() as $item) {
-            if ($multilingual && Languages::pageLang($item) !== $lang) {
+            if (($multilingual && Languages::pageLang($item) !== $lang) || !PageKinds::listed((string) $item['page_kind'], 'nav_picker')) {
                 continue;
             }
             $url = self::pageUrl($item['slug'], $webBase);

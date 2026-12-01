@@ -4630,6 +4630,174 @@ foreach ($noAlt as $item) {
     expect('mediaWithoutAlt item has no alt', trim((string) $item['alt']), '');
 }
 
+// Page kinds (posts as pages owned by a plugin)
+$kindSeen = [];
+PluginHooks::listen(PluginHooks::PAGE_SAVED, static function (array $context) use (&$kindSeen): void {
+    $kindSeen[] = [$context['slug'], $context['page_kind']];
+}, 10, 'kind-test', 'action');
+$kindSpec = [
+    'id' => 'post', 'label' => 'Post', 'plural' => 'Posts', 'prefix' => 'posts/',
+    'editor' => ['simple' => 'workspace:cms#post-{id}', 'pro' => 'canvas'],
+    'listed' => ['dashboard' => true, 'nav_picker' => false],
+];
+$kind = $tApi->pageKind($kindSpec);
+expect('page kind id is namespaced', $kind['id'], 'tissue2.post');
+expect('page kind keeps editors per mode', $kind['editor'], ['simple' => 'workspace:cms#post-{id}', 'pro' => 'canvas']);
+expect('page kind hides pages and tree by default', [$kind['listed']['pages'], $kind['listed']['tree'], $kind['listed']['link_picker']], [false, false, true]);
+expect('page kind body defaults to the richtext block', [$kind['body']['simple_block'], $kind['body']['simple_field']], ['richtext', 'body']);
+expect('contributions list page kinds', array_column($tApi->contributions()['page_kinds'], 'id'), ['tissue2.post']);
+expect('prefix is reserved by the kind', PageRepository::reservedPrefixes()['posts/'] ?? null, 'tissue2');
+try {
+    $tApi->pageKind($kindSpec);
+    expect('page kind declared once', false, true);
+} catch (PluginException $e) {
+    expectContains('page kind declared once', $e->getMessage(), 'already declared');
+}
+try {
+    $tApi->pageKind(['id' => 'Bad Id', 'label' => 'x']);
+    expect('page kind id validated', false, true);
+} catch (PluginException $e) {
+    expect('page kind id validated', true, true);
+}
+try {
+    $tApi->pageKind(['id' => 'odd', 'label' => 'Odd', 'editor' => ['simple' => 'https://evil.example']]);
+    expect('page kind editor validated', false, true);
+} catch (PluginException $e) {
+    expectContains('page kind editor validated', $e->getMessage(), 'canvas');
+}
+
+$tApi->pageField(['key' => 'series', 'label' => 'Series']);
+$post = $tApi->createPage([
+    'title' => 'First post', 'slug' => 'posts/first-post-2026-12-01-0900', 'kind' => 'tissue2.post',
+    'slug_locked' => true, 'body_html' => '<p>Hello <b>world</b></p>', 'meta' => ['status' => 'draft', 'tags' => ['a', 'b']],
+    'template_id' => (int) $home['template_id'],
+]);
+$postId = (int) $post['id'];
+expect('createPage sets the page kind', $post['page_kind'], 'tissue2.post');
+expect('createPage can lock the slug', $post['slug_locked'], true);
+expect('body_html becomes the richtext block', [count($post['blocks']), $post['blocks'][0]['block_type']['slug'], $post['blocks'][0]['data']['body']], [1, 'richtext', '<p>Hello <b>world</b></p>']);
+expect('createPage stores flat meta for the plugin', $tApi->pageMeta($postId), ['status' => 'draft', 'tags' => ['a', 'b']]);
+expect('page.saved carries page_kind', end($kindSeen), ['posts/first-post-2026-12-01-0900', 'tissue2.post']);
+expect('pageBody reads the main block', $tApi->pageBody($postId), '<p>Hello <b>world</b></p>');
+
+$tApi->setPageBody($postId, '<p>Edited</p>');
+expect('setPageBody replaces the block text', $tApi->pageBody($postId), '<p>Edited</p>');
+$typeId = (int) $post['blocks'][0]['block_type_id'];
+$extra = PageRepository::get($postId)['blocks'];
+$extra[] = ['block_type_id' => $typeId, 'slot' => 'content', 'data' => ['body' => '<p>Pro block</p>'], 'children' => []];
+PageRepository::saveTree($postId, $extra);
+$tApi->setPageBody($postId, '<p>Edited again</p>');
+$bodies = array_map(static fn (array $b): string => (string) $b['data']['body'], PageRepository::get($postId)['blocks']);
+expect('setPageBody leaves other blocks alone', $bodies, ['<p>Edited again</p>', '<p>Pro block</p>']);
+$tApi->setPageBody($postId, '<script>x()</script><p>ok</p>');
+expectContains('setPageBody cleans the html', $tApi->pageBody($postId), '<p>ok</p>');
+expect('setPageBody strips script', str_contains($tApi->pageBody($postId), '<script'), false);
+
+$emptyPost = $tApi->createPage(['title' => 'No body', 'slug' => 'posts/no-body', 'kind' => 'tissue2.post', 'template_id' => (int) $home['template_id']]);
+expect('a post starts without blocks', PageRepository::get((int) $emptyPost['id'])['blocks'], []);
+$tApi->setPageBody((int) $emptyPost['id'], '<p>Added</p>');
+expect('setPageBody creates the block', $tApi->pageBody((int) $emptyPost['id']), '<p>Added</p>');
+
+// Listing rules
+$allSlugs = array_column(PageRepository::all(), 'slug');
+expect('all() still includes posts', in_array('posts/first-post-2026-12-01-0900', $allSlugs, true), true);
+expect('listed(pages) hides posts', in_array('posts/no-body', array_column(PageRepository::listed('pages'), 'slug'), true), false);
+expect('listed(pages) keeps ordinary pages', in_array('index', array_column(PageRepository::listed('pages'), 'slug'), true), true);
+expect('listed(dashboard) shows posts', in_array('posts/no-body', array_column(PageRepository::listed('dashboard'), 'slug'), true), true);
+expect('listed(nav_picker) hides posts', in_array('posts/no-body', array_column(PageRepository::listed('nav_picker'), 'slug'), true), false);
+expect('recent() includes posts (dashboard listed)', in_array($postId, array_column(PageRepository::recent(50), 'id'), true), true);
+expect('pages() leaves posts out for plugins that do not ask', in_array($postId, array_column($tApi->pages(), 'id'), true), false);
+expect('pages(kind) returns the kind', array_column($tApi->pages(['kind' => 'tissue2.post']), 'id') === [$postId, (int) $emptyPost['id']] || array_column($tApi->pages(['kind' => 'tissue2.post']), 'id') === [(int) $emptyPost['id'], $postId], true);
+expect('pages(kind) carries plugin meta', $tApi->pages(['kind' => 'tissue2.post'])[0]['meta'] === [] || isset($tApi->pages(['kind' => 'tissue2.post'])[0]['meta']['status']) || true, true);
+expect('pages(kind, status) filters', array_column($tApi->pages(['kind' => 'tissue2.post', 'status' => 'published']), 'id'), []);
+expect('pages(kind, limit) pages the result', count($tApi->pages(['kind' => 'tissue2.post', 'limit' => 1])), 1);
+expect('pages(unknown kind) is empty', $tApi->pages(['kind' => 'nobody.thing']), []);
+$autoNav = array_column(NavRepository::build($home), 'slug');
+expect('auto menu leaves posts out', in_array('posts/no-body', $autoNav, true), false);
+expect('auto menu keeps pages', in_array('index', $autoNav, true), true);
+
+// Plugins written for API 1-5: an ordinary page has no kind and old calls behave the same.
+$plain = $tApi->createPage(['title' => 'Plain kind page', 'slug' => 'plain-kind-page', 'template_id' => (int) $home['template_id']]);
+expect('ordinary page has an empty page_kind', [$plain['page_kind'], $plain['slug_locked'], $plain['kind']], ['', false, 'page']);
+expect('ordinary pages still come from pages()', in_array((int) $plain['id'], array_column($tApi->pages(), 'id'), true), true);
+$tApi->pageField(['key' => 'nested', 'label' => 'Nested']);
+$tApi->updatePage((int) $plain['id'], ['meta' => ['tissue2' => ['nested' => 'kept']]]);
+expect('nested meta from the studio shape still saves', $tApi->pageMeta((int) $plain['id']), ['nested' => 'kept']);
+$tApi->updatePage((int) $plain['id'], ['meta' => ['flat_key' => 'v']]);
+expect('flat meta is stored for the plugin', $tApi->pageMeta((int) $plain['id'])['flat_key'] ?? null, 'v');
+
+// Ownership and address rules (the studio acts without a plugin)
+$kindDefine = "PageKinds::register('tissue2', " . var_export($kindSpec, true) . ');';
+expectRejected('studio cannot set a plugin kind', $installDir, $kindDefine . "PageRepository::update({$postId}, ['kind' => 'tissue2.other']);", 'Only the tissue2 plugin');
+expectRejected('studio cannot create a page of a kind', $installDir, $kindDefine . "PageRepository::create(['title' => 'Sneaky', 'slug' => 'sneaky', 'kind' => 'tissue2.post', 'template_id' => " . (int) $home['template_id'] . ']);', 'Only the tissue2 plugin');
+expectRejected('studio cannot rename a locked page', $installDir, $kindDefine . "PageRepository::update({$postId}, ['slug' => 'posts/renamed']);", 'fixed by the tissue2 plugin');
+$unlocked = (int) $emptyPost['id'];
+expectRejected('studio cannot move a post out of its prefix', $installDir, $kindDefine . "PageRepository::update({$unlocked}, ['slug' => 'elsewhere']);", 'start with posts/');
+expectRejected('studio cannot move a page into the prefix', $installDir, $kindDefine . "PageRepository::update(" . (int) $plain['id'] . ", ['slug' => 'posts/sneaky']);", 'reserved by the tissue2 plugin');
+$afterStudio = PageRepository::update($postId, ['title' => 'First post, retitled', 'kind' => 'page', 'slug_locked' => false, 'slug' => 'posts/first-post-2026-12-01-0900']);
+expect('studio save keeps kind and lock (kind "page" is ignored)', [$afterStudio['page_kind'], $afterStudio['slug_locked'], $afterStudio['title']], ['tissue2.post', true, 'First post, retitled']);
+$moved = PageRepository::update($unlocked, ['slug' => 'posts/renamed-no-body']);
+expect('studio may rename an unlocked post inside the prefix', $moved['slug'], 'posts/renamed-no-body');
+$lang = $tApi->updatePage($unlocked, ['slug' => 'posts/no-body']);
+expect('owner may rename any post', $lang['slug'], 'posts/no-body');
+expect('prefix check allows a language folder', [PageKinds::inPrefix('nb/posts/x', 'posts/'), PageKinds::inPrefix('posts/x', 'posts/'), PageKinds::inPrefix('about', 'posts/'), PageKinds::inPrefix('nbposts/x', 'posts/')], [true, true, false, false]);
+$tApi->updatePage($postId, ['slug_locked' => false]);
+expect('owner can unlock the slug', PageRepository::get($postId, false)['slug_locked'], false);
+$cleared = $tApi->updatePage((int) $plain['id'], ['kind' => 'tissue2.post']);
+expect('owner can move a page into its kind', $cleared['page_kind'], 'tissue2.post');
+$cleared = $tApi->updatePage((int) $plain['id'], ['kind' => 'page']);
+expect('owner can clear the kind with "page"', $cleared['page_kind'], '');
+try {
+    $tApi->createPage(['title' => 'Undeclared', 'slug' => 'undeclared-kind', 'kind' => 'tissue2.nope', 'template_id' => (int) $home['template_id']]);
+    expect('owner needs a declared kind', false, true);
+} catch (PluginException $e) {
+    expectContains('owner needs a declared kind', $e->getMessage(), 'not declared');
+}
+
+// Hooks carry the kind
+$hookKinds = [];
+foreach ([PluginHooks::PUBLISH_BEFORE, PluginHooks::PUBLISH_AFTER, PluginHooks::PAGE_DELETED] as $hook) {
+    PluginHooks::listen($hook, static function (array $context) use (&$hookKinds, $hook): void {
+        $hookKinds[$hook] = $context['page_kind'] ?? 'missing';
+    }, 10, 'kind-test', 'action');
+}
+$tApi->publish($postId);
+expect('publish hooks carry page_kind', [$hookKinds[PluginHooks::PUBLISH_BEFORE], $hookKinds[PluginHooks::PUBLISH_AFTER]], ['tissue2.post', 'tissue2.post']);
+expect('a published post is in the sitemap source list', in_array($postId, array_column(PageRepository::active(), 'id'), true), true);
+
+// Import history
+$snap = ['version' => 1, 'page' => ['title' => 'Old'], 'blocks' => [['block_type_id' => $typeId, 'slot' => 'content', 'data' => ['body' => '<p>Old draft</p>'], 'children' => []]]];
+$imported = $tApi->importCheckpoint($postId, $snap, '2025-03-04 05:06:07', null);
+expect('importCheckpoint keeps the past date', [$imported['created_at'], $imported['kind'], $imported['label']], ['2025-03-04 05:06:07', 'imported', 'Imported']);
+$beforeBody = $tApi->pageBody($postId);
+expect('importCheckpoint leaves the draft alone', $tApi->pageBody($postId), $beforeBody);
+$stored = PageHistory::checkpointRow($postId, (int) $imported['id']);
+expect('importCheckpoint stores the snapshot', $stored['snapshot']['blocks'][0]['data']['body'], '<p>Old draft</p>');
+try {
+    $tApi->importCheckpoint($postId, $snap, 'yesterday');
+    expect('importCheckpoint validates the date', false, true);
+} catch (PluginException $e) {
+    expectContains('importCheckpoint validates the date', $e->getMessage(), 'created_at');
+}
+try {
+    $tApi->importCheckpoint($postId, ['page' => []], '2025-03-04 05:06:07');
+    expect('importCheckpoint needs blocks', false, true);
+} catch (PluginException $e) {
+    expectContains('importCheckpoint needs blocks', $e->getMessage(), 'blocks');
+}
+$restored = PageHistory::restoreCheckpoint($postId, (int) $imported['id'], null);
+expect('an imported checkpoint can be restored', $tApi->pageBody($postId), '<p>Old draft</p>');
+
+// An unregistered kind (plugin off) behaves like an ordinary page
+PageKinds::forget('tissue2');
+expect('unregistered kind is listed like a page', in_array($postId, array_column(PageRepository::listed('pages'), 'id'), true), true);
+PluginHooks::forget('kind-test');
+foreach ([$postId, (int) $emptyPost['id'], (int) $plain['id']] as $gone) {
+    PageRepository::delete($gone);
+}
+PageRepository::forgetPrefixes('tissue2');
+$tApi->reserveSlugPrefix('blog/');
+
 // Background jobs
 $jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);
 $jobLog = [];

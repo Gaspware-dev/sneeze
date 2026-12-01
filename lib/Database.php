@@ -280,6 +280,7 @@ SQL);
         self::ensureMediaLibrary($pdo);
         self::ensurePageScheduleColumns($pdo);
         self::ensurePageLanguageColumns($pdo);
+        self::ensurePageKindColumns($pdo);
         self::ensureHistoryTables($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
@@ -759,6 +760,25 @@ SQL);
      * and pages.translation_group ties the versions of one page together. Added by column check
      * so it does not compete with other schema versions.
      */
+    /**
+     * pages.plugin_kind labels a page a plugin owns ("cms.post"); '' is an ordinary page. slug_locked stops the
+     * studio renaming a page whose address a plugin fixes. Added by column check, not by a user_version step.
+     */
+    private static function ensurePageKindColumns(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['plugin_kind'])) {
+            $pdo->exec("ALTER TABLE pages ADD COLUMN plugin_kind TEXT NOT NULL DEFAULT ''");
+        }
+        if (!isset($cols['slug_locked'])) {
+            $pdo->exec('ALTER TABLE pages ADD COLUMN slug_locked INTEGER NOT NULL DEFAULT 0');
+        }
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_pages_plugin_kind ON pages (plugin_kind)');
+    }
+
     private static function ensurePageLanguageColumns(PDO $pdo): void
     {
         $cols = [];

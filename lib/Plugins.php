@@ -77,6 +77,7 @@ class Plugins
         PluginJobs::reset();
         self::$licenseVerifiers = [];
         PageRepository::forgetPrefixes();
+        PageKinds::reset();
         self::boot();
     }
 
@@ -89,6 +90,7 @@ class Plugins
         PageMeta::reset();
         PluginJobs::reset();
         PageRepository::forgetPrefixes();
+        PageKinds::reset();
     }
 
     /**
@@ -336,6 +338,7 @@ class Plugins
                 'Dynamic blocks: the block.data filter receives the data of each block before its template runs, with the page and block in the context. Add keys there and use them as {{key}} in a block type template.',
                 'Jobs: job() registers a handler and queue() adds work. Jobs run at the end of every scheduler run (cron.php, /cron/run, or a studio visit) and when runJobs() is called, and a job that throws is retried after 1, 4, 9 minutes until max_attempts. A job runs only while its plugin is enabled.',
                 'Slug prefixes: reserveSlugPrefix("blog/") keeps those addresses for the plugin. The studio and other plugins get 409 when they create or rename a page into it. page.saved now carries old_slug.',
+                'Page kinds: pageKind() lets a plugin own a kind of page, such as posts. The page is an ordinary Sneeze page stored with page_kind "<plugin id>.<id>" (the existing kind field still says page or global). The studio hides pages of a kind from the Pages list, page tree, bulk actions and GET /api/pages unless ?kind=<page kind> asks for it, and GET /api/pages also returns the declared kinds. Publishing, the sitemap, search, history, comments, review, languages and redirects treat the page like any other. Only the owning plugin can set a page\'s kind or slug_locked, from createPage() and updatePage(); the studio gets 409 when it renames a locked page or moves one out of the kind\'s prefix. Hooks page.saved, page.deleted, publish.before, publish.after, comment.* and review.* carry page_kind. The body of a page of a kind is a block tree; pageBody() and setPageBody() read and write the one rich text block Simple mode edits. importCheckpoint() stores history from another store. Plugins written for API 1 to 5 see no change: pages() leaves hidden kinds out unless a filter names the kind.',
                 'Premium plugins: "premium": true in plugin.json and licenseVerifier() show a license badge on the Plugins screen. Sneeze does not sell, store or enforce licenses; the plugin decides what to do with license().',
                 'Marketplace: GET /api/plugins/marketplace (admin) lists the plugins in registry.json of the marketplace GitHub repo (config marketplace_repo, default Gaspware-dev/sneeze-plugins) with install state and the newest stable release of each plugin repo. POST /api/plugins/marketplace/install takes {id}, downloads that release and installs it like a zip upload, which also updates an installed plugin; settings are kept and the plugin stays disabled until enabled. Registry entries are {id, name, description, repo}. The repo needs a GitHub release whose zip holds plugin.json with the same id.',
                 'Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.',
@@ -748,6 +751,7 @@ class Plugins
             PluginJobs::forget($id);
             unset(self::$licenseVerifiers[$id]);
             PageRepository::forgetPrefixes($id);
+            PageKinds::forget($id);
             Deploy::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
@@ -937,6 +941,7 @@ class Plugins
             'settings_panels' => [],
             'toolbar_items' => [],
             'page_fields' => [],
+            'page_kinds' => [],
             'field_actions' => [],
             'page_settings_panels' => [],
         ];

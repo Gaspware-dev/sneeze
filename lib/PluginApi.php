@@ -27,7 +27,8 @@ class PluginApi
      * API 4 added deployTarget() and the deploy capability.
      * API 5 added listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks,
      * the activity() reader and a details argument on audit(), plus the comment and review hooks and
-     * comments(), review(), editors() and addComment().
+     * comments(), review(), editors() and addComment(). Page kinds (pageKind(), pageBody(), setPageBody(),
+     * importCheckpoint(), the kind filter of pages()) were added to API 5 as well.
      */
     public const VERSION = 5;
 
@@ -66,6 +67,9 @@ class PluginApi
 
     /** @var list<array<string, mixed>> */
     private array $pageFields = [];
+
+    /** @var list<array<string, mixed>> */
+    private array $pageKinds = [];
 
     /** @var list<array<string, mixed>> */
     private array $fieldActions = [];
@@ -122,13 +126,13 @@ class PluginApi
             self::method('studio', 'mediaPanel', 'Mount HTML at the end of the Media workspace in #media-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'settingsPanel', 'Mount HTML at the end of the Settings workspace in #settings-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'toolbarItem', 'Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields, field actions and page settings panels registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list}', null),
+            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields, field actions and page settings panels registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list, page_kinds: list}', null),
             self::method('draft', 'insertBlock', 'Return a new block tree with one block inserted. Does not write the database. index counts blocks in the same slot. A missing index appends. The new block uses a negative id, which saveBlocks stores as an insert.', 'tree: list, spec: {type_id?: int, slug?: string, parent_id?: int|string|null, slot?: string, index?: int, data?: array}', 'list', null),
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
             self::method('draft', 'removeBlock', 'Return a new tree without that block or its children. Does not write the database.', 'tree: list, id: int|string', 'list', null),
             self::method('html', 'cleanHtml', 'Strip disallowed tags and attributes. Same cleaner the studio uses for rich text.', 'html: string', 'string', null),
-            self::method('site.read', 'pages', 'Pages without block trees, including archived pages. Same rows as GET /api/pages, plus meta: this plugin\'s page fields as {key: value}. archived_at is null unless the page is archived.', '', 'list', 'site.read'),
+            self::method('site.read', 'pages', 'Pages without block trees, including archived pages. Same rows as GET /api/pages, plus meta: this plugin\'s page fields as {key: value}. archived_at is null unless the page is archived. Pages of a plugin kind that hides them from the Pages list (see pageKind()) are left out unless filter.kind names that kind. filter: kind ("cms.post"), status (draft or published), lang, limit, offset.', 'filter?: {kind?: string, status?: string, lang?: string, limit?: int, offset?: int}', 'list', 'site.read'),
             self::method('site.read', 'page', 'One page, including its block tree. Same shape as GET /api/pages/{id}.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'globalSections', 'Global sections (reusable block trees placed on pages by a Global section block) with id, name, updated_at, uses, and the pages that use each. Same rows as GET /api/globals. They are not in pages().', '', 'list', 'site.read'),
             self::method('site.read', 'globalSection', 'One global section with its block tree in blocks.', 'id: int', 'array', 'site.read'),
@@ -151,8 +155,8 @@ class PluginApi
             self::method('site.write', 'addComment', 'Comment on a page as the signed-in user. blockId pins it to one block of the page; parentId replies to a comment. Runs comment.created.', 'pageId: int, body: string, blockId?: int|null, parentId?: int|null', 'array', 'site.write'),
             self::method('site.read', 'user', 'The signed-in user (id, username, role), or null.', '', 'array|null', 'site.read'),
             self::method('site.read', 'preview', 'Preview HTML for a page. draft uses the same keys as POST /api/pages/{id}/preview, including blocks and template. Includes preview chrome and is not minified.', 'pageId: int, draft?: array|null', 'string', 'site.read'),
-            self::method('site.write', 'createPage', 'Create a page. Same fields as POST /api/pages.', 'data: array', 'array', 'site.write'),
-            self::method('site.write', 'updatePage', 'Update a page. Include blocks to replace the tree. Same fields as PUT /api/pages/{id}.', 'id: int, data: array', 'array', 'site.write'),
+            self::method('site.write', 'createPage', 'Create a page. Same fields as POST /api/pages, plus kind (a page kind this plugin declared with pageKind(), such as "cms.post"), slug_locked, body_html (the page body as one rich text block, see setPageBody()), blocks and meta ({key: value} stored as this plugin\'s page meta). Returns the page with page_kind and slug_locked.', 'data: array', 'array', 'site.write'),
+            self::method('site.write', 'updatePage', 'Update a page. Include blocks to replace the tree. Same fields as PUT /api/pages/{id}, plus kind, slug_locked, body_html and meta as in createPage(). Pass kind "page" to take a page out of this plugin\'s kind.', 'id: int, data: array', 'array', 'site.write'),
             self::method('site.write', 'deletePage', 'Delete a page and remove its published HTML. The home page cannot be deleted. Throws if called while compiling.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'archivePage', 'Archive a page, set it back to draft, and remove its published HTML. The page stays in the database. The home page cannot be archived. Throws if called while compiling.', 'id: int', 'array', 'site.write'),
             self::method('site.write', 'restorePage', 'Restore an archived page as a draft. Does not publish it or write HTML.', 'id: int', 'array', 'site.write'),
@@ -196,6 +200,10 @@ class PluginApi
             self::method('site.read', 'pageMeta', 'Values this plugin stored on one page, as {key: value}. Written by pageField() inputs in the studio and by setPageMeta().', 'pageId: int', 'array', 'site.read'),
             self::method('site.write', 'setPageMeta', 'Store one value on a page for this plugin. Null deletes it. Does not touch the page draft or fire page.saved.', 'pageId: int, key: string, value: mixed', 'void', 'site.write'),
             self::method('studio', 'pageSettingsPanel', 'Mount HTML in the page settings, below SEO & social, in #page-plugin-slots. Listen with sneeze.studio.on("page") to fill it for the open page. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('site.write', 'pageKind', 'Own a kind of page, such as posts. Pages of the kind are ordinary Sneeze pages (published, in the sitemap and search, with history, comments, languages and redirects) that the studio hides from the Pages list, page tree, bulk actions, GET /api/pages and the menu picker. spec: id (the kind is stored as "<plugin id>.<id>"), label, plural, prefix (reserves the address folder like reserveSlugPrefix(); the studio cannot move a page of the kind out of it), editor ({simple, pro}: "canvas" or "workspace:<workspace id>[#fragment]", where {id} in the fragment is the page id; Simple opens the plugin\'s writing editor, Pro the studio canvas), listed ({pages, tree, dashboard, link_picker, nav_picker} booleans; defaults pages false, tree false, dashboard true, link_picker true, nav_picker false), body ({simple_block, simple_field}: the one block Simple mode edits, default "richtext" and "body") and template_id (default template for new pages of the kind). Only this plugin can set a page\'s kind, from createPage() and updatePage(). Hooks carry page_kind. Call it from boot().', 'spec: {id: string, label: string, plural?: string, prefix?: string, editor?: {simple?: string, pro?: string}, listed?: array, body?: {simple_block?: string, simple_field?: string}, template_id?: int}', 'array', 'site.write'),
+            self::method('site.read', 'pageBody', 'The HTML of the main rich text block of a page (the one Simple mode edits), or an empty string.', 'pageId: int', 'string', 'site.read'),
+            self::method('site.write', 'setPageBody', 'Set the HTML of the main rich text block of a page. The block is created at the top of the tree when there is none; other blocks are left alone. The HTML is cleaned like any rich text field. Returns the page.', 'pageId: int, html: string', 'array', 'site.write'),
+            self::method('site.write', 'importCheckpoint', 'Store a draft checkpoint with a past date and author, for moving history from another store into Sneeze. snapshot is a draft snapshot as returned by page checkpoints (page settings and blocks with block_type_id, slot, data, children). created_at is "YYYY-MM-DD HH:MM:SS" in UTC. The page draft is not changed. Returns the checkpoint without its snapshot.', 'pageId: int, snapshot: array, createdAt: string, userId?: int', 'array', 'site.write'),
             self::method('site.write', 'reserveSlugPrefix', 'Keep page addresses that start with a prefix such as "blog/" for this plugin. The studio and other plugins get a 409 when they create or rename a page into it; this plugin\'s own createPage() and updatePage() calls pass. Existing pages are not moved. A prefix has one owner.', 'prefix: string', 'void', 'site.write'),
             self::method('site.read', 'pagesWithMeta', 'Pages that have a value for one of this plugin\'s page meta keys (and equal to value when given), without block trees, each with meta.', 'key: string, value?: mixed', 'list<array>', 'site.read'),
             self::method('site.write', 'rebuildPages', 'Republish published pages in one call. filter: ids (list of page ids), meta ({key: value} on this plugin\'s page fields), lang. Drafts, archived pages and global sections are skipped. Writes sitemap.xml and deploys once. Throws if called while compiling.', 'filter?: {ids?: list<int>, meta?: array, lang?: string}', '{ok: bool, pages: list<array>}', 'site.write'),
@@ -571,6 +579,7 @@ class PluginApi
             'settings_panels' => $this->settingsPanels,
             'toolbar_items' => $this->toolbarItems,
             'page_fields' => $this->pageFields,
+            'page_kinds' => $this->pageKinds,
             'field_actions' => $this->fieldActions,
             'page_settings_panels' => $this->pageSettingsPanels,
         ];
@@ -620,6 +629,20 @@ class PluginApi
     {
         $this->requireCapability('studio');
         $this->pageSettingsPanels[] = $this->contribution($spec);
+    }
+
+    /**
+     * Own a kind of page. See the method list for the spec. The kind is stored as "<plugin id>.<id>" on pages.
+     *
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed> the declared kind
+     */
+    public function pageKind(array $spec): array
+    {
+        $this->requireCapability('site.write');
+        $kind = PageKinds::register($this->pluginId, $spec);
+        $this->pageKinds[] = $kind;
+        return $kind;
     }
 
     /**
@@ -1008,15 +1031,44 @@ class PluginApi
         return PluginDraft::removeBlock($tree, $id);
     }
 
-    /** @return list<array<string, mixed>> */
-    public function pages(): array
+    /**
+     * @param array{kind?: string, status?: string, lang?: string, limit?: int, offset?: int} $filter
+     * @return list<array<string, mixed>>
+     */
+    public function pages(array $filter = []): array
     {
         $this->requireCapability('site.read');
         $meta = PageMeta::forPlugin($this->pluginId);
+        $kind = PageKinds::clean($filter['kind'] ?? '');
+        if (($filter['kind'] ?? '') !== '' && $kind === '') {
+            return [];
+        }
+        $pages = $kind !== '' ? PageRepository::ofKind($kind, $filter) : PageRepository::listed('pages');
+        if ($kind === '') {
+            $pages = $this->filterPages($pages, $filter);
+        }
         return array_map(static function (array $page) use ($meta): array {
             $page['meta'] = $meta[(int) $page['id']] ?? [];
             return $page;
-        }, PageRepository::all());
+        }, $pages);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $pages
+     * @param array<string, mixed> $filter
+     * @return list<array<string, mixed>>
+     */
+    private function filterPages(array $pages, array $filter): array
+    {
+        if (isset($filter['status'])) {
+            $pages = array_values(array_filter($pages, static fn (array $p): bool => $p['status'] === $filter['status']));
+        }
+        if (isset($filter['lang'])) {
+            $pages = array_values(array_filter($pages, static fn (array $p): bool => $p['lang'] === (string) $filter['lang']));
+        }
+        $offset = max(0, (int) ($filter['offset'] ?? 0));
+        $limit = isset($filter['limit']) ? max(1, (int) $filter['limit']) : null;
+        return $offset > 0 || $limit !== null ? array_slice($pages, $offset, $limit) : $pages;
     }
 
     /** @return array<string, mixed> */
@@ -1223,14 +1275,86 @@ class PluginApi
     public function createPage(array $data): array
     {
         $this->requireCapability('site.write');
-        return $this->asPlugin(static fn (): array => PageRepository::create($data));
+        $meta = $this->flatMeta($data);
+        return $this->asPlugin(function () use ($data, $meta): array {
+            $page = PageRepository::create($data);
+            return $this->storeMeta($page, $meta);
+        });
     }
 
     /** @param array<string, mixed> $data */
     public function updatePage(int $id, array $data): array
     {
         $this->requireCapability('site.write');
-        return $this->asPlugin(static fn (): array => PageRepository::update($id, $data));
+        $meta = $this->flatMeta($data);
+        return $this->asPlugin(function () use ($id, $data, $meta): array {
+            $page = PageRepository::update($id, $data);
+            return $this->storeMeta($page, $meta);
+        });
+    }
+
+    /**
+     * A plugin's createPage()/updatePage() meta is {key: value} for its own page meta. The studio's form shape
+     * {plugin id: {key: value}} still goes to PageRepository, which saves declared fields only. The flat form is taken
+     * out of $data here and stored without needing a declared field.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function flatMeta(array &$data): array
+    {
+        $meta = is_array($data['meta'] ?? null) ? $data['meta'] : [];
+        // API 1-5 callers pass the nested form, which PageRepository still saves for declared fields.
+        foreach (array_keys($meta) as $key) {
+            if (is_array($meta[$key]) && isset(PageMeta::declared()[(string) $key])) {
+                return [];
+            }
+        }
+        unset($data['meta']);
+        return $meta;
+    }
+
+    /**
+     * @param array<string, mixed> $page
+     * @param array<string, mixed> $meta
+     * @return array<string, mixed>
+     */
+    private function storeMeta(array $page, array $meta): array
+    {
+        if ($meta === []) {
+            return $page;
+        }
+        foreach ($meta as $key => $value) {
+            PageMeta::set((int) $page['id'], $this->pluginId, (string) $key, $value);
+        }
+        $page['meta'] = PageMeta::forPage((int) $page['id']);
+        return $page;
+    }
+
+    public function pageBody(int $pageId): string
+    {
+        $this->requireCapability('site.read');
+        return PageRepository::bodyHtml($pageId);
+    }
+
+    /** @return array<string, mixed> */
+    public function setPageBody(int $pageId, string $html): array
+    {
+        $this->requireCapability('site.write');
+        PageRepository::setBodyHtml($pageId, $html);
+        return PageRepository::get($pageId);
+    }
+
+    /**
+     * Store a draft checkpoint with a past date, for importing history from a plugin's own store.
+     *
+     * @param array<string, mixed> $snapshot
+     * @return array<string, mixed>
+     */
+    public function importCheckpoint(int $pageId, array $snapshot, string $createdAt, ?int $userId = null): array
+    {
+        $this->requireCapability('site.write');
+        return PageHistory::importCheckpoint($pageId, $snapshot, $createdAt, $userId);
     }
 
     /** @param callable(): array<string, mixed> $run */

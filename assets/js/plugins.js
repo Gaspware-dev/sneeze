@@ -6,6 +6,7 @@ const studioListeners = {
   selection: new Set(),
   saved: new Set(),
   mode: new Set(),
+  route: new Set(),
   publish: new Set(),
 };
 
@@ -76,8 +77,17 @@ function studioBridge(host) {
     selectBlock(id) {
       host.selectBlock(id);
     },
-    openPage(id) {
-      return host.openPage(id);
+    openPage(id, options) {
+      return host.openPage(id, options);
+    },
+    openComments(pageId) {
+      return host.openComments(pageId);
+    },
+    openReview(pageId) {
+      return host.openReview(pageId);
+    },
+    openHistory(pageId) {
+      return host.openHistory(pageId);
     },
     openSideTab(name) {
       return host.openSideTab(name);

@@ -46,6 +46,7 @@ import {
 const state = {
   user: null,
   pages: [],
+  pageKinds: [],
   page: null,
   blockTypes: [],
   globals: [],
@@ -77,13 +78,14 @@ const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
 
 const pagesList = createPagesList({
   getPages: () => state.pages,
+  getKinds: () => state.pageKinds,
+  loadKind: async (kind) => (await api(`api/pages?kind=${encodeURIComponent(kind)}`)).pages,
   label: (page) => pageLabel(page),
   toast,
   newPage: () => document.getElementById('modal-new-page').showModal(),
-  openPage: async (id) => {
+  openPage: async (id, pageKind) => {
     try {
-      await openPage(id);
-      switchWorkspace('studio');
+      await openPageIn(id, { pageKind });
     } catch (e) {
       showStatus(toast, e.message, true);
     }
@@ -96,10 +98,9 @@ const dashboard = createDashboard({
   newPage: () => document.getElementById('modal-new-page').showModal(),
   goTo: (name) => switchWorkspace(name),
   startTour: () => tour.start(),
-  openPage: async (id) => {
+  openPage: async (id, pageKind) => {
     try {
-      await openPage(id);
-      switchWorkspace('studio');
+      await openPageIn(id, { pageKind });
     } catch (e) {
       showStatus(toast, e.message, true);
     }
@@ -564,7 +565,10 @@ function pluginHost() {
     patchBlockData: (id, partial, options) => pluginPatchBlockData(id, partial, options),
     removeBlock: (id, options) => pluginRemoveBlock(id, options),
     selectBlock: (id) => selectBlock(id),
-    openPage: (id) => openPage(id),
+    openPage: (id, options) => openPageIn(id, options || {}),
+    openComments: (id) => openCorePanel(id, 'comments'),
+    openReview: (id) => openCorePanel(id, 'comments'),
+    openHistory: (id) => openCorePanel(id, 'history'),
     openSideTab: (name) => openPluginSideTab(name),
     openWorkspace: (name) => openPluginWorkspace(name),
     pushCheckpoint: () => pushCheckpoint(),
@@ -1185,6 +1189,7 @@ function renderPageAssetExcludes() {
 async function loadPages() {
   const data = await api('api/pages');
   state.pages = data.pages.filter((page) => !state.pendingDeletes.has(page.id));
+  state.pageKinds = data.kinds || [];
   const select = document.getElementById('page-select');
   select.innerHTML = '';
   const addGroup = (label, pages) => {
@@ -1235,6 +1240,34 @@ async function loadTemplates() {
   state.templates = (await api('api/templates')).templates;
 }
 
+/**
+ * Open a page where its kind says it is edited. Ordinary pages and kinds whose editor is "canvas" open in the
+ * studio canvas (options.sideTab shows a plugin tab beside it). A kind with "workspace:<id>[#fragment]" for the
+ * current Simple or Pro mode opens that plugin workspace and tells the plugin through sneeze.studio.on("route").
+ */
+async function openPageIn(id, { pageKind = null, sideTab = null } = {}) {
+  let kindId = pageKind;
+  if (kindId == null) kindId = state.pages.find((p) => p.id === Number(id))?.page_kind || '';
+  const kind = state.pageKinds.find((k) => k.id === kindId);
+  const target = kind?.editor?.[state.mode] || 'canvas';
+  const match = /^workspace:([a-z0-9_-]+)(?:#(.*))?$/.exec(target);
+  if (kind && match && openPluginWorkspace(`plugin-${kind.plugin_id}-${match[1]}`)) {
+    emitStudio('route', { workspace: match[1], fragment: (match[2] || '').replaceAll('{id}', String(id)), page_id: Number(id), page_kind: kind.id });
+    return;
+  }
+  await openPage(id);
+  switchWorkspace('studio');
+  if (sideTab) openPluginSideTab(sideTab);
+}
+
+/** Show the core comments or history panel for a page, opening the page in the studio first. */
+async function openCorePanel(id, drawer) {
+  if (!state.page || state.page.id !== Number(id)) await openPage(id);
+  switchWorkspace('studio');
+  if (drawer === 'history') await openHistory();
+  else showDrawer(drawer);
+}
+
 async function openPage(id, { silent = false } = {}) {
   if (state.dirty && state.page) {
     await saveDraft(true);
@@ -1245,7 +1278,16 @@ async function openPage(id, { silent = false } = {}) {
   state.dirty = false;
   state.checkpoints = [];
   resetUndo();
-  document.getElementById('page-select').value = String(id);
+  const pageSelect = document.getElementById('page-select');
+  if (![...pageSelect.options].some((o) => o.value === String(id))) {
+    // A page a plugin kind keeps out of the list still needs to show in the picker while it is open.
+    const opt = document.createElement('option');
+    opt.value = String(id);
+    opt.textContent = state.page.title || state.page.slug;
+    opt.dataset.transient = '1';
+    pageSelect.appendChild(opt);
+  }
+  pageSelect.value = String(id);
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
   document.getElementById('page-seo').value = state.page.seo_description || '';
