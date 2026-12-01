@@ -394,6 +394,7 @@ $user = Auth::user();
       </div>
     </div>
     <div id="dashboard-body" class="dash"></div>
+    <div id="dashboard-plugin-slots" class="dash-plugin-slots"></div>
   </div>
 
   <!-- Pages -->
