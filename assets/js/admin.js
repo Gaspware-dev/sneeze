@@ -122,11 +122,16 @@ function syncPageActions() {
   deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
 }
 
-function markDirty() {
+/**
+ * `preview: false` is for edits made inside the canvas itself: the iframe already shows them,
+ * and reloading it mid-typing would destroy the focused field and drop everything after the first pause.
+ */
+function markDirty({ preview = true } = {}) {
   recordUndo();
   state.dirty = true;
+  state.rev = (state.rev || 0) + 1;
   setSaveState('Unsaved');
-  schedulePreview();
+  if (preview) schedulePreview();
   scheduleSave();
 }
 
@@ -1135,7 +1140,7 @@ function applyInlineEdit(id, field, value) {
   node.data = node.data || {};
   if (node.data[field] === value) return;
   node.data[field] = value;
-  markDirty();
+  markDirty({ preview: false });
   if (String(state.selectedId) === String(id)) {
     const active = document.activeElement;
     if (!active || !active.closest?.('#write-fields')) {
@@ -1490,9 +1495,13 @@ function renderWrite() {
     });
     return;
   }
+  const nodeId = node.id;
   renderFields(box, node.block_type?.schema, node.data || {}, (name, value) => {
-    node.data = node.data || {};
-    node.data[name] = value;
+    // Look the block up live: a save replaces state.page, which would leave `node` detached.
+    const live = findBlock(nodeId);
+    if (!live) return;
+    live.data = live.data || {};
+    live.data[name] = value;
     markDirty();
   }, { pickMedia });
   if (state.page?.kind !== 'global') {
@@ -1751,6 +1760,7 @@ async function saveCodeTarget() {
 
 async function refreshPreview() {
   if (!state.page) return;
+  const seq = (state.previewSeq = (state.previewSeq || 0) + 1);
   try {
     const data = await api(`api/pages/${state.page.id}/preview`, {
       method: 'POST',
@@ -1776,7 +1786,10 @@ async function refreshPreview() {
         blocks: state.page.blocks,
       }),
     });
+    if (seq !== state.previewSeq) return; // a newer request superseded this one
     const frame = document.getElementById('preview-frame');
+    const active = frame.contentDocument?.activeElement;
+    if (active?.closest?.('[contenteditable="true"]')) return; // never replace a field being typed in
     frame.srcdoc = data.html;
     frame.onload = () => {
       syncFrameFlags();
@@ -1792,6 +1805,7 @@ async function refreshPreview() {
 async function saveDraft(silent) {
   if (!state.page || state.saving) return;
   state.saving = true;
+  const revAtStart = state.rev || 0;
   setSaveState('Saving…');
   try {
     const data = await api(`api/pages/${state.page.id}`, {
@@ -1822,7 +1836,9 @@ async function saveDraft(silent) {
       }),
     });
     const prevSelected = state.selectedId;
-    state.page = data.page;
+    const editedMeanwhile = (state.rev || 0) !== revAtStart;
+    // Edits typed while the request was in flight are newer than the response: keep them.
+    state.page = editedMeanwhile ? { ...data.page, blocks: state.page.blocks } : data.page;
     applyLocalTypes(state.page.blocks || []);
     if (!state.undoOpen) state.baseline = snapPage();
     if (!findBlock(prevSelected)) {
@@ -1830,8 +1846,9 @@ async function saveDraft(silent) {
     } else {
       state.selectedId = prevSelected;
     }
-    state.dirty = false;
-    setSaveState(isArchivedPage(state.page) ? 'Archived' : 'Saved');
+    state.dirty = editedMeanwhile;
+    if (editedMeanwhile) scheduleSave();
+    setSaveState(editedMeanwhile ? 'Unsaved' : isArchivedPage(state.page) ? 'Archived' : 'Saved');
     syncPageActions();
     await loadPages();
     renderOutline();
