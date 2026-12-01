@@ -1,0 +1,72 @@
+# Studio guide
+
+## Simple and Pro
+
+The switch in the top bar changes how much the Studio shows. The layout is the same in both modes.
+
+| | Simple | Pro |
+| --- | --- | --- |
+| Left drawer | Sections, flat page outline, brand colors and font pairs | Adds primitives (Columns, Spacer, HTML), the full layer tree and every design token |
+| Canvas | Block toolbar, variants, "+ Add section", click an image to swap it | Adds breadcrumb bar, padding (red) and margin (amber) drag handles on the selected block, column guides |
+| Inspector | Content, Design presets, Settings (anchor, visibility, animation) | Adds custom background and per-breakpoint padding, CSS classes and `data-*`/`aria-*` attributes, header and footer overrides, Code tab |
+
+Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
+
+## Global sections
+
+A global section is a block (with anything inside it) that you edit once and show on many pages.
+
+- **Make one:** select a block, open Content, expand **Make global**, name it. The block on the page becomes a reference to the new section.
+- **Place it elsewhere:** the left drawer's Sections tab lists them under **Global sections**. Click a name to add it after the selected section.
+- **Edit it:** choose **Edit global section** in the inspector (or **Edit** in the drawer or on the canvas toolbar). The canvas then shows the section on its own, inside the template, with a banner that says how many pages use it. Rename it in the banner.
+- **Go live:** pages pick up the new version the next time they are published. **Update N pages** (also the Publish button while editing a section) saves it and republishes every published page that uses it in one go.
+- **Detach:** a reference's inspector has **Detach**, which swaps it for a normal editable copy on that page only.
+- **Delete:** admins can delete a section from its banner, but only when no page uses it.
+
+On a page, a global section previews as one block with a purple label; its contents are edited in the section, not in place. Sections cannot contain other sections. Plugins read them with `globalSections()` and `globalSection($id)` (`site.read`) or `GET /api/globals`. A section is stored as a hidden page with `kind = 'global'`, so it is left out of `pages()`, the sitemap and Publish all.
+
+## Variants
+
+A block type can offer layout or style variants in its schema:
+
+```json
+{
+  "fields": [],
+  "slots": [],
+  "variants": [
+    { "name": "style", "label": "Style", "options": [
+      { "value": "light", "label": "Light" },
+      { "value": "dark", "label": "Dark" }
+    ] }
+  ]
+}
+```
+
+The choice is stored in `data._variants`. The first option is the default. Templates get `{{variant_class}}` (for example `v-style-dark`) and `{{variant_style}}`; style them in the block type's CSS. The stock Hero uses `class="hero {{variant_class}}"`.
+
+## Block Design and Settings
+
+`data._design` holds presets (`bg`: surface, brand, dark; `space`: compact, spacious; `align`: left, center) and an optional `custom` object (background color, top and bottom padding for desktop, tablet and mobile). `data._settings` holds `anchor`, `hide_mobile`, `hide_desktop`, `anim` (fade, slide), `class`, `attrs` and `locked`. Both are cleaned by `lib/BlockOptions.php`. A block with any of them (other than `locked`) is wrapped in one `div` on publish, and the page gets a small preset stylesheet.
+
+## Locked sections
+
+Adding or moving a block into a locked section asks "Unlock section layout to customize?". Stock sections that have slots start locked; any block can be locked or unlocked under Settings → Layout lock. In Pro the prompt has "Don't ask again".
+
+## Undo and shortcuts
+
+Undo and Redo cover structure, text, presets and page fields for the open page (40 steps; typing counts as one step per pause). The Versions button opens the published-version history to revert.
+
+| Key | Action |
+| --- | --- |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y | Undo, redo |
+| Ctrl/Cmd+S | Save draft |
+| Ctrl/Cmd+D | Duplicate the selected block |
+| Alt+Up / Alt+Down | Move the selected block |
+| Delete | Remove the selected block (undoable) |
+| Alt+M | Switch Simple and Pro |
+
+Shortcuts leave text fields alone, except Ctrl/Cmd+S.
+
+## Section previews
+
+Section cards (left drawer and "+ Add section") show a scaled, lazy-loaded render of the section with sample text, served by `GET /api/block-types/{id}/sample`. The icon shows until it loads.

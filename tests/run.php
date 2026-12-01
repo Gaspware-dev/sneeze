@@ -1961,6 +1961,74 @@ if (class_exists('ZipArchive')) {
     Plugins::delete('note');
     expect('zip plugin removed', pluginById(Plugins::listPayload(false)['plugins'], 'note'), null);
     expect('zip files removed', is_dir($installDir . '/data/plugins/note'), false);
+
+    // Marketplace: registry on GitHub, plugin repos with releases
+    $mpRequests = [];
+    $mpVersion = '0.1.0';
+    GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use (&$mpRequests, &$mpVersion, $noteZipPath): string {
+        $mpRequests[] = $url;
+        if (str_contains($url, 'raw.githubusercontent.com/Gaspware-dev/sneeze-plugins/HEAD/registry.json')) {
+            return json_encode(['plugins' => [
+                ['id' => 'note', 'name' => 'Note', 'description' => 'From the marketplace', 'repo' => 'acme/sneeze-note'],
+                ['id' => 'example', 'name' => 'Clash', 'repo' => 'acme/clash'],
+                ['id' => 'beta', 'name' => 'Beta', 'repo' => 'acme/beta'],
+                ['id' => '../bad', 'repo' => 'acme/bad'],
+                ['id' => 'nope', 'repo' => 'not a repo'],
+            ]]);
+        }
+        if (str_contains($url, '/repos/acme/sneeze-note/releases')) {
+            return json_encode([
+                ['tag_name' => 'v0.1.0-beta.1', 'prerelease' => true, 'draft' => false],
+                ['tag_name' => 'v' . $mpVersion, 'prerelease' => false, 'draft' => false],
+            ]);
+        }
+        if (str_contains($url, '/repos/acme/beta/releases')) {
+            return json_encode([['tag_name' => 'v0.2.0-rc.1', 'prerelease' => true, 'draft' => false]]);
+        }
+        if (str_contains($url, '/repos/acme/clash/releases')) {
+            return json_encode([['tag_name' => 'v1.0.0', 'prerelease' => false, 'draft' => false]]);
+        }
+        if (str_contains($url, '/repos/acme/sneeze-note/zipball/')) {
+            copy($noteZipPath, (string) $saveTo);
+            return '';
+        }
+        throw new RuntimeException('Not found on GitHub');
+    };
+    $mpFull = GitHubUpdater::$fetcher;
+    GitHubUpdater::$fetcher = static fn (string $url, ?string $saveTo): string => "\n";
+    expect('marketplace blank registry', PluginMarketplace::listing()['plugins'], []);
+    GitHubUpdater::$fetcher = $mpFull;
+    $mpList = PluginMarketplace::listing();
+    expect('marketplace skips invalid entries', array_column($mpList['plugins'], 'id'), ['note', 'example', 'beta']);
+    expect('marketplace note not installed', $mpList['plugins'][0]['installed'], false);
+    expect('marketplace stable outranks its prerelease', $mpList['plugins'][0]['latest_version'], '0.1.0');
+    expect('marketplace offers prerelease-only plugin', $mpList['plugins'][2]['latest_version'], '0.2.0-rc.1');
+    expect('marketplace bundled flagged', $mpList['plugins'][1]['bundled'], true);
+    expect('marketplace bundled no update', $mpList['plugins'][1]['update_available'], false);
+    $mpThrew = '';
+    try {
+        PluginMarketplace::install('example');
+    } catch (PluginException $e) {
+        $mpThrew = $e->getMessage();
+    }
+    expectContains('marketplace refuses bundled id', $mpThrew, 'bundled');
+    try {
+        PluginMarketplace::install('missing');
+    } catch (PluginException $e) {
+        expectContains('marketplace unknown id', $e->getMessage(), 'not in the marketplace');
+    }
+    $mpInstalled = PluginMarketplace::install('note');
+    expect('marketplace install id', $mpInstalled['id'], 'note');
+    expect('marketplace install origin', $mpInstalled['origin'], 'user');
+    expect('marketplace zipball url', in_array('https://api.github.com/repos/acme/sneeze-note/zipball/v0.1.0', $mpRequests, true), true);
+    expect('marketplace temp zip removed', glob($installDir . '/data/plugin-download-*.zip'), []);
+    expect('marketplace no update when current', PluginMarketplace::listing()['plugins'][0]['update_available'], false);
+    $mpVersion = '0.2.0';
+    $mpUpdate = PluginMarketplace::listing()['plugins'][0];
+    expect('marketplace update available', $mpUpdate['update_available'], true);
+    expect('marketplace installed version', $mpUpdate['installed_version'], '0.1.0');
+    Plugins::delete('note');
+    GitHubUpdater::$fetcher = null;
 } else {
     echo "skip plugin zip (ZipArchive missing)\n";
 }
@@ -2725,6 +2793,10 @@ $_SERVER['HTTP_HOST'] = 'shop.test';
 $_SERVER['SERVER_PORT'] = '8081';
 $offline = static fn (string $url, array $headers): ?array => null;
 ServerConfig::$fetcher = $offline;
+// Page renames earlier in this run already made .htaccess backups for the main site root.
+foreach (glob(ServerConfig::backupDir() . '/*.htaccess') ?: [] as $oldBackup) {
+    unlink($oldBackup);
+}
 
 $htInfo = ServerConfig::read();
 expect('htaccess missing at first', $htInfo['exists'], false);
@@ -2886,6 +2958,92 @@ $detected = ServerConfig::detect();
 expect('detect falls back to origin', str_starts_with($probeUrls[1][0] ?? '', 'http://shop.test/'), true);
 expect('detect unknown on odd answers', $detected['htaccess'], 'unknown');
 expect('detect data not exposed', $detected['data_exposed'], false);
+
+// ---- Redirects manager ----
+@unlink(ServerConfig::htaccessPath());
+Database::pdo()->exec('DELETE FROM redirects');
+$rd = Redirects::upsert('/old-page.html/', '/new-page', 301, 'manual', null, false);
+expect('redirect from normalised', $rd['row']['from_path'], '/old-page');
+expect('redirect created', $rd['created'], true);
+expect('redirect to a full url', Redirects::upsert('https://shop.test/legacy?x=1', 'https://example.com/a', 302)['row']['from_path'], '/legacy');
+expect('redirect gone has empty target', Redirects::upsert('/gone', 'ignored', 410)['row']['to_url'], '');
+foreach ([['/x', '/x', 301], ['', '/y', 301], ['/a b', '/y', 301], ['/../etc', '/y', 301], ['/z', '', 301], ['/z', 'javascript:alert(1)', 301], ['/z', '/y', 303], ['/', '/y', 301]] as [$f, $t, $c]) {
+    $threw = false;
+    try {
+        Redirects::upsert($f, $t, $c);
+    } catch (InvalidArgumentException) {
+        $threw = true;
+    }
+    expect("redirect rejects {$f}|{$t}|{$c}", $threw, true);
+}
+$dupe = false;
+try {
+    Redirects::upsert('/old-page', '/elsewhere', 301, 'manual', null, false);
+} catch (InvalidArgumentException) {
+    $dupe = true;
+}
+expect('redirect duplicate refused when not replacing', $dupe, true);
+$blockText = Redirects::htaccessBlock();
+expectContains('block has marker', $blockText, Redirects::BEGIN);
+expectContains('block exact match rule', $blockText, 'RedirectMatch 301 ^/old-page(?:\.html)?/?$ /new-page');
+expectContains('block gone rule', $blockText, 'RedirectMatch 410 ^/gone(?:\.html)?/?$' . "\n");
+expect('block validates', ServerConfig::validate($blockText)['errors'], []);
+$parsedRd = ServerConfig::parse($blockText);
+expect('block parses for other servers', count($parsedRd['redirects']), 3);
+expect('block merge keeps other rules', Redirects::mergeBlock("ErrorDocument 404 /404.html\n", $blockText), "ErrorDocument 404 /404.html\n\n" . $blockText);
+expect('block merge replaces in place', Redirects::mergeBlock("A\n\n" . $blockText . "B\n", Redirects::BEGIN . "\nX\n" . Redirects::END . "\n"), "A\n\n" . Redirects::BEGIN . "\nX\n" . Redirects::END . "\nB\n");
+expect('block merge removes', Redirects::mergeBlock("A\n\n" . $blockText . "B\n", ''), "A\n\nB\n");
+
+$csvReport = Redirects::importCsv("from,to,status\n/csv-a,/csv-b\n/csv-c,/csv-d,308\n\"/csv e\",/x\n/gone,/back,301\n");
+expect('csv counts', [$csvReport['added'], $csvReport['updated'], count($csvReport['skipped'])], [2, 1, 1]);
+expect('csv skip names the line', $csvReport['skipped'][0]['line'], 4);
+$csvOut = Redirects::toCsv();
+expectContains('csv export header', $csvOut, "from,to,status\n");
+expectContains('csv export row', $csvOut, "/csv-a,/csv-b,301\n");
+expectContains('csv replace row', $csvOut, "/gone,/back,301\n");
+$tab = Redirects::importCsv("/t1\t/t2\n");
+expect('csv tab separated', $tab['added'], 1);
+expect('csv semicolon separated', Redirects::importCsv("/s1;/s2;302\n")['added'], 1);
+
+$syncRd = Redirects::sync();
+expect('sync ok', $syncRd['ok'], true);
+$htRd = (string) file_get_contents(ServerConfig::htaccessPath());
+expectContains('sync wrote block', $htRd, 'RedirectMatch 301 ^/csv-a');
+Redirects::delete((int) Redirects::all()[0]['id']);
+Database::pdo()->exec('DELETE FROM redirects');
+Redirects::sync();
+expect('sync removes empty block', str_contains((string) file_get_contents(ServerConfig::htaccessPath()), 'RedirectMatch'), false);
+
+// A page rename adds a real redirect and collapses chains
+$rnHome = PageRepository::get((int) $home['id']);
+$rnPage = PageRepository::create(['title' => 'Chain page', 'slug' => 'chain-a', 'template_id' => $rnHome['template_id']]);
+$rnId = (int) $rnPage['id'];
+$rnPublisher = new Publisher();
+Config::set('site_root', $serverRoot);
+$rnPublisher->publishPage($rnId);
+Redirects::upsert('/external-old', '/chain-a.html', 301);
+PageRepository::update($rnId, ['slug' => 'chain-b']);
+$rnPublisher->publishPage($rnId);
+$rnRows = array_column(Redirects::all(), null, 'from_path');
+expect('rename adds redirect', $rnRows['/chain-a']['to_url'] ?? null, '/chain-b.html');
+expect('rename redirect is 301 from rename', [$rnRows['/chain-a']['status'] ?? 0, $rnRows['/chain-a']['source'] ?? ''], [301, 'rename']);
+expect('rename repoints earlier redirects', $rnRows['/external-old']['to_url'] ?? null, '/chain-b.html');
+expectContains('rename writes .htaccess', (string) file_get_contents(ServerConfig::htaccessPath()), 'RedirectMatch 301 ^/chain-a(?:\.html)?/?$ /chain-b.html');
+$shadow = false;
+try {
+    Redirects::upsert('/chain-b', '/elsewhere');
+} catch (InvalidArgumentException) {
+    $shadow = true;
+}
+expect('redirect cannot shadow a live page', $shadow, true);
+PageRepository::update($rnId, ['slug' => 'chain-a']);
+$rnPublisher->publishPage($rnId);
+expect('moving back drops redirect from live address', array_key_exists('/chain-a', array_column(Redirects::all(), null, 'from_path')), false);
+$rnDel = PageRepository::update($rnId, ['slug' => 'chain-c']);
+$rnPublisher->publishPage($rnId, null, Publisher::OLD_SLUG_DELETE);
+expect('delete action still adds a 301', (array_column(Redirects::all(), null, 'from_path')['/chain-a']['to_url'] ?? null), '/chain-c.html');
+Database::pdo()->exec('DELETE FROM redirects');
+Redirects::sync();
 
 ServerConfig::$fetcher = null;
 unset($_SERVER['SERVER_SOFTWARE'], $_SERVER['HTTP_HOST'], $_SERVER['SERVER_PORT']);
@@ -3707,8 +3865,180 @@ Config::set('languages', []);
 Config::save();
 expect('languages off again', Languages::enabled(), false);
 
+// Block variants: schema.variants + data._variants -> variant_class on the block
+$vStored = PageRepository::get((int) $home['id']);
+$vHero = null;
+foreach ($vStored['blocks'] as $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vHero = $vNode;
+    }
+}
+expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 2);
+expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered"');
+$vBlocks = $vStored['blocks'];
+foreach ($vBlocks as $vi => $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vBlocks[$vi]['data']['_variants'] = ['style' => 'dark', 'align' => 'bogus', 'extra' => 'x'];
+    }
+}
+PageRepository::update((int) $home['id'], ['blocks' => $vBlocks]);
+$vSaved = null;
+foreach (PageRepository::get((int) $home['id'])['blocks'] as $vNode) {
+    if (($vNode['block_type']['slug'] ?? '') === 'hero') {
+        $vSaved = $vNode['data']['_variants'] ?? null;
+    }
+}
+expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered']);
+expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered"');
+expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
+PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
+
+// Block Design presets and Settings (data._design / data._settings)
+expect('no options, no wrapper', BlockOptions::wrapper(5, ['title' => 'x']), null);
+expect('lock flag alone renders nothing', BlockOptions::wrapper(5, ['_settings' => ['locked' => true]]), null);
+expect('lock flag kept', BlockOptions::cleanSettings(['locked' => false, 'junk' => 1]), ['locked' => false]);
+expect('design cleaned', BlockOptions::cleanDesign(['bg' => 'dark', 'space' => 'huge', 'custom' => ['on' => true, 'bg' => 'red;x', 'padding' => ['mobile' => ['top' => '2rem', 'bottom' => 'url(x)']]]]), ['bg' => 'dark', 'custom' => ['on' => true, 'padding' => ['mobile' => ['top' => '2rem']]]]);
+expect('margin cleaned', BlockOptions::cleanDesign(['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px', 'bottom' => 'x']]]]), ['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px']]]]);
+$sampleType = BlockTypeRepository::all()[0];
+$sample = (new Compiler())->compileBlockSample($sampleType);
+expect('block sample renders a document', str_contains($sample, '<html') && !str_contains($sample, 'sneeze-bar'), true);
+expect('margin css emitted', str_contains((string) (BlockOptions::wrapper(7, ['_design' => ['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px']]]]])['css'] ?? ''), 'margin-top:24px'), true);
+expect('settings cleaned', BlockOptions::cleanSettings(['anchor' => '1bad', 'anim' => 'fade', 'class' => 'a"><b', 'attrs' => "data-x=1\nonclick=evil\naria-label=Hi"]), ['anim' => 'fade', 'attrs' => "data-x=1\naria-label=Hi"]);
+$optWrap = BlockOptions::wrapper(7, ['_design' => ['bg' => 'brand', 'custom' => ['on' => true, 'padding' => ['desktop' => ['top' => '40'], 'mobile' => ['top' => '1rem']]]], '_settings' => ['anchor' => 'pricing', 'hide_mobile' => true, 'class' => 'x y']]);
+expectContains('wrapper id', $optWrap['open'], 'id="pricing"');
+expectContains('wrapper classes', $optWrap['open'], 'class="sz-b sz-bg-brand szb-7 sz-hide-mobile x y"');
+expect('wrapper scoped css', $optWrap['css'], '.szb-7{padding-top:40px;}@media (max-width:639px){.szb-7{padding-top:1rem;}}');
+$oStored = PageRepository::get((int) $home['id']);
+$oBlocks = $oStored['blocks'];
+$oBlocks[0]['data']['_settings'] = ['anchor' => 'top', 'anim' => 'slide'];
+$oBlocks[0]['data']['_design'] = ['bg' => 'dark'];
+PageRepository::update((int) $home['id'], ['blocks' => $oBlocks]);
+$oHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('published wrapper', $oHtml, 'id="top"');
+expectContains('published preset css', $oHtml, '.sz-bg-dark{');
+expectContains('published anim js', $oHtml, 'IntersectionObserver');
+PageRepository::update((int) $home['id'], ['blocks' => $oStored['blocks']]);
+expect('options off, no preset css', str_contains((new Compiler())->compilePage((int) $home['id'], false), 'sz-bg-dark'), false);
+
+// Theme packs
+$tpTemplate = TemplateRepository::save(['name' => 'Pack tpl', 'slug' => 'pack-tpl', 'html' => '<main>{{slot:content}}</main>', 'css' => '.a{}', 'js' => '']);
+$tpBlock = BlockTypeRepository::save(['name' => 'Pack block', 'slug' => 'pack-block', 'schema' => ['fields' => []], 'html' => '<p>pack</p>']);
+DesignRepository::saveStylesheet(['name' => 'Pack css', 'css' => 'body{color:red}']);
+$tpPack = ThemePack::export(null, 'My Theme');
+expect('theme pack format', [$tpPack['format'], $tpPack['version'], $tpPack['name']], ['sneeze-theme', 1, 'My Theme']);
+expect('theme pack skips system blocks', [in_array('pack-block', array_column($tpPack['block_types'], 'slug'), true), in_array('hero', array_column($tpPack['block_types'], 'slug'), true)], [true, false]);
+expect('theme pack has template', in_array('pack-tpl', array_column($tpPack['templates'], 'slug'), true), true);
+expect('theme pack parts filter', array_keys(ThemePack::export(['tokens'])), ['format', 'version', 'name', 'sneeze', 'exported_at', 'tokens']);
+
+$tpRoundTrip = json_decode(json_encode($tpPack), true);
+$tpSkip = ThemePack::import($tpRoundTrip, ['templates', 'block_types', 'stylesheets'], 'skip', false);
+expect('theme dry run applied flag', $tpSkip['applied'], false);
+expect('theme skip plan', array_unique(array_column(array_filter($tpSkip['plan'], static fn ($r) => $r['name'] === 'Pack tpl'), 'action')), ['skip']);
+
+TemplateRepository::delete((int) $tpTemplate['id']);
+BlockTypeRepository::delete((int) $tpBlock['id']);
+ThemePack::import($tpRoundTrip, ['templates', 'block_types'], 'skip');
+$tpBack = Database::pdo()->query("SELECT html, css FROM templates WHERE slug = 'pack-tpl'")->fetch();
+expect('theme import restores template', $tpBack['css'], '.a{}');
+expect('theme import restores block', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'pack-block'")->fetchColumn(), 1);
+
+$tpRoundTrip['templates'] = [['name' => 'Pack tpl', 'slug' => 'pack-tpl', 'html' => '<main>new</main>', 'css' => '', 'js' => '']];
+ThemePack::import($tpRoundTrip, ['templates'], 'overwrite');
+expect('theme overwrite', (string) Database::pdo()->query("SELECT html FROM templates WHERE slug = 'pack-tpl'")->fetchColumn(), '<main>new</main>');
+ThemePack::import($tpRoundTrip, ['templates'], 'rename');
+expect('theme rename', (string) Database::pdo()->query("SELECT html FROM templates WHERE slug = 'pack-tpl-imported'")->fetchColumn(), '<main>new</main>');
+ThemePack::import($tpRoundTrip, ['stylesheets'], 'rename');
+expect('theme stylesheet copy', (int) Database::pdo()->query("SELECT COUNT(*) FROM stylesheets WHERE name = 'Pack css (imported)'")->fetchColumn(), 1);
+
+$tpTokens = DesignRepository::tokens();
+$tpOther = ['format' => 'sneeze-theme', 'version' => 1, 'tokens' => ['marker' => 'x'], 'chrome' => ['header_html' => '<header>H</header>', 'footer_html' => '<footer>F</footer>', 'layout' => ['header' => ['source' => 'html'], 'footer' => ['source' => 'html']]]];
+ThemePack::import($tpOther);
+expect('theme tokens replaced', DesignRepository::tokens(), ['marker' => 'x']);
+expect('theme chrome replaced', DesignRepository::effectiveChrome()['header_html'], '<header>H</header>');
+DesignRepository::saveTokens($tpTokens);
+
+foreach ([[], ['format' => 'other'], ['format' => 'sneeze-theme', 'version' => 9], ['format' => 'sneeze-theme', 'version' => 1, 'templates' => [['slug' => 'x']]]] as $i => $bad) {
+    $tpErr = '';
+    try {
+        ThemePack::import($bad);
+    } catch (InvalidArgumentException $e) {
+        $tpErr = $e->getMessage();
+    }
+    expect("theme rejects bad pack {$i}", $tpErr !== '', true);
+}
+
+// Global sections: one block tree shown on many pages
+$gHome = PageRepository::get((int) $home['id']);
+$gTemplate = (int) $gHome['template_id'];
+$gRefType = (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = 'global-section'")->fetchColumn();
+$gSpacer = (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = 'html'")->fetchColumn();
+expect('global section block type exists', $gRefType > 0, true);
+$gSection = GlobalSections::create('Promo banner', [['block_type_id' => $gSpacer, 'data' => ['html' => '<p class="g-promo">Spring sale</p>']]]);
+expect('global section named', $gSection['name'], 'Promo banner');
+expect('global section unused', $gSection['uses'], 0);
+expect('global section hidden from pages', in_array($gSection['id'], array_column(PageRepository::all(), 'id'), true), false);
+expect('global section hidden from active pages', in_array($gSection['id'], array_column(PageRepository::active(), 'id'), true), false);
+expect('global section in globals list', array_column(GlobalSections::all(), 'name'), ['Promo banner']);
+$gPageA = PageRepository::create(['title' => 'Global A', 'slug' => 'global-a', 'template_id' => $gTemplate]);
+$gPageB = PageRepository::create(['title' => 'Global B', 'slug' => 'global-b', 'template_id' => $gTemplate]);
+foreach ([$gPageA, $gPageB] as $gPage) {
+    PageRepository::update((int) $gPage['id'], ['blocks' => [['block_type_id' => $gRefType, 'data' => ['section_id' => $gSection['id']]]]]);
+}
+expect('global section usage counted', GlobalSections::get($gSection['id'])['uses'], 2);
+expect('page tree keeps only the reference', count(PageRepository::get((int) $gPageA['id'])['blocks'][0]['children']), 0);
+expectContains('global section renders on a page', (new Compiler())->compilePage((int) $gPageA['id'], false), '<p class="g-promo">Spring sale</p>');
+$gPreview = (new Compiler())->compilePage((int) $gPageA['id'], true);
+expectContains('global section preview is one block', $gPreview, 'data-sneeze-type="global-section"');
+expectContains('global section preview label', $gPreview, 'Global section: Promo banner');
+expect('global section blocks are not editable in the page preview', str_contains($gPreview, 'data-sneeze-type="html"'), false);
+(new Publisher())->publishPage((int) $gPageA['id']);
+(new Publisher())->publishPage((int) $gPageB['id']);
+// Edit once, then update the pages that use it
+$gTree = GlobalSections::tree($gSection['id']);
+$gTree[0]['data']['html'] = '<p class="g-promo">Summer sale</p>';
+PageRepository::update($gSection['id'], ['blocks' => $gTree]);
+expectContains('page stays as published until updated', file_get_contents($siteRoot . '/global-a.html') ?: '', 'Spring sale');
+$gPublished = GlobalSections::publish($gSection['id'], null);
+expect('update pages republishes each user', count($gPublished['pages']), 2);
+expectContains('page A shows the edit', file_get_contents($siteRoot . '/global-a.html') ?: '', 'Summer sale');
+expectContains('page B shows the edit', file_get_contents($siteRoot . '/global-b.html') ?: '', 'Summer sale');
+// Draft preview with an unsaved tree
+$gDraft = (new Compiler())->compilePage((int) $gPageB['id'], true, ['blocks' => [['id' => -1, 'block_type_id' => $gRefType, 'data' => ['section_id' => $gSection['id']], 'children' => []]]]);
+expectContains('draft preview expands a reference', $gDraft, 'Summer sale');
+// Block CSS from the section reaches the page
+$gCssType = Database::pdo()->prepare('INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+$gCssType->execute(['Gtest', 'gtest', 'content', 'x', '{"fields":[],"slots":[]}', '<i class="gtest">g</i>', '.gtest{color:#123456}', '']);
+$gCssSection = GlobalSections::create('Styled', [['block_type_id' => (int) Database::pdo()->lastInsertId(), 'data' => []]]);
+PageRepository::update((int) $gPageA['id'], ['blocks' => [['block_type_id' => $gRefType, 'data' => ['section_id' => $gCssSection['id']]]]]);
+expectContains('section block css is collected', (new Compiler())->compilePage((int) $gPageA['id'], false), '.gtest{color:#123456}');
+// Guards
+expect('a section cannot hold a section', GlobalSections::containsReference([['block_type_id' => $gSpacer, 'children' => [['block_type_id' => $gRefType]]]]), true);
+expect('plain blocks are fine in a section', GlobalSections::containsReference([['block_type_id' => $gSpacer, 'children' => []]]), false);
+expect('pages using a section', count(GlobalSections::pagesUsing($gSection['id'])), 1);
+expect('a section in use is listed under its pages', GlobalSections::pagesUsing($gCssSection['id']), [(int) $gPageA['id']]);
+expect('renamed', GlobalSections::rename($gSection['id'], 'Sale banner')['name'], 'Sale banner');
+// Delete: an unused section goes; one that was deleted is left out of the published page
+Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$gCssSection['id']]);
+expectContains('missing section shown in preview', (new Compiler())->compilePage((int) $gPageA['id'], true), 'Global section not found');
+expect('missing section left out of published page', str_contains((new Compiler())->compilePage((int) $gPageA['id'], false), 'gtest'), false);
+expect('plugin api lists sections', array_column($apiReader->globalSections(), 'name'), ['Sale banner']);
+expect('plugin api section has blocks', count($apiReader->globalSection($gSection['id'])['blocks']), 1);
+foreach ([$gPageA, $gPageB] as $gPage) {
+    PageRepository::update((int) $gPage['id'], ['blocks' => []]);
+}
+GlobalSections::delete($gSection['id']);
+expect('unused section deleted', GlobalSections::all(), []);
+
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
+
+// Studio: edits must survive preview refreshes and saves (regression: only the first word stuck).
+$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+expectContains('studio: inline edits skip the iframe reload', $adminJs, 'markDirty({ preview: false });');
+expectContains('studio: inspector writes to the live block, not a stale closure', $adminJs, 'const live = findBlock(nodeId);');
+expectContains('studio: save keeps edits made while it was in flight', $adminJs, 'const editedMeanwhile = (state.rev || 0) !== revAtStart;');
+expectContains('studio: stale preview responses are dropped', $adminJs, 'seq !== state.previewSeq');
 
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

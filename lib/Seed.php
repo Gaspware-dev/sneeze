@@ -390,6 +390,29 @@ HTML;
     }
 
     /**
+     * The reference a page places to show a global section. Its fields are not edited
+     * directly; the Studio shows a panel for it and Compiler fills it from the section.
+     *
+     * @return array<string, mixed>
+     */
+    public static function globalSectionBlockType(): array
+    {
+        return [
+            'name' => 'Global section',
+            'slug' => GlobalSections::TYPE_SLUG,
+            'category' => 'global',
+            'icon' => '◎',
+            'schema' => [
+                'fields' => [['name' => 'section_id', 'label' => 'Global section', 'type' => 'number']],
+                'slots' => [],
+            ],
+            'html' => '',
+            'css' => '',
+            'js' => '',
+        ];
+    }
+
+    /**
      * Insert the Form block on installs created before it existed.
      */
     public static function ensureFormBlockType(PDO $pdo): void
@@ -503,9 +526,19 @@ JS,
                         ['name' => 'image', 'label' => 'Background image', 'type' => 'image'],
                     ],
                     'slots' => [],
+                    'variants' => [
+                        ['name' => 'style', 'label' => 'Style', 'options' => [
+                            ['value' => 'light', 'label' => 'Light'],
+                            ['value' => 'dark', 'label' => 'Dark'],
+                        ]],
+                        ['name' => 'align', 'label' => 'Layout', 'options' => [
+                            ['value' => 'centered', 'label' => 'Centered'],
+                            ['value' => 'left', 'label' => 'Left aligned'],
+                        ]],
+                    ],
                 ],
                 'html' => <<<'HTML'
-<section class="hero">
+<section class="hero {{variant_class}}">
   {{#if image}}<div class="hero__media"><img src="{{image}}" alt="" decoding="async"></div>{{/if}}
   <div class="hero__inner wrap">
     <h1>{{title}}</h1>
@@ -520,6 +553,9 @@ HTML,
 .hero__media img { width: 100%; height: 100%; object-fit: cover; opacity: .28; }
 .hero__inner { position: relative; max-width: 40rem; margin-left: auto; margin-right: auto; text-align: center; }
 .hero .btn { margin-top: .5rem; }
+.hero.v-style-dark { background: var(--color-navy); color: var(--color-white); }
+.hero.v-style-dark .lede { color: inherit; opacity: .85; }
+.hero.v-align-left .hero__inner { max-width: none; text-align: left; }
 CSS,
             ],
             [

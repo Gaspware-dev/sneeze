@@ -1,4 +1,4 @@
-# Plugin-API: V2.0.0-RC1
+# Plugin API
 
 Plugin API version **5** (this Sneeze also loads plugins written for API 1 through 4). This page is the full contract for a Sneeze plugin: the manifest, every `PluginApi` method, every core hook, the lifecycle interface, and the studio `boot(sneeze)` bridge.
 
@@ -1123,8 +1123,8 @@ Upload files into the media library with the studio upload queue (progress, size
 
 ### `sneeze.studio.on`
 
-Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save. Returns an unsubscribe function.
+Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode). Returns an unsubscribe function.
 
 ```
-(event: "page" | "selection" | "saved", fn: (payload: any) => void): () => void
+(event: "page" | "selection" | "saved" | "mode", fn: (payload: any) => void): () => void
 ```

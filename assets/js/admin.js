@@ -2,16 +2,25 @@ import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
 import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
 import { emitStudio, mountPlugins } from './plugins.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
+import { renderDesign, renderBlockSettings } from './inspector.js';
+import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
+import {
+  GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
+  bindGlobalBanner, showGlobalBanner,
+} from './globals.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindActivity, loadActivity } from './activity.js';
+import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
+import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
+import { loadRedirects } from './redirects.js';
 import { loadDeploy } from './deploy.js';
 import {
   bindCodeTextarea,
@@ -26,6 +35,9 @@ const state = {
   pages: [],
   page: null,
   blockTypes: [],
+  globals: [],
+  returnPageId: null,
+  refKey: '',
   templates: [],
   selectedId: null,
   dirty: false,
@@ -34,6 +46,12 @@ const state = {
   saveTimer: null,
   tempId: -1,
   checkpoints: [],
+  undoStack: [],
+  redoStack: [],
+  baseline: '',
+  undoOpen: false,
+  undoTimer: null,
+  undoApplying: false,
   codeEditor: null,
   design: { tokens: {}, stylesheets: [], scripts: [], chrome: { header_html: '', footer_html: '' } },
 };
@@ -90,18 +108,32 @@ function syncPageActions() {
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
   publishBtn.disabled = archived;
+  const isGlobal = page?.kind === 'global';
+  publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
+  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : '';
+  if (isGlobal) {
+    archiveBtn.disabled = true;
+    deleteBtn.disabled = true;
+    document.getElementById('btn-duplicate-page').disabled = true;
+  }
   const historyBtn = document.getElementById('btn-history');
-  historyBtn.disabled = !page || archived;
+  historyBtn.disabled = !page || archived || isGlobal;
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
   deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
 }
 
-function markDirty() {
+/**
+ * `preview: false` is for edits made inside the canvas itself: the iframe already shows them,
+ * and reloading it mid-typing would destroy the focused field and drop everything after the first pause.
+ */
+function markDirty({ preview = true } = {}) {
+  recordUndo();
   state.dirty = true;
+  state.rev = (state.rev || 0) + 1;
   setSaveState('Unsaved');
-  schedulePreview();
+  if (preview) schedulePreview();
   scheduleSave();
 }
 
@@ -129,12 +161,18 @@ async function init() {
       if (ver) ver.textContent = `Sneeze v${data.config.version}`;
     }
     setVisualEditors(data.config?.visual_editors !== false);
+    initMode(data.config?.studio_pro_for_editors !== false);
     bindPageCodeEditors();
     if (isAdmin()) {
       document.querySelectorAll('.admin-only').forEach((el) => el.classList.remove('hidden'));
     }
     bindShell();
     bindStudio();
+    bindGlobals();
+    bindDrawerTabs();
+    bindShortcuts();
+    brand.bind();
+    brand.load().catch((err) => showStatus(toast, err.message, true));
     bindLibrary();
     bindDesign();
     media.bind();
@@ -148,15 +186,78 @@ async function init() {
     });
     await Promise.all([
       loadTypes(),
+      loadGlobals().catch(() => {}),
       loadTemplates(),
       loadLanguages().catch(() => {}),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
     ]);
-    if (state.pages[0]) await openPage(state.pages[0].id);
+    route.replace = true;
+    const target = parseRoute(window.location.pathname);
+    if (target) {
+      await applyRoute(target, true);
+    } else if (state.pages[0]) {
+      await openPage((state.pages.find((p) => !p.archived_at) || state.pages[0]).id);
+    }
   } catch (e) {
     window.location.href = apiUrl('login');
+  }
+}
+
+const brand = createBrand({
+  api,
+  isAdmin: () => state.user?.role === 'admin',
+  onSaved: () => schedulePreview(),
+  status: (msg, isError) => showStatus(toast, msg, isError),
+});
+
+function syncFrameFlags() {
+  document.getElementById('preview-frame')?.contentWindow?.postMessage(
+    { type: 'sneeze:flags', mode: state.mode, guides: !!state.guides },
+    '*',
+  );
+}
+
+const MODE_KEY = 'sneeze-studio-mode';
+
+/** Simple (guided) or Pro (raw values, code). Role sets the default; the user's last choice wins. */
+function initMode(proAllowedForEditors) {
+  const canPro = isAdmin() || proAllowedForEditors;
+  let mode = isAdmin() ? 'pro' : 'simple';
+  try {
+    const saved = localStorage.getItem(`${MODE_KEY}:${state.user?.id}`);
+    if (saved === 'simple' || saved === 'pro') mode = saved;
+  } catch {
+    /* storage can be unavailable */
+  }
+  document.getElementById('mode-switch').classList.toggle('hidden', !canPro);
+  setMode(canPro ? mode : 'simple', false);
+  document.getElementById('mode-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mode]');
+    if (btn) setMode(btn.dataset.mode, true);
+  });
+}
+
+function setMode(mode, persist) {
+  state.mode = mode;
+  document.body.dataset.mode = mode;
+  document.querySelectorAll('#mode-switch [data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (mode === 'simple') {
+    const code = document.querySelector('#side-tabs [data-tab="code"]');
+    if (code?.classList.contains('is-active')) document.querySelector('#side-tabs [data-tab="write"]')?.click();
+  }
+  syncFrameFlags();
+  emitStudio('mode', mode);
+  if (!persist) return;
+  try {
+    localStorage.setItem(`${MODE_KEY}:${state.user?.id}`, mode);
+  } catch {
+    /* storage can be unavailable */
   }
 }
 
@@ -196,7 +297,10 @@ function bindShell() {
   document.getElementById('workspace-nav').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-workspace]');
     if (!btn) return;
-    switchWorkspace(btn.dataset.workspace);
+    switchWorkspace(btn.dataset.workspace, btn.dataset.sub || null);
+  });
+  window.addEventListener('popstate', () => {
+    applyRoute(parseRoute(window.location.pathname), false).catch((error) => showStatus(toast, error.message, true));
   });
 
   document.getElementById('page-select').addEventListener('change', (e) => {
@@ -243,13 +347,47 @@ function bindShell() {
   });
 }
 
-function switchWorkspace(name) {
+const route = { workspace: 'studio', sub: null, replace: true };
+
+/** Reflect the open panel (and page) in the address bar. */
+function syncRoute() {
+  writeRoute({ workspace: route.workspace, sub: route.sub, slug: state.page?.slug }, route.replace);
+}
+
+/** Open the panel an address names; unknown or not-allowed panels fall back to the studio. */
+async function applyRoute(target, push) {
+  let workspace = target?.workspace || 'studio';
+  const nav = document.querySelector(`#workspace-nav [data-workspace="${cssAttr(workspace)}"]`);
+  if (!nav || nav.closest('.hidden')) workspace = 'studio';
+  if (workspace === 'studio') {
+    const page = state.pages.find((p) => p.slug === target?.slug)
+      || state.pages.find((p) => !p.archived_at)
+      || state.pages[0];
+    if (page && page.id !== state.page?.id) await openPage(page.id, { silent: !push });
+  }
+  switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
+}
+
+const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
+
+function switchWorkspace(name, sub = null, { push = true } = {}) {
+  const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
+  route.workspace = name;
+  route.sub = group;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.workspace === name);
+    const subOk = name !== 'settings' || b.dataset.workspace !== 'settings' || (b.dataset.sub || 'general') === group;
+    b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
   });
   document.querySelectorAll('.workspace').forEach((el) => {
     el.classList.toggle('is-active', el.id === `workspace-${name}`);
   });
+  if (group) {
+    document.querySelectorAll('#workspace-settings [data-settings-group]').forEach((el) => {
+      el.classList.toggle('hidden', el.dataset.settingsGroup !== group);
+    });
+  }
+  if (push || route.replace) syncRoute();
+  route.replace = false;
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
   if (name === 'media') media.load();
@@ -257,6 +395,7 @@ function switchWorkspace(name) {
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
+  if (name === 'studio') brand.load().catch(() => {});
   if (name === 'studio') setTimeout(() => state.codeEditor?.refresh(), 50);
 }
 
@@ -333,6 +472,134 @@ function syncSocialForm() {
   document.getElementById('page-unpublish-at').value = scheduleToInput(state.page.unpublish_at);
 }
 
+const UNDO_LIMIT = 40;
+
+function snapPage() {
+  try {
+    return JSON.stringify(state.page);
+  } catch {
+    return '';
+  }
+}
+
+/** Fresh history for a newly opened page. */
+function resetUndo() {
+  clearTimeout(state.undoTimer);
+  state.undoStack = [];
+  state.redoStack = [];
+  state.undoOpen = false;
+  state.baseline = snapPage();
+  syncUndoButtons();
+}
+
+/** Called after every edit. Edits within 700 ms (typing) share one undo step. */
+function recordUndo() {
+  if (state.undoApplying || !state.page) return;
+  if (!state.undoOpen) {
+    if (state.baseline) state.undoStack.push(state.baseline);
+    if (state.undoStack.length > UNDO_LIMIT) state.undoStack.shift();
+    state.redoStack = [];
+    state.undoOpen = true;
+  }
+  clearTimeout(state.undoTimer);
+  state.undoTimer = setTimeout(() => {
+    state.baseline = snapPage();
+    state.undoOpen = false;
+    syncUndoButtons();
+  }, 700);
+  syncUndoButtons();
+}
+
+function syncUndoButtons() {
+  const undo = document.getElementById('btn-undo');
+  const redo = document.getElementById('btn-redo');
+  if (undo) undo.disabled = !state.undoStack.length;
+  if (redo) redo.disabled = !state.redoStack.length;
+}
+
+function stepHistory(from, to) {
+  const target = from.pop();
+  if (!target || !state.page) return;
+  clearTimeout(state.undoTimer);
+  to.push(snapPage());
+  const page = JSON.parse(target);
+  page.id = state.page.id;
+  state.undoApplying = true;
+  state.page = page;
+  if (!findBlock(state.selectedId)) state.selectedId = state.page.blocks?.[0]?.id ?? null;
+  syncDraftForm();
+  renderOutline();
+  renderWrite();
+  markDirty();
+  state.undoApplying = false;
+  state.baseline = target;
+  state.undoOpen = false;
+  syncUndoButtons();
+  refreshPreview();
+}
+
+const undo = () => stepHistory(state.undoStack, state.redoStack);
+const redo = () => stepHistory(state.redoStack, state.undoStack);
+
+/**
+ * Keyboard shortcuts. `editing` is true when the key was typed in a text field, where
+ * the browser's own undo and delete must win.
+ */
+function handleShortcut(e, editing) {
+  const mod = e.ctrlKey || e.metaKey;
+  const key = String(e.key || '').toLowerCase();
+  if (mod && key === 's') {
+    saveDraft(false);
+    return true;
+  }
+  if (editing) return false;
+  if (mod && key === 'z') {
+    (e.shiftKey ? redo : undo)();
+    return true;
+  }
+  if (mod && key === 'y') {
+    redo();
+    return true;
+  }
+  if (mod && key === 'd' && state.selectedId) {
+    duplicateBlock(state.selectedId);
+    return true;
+  }
+  if (e.altKey && (key === 'arrowup' || key === 'arrowdown') && state.selectedId) {
+    moveBlock(state.selectedId, key === 'arrowup' ? -1 : 1);
+    return true;
+  }
+  if (key === 'delete' && state.selectedId && state.page) {
+    removeBlock(state.selectedId);
+    return true;
+  }
+  if (e.altKey && key === 'm') {
+    const next = state.mode === 'pro' ? 'simple' : 'pro';
+    if (!document.getElementById('mode-switch').classList.contains('hidden')) setMode(next, true);
+    return true;
+  }
+  return false;
+}
+
+function bindShortcuts() {
+  document.getElementById('btn-versions')?.addEventListener('click', () => openHistory());
+  document.getElementById('btn-guides')?.addEventListener('click', (e) => {
+    state.guides = !state.guides;
+    e.currentTarget.setAttribute('aria-pressed', state.guides ? 'true' : 'false');
+    e.currentTarget.classList.toggle('is-active', state.guides);
+    syncFrameFlags();
+  });
+  document.getElementById('btn-undo')?.addEventListener('click', undo);
+  document.getElementById('btn-redo')?.addEventListener('click', redo);
+  document.addEventListener('keydown', (e) => {
+    if (!document.getElementById('workspace-studio').classList.contains('is-active')) return;
+    if (document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    const editing = !!t?.closest?.('input, textarea, select, [contenteditable="true"], .CodeMirror, .ql-editor');
+    if (handleShortcut(e, editing)) e.preventDefault();
+  });
+}
+
 function pushCheckpoint() {
   if (!state.page) return false;
   try {
@@ -369,6 +636,10 @@ function cssAttr(value) {
 }
 
 function openPluginSideTab(name) {
+  if (name === 'blocks') {
+    showDrawer('sections');
+    return true;
+  }
   const btn = document.querySelector(`#side-tabs button[data-tab="${cssAttr(name)}"]`);
   if (!btn) return false;
   btn.click();
@@ -476,8 +747,8 @@ function bindStudio() {
     document.querySelectorAll('.side-tab').forEach((tab) => {
       tab.classList.toggle('is-active', tab.id === `tab-${btn.dataset.tab}`);
     });
-    if (btn.dataset.tab === 'write') {
-      renderWrite();
+    if (btn.dataset.tab === 'write' || btn.dataset.tab === 'settings') {
+      if (btn.dataset.tab === 'write') renderWrite();
       refreshCodeEditor(document.getElementById('page-header-html'));
       refreshCodeEditor(document.getElementById('page-footer-html'));
     }
@@ -512,6 +783,26 @@ function bindStudio() {
     }
     if (e.data?.type === 'sneeze:add') {
       addBlockAt(Number(e.data.typeId), e.data.parentId, e.data.slot, e.data.index);
+      return;
+    }
+    if (e.data?.type === 'sneeze:add-menu') {
+      openAddSection(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:variant') {
+      setBlockVariant(e.data.id, e.data.name, e.data.value);
+      return;
+    }
+    if (e.data?.type === 'sneeze:action') {
+      blockAction(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:key') {
+      handleShortcut(e.data, !!e.data.editing);
+      return;
+    }
+    if (e.data?.type === 'sneeze:padding') {
+      setBlockPadding(e.data.id, e.data.side, e.data.value, e.data.prop);
     }
   });
 
@@ -648,7 +939,7 @@ async function loadTemplates() {
   state.templates = (await api('api/templates')).templates;
 }
 
-async function openPage(id) {
+async function openPage(id, { silent = false } = {}) {
   if (state.dirty && state.page) {
     await saveDraft(true);
   }
@@ -657,6 +948,7 @@ async function openPage(id) {
   state.selectedId = state.page.blocks?.[0]?.id ?? null;
   state.dirty = false;
   state.checkpoints = [];
+  resetUndo();
   document.getElementById('page-select').value = String(id);
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
@@ -682,22 +974,60 @@ async function openPage(id) {
     live.classList.add('hidden');
   }
   setSaveState(pageStatusLabel(state.page));
+  if (state.page.kind !== 'global') state.returnPageId = null;
+  state.refKey = refKey(state.page.blocks);
   syncPageActions();
+  syncGlobalBanner();
+  renderGlobals();
   renderPalette();
   renderOutline();
   renderWrite();
   await refreshPreview();
+  if (!silent && route.workspace === 'studio') syncRoute();
   emitStudio('page', state.page);
 }
 
+const SECTION_CATEGORIES = ['sections', 'content', 'media'];
+
+/** Scaled, lazy-loaded rendering of a section; the icon shows until it loads (or if it fails). */
+function sectionThumb(type) {
+  const wrap = document.createElement('span');
+  wrap.className = 'thumb';
+  wrap.setAttribute('aria-hidden', 'true');
+  const frame = document.createElement('iframe');
+  frame.loading = 'lazy';
+  frame.tabIndex = -1;
+  frame.setAttribute('sandbox', '');
+  frame.src = apiUrl(`api/block-types/${type.id}/sample`);
+  frame.addEventListener('load', () => {
+    const scale = (wrap.clientWidth || 120) / 1200;
+    frame.style.transform = `scale(${scale})`;
+    frame.style.height = `${Math.round(wrap.clientHeight / scale)}px`;
+    wrap.classList.add('is-loaded');
+  });
+  wrap.append(frame);
+  return wrap;
+}
+
 function renderPalette() {
-  const el = document.getElementById('block-palette');
-  el.innerHTML = '';
+  const sections = document.getElementById('block-palette');
+  const primitives = document.getElementById('primitive-palette');
+  sections.innerHTML = '';
+  primitives.innerHTML = '';
   state.blockTypes.forEach((type) => {
+    if (type.slug === GLOBAL_SLUG) return;
+    const isSection = SECTION_CATEGORIES.includes(type.category);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.draggable = true;
-    btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    if (isSection) {
+      btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
+      btn.querySelector('.palette__icon').textContent = type.icon || '■';
+      btn.querySelector('.palette__name').textContent = type.name;
+      btn.prepend(sectionThumb(type));
+    } else {
+      btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    }
     btn.title = `Add ${type.name} (or drag into preview)`;
     btn.addEventListener('click', () => addBlock(type.id));
     btn.addEventListener('dragstart', (e) => {
@@ -705,7 +1035,7 @@ function renderPalette() {
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
     });
-    el.appendChild(btn);
+    (isSection ? sections : primitives).appendChild(btn);
   });
 }
 
@@ -759,7 +1089,7 @@ function insertIntoSlot(listInfo, node, index) {
   listInfo.list.splice(pos, 0, node);
 }
 
-function addBlock(typeId, parent = null, slot = 'content') {
+async function addBlock(typeId, parent = null, slot = 'content') {
   const type = state.blockTypes.find((t) => t.id === typeId);
   if (!type || !state.page) return;
 
@@ -772,6 +1102,7 @@ function addBlock(typeId, parent = null, slot = 'content') {
     }
   }
 
+  if (parent && !(await ensureUnlocked(parent.id))) return;
   const node = createBlockNode(type, parent?.id ?? null, slot);
   if (parent) {
     parent.children = parent.children || [];
@@ -786,12 +1117,13 @@ function addBlock(typeId, parent = null, slot = 'content') {
   renderWrite();
 }
 
-function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
+async function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
   const type = state.blockTypes.find((t) => Number(t.id) === Number(typeId));
   if (!type || !state.page) return;
   const listInfo = siblingList(parentId, slot);
   if (!listInfo) return;
   const parent = (!parentId || parentId === '0' || parentId === 0) ? null : findBlock(parentId);
+  if (parent && !(await ensureUnlocked(parent.id))) return;
   const node = createBlockNode(type, parent?.id ?? null, slot);
   insertIntoSlot(listInfo, node, Number(index) || 0);
   state.selectedId = node.id;
@@ -800,7 +1132,12 @@ function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
   renderWrite();
 }
 
-function dropBlock(id, parentId, slot = 'content', index = 0) {
+async function dropBlock(id, parentId, slot = 'content', index = 0) {
+  if (!state.page) return;
+  const dragged = findBlock(id);
+  if (!dragged) return;
+  const intoParent = (!parentId || parentId === '0' || parentId === 0) ? null : parentId;
+  if (intoParent && String(dragged.parent_id ?? '') !== String(intoParent) && !(await ensureUnlocked(intoParent))) return;
   if (!state.page) return;
   const found = locate(state.page.blocks || [], id);
   if (!found) return;
@@ -849,7 +1186,7 @@ function applyInlineEdit(id, field, value) {
   node.data = node.data || {};
   if (node.data[field] === value) return;
   node.data[field] = value;
-  markDirty();
+  markDirty({ preview: false });
   if (String(state.selectedId) === String(id)) {
     const active = document.activeElement;
     if (!active || !active.closest?.('#write-fields')) {
@@ -861,15 +1198,44 @@ function applyInlineEdit(id, field, value) {
 function renderOutline() {
   const root = document.getElementById('block-outline');
   root.innerHTML = '';
+  renderCrumbs();
   const label = document.getElementById('selected-label');
   const selected = findBlock(state.selectedId);
   label.textContent = selected ? selected.block_type?.name || '' : '';
   (state.page?.blocks || []).forEach((node) => root.appendChild(outlineItem(node)));
 }
 
-function outlineItem(node) {
+function outlineItem(node, parentId = null, slotName = 'content') {
   const wrap = document.createElement('div');
   wrap.className = 'outline-item' + (String(node.id) === String(state.selectedId) ? ' is-selected' : '');
+  wrap.draggable = true;
+  wrap.dataset.blockId = String(node.id);
+  wrap.dataset.parentId = String(parentId ?? 0);
+  wrap.dataset.slot = parentId ? slotName : 'content';
+  wrap.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-sneeze-outline', String(node.id));
+  });
+  wrap.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('application/x-sneeze-outline')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = wrap.firstElementChild.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    clearOutlineDrop();
+    wrap.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+  });
+  wrap.addEventListener('dragleave', () => wrap.classList.remove('is-drop-before', 'is-drop-after'));
+  wrap.addEventListener('drop', (e) => {
+    const dragId = e.dataTransfer.getData('application/x-sneeze-outline');
+    if (!dragId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const after = wrap.classList.contains('is-drop-after');
+    clearOutlineDrop();
+    reorderInto(dragId, wrap.dataset.parentId, wrap.dataset.slot, node.id, after);
+  });
   const row = document.createElement('div');
   row.className = 'outline-item__row';
   const pick = document.createElement('button');
@@ -922,12 +1288,180 @@ function outlineItem(node) {
       lab.appendChild(add);
       kids.appendChild(lab);
       (node.children || []).filter((c) => c.slot === slot).forEach((child) => {
-        kids.appendChild(outlineItem(child));
+        kids.appendChild(outlineItem(child, node.id, slot));
       });
     });
     wrap.appendChild(kids);
   }
   return wrap;
+}
+
+/** Floating "+ Add section" on the canvas: pick a section, insert it at that gap. */
+function openAddSection({ parentId, slot, index }) {
+  const grid = document.getElementById('add-section-grid');
+  grid.innerHTML = '';
+  state.blockTypes
+    .filter((t) => SECTION_CATEGORIES.includes(t.category))
+    .forEach((type) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'add-section__card';
+      btn.innerHTML = '<span class="palette__icon"></span><span></span>';
+      btn.firstChild.textContent = type.icon || '■';
+      btn.lastChild.textContent = type.name;
+      btn.prepend(sectionThumb(type));
+      btn.addEventListener('click', () => {
+        document.getElementById('modal-add-section').close();
+        addBlockAt(type.id, parentId, slot || 'content', index);
+      });
+      grid.appendChild(btn);
+    });
+  document.getElementById('modal-add-section').showModal();
+}
+
+/** Pro canvas handle: set top/bottom padding or margin for the breakpoint the preview is showing. */
+function setBlockPadding(id, side, px, prop = 'padding') {
+  if (!['padding', 'margin'].includes(prop)) return;
+  const node = findBlock(id);
+  if (!node || !['top', 'bottom'].includes(side)) return;
+  const width = document.querySelector('.preview-widths .is-active')?.dataset.width;
+  const bp = width === '768px' ? 'tablet' : width === '390px' ? 'mobile' : 'desktop';
+  node.data = node.data || {};
+  const design = node.data._design || {};
+  const custom = design.custom || {};
+  const spacing = { ...(custom[prop] || {}) };
+  spacing[bp] = { ...(spacing[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
+  node.data._design = { ...design, custom: { ...custom, on: true, [prop]: spacing } };
+  markDirty();
+  renderInspector();
+}
+
+/** A section is locked when its settings say so, or (unless overridden) when it is a stock section with slots. */
+function isLocked(node) {
+  const flag = node?.data?._settings?.locked;
+  if (typeof flag === 'boolean') return flag;
+  return node?.block_type?.category === 'sections' && (node.block_type.schema?.slots || []).length > 0;
+}
+
+const UNLOCK_KEY = 'sneeze-unlock-prompt';
+
+function unlockPromptOff() {
+  try {
+    return localStorage.getItem(UNLOCK_KEY) === 'off';
+  } catch {
+    return false;
+  }
+}
+
+/** Gentle prompt before changing the contents of a locked section. Resolves true to go ahead. */
+function ensureUnlocked(parentId) {
+  const parent = findBlock(parentId);
+  if (!parent || !isLocked(parent)) return Promise.resolve(true);
+  if (state.mode === 'pro' && unlockPromptOff()) return Promise.resolve(true);
+  const dialog = document.getElementById('modal-unlock');
+  const never = document.getElementById('unlock-never');
+  never.checked = false;
+  document.getElementById('unlock-name').textContent = parent.block_type?.name || 'section';
+  return new Promise((resolve) => {
+    const finish = (ok) => {
+      dialog.removeEventListener('close', onClose);
+      if (ok) {
+        parent.data = parent.data || {};
+        parent.data._settings = { ...(parent.data._settings || {}), locked: false };
+        if (state.mode === 'pro' && never.checked) {
+          try {
+            localStorage.setItem(UNLOCK_KEY, 'off');
+          } catch {
+            /* storage can be unavailable */
+          }
+        }
+      }
+      resolve(ok);
+    };
+    const onClose = () => finish(dialog.returnValue === 'unlock');
+    dialog.returnValue = 'cancel';
+    dialog.addEventListener('close', onClose);
+    dialog.showModal();
+  });
+}
+
+function setBlockVariant(id, name, value) {
+  const node = findBlock(id);
+  if (!node) return;
+  node.data = node.data || {};
+  node.data._variants = { ...(node.data._variants || {}), [name]: value };
+  markDirty();
+}
+
+function blockAction({ id, action, src }) {
+  if (action === 'up') moveBlock(id, -1);
+  else if (action === 'down') moveBlock(id, 1);
+  else if (action === 'duplicate') duplicateBlock(id);
+  else if (action === 'remove') removeBlock(id);
+  else if (action === 'image') changeBlockImage(id, src);
+  else if (action === 'edit-global') {
+    const node = findBlock(id);
+    if (node) editGlobal(Number(node.data?.section_id));
+  }
+}
+
+/** Swap an image: pick the field whose value matches the clicked src, else the first image field. */
+function changeBlockImage(id, src) {
+  const node = findBlock(id);
+  const fields = (node?.block_type?.schema?.fields || []).filter((f) => f.type === 'image');
+  if (!node || !fields.length) return;
+  const base = (v) => String(v || '').split('?')[0].split('/').pop();
+  const field = fields.find((f) => src && base(node.data?.[f.name]) === base(src)) || fields[0];
+  pickMedia((url) => {
+    applyInlineEdit(node.id, field.name, url);
+    renderWrite();
+  });
+}
+
+function blockPath(id) {
+  const walk = (nodes, trail) => {
+    for (const n of nodes) {
+      const next = [...trail, n];
+      if (String(n.id) === String(id)) return next;
+      const hit = walk(n.children || [], next);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(state.page?.blocks || [], []) || [];
+}
+
+function renderCrumbs() {
+  const root = document.getElementById('canvas-crumbs');
+  if (!root) return;
+  root.innerHTML = '';
+  blockPath(state.selectedId).forEach((node, i) => {
+    if (i) root.append(' › ');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = node.block_type?.name || 'Block';
+    b.addEventListener('click', () => selectBlock(node.id));
+    root.appendChild(b);
+  });
+}
+
+function clearOutlineDrop() {
+  document.querySelectorAll('.outline-item.is-drop-before, .outline-item.is-drop-after').forEach((el) => {
+    el.classList.remove('is-drop-before', 'is-drop-after');
+  });
+}
+
+/** Move a block next to a sibling in the outline (before or after it). */
+function reorderInto(dragId, parentId, slot, targetId, after) {
+  if (String(dragId) === String(targetId)) return;
+  const dragged = findBlock(dragId);
+  if (!dragged || (parentId && isDescendant(dragged, parentId))) return;
+  const pid = !parentId || parentId === '0' ? null : parentId;
+  const info = siblingList(pid, slot);
+  if (!info) return;
+  const siblings = info.list.filter(info.filter);
+  const at = siblings.findIndex((n) => String(n.id) === String(targetId));
+  dropBlock(dragId, pid, slot, at + (after ? 1 : 0));
 }
 
 function selectBlock(id) {
@@ -984,7 +1518,14 @@ function removeBlock(id) {
   renderWrite();
 }
 
+function renderInspector() {
+  const node = findBlock(state.selectedId);
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector });
+  renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
+}
+
 function renderWrite() {
+  renderInspector();
   const box = document.getElementById('write-fields');
   const node = findBlock(state.selectedId);
   if (!node) {
@@ -992,11 +1533,168 @@ function renderWrite() {
     return;
   }
   box.innerHTML = '';
+  if (isGlobalRef(node)) {
+    const section = state.globals.find((g) => g.id === Number(node.data?.section_id)) || null;
+    renderGlobalPanel(box, node, section, {
+      onEdit: editGlobal,
+      onDetach: () => detachGlobal(node.id),
+    });
+    return;
+  }
+  const nodeId = node.id;
   renderFields(box, node.block_type?.schema, node.data || {}, (name, value) => {
-    node.data = node.data || {};
-    node.data[name] = value;
+    // Look the block up live: a save replaces state.page, which would leave `node` detached.
+    const live = findBlock(nodeId);
+    if (!live) return;
+    live.data = live.data || {};
+    live.data[name] = value;
     markDirty();
   }, { pickMedia });
+  if (state.page?.kind !== 'global') {
+    renderMakeGlobal(box, node, { onMake: (name) => makeGlobal(node.id, name) });
+  }
+}
+
+/* ---- Global sections ---- */
+
+async function loadGlobals() {
+  state.globals = (await api('api/globals')).sections;
+  renderGlobals();
+  if (state.page) {
+    syncGlobalBanner();
+    // Re-render only when the panel shows section details; elsewhere it would steal focus mid-typing.
+    if (isGlobalRef(findBlock(state.selectedId))) renderWrite();
+  }
+}
+
+function renderGlobals() {
+  renderGlobalList(document.getElementById('global-list'), state.globals, {
+    onInsert: insertGlobal,
+    onEdit: editGlobal,
+    canInsert: () => !!state.page && state.page.kind !== 'global',
+  });
+}
+
+function currentGlobal() {
+  return state.page?.kind === 'global' ? state.globals.find((g) => g.id === state.page.id) || null : null;
+}
+
+function syncGlobalBanner() {
+  const back = state.returnPageId ? state.pages.find((p) => p.id === state.returnPageId) : null;
+  showGlobalBanner(currentGlobal(), state.page || {}, back?.title || '');
+}
+
+function bindGlobals() {
+  bindGlobalBanner({
+    onName: (value) => {
+      const field = document.getElementById('page-title');
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    onUpdate: () => updateGlobalPages(),
+    onBack: () => leaveGlobal(),
+    onDelete: () => deleteGlobal(),
+  });
+}
+
+async function leaveGlobal() {
+  const target = state.pages.find((p) => p.id === state.returnPageId) || state.pages.find((p) => !p.archived_at);
+  if (target) await openPage(target.id);
+}
+
+async function editGlobal(id) {
+  if (!id || !state.page) return;
+  if (state.page.kind !== 'global') state.returnPageId = state.page.id;
+  await openPage(id);
+}
+
+async function insertGlobal(section) {
+  const type = state.blockTypes.find((t) => t.slug === GLOBAL_SLUG);
+  if (!type || !state.page || state.page.kind === 'global') return;
+  const node = createBlockNode(type, null, 'content');
+  node.data = { section_id: section.id };
+  state.page.blocks = state.page.blocks || [];
+  const selected = state.selectedId ? locate(state.page.blocks, state.selectedId) : null;
+  if (selected && !selected.parent) selected.list.splice(selected.index + 1, 0, node);
+  else state.page.blocks.push(node);
+  state.selectedId = node.id;
+  markDirty();
+  renderOutline();
+  renderWrite();
+}
+
+async function makeGlobal(id, name) {
+  const found = locate(state.page.blocks || [], id);
+  const type = state.blockTypes.find((t) => t.slug === GLOBAL_SLUG);
+  if (!found || !type) return;
+  if (!name) {
+    showStatus(toast, 'Name the section first', true);
+    return;
+  }
+  try {
+    const data = await api('api/globals', { method: 'POST', body: JSON.stringify({ name, blocks: [found.node] }) });
+    Object.assign(found.node, {
+      block_type_id: type.id,
+      block_type: type,
+      data: { section_id: data.section.id },
+      children: [],
+    });
+    await loadGlobals();
+    markDirty();
+    renderOutline();
+    renderWrite();
+    showStatus(toast, `${name} is now a global section`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function detachGlobal(id) {
+  const found = locate(state.page.blocks || [], id);
+  if (!found) return;
+  try {
+    const data = await api(`api/pages/${Number(found.node.data?.section_id)}`);
+    const copies = (data.page.blocks || []).map((block) => cloneBlockNode(block, found.node.parent_id ?? null));
+    copies.forEach((copy) => { copy.slot = found.node.slot; });
+    found.list.splice(found.index, 1, ...copies);
+    state.selectedId = copies[0]?.id ?? null;
+    markDirty();
+    await loadGlobals();
+    renderOutline();
+    renderWrite();
+    showStatus(toast, 'Detached. This page now has its own copy.');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function updateGlobalPages() {
+  const section = currentGlobal();
+  if (!section) return;
+  await saveDraft(true);
+  try {
+    const data = await api(`api/globals/${section.id}/publish`, { method: 'POST', body: '{}' });
+    await loadGlobals();
+    const n = data.pages?.length || 0;
+    showStatus(toast, n ? `Updated ${n} published page${n === 1 ? '' : 's'}` : 'Saved. No published page uses it yet.');
+    setSaveState('Saved');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function deleteGlobal() {
+  const section = currentGlobal();
+  if (!section) return;
+  if (!window.confirm(`Delete the global section ${section.name}? This cannot be undone.`)) return;
+  try {
+    await api(`api/globals/${section.id}`, { method: 'DELETE' });
+    state.dirty = false;
+    await loadGlobals();
+    await leaveGlobal();
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
 }
 
 function renderCode() {
@@ -1108,6 +1806,7 @@ async function saveCodeTarget() {
 
 async function refreshPreview() {
   if (!state.page) return;
+  const seq = (state.previewSeq = (state.previewSeq || 0) + 1);
   try {
     const data = await api(`api/pages/${state.page.id}/preview`, {
       method: 'POST',
@@ -1133,9 +1832,13 @@ async function refreshPreview() {
         blocks: state.page.blocks,
       }),
     });
+    if (seq !== state.previewSeq) return; // a newer request superseded this one
     const frame = document.getElementById('preview-frame');
+    const active = frame.contentDocument?.activeElement;
+    if (active?.closest?.('[contenteditable="true"]')) return; // never replace a field being typed in
     frame.srcdoc = data.html;
     frame.onload = () => {
+      syncFrameFlags();
       if (state.selectedId) {
         frame.contentWindow?.postMessage({ type: 'sneeze:highlight', id: String(state.selectedId) }, '*');
       }
@@ -1148,6 +1851,7 @@ async function refreshPreview() {
 async function saveDraft(silent) {
   if (!state.page || state.saving) return;
   state.saving = true;
+  const revAtStart = state.rev || 0;
   setSaveState('Saving…');
   try {
     const data = await api(`api/pages/${state.page.id}`, {
@@ -1178,18 +1882,27 @@ async function saveDraft(silent) {
       }),
     });
     const prevSelected = state.selectedId;
-    state.page = data.page;
+    const editedMeanwhile = (state.rev || 0) !== revAtStart;
+    // Edits typed while the request was in flight are newer than the response: keep them.
+    state.page = editedMeanwhile ? { ...data.page, blocks: state.page.blocks } : data.page;
     applyLocalTypes(state.page.blocks || []);
+    if (!state.undoOpen) state.baseline = snapPage();
     if (!findBlock(prevSelected)) {
       state.selectedId = state.page.blocks?.[0]?.id ?? null;
     } else {
       state.selectedId = prevSelected;
     }
-    state.dirty = false;
-    setSaveState(isArchivedPage(state.page) ? 'Archived' : 'Saved');
+    state.dirty = editedMeanwhile;
+    if (editedMeanwhile) scheduleSave();
+    setSaveState(editedMeanwhile ? 'Unsaved' : isArchivedPage(state.page) ? 'Archived' : 'Saved');
     syncPageActions();
     await loadPages();
     renderOutline();
+    const key = refKey(state.page.blocks);
+    if (state.page.kind === 'global' || key !== state.refKey) {
+      state.refKey = key;
+      await loadGlobals().catch(() => {});
+    }
     emitStudio('saved', state.page);
     if (!silent) showStatus(toast, 'Draft saved');
   } catch (e) {
@@ -1356,6 +2069,7 @@ function movedMessage(moved) {
 }
 
 async function publishPage() {
+  if (state.page?.kind === 'global') return updateGlobalPages();
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
   if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
@@ -1374,7 +2088,7 @@ async function publishPage() {
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
-    live.href = data.url;
+    live.href = liveHref(data.url);
     live.classList.remove('hidden');
     showStatus(toast, `Published to ${data.path}.${movedMessage(data.moved)}`);
   } catch (e) {
@@ -1413,6 +2127,11 @@ function renderHistoryList() {
       <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${pin}${htmlOnly}</span>
     </button></li>`;
   }).join('');
+}
+
+/** Published address as a full URL: relative ones (about.html) belong to the site, not to the studio panel URL. */
+function liveHref(url) {
+  return new URL(url, siteBaseHref()).href;
 }
 
 function siteBaseHref() {
@@ -1511,7 +2230,7 @@ async function rollBackToSelected() {
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
-    live.href = data.url;
+    live.href = liveHref(data.url);
     live.classList.remove('hidden');
     await loadPages();
     await selectRevision(revisionHistory.revisions[0]?.id ?? id);
@@ -2380,6 +3099,7 @@ function bindImport() {
 }
 
 function bindPlugins() {
+  document.getElementById('btn-marketplace-browse')?.addEventListener('click', loadMarketplace);
   document.getElementById('btn-install-plugin')?.addEventListener('click', async () => {
     const input = document.getElementById('plugin-zip');
     const file = input?.files?.[0];
@@ -2397,6 +3117,75 @@ function bindPlugins() {
     } catch (error) {
       showStatus(toast, error.message, true);
     }
+  });
+}
+
+async function loadMarketplace() {
+  const list = document.getElementById('marketplace-list');
+  if (!list) return;
+  list.innerHTML = '<p class="muted">Loading…</p>';
+  let data;
+  try {
+    data = await api('api/plugins/marketplace');
+  } catch (error) {
+    list.innerHTML = '';
+    showStatus(toast, error.message, true);
+    return;
+  }
+  const source = document.getElementById('marketplace-source');
+  if (source) source.dataset.repo = data.repo;
+  list.innerHTML = '';
+  if (!data.plugins?.length) {
+    list.innerHTML = '<p class="muted">The marketplace list is empty.</p>';
+    return;
+  }
+  data.plugins.forEach((plugin) => {
+    const card = document.createElement('article');
+    card.className = 'card card--flat';
+    const head = document.createElement('div');
+    head.className = 'plugin-card__head';
+    const title = document.createElement('div');
+    title.innerHTML = '<strong></strong> <span class="muted"></span><p class="muted"></p>';
+    title.querySelector('strong').textContent = plugin.name;
+    const bits = [plugin.repo];
+    if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
+    if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
+    title.querySelector('span').textContent = bits.join(' · ');
+    title.querySelector('p').textContent = plugin.error || plugin.description || '';
+    head.appendChild(title);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--primary btn--sm';
+    if (plugin.bundled) {
+      button.textContent = 'Bundled';
+      button.disabled = true;
+    } else if (plugin.update_available) {
+      button.textContent = `Update to v${plugin.latest_version}`;
+    } else if (plugin.installed) {
+      button.textContent = 'Up to date';
+      button.disabled = true;
+    } else if (!plugin.latest_version) {
+      button.textContent = 'No release';
+      button.disabled = true;
+    } else {
+      button.textContent = 'Install';
+    }
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
+        showStatus(toast, plugin.installed ? `${plugin.name} updated` : `${plugin.name} installed. Enable it to load it.`);
+        await loadPlugins();
+        await mountPlugins(pluginHost());
+        await loadMarketplace();
+      } catch (error) {
+        button.disabled = false;
+        showStatus(toast, error.message, true);
+      }
+    });
+    head.appendChild(button);
+    card.appendChild(head);
+    list.appendChild(card);
   });
 }
 
@@ -2564,6 +3353,7 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
           inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
@@ -2591,6 +3381,7 @@ function bindSettings() {
   bindGitHubUpdates(toast);
   bindBackups(toast);
   bindActivity();
+  bindTheme(toast);
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
@@ -2675,6 +3466,7 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
   document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
@@ -2687,6 +3479,7 @@ async function loadSettings() {
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
+  loadRedirects().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
   loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }

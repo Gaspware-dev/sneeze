@@ -285,6 +285,7 @@ SQL);
         self::ensurePublishedSlugs($pdo);
         self::ensureDeployTables($pdo);
         ActivityLog::ensureColumns($pdo);
+        Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
@@ -292,6 +293,8 @@ SQL);
             Seed::run($pdo);
         }
         self::ensureSearchBlock($pdo);
+        self::ensureHeroVariants($pdo);
+        self::ensureGlobalSections($pdo);
         Seed::ensureFormBlockType($pdo);
 
         DesignRepository::ensureChrome();
@@ -585,6 +588,74 @@ SQL);
             $type['name'], $type['slug'], $type['category'], $type['icon'],
             Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
         ]);
+    }
+
+    /**
+     * Global sections: pages.kind separates the hidden pages that hold a reusable block tree
+     * ('global') from real pages ('page'), and the system Global section block type is the
+     * reference a page places. Runs on every connect; no user_version step.
+     */
+    private static function ensureGlobalSections(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['kind'])) {
+            $pdo->exec("ALTER TABLE pages ADD COLUMN kind TEXT NOT NULL DEFAULT 'page'");
+        }
+        $has = $pdo->prepare('SELECT 1 FROM block_types WHERE slug = ?');
+        $has->execute([GlobalSections::TYPE_SLUG]);
+        if ($has->fetchColumn() !== false) {
+            return;
+        }
+        $type = Seed::globalSectionBlockType();
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare(
+            'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+        )->execute([
+            $type['name'], $type['slug'], $type['category'], $type['icon'],
+            Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
+        ]);
+    }
+
+    /**
+     * Give an untouched stock Hero its Style and Layout variants. A Hero someone edited
+     * (different HTML or CSS) is left alone. Runs on every connect; no user_version step.
+     */
+    private static function ensureHeroVariants(PDO $pdo): void
+    {
+        $row = $pdo->query("SELECT id, schema_json, html, css FROM block_types WHERE slug = 'hero' AND is_system = 1")->fetch();
+        if (!$row || str_contains((string) $row['schema_json'], '"variants"')) {
+            return;
+        }
+        $legacyHtml = <<<'HTML'
+<section class="hero">
+  {{#if image}}<div class="hero__media"><img src="{{image}}" alt="" decoding="async"></div>{{/if}}
+  <div class="hero__inner wrap">
+    <h1>{{title}}</h1>
+    {{#if subtitle}}<div class="lede">{{{subtitle}}}</div>{{/if}}
+    {{#if button_label}}<a class="btn" href="{{button_url}}">{{button_label}}</a>{{/if}}
+  </div>
+</section>
+HTML;
+        $legacyCss = <<<'CSS'
+.hero { position: relative; padding: 4.5rem 0 4rem; background: var(--color-white); overflow: hidden; }
+.hero__media { position: absolute; inset: 0; }
+.hero__media img { width: 100%; height: 100%; object-fit: cover; opacity: .28; }
+.hero__inner { position: relative; max-width: 40rem; margin-left: auto; margin-right: auto; text-align: center; }
+.hero .btn { margin-top: .5rem; }
+CSS;
+        if (trim((string) $row['html']) !== trim($legacyHtml) || trim((string) $row['css']) !== trim($legacyCss)) {
+            return;
+        }
+        foreach (Seed::blockTypes() as $type) {
+            if ($type['slug'] === 'hero') {
+                $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ? WHERE id = ?')
+                    ->execute([Json::encode($type['schema']), $type['html'], $type['css'], $row['id']]);
+            }
+        }
     }
 
     /**

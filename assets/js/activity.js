@@ -138,7 +138,7 @@ async function fetchPage(append) {
 }
 
 export async function loadActivity() {
-  if (!el('activity-settings') || el('activity-settings').classList.contains('hidden')) return;
+  if (!el('activity-settings')) return;
   try {
     await fetchPage(false);
     loaded = true;
