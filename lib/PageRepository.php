@@ -6,13 +6,13 @@ class PageRepository
 {
     public static function all(): array
     {
-        return self::queryPages('');
+        return self::queryPages("WHERE p.kind = 'page'");
     }
 
     /** Pages that are not archived. Navigation, sitemap, and publish-all use this list. */
     public static function active(): array
     {
-        return self::queryPages('WHERE p.archived_at IS NULL');
+        return self::queryPages("WHERE p.kind = 'page' AND p.archived_at IS NULL");
     }
 
     private static function queryPages(string $where): array
@@ -42,6 +42,7 @@ class PageRepository
         }
         $page = self::formatPage($row);
         if ($withTree) {
+            $page['meta'] = PageMeta::forPage($id);
             $page['blocks'] = self::tree($id);
         }
         return $page;
@@ -50,6 +51,7 @@ class PageRepository
     public static function formatPage(array $row): array
     {
         $row['id'] = (int) $row['id'];
+        $row['kind'] = ($row['kind'] ?? 'page') === 'global' ? 'global' : 'page';
         $row['template_id'] = $row['template_id'] !== null ? (int) $row['template_id'] : null;
         $row['header_mode'] = self::normalizeMode($row['header_mode'] ?? 'inherit');
         $row['footer_mode'] = self::normalizeMode($row['footer_mode'] ?? 'inherit');
@@ -64,6 +66,7 @@ class PageRepository
         foreach (['publish_at', 'unpublish_at'] as $key) {
             $row[$key] = ($row[$key] ?? '') === '' ? null : (string) $row[$key];
         }
+        $row['folder'] = (string) ($row['folder'] ?? '');
         $row['lang'] = (string) ($row['lang'] ?? '');
         $row['translation_group'] = !empty($row['translation_group']) ? (int) $row['translation_group'] : null;
         $publishedSlug = $row['published_slug'] ?? null;
@@ -71,6 +74,39 @@ class PageRepository
         $archived = $row['archived_at'] ?? null;
         $row['archived_at'] = ($archived === null || $archived === '') ? null : (string) $archived;
         return $row;
+    }
+
+    /** A folder name: one level, trimmed, no control characters or slashes, 60 characters at most. */
+    public static function normalizeFolder(mixed $value): string
+    {
+        $name = preg_replace('/[\x00-\x1f\x7f\/\\\\]+/u', ' ', trim((string) $value)) ?? '';
+        $name = trim(preg_replace('/\s+/u', ' ', $name) ?? '');
+        return mb_substr($name, 0, 60);
+    }
+
+    /** Put pages in a folder ('' removes them from any). Returns how many pages exist among the ids. */
+    public static function setFolder(array $ids, string $folder): int
+    {
+        $folder = self::normalizeFolder($folder);
+        $stmt = Database::pdo()->prepare("UPDATE pages SET folder = ? WHERE id = ? AND kind = 'page'");
+        $n = 0;
+        foreach ($ids as $id) {
+            $stmt->execute([$folder, (int) $id]);
+            $n += $stmt->rowCount();
+        }
+        return $n;
+    }
+
+    /** Pages for the dashboard: latest edits first. */
+    public static function recent(int $limit = 8): array
+    {
+        $rows = Database::pdo()->query(
+            "SELECT p.*, t.name AS template_name, t.slug AS template_slug
+             FROM pages p LEFT JOIN templates t ON t.id = p.template_id
+             WHERE p.kind = 'page' AND p.archived_at IS NULL
+             ORDER BY p.updated_at DESC, p.id DESC LIMIT " . max(1, $limit)
+        )->fetchAll();
+        return array_map([self::class, 'formatPage'], $rows);
     }
 
     public static function flag(mixed $value): bool
@@ -134,6 +170,7 @@ class PageRepository
         if ($lang !== '') {
             $slug = Languages::slugFor($slug, $lang);
         }
+        self::assertSlugAllowed($slug);
         $templateId = (int) ($body['template_id'] ?? 0);
         if ($templateId < 1) {
             $first = Database::pdo()->query('SELECT id FROM templates ORDER BY id LIMIT 1')->fetch();
@@ -212,9 +249,54 @@ class PageRepository
         }
     }
 
+    /** @var array<string, string> reserved slug prefix => plugin id */
+    private static array $reservedPrefixes = [];
+
+    /** Plugin whose PluginApi call is creating or updating a page right now. */
+    public static ?string $actingPlugin = null;
+
+    public static function reservePrefix(string $pluginId, string $prefix): void
+    {
+        $prefix = strtolower(trim($prefix));
+        if (!preg_match('#^[a-z0-9][a-z0-9_-]*(/[a-z0-9_-]+)*/$#', $prefix)) {
+            throw new PluginException('Slug prefix must look like "blog/"');
+        }
+        $owner = self::$reservedPrefixes[$prefix] ?? null;
+        if ($owner !== null && $owner !== $pluginId) {
+            throw new PluginException('Slug prefix ' . $prefix . ' is reserved by plugin ' . $owner);
+        }
+        self::$reservedPrefixes[$prefix] = $pluginId;
+    }
+
+    public static function forgetPrefixes(?string $pluginId = null): void
+    {
+        self::$reservedPrefixes = $pluginId === null
+            ? []
+            : array_filter(self::$reservedPrefixes, static fn (string $owner): bool => $owner !== $pluginId);
+    }
+
+    /** @return array<string, string> */
+    public static function reservedPrefixes(): array
+    {
+        return self::$reservedPrefixes;
+    }
+
+    private static function assertSlugAllowed(string $slug, ?string $current = null): void
+    {
+        if ($slug === $current) {
+            return;
+        }
+        foreach (self::$reservedPrefixes as $prefix => $owner) {
+            if ($owner !== self::$actingPlugin && str_starts_with(strtolower($slug) . '/', $prefix)) {
+                Response::error('The address ' . $prefix . ' is reserved by the ' . $owner . ' plugin', 409);
+            }
+        }
+    }
+
     public static function update(int $id, array $body): array
     {
         $page = self::get($id, false);
+        $before = $page;
         // Keep the draft as it is now before this save replaces it.
         PageHistory::autoCheckpoint($id);
         $title = trim((string) ($body['title'] ?? $page['title']));
@@ -232,6 +314,7 @@ class PageRepository
         if ($lang !== '' && ($lang !== $page['lang'] || isset($body['slug']))) {
             $slug = Languages::slugFor($slug, $lang);
         }
+        self::assertSlugAllowed($slug, (string) $page['slug']);
         $templateId = (int) ($body['template_id'] ?? $page['template_id']);
         if ($templateId !== (int) $page['template_id']) {
             self::assertTemplate($templateId);
@@ -264,6 +347,7 @@ class PageRepository
             ? trim((string) $body['canonical_url'])
             : $page['canonical_url'];
         $noindex = array_key_exists('noindex', $body) ? self::flag($body['noindex']) : $page['noindex'];
+        $folder = array_key_exists('folder', $body) ? self::normalizeFolder($body['folder']) : $page['folder'];
 
         $publishAt = array_key_exists('publish_at', $body) ? Scheduler::normalize($body['publish_at']) : $page['publish_at'];
         $unpublishAt = array_key_exists('unpublish_at', $body) ? Scheduler::normalize($body['unpublish_at']) : $page['unpublish_at'];
@@ -276,7 +360,7 @@ class PageRepository
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
                     custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
                     disabled_stylesheet_ids = ?, disabled_script_ids = ?,
-                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, publish_at = ?, unpublish_at = ?,
+                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, publish_at = ?, unpublish_at = ?, folder = ?,
                     updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
@@ -299,6 +383,7 @@ class PageRepository
                 $noindex ? 1 : 0,
                 $publishAt,
                 $unpublishAt,
+                $folder,
                 $id,
             ]);
         } catch (PDOException $e) {
@@ -306,12 +391,18 @@ class PageRepository
         }
 
         self::applyLanguage($id, $body, $lang);
+        if (isset($body['meta']) && is_array($body['meta'])) {
+            PageMeta::saveSubmitted($id, $body['meta']);
+        }
         if (isset($body['blocks']) && is_array($body['blocks'])) {
+            if ($page['kind'] === 'global') {
+                GlobalSections::assertNoReferences($body['blocks']);
+            }
             self::saveTree($id, $body['blocks']);
         }
 
         $page = self::get($id);
-        self::notifySaved($page, false);
+        self::notifySaved($page, false, (string) $before['slug']);
         return $page;
     }
 
@@ -404,9 +495,13 @@ class PageRepository
         if ($page['slug'] === 'index') {
             Response::error('Cannot delete the home page');
         }
+        if ($page['kind'] === 'global') {
+            GlobalSections::assertUnused($id);
+        }
         $pageId = (int) $page['id'];
         $slug = (string) $page['slug'];
         Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$id]);
+        PageMeta::deleteForPage($pageId);
         $user = Auth::user();
         PluginHooks::action(PluginHooks::PAGE_DELETED, [
             'page_id' => $pageId,
@@ -427,12 +522,13 @@ class PageRepository
     /**
      * @param array<string, mixed> $page
      */
-    private static function notifySaved(array $page, bool $created): void
+    private static function notifySaved(array $page, bool $created, ?string $oldSlug = null): void
     {
         $user = Auth::user();
         PluginHooks::action(PluginHooks::PAGE_SAVED, [
             'page_id' => (int) $page['id'],
             'slug' => (string) $page['slug'],
+            'old_slug' => $oldSlug,
             'created' => $created,
             'user_id' => $user ? (int) $user['id'] : null,
         ]);
@@ -641,6 +737,18 @@ class PageRepository
                 $allowed[$name] = is_numeric($value) ? (0 + $value) : 0;
             } else {
                 $allowed[$name] = is_scalar($value) ? (string) $value : '';
+            }
+        }
+        foreach (['_design' => BlockOptions::cleanDesign($data['_design'] ?? null), '_settings' => BlockOptions::cleanSettings($data['_settings'] ?? null)] as $key => $clean) {
+            if ($clean !== []) {
+                $allowed[$key] = $clean;
+            }
+        }
+        $choices = Compiler::variantChoices($type, $data);
+        if ($choices !== []) {
+            $allowed['_variants'] = [];
+            foreach ($choices as $group) {
+                $allowed['_variants'][$group['name']] = $group['value'];
             }
         }
         if (isset($data['_cms']) && is_array($data['_cms'])) {

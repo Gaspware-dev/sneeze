@@ -12,6 +12,9 @@ class Compiler
     /** @var list<string> Preset header/footer JS used by the page being compiled. */
     private array $chromeJs = [];
 
+    /** @var array<string, mixed> Page being compiled, passed to the block.data hook. */
+    private array $currentPage = [];
+
     public function __construct(?Interpolator $interpolator = null)
     {
         $this->interpolator = $interpolator ?? new Interpolator();
@@ -48,6 +51,9 @@ class Compiler
     private function compilePageNow(int $pageId, bool $preview = false, ?array $draft = null): string
     {
         $page = PageRepository::get($pageId, $draft === null || !isset($draft['blocks']));
+        if (!isset($page['meta'])) {
+            $page['meta'] = PageMeta::forPage($pageId);
+        }
         if ($draft) {
             foreach ([
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
@@ -73,7 +79,7 @@ class Compiler
         if (is_array($draft) && is_array($draft['template'] ?? null)) {
             $template = array_merge($template, $draft['template']);
         }
-        $blocks = $this->filterBlocks($page['blocks'] ?? [], $page, $preview);
+        $blocks = $this->filterBlocks($this->expandGlobals($page['blocks'] ?? [], $preview), $page, $preview);
 
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $slotHtml = [
@@ -98,7 +104,7 @@ class Compiler
     {
         $page['blocks'] = $blocks;
         $page = $this->normalizePageAssetFields($page);
-        $blocks = $this->filterBlocks($blocks, $page, $preview);
+        $blocks = $this->filterBlocks($this->expandGlobals($blocks, $preview), $page, $preview);
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $context['_slots'] = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
@@ -108,6 +114,44 @@ class Compiler
         $assets = $this->collectAssets($template, $blocks, $page);
         $assets = $this->compileLanguages($html, $assets);
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
+    }
+
+    /**
+     * Static thumbnail document for one block type: sample text in every field, no editor chrome.
+     *
+     * @param array<string, mixed> $type
+     */
+    public function compileBlockSample(array $type): string
+    {
+        $data = [];
+        foreach (($type['schema']['fields'] ?? []) as $field) {
+            $name = (string) ($field['name'] ?? '');
+            if ($name === '') {
+                continue;
+            }
+            $label = (string) ($field['label'] ?? $name);
+            $data[$name] = match ($field['type'] ?? 'text') {
+                'number' => $name === 'height' ? 48 : 0,
+                'textarea', 'richtext' => '<p>' . htmlspecialchars($label) . ': a short line of sample text.</p>',
+                'url', 'link' => '#',
+                'image', 'media', 'color' => '',
+                default => $label,
+            };
+        }
+        $templates = TemplateRepository::all();
+        if (!$templates) {
+            return '';
+        }
+        $block = [
+            'id' => 0, 'block_type_id' => (int) $type['id'], 'block_type' => $type,
+            'parent_id' => null, 'slot' => 'content', 'data' => $data, 'children' => [],
+        ];
+        return $this->compileDraft(
+            ['id' => null, 'title' => 'Sample', 'slug' => 'sample', 'header_mode' => 'none', 'footer_mode' => 'none'],
+            $templates[0],
+            [$block],
+            false
+        );
     }
 
     /**
@@ -268,6 +312,38 @@ class Compiler
         };
     }
 
+    /**
+     * Fill each Global section block with the blocks of the section it points at. A section
+     * that no longer exists is left out of the published page and shown as a notice in the
+     * preview. The blocks stay under the reference block, so asset collection sees them, and
+     * the reference is the only thing the Studio selects. Sections do not nest.
+     *
+     * @param list<array<string, mixed>> $nodes
+     * @return list<array<string, mixed>>
+     */
+    private function expandGlobals(array $nodes, bool $preview): array
+    {
+        $out = [];
+        foreach ($nodes as $node) {
+            if (!is_array($node)) {
+                continue;
+            }
+            if (($node['block_type']['slug'] ?? '') === GlobalSections::TYPE_SLUG) {
+                $sectionId = (int) (is_array($node['data'] ?? null) ? ($node['data']['section_id'] ?? 0) : 0);
+                $section = $sectionId > 0 ? GlobalSections::lookup($sectionId) : null;
+                if ($section === null && !$preview) {
+                    continue;
+                }
+                $node['_global'] = $section;
+                $node['children'] = $section === null ? [] : GlobalSections::tree($sectionId);
+            } elseif (!empty($node['children']) && is_array($node['children'])) {
+                $node['children'] = $this->expandGlobals($node['children'], $preview);
+            }
+            $out[] = $node;
+        }
+        return $out;
+    }
+
     private function hydrateDraftTree(array $tree): array
     {
         $types = [];
@@ -355,6 +431,7 @@ class Compiler
                 'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
                 'noindex' => $noindex,
                 'robots' => $noindex ? 'noindex' : '',
+                'meta' => is_array($page['meta'] ?? null) ? $page['meta'] : [],
                 'alternates' => $multilingual && !empty($page['id']) ? Languages::alternates($page) : [],
             ],
             'lang' => [
@@ -464,6 +541,27 @@ class Compiler
         return $html;
     }
 
+    /**
+     * Let plugins compute or change the data a block renders with (the block.data hook).
+     *
+     * @param array<string, mixed> $data
+     * @param array<string, mixed> $type
+     * @return array<string, mixed>
+     */
+    private function filterBlockData(array $data, array $type, int|string $blockId, string $slot, bool $preview): array
+    {
+        $next = PluginHooks::filter(PluginHooks::BLOCK_DATA, $data, [
+            'preview' => $preview,
+            'page' => $this->currentPage,
+            'block' => [
+                'id' => $blockId,
+                'slug' => (string) ($type['slug'] ?? ''),
+                'slot' => $slot,
+            ],
+        ]);
+        return is_array($next) ? $next : $data;
+    }
+
     private function dropzoneHtml(int|string $parentId, string $slot, int $index, string $label): string
     {
         $labelAttr = $label !== '' ? htmlspecialchars($label, ENT_QUOTES, 'UTF-8') : 'Drop here';
@@ -481,6 +579,9 @@ class Compiler
         }
         $blockId = $block['id'] ?? 0;
         $children = $block['children'] ?? [];
+        if (($type['slug'] ?? '') === GlobalSections::TYPE_SLUG) {
+            return $this->renderGlobalReference($block, $type, $preview, $parentId, $slot, $index);
+        }
         $schemaSlots = $type['schema']['slots'] ?? [];
         $slots = [];
         if (is_array($schemaSlots)) {
@@ -496,7 +597,16 @@ class Compiler
         }
 
         $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+        $variants = self::variantChoices($type, $data);
+        foreach ($variants as $group) {
+            $data['variant_' . $group['name']] = $group['value'];
+        }
+        $data['variant_class'] = implode(' ', array_map(
+            static fn(array $g): string => 'v-' . $g['name'] . '-' . $g['value'],
+            $variants
+        ));
         $data = $this->prepareData($type, $data, $preview);
+        $data = $this->filterBlockData($data, $type, $blockId, $slot, $preview);
         $data['_slots'] = $slots;
 
         $templateHtml = $this->promoteHtmlFields((string) ($type['html'] ?? ''), $type, $preview);
@@ -512,6 +622,10 @@ class Compiler
         if (is_string($filteredInner)) {
             $inner = $filteredInner;
         }
+        $wrap = BlockOptions::wrapper($blockId, $data);
+        if ($wrap !== null) {
+            $inner = $wrap['open'] . $inner . '</div>';
+        }
         if (!$preview) {
             return $inner;
         }
@@ -520,11 +634,95 @@ class Compiler
         $slug = htmlspecialchars((string) ($type['slug'] ?? ''), ENT_QUOTES, 'UTF-8');
         $parentAttr = htmlspecialchars((string) $parentId, ENT_QUOTES, 'UTF-8');
         $slotAttr = htmlspecialchars($slot, ENT_QUOTES, 'UTF-8');
+        $tools = ['variants' => $variants, 'image' => false];
+        foreach ($type['schema']['fields'] ?? [] as $field) {
+            if (($field['type'] ?? '') === 'image') {
+                $tools['image'] = true;
+                break;
+            }
+        }
+        $toolsAttr = htmlspecialchars((string) json_encode($tools, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
         return '<div class="sneeze-block" draggable="true" data-sneeze-block="' . $id
+            . '" data-sneeze-tools="' . $toolsAttr
             . '" data-sneeze-type="' . $slug
             . '" data-sneeze-parent="' . $parentAttr
             . '" data-sneeze-slot="' . $slotAttr
             . '" data-sneeze-index="' . $index . '">' . $inner . '</div>';
+    }
+
+    /**
+     * A Global section block: the section's blocks rendered plainly in place. The preview
+     * wraps them in one selectable block (so the page's own block can be moved or removed)
+     * with a label; the section itself is edited by opening it from the inspector.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $type
+     */
+    private function renderGlobalReference(array $block, array $type, bool $preview, int|string $parentId, string $slot, int $index): string
+    {
+        $blockId = $block['id'] ?? 0;
+        $section = $block['_global'] ?? null;
+        $inner = '';
+        foreach ($block['children'] ?? [] as $i => $child) {
+            $inner .= $this->renderBlock($child, false, 0, 'content', $i);
+        }
+        $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+        $wrap = BlockOptions::wrapper($blockId, $data);
+        if ($wrap !== null) {
+            $inner = $wrap['open'] . $inner . '</div>';
+        }
+        if (!$preview) {
+            return $inner;
+        }
+
+        $e = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        $label = $section === null ? 'Global section not found' : 'Global section: ' . $section['name'];
+        $tools = $e((string) json_encode(['variants' => [], 'image' => false, 'global' => $section['id'] ?? 0], JSON_UNESCAPED_UNICODE));
+        return '<div class="sneeze-block sneeze-global" draggable="true" data-sneeze-block="' . $e((string) $blockId)
+            . '" data-sneeze-tools="' . $tools
+            . '" data-sneeze-type="' . $e((string) $type['slug'])
+            . '" data-sneeze-parent="' . $e((string) $parentId)
+            . '" data-sneeze-slot="' . $e($slot)
+            . '" data-sneeze-index="' . $index . '">'
+            . '<span class="sneeze-global__tag">' . $e($label) . '</span>' . $inner . '</div>';
+    }
+
+    /**
+     * Variant groups a block type offers (schema.variants) with the value chosen for this
+     * block (data._variants), falling back to the first option. A stale or unknown choice
+     * also falls back, so removing an option never breaks a page.
+     *
+     * @return list<array{name: string, label: string, value: string, options: list<array{value: string, label: string}>}>
+     */
+    public static function variantChoices(array $type, array $data): array
+    {
+        $chosen = is_array($data['_variants'] ?? null) ? $data['_variants'] : [];
+        $out = [];
+        foreach ($type['schema']['variants'] ?? [] as $group) {
+            $name = (string) ($group['name'] ?? '');
+            if (!preg_match('/^[a-z0-9_-]+$/i', $name) || !is_array($group['options'] ?? null)) {
+                continue;
+            }
+            $options = [];
+            foreach ($group['options'] as $option) {
+                $value = (string) ($option['value'] ?? '');
+                if (preg_match('/^[a-z0-9_-]+$/i', $value)) {
+                    $options[] = ['value' => $value, 'label' => (string) ($option['label'] ?? $value)];
+                }
+            }
+            if ($options === []) {
+                continue;
+            }
+            $values = array_column($options, 'value');
+            $value = (string) ($chosen[$name] ?? '');
+            $out[] = [
+                'name' => $name,
+                'label' => (string) ($group['label'] ?? $name),
+                'value' => in_array($value, $values, true) ? $value : $values[0],
+                'options' => $options,
+            ];
+        }
+        return $out;
     }
 
     private function prepareData(array $type, array $data, bool $preview = false): array
@@ -648,8 +846,15 @@ class Compiler
         }
 
         $seenTypes = [];
-        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot): void {
+        $optionCss = [];
+        $usesAnim = false;
+        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim): void {
             foreach ($nodes as $block) {
+                $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : []);
+                if ($wrap !== null) {
+                    $optionCss[] = $wrap['css'];
+                    $usesAnim = $usesAnim || $wrap['anim'];
+                }
                 $type = $block['block_type'] ?? null;
                 if ($type) {
                     $id = (int) ($type['id'] ?? 0);
@@ -669,6 +874,12 @@ class Compiler
             }
         };
         $walk($blocks);
+        if ($optionCss !== []) {
+            $cssParts[] = "/* block options */\n" . BlockOptions::baseCss() . "\n" . implode('', $optionCss);
+            if ($usesAnim) {
+                $jsFoot[] = BlockOptions::animJs();
+            }
+        }
 
         // Preset header/footer styles go after template and block CSS so
         // page CSS can still override them.
@@ -710,6 +921,7 @@ class Compiler
      */
     private function filterBlocks(array $blocks, array $page, bool $preview): array
     {
+        $this->currentPage = $page;
         $next = PluginHooks::filter(PluginHooks::COMPILE_BLOCKS, $blocks, [
             'page' => $page,
             'preview' => $preview,
@@ -834,6 +1046,10 @@ class Compiler
                 $tags[] = '<meta name="' . $name . '" content="' . $esc($value) . '">';
             }
         }
+        $filteredTags = PluginHooks::filter(PluginHooks::HEAD_TAGS, $tags, ['preview' => $preview, 'meta' => $meta]);
+        if (is_array($filteredTags)) {
+            $tags = array_values(array_filter($filteredTags, static fn ($t): bool => is_string($t) && $t !== ''));
+        }
         if ($tags === []) {
             return $html;
         }
@@ -943,6 +1159,8 @@ class Compiler
 .sneeze-block:hover { outline: 1px dashed #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-selected { outline: 2px solid #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-dragging { opacity: .45; }
+.sneeze-global { min-height: 2rem; }
+.sneeze-global__tag { position: absolute; z-index: 5; top: 0; left: 0; padding: 2px 8px; font: 600 11px/1.4 system-ui, sans-serif; color: #fff; background: #5b3fd0; border-radius: 0 0 6px 0; opacity: .9; pointer-events: none; }
 .sneeze-dropzone {
   border: 1px dashed rgba(208,76,76,.45);
   color: #8f3333;
@@ -985,6 +1203,48 @@ class Compiler
   background: rgba(208,76,76,.06);
 }
 .sneeze-editable--rich { display: block; }
+.sneeze-block .sz-hide-mobile, .sneeze-block .sz-hide-desktop { display: block !important; opacity: .4; }
+.sneeze-block .sz-anim-fade, .sneeze-block .sz-anim-slide { opacity: 1 !important; transform: none !important; }
+.sneeze-bar {
+  position: absolute; top: 6px; right: 6px; z-index: 50;
+  display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
+  padding: 4px; border-radius: 10px; background: #2a2438; color: #fff;
+  font: 600 12px system-ui, sans-serif; cursor: default; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+}
+.sneeze-bar select, .sneeze-bar button {
+  font: inherit; color: #fff; background: rgba(255,255,255,.12); border: 0;
+  border-radius: 6px; padding: 4px 8px; cursor: pointer;
+}
+.sneeze-bar select option { color: #2a2438; }
+.sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
+.sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
+.sneeze-dropzone--slim[data-sneeze-parent="0"] { position: relative; }
+.sneeze-dropzone--slim[data-sneeze-parent="0"]::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+.sneeze-add {
+  display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60;
+  white-space: nowrap; border: 0; border-radius: 999px; padding: 5px 14px; cursor: pointer;
+  font: 600 12px system-ui, sans-serif; color: #fff; background: #d04c4c; box-shadow: 0 2px 10px rgba(0,0,0,.25);
+}
+.sneeze-dropzone--slim:hover .sneeze-add, .sneeze-add:focus { display: block; }
+.sneeze-dropzone:not(.sneeze-dropzone--slim) .sneeze-add { display: inline-block; position: static; transform: none; margin-left: .5rem; }
+.sneeze-pad {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 55;
+  width: 48px; height: 8px; border-radius: 4px; background: #d04c4c; opacity: .85; cursor: ns-resize;
+}
+.sneeze-pad--top { top: 0; }
+.sneeze-pad--bottom { bottom: 0; }
+.sneeze-pad--margin { background: #e8a33d; width: 32px; }
+.sneeze-pad--margin.sneeze-pad--top { top: -8px; }
+.sneeze-pad--margin.sneeze-pad--bottom { bottom: -8px; }
+.sneeze-pad-tip {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 56; padding: 2px 6px; border-radius: 6px;
+  background: #2a2438; color: #fff; font: 600 11px system-ui, sans-serif; pointer-events: none;
+}
+.sneeze-guides {
+  position: fixed; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 40; pointer-events: none;
+  width: min(var(--width-wrap, 1100px), 100%);
+  background-image: repeating-linear-gradient(to right, rgba(208,76,76,.10) 0, rgba(208,76,76,.10) calc((100% - 176px) / 12), transparent calc((100% - 176px) / 12), transparent calc((100% - 176px) / 12 + 16px));
+}
 </style>
 <script>
 (function () {
@@ -993,13 +1253,174 @@ class Compiler
     document.querySelectorAll(".sneeze-block.is-selected").forEach(function (el) {
       el.classList.remove("is-selected");
     });
+    removeBar();
     if (!id) return;
     var target = document.querySelector('[data-sneeze-block="' + id + '"]');
     if (target) {
       target.classList.add("is-selected");
+      buildBar(target);
       target.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   }
+  var bar = null;
+  var barBlock = null;
+  function post(msg) { parent.postMessage(msg, "*"); }
+  function removeBar() {
+    document.querySelectorAll(".sneeze-pad, .sneeze-pad-tip").forEach(function (el) {
+      el.parentNode.removeChild(el);
+    });
+    if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+    bar = null;
+    barBlock = null;
+  }
+  function buildBar(block) {
+    removeBar();
+    var tools = {};
+    try { tools = JSON.parse(block.getAttribute("data-sneeze-tools") || "{}"); } catch (x) { tools = {}; }
+    var id = block.getAttribute("data-sneeze-block");
+    bar = document.createElement("div");
+    bar.className = "sneeze-bar";
+    bar.setAttribute("contenteditable", "false");
+    (tools.variants || []).forEach(function (group) {
+      var sel = document.createElement("select");
+      sel.title = group.label;
+      sel.setAttribute("aria-label", group.label);
+      group.options.forEach(function (o) {
+        var opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = group.label + ": " + o.label;
+        if (o.value === group.value) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", function () {
+        post({ type: "sneeze:variant", id: id, name: group.name, value: sel.value });
+      });
+      bar.appendChild(sel);
+    });
+    [
+      tools.global ? ["Edit", "edit-global", "Edit global section"] : null,
+      tools.image ? ["Image", "image", "Change image"] : null,
+      ["\u2191", "up", "Move up"],
+      ["\u2193", "down", "Move down"],
+      ["\u29C9", "duplicate", "Duplicate"],
+      ["Copy", "copy", "Copy block (Ctrl+C), paste on any page with Ctrl+V"],
+      ["\u2715", "remove", "Remove"]
+    ].forEach(function (def) {
+      if (!def) return;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = def[0];
+      b.title = def[2];
+      b.setAttribute("aria-label", def[2]);
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        post({ type: "sneeze:action", id: id, action: def[1] });
+      });
+      bar.appendChild(b);
+    });
+    bar.addEventListener("mousedown", function () {
+      block.setAttribute("draggable", "false");
+    });
+    document.addEventListener("mouseup", function () {
+      block.setAttribute("draggable", "true");
+    }, { once: true });
+    block.appendChild(bar);
+    if (proMode) addPadHandles(block, id);
+    barBlock = block;
+  }
+  document.querySelectorAll('.sneeze-dropzone[data-sneeze-parent="0"]').forEach(function (zone) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sneeze-add";
+    btn.textContent = "+ Add section";
+    btn.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      post({
+        type: "sneeze:add-menu",
+        parentId: "0",
+        slot: zone.getAttribute("data-sneeze-slot") || "content",
+        index: Number(zone.getAttribute("data-sneeze-index") || "0")
+      });
+    });
+    zone.appendChild(btn);
+  });
+  var wasSelected = false;
+  document.addEventListener("mousedown", function (e) {
+    var blk = e.target.closest && e.target.closest("[data-sneeze-block]");
+    wasSelected = !!(blk && blk.classList.contains("is-selected"));
+  }, true);
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest(".sneeze-bar, .sneeze-add")) return;
+    var img = e.target.closest && e.target.closest("img");
+    var blk = img && img.closest("[data-sneeze-block]");
+    if (blk && wasSelected) {
+      post({ type: "sneeze:action", id: blk.getAttribute("data-sneeze-block"), action: "image", src: img.getAttribute("src") || "" });
+    }
+  }, true);
+  var proMode = false;
+  var guidesOn = false;
+  function cap(side) { return side === "top" ? "Top" : "Bottom"; }
+  function addPadHandles(block, id) {
+    [["padding", "top"], ["padding", "bottom"], ["margin", "top"], ["margin", "bottom"]].forEach(function (pair) {
+      var prop = pair[0], side = pair[1];
+      var h = document.createElement("div");
+      h.className = "sneeze-pad sneeze-pad--" + side + (prop === "margin" ? " sneeze-pad--margin" : "");
+      h.title = "Drag to change " + prop;
+      h.setAttribute("contenteditable", "false");
+      h.addEventListener("mousedown", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var target = block.querySelector(".sz-b") || block;
+        var start = parseFloat(getComputedStyle(target)[prop + cap(side)]) || 0;
+        var y0 = e.clientY;
+        var value = start;
+        var tip = document.createElement("div");
+        tip.className = "sneeze-pad-tip";
+        tip.style[side] = "12px";
+        block.appendChild(tip);
+        function move(ev) {
+          var d = ev.clientY - y0;
+          value = Math.max(0, Math.round((side === "top" ? start + d : start - d) / 4) * 4);
+          target.style[prop + cap(side)] = value + "px";
+          tip.textContent = value + "px";
+        }
+        function up() {
+          document.removeEventListener("mousemove", move, true);
+          document.removeEventListener("mouseup", up, true);
+          if (tip.parentNode) tip.parentNode.removeChild(tip);
+          post({ type: "sneeze:padding", id: id, prop: prop, side: side, value: value });
+        }
+        document.addEventListener("mousemove", move, true);
+        document.addEventListener("mouseup", up, true);
+      });
+      block.appendChild(h);
+    });
+  }
+  window.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "sneeze:flags") return;
+    proMode = e.data.mode === "pro";
+    guidesOn = !!e.data.guides;
+    var g = document.querySelector(".sneeze-guides");
+    if (guidesOn && !g) {
+      g = document.createElement("div");
+      g.className = "sneeze-guides";
+      document.body.appendChild(g);
+    } else if (!guidesOn && g) {
+      g.parentNode.removeChild(g);
+    }
+    if (barBlock) buildBar(barBlock);
+  });
+  document.addEventListener("keydown", function (e) {
+    var editing = !!(e.target.closest && e.target.closest('[contenteditable="true"]'));
+    var k = String(e.key || "").toLowerCase();
+    var mod = e.ctrlKey || e.metaKey;
+    var relevant = (mod && (k === "s" || (!editing && (k === "z" || k === "y" || k === "d")))) ||
+      (!editing && (k === "delete" || (e.altKey && (k === "arrowup" || k === "arrowdown" || k === "m"))));
+    if (!relevant) return;
+    e.preventDefault();
+    post({ type: "sneeze:key", key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, editing: editing });
+  }, true);
   function clearOver() {
     document.querySelectorAll(".sneeze-dropzone.is-over").forEach(function (el) {
       el.classList.remove("is-over");
@@ -1017,6 +1438,7 @@ class Compiler
     }, "*");
   }
   document.addEventListener("click", function (e) {
+    if (e.target.closest(".sneeze-bar, .sneeze-add")) return;
     var field = e.target.closest(".sneeze-editable");
     if (field) {
       e.stopPropagation();
@@ -1065,6 +1487,67 @@ class Compiler
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("application/x-sneeze-block", dragId);
     e.dataTransfer.setData("text/plain", dragId);
+  }, true);
+  function editingNow(e) {
+    if (e.target && e.target.closest && e.target.closest('[contenteditable="true"]')) return true;
+    var sel = window.getSelection && window.getSelection();
+    return !!(sel && !sel.isCollapsed && String(sel).length);
+  }
+  ["copy", "cut"].forEach(function (name) {
+    document.addEventListener(name, function (e) {
+      if (editingNow(e) || !e.clipboardData) return;
+      var api = null;
+      try { api = parent.sneezeClipboard; } catch (x) { api = null; }
+      var text = api && api.copy(name === "cut");
+      if (!text) return;
+      e.clipboardData.setData("text/plain", text);
+      e.preventDefault();
+    }, true);
+  });
+  document.addEventListener("paste", function (e) {
+    if (editingNow(e) || !e.clipboardData) return;
+    var text = e.clipboardData.getData("text/plain");
+    if (!text || text.indexOf("sneeze-blocks") < 0) return;
+    e.preventDefault();
+    post({ type: "sneeze:paste", text: text });
+  }, true);
+  function hasFiles(e) {
+    var t = e.dataTransfer && e.dataTransfer.types;
+    return !!t && Array.prototype.indexOf.call(t, "Files") >= 0;
+  }
+  var fileOver = null;
+  function clearFileOver() {
+    if (fileOver) fileOver.classList.remove("sneeze-file-over");
+    fileOver = null;
+  }
+  document.addEventListener("dragover", function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.dataTransfer.dropEffect = "copy";
+    var blk = e.target.closest && e.target.closest("[data-sneeze-block]");
+    if (blk === fileOver) return;
+    clearFileOver();
+    if (blk) { blk.classList.add("sneeze-file-over"); fileOver = blk; }
+  }, true);
+  document.addEventListener("dragleave", function (e) {
+    if (hasFiles(e) && !e.relatedTarget) clearFileOver();
+  }, true);
+  document.addEventListener("drop", function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    clearFileOver();
+    var files = Array.prototype.slice.call(e.dataTransfer.files || []);
+    if (!files.length) return;
+    var blk = e.target.closest && e.target.closest("[data-sneeze-block]");
+    var img = e.target.closest && e.target.closest("img");
+    post({
+      type: "sneeze:drop-files",
+      id: blk ? blk.getAttribute("data-sneeze-block") : "",
+      src: img ? (img.getAttribute("src") || "") : "",
+      files: files
+    });
   }, true);
   document.addEventListener("dragend", function () {
     document.querySelectorAll(".sneeze-block.is-dragging").forEach(function (el) {

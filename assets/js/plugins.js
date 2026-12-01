@@ -1,10 +1,32 @@
 import { api, apiUrl, stream } from './api.js';
+import { clearPluginCommands, registerPluginCommand } from './palette.js';
 
 const studioListeners = {
   page: new Set(),
   selection: new Set(),
   saved: new Set(),
+  mode: new Set(),
+  publish: new Set(),
 };
+
+/** Field action handlers by "pluginId:actionId", and what the plugins declared. */
+const fieldActionHandlers = new Map();
+let pageFields = [];
+let fieldActions = [];
+
+export function getPageFields() {
+  return pageFields;
+}
+
+export function getFieldActions() {
+  return fieldActions;
+}
+
+export async function runFieldAction(action, context) {
+  const handler = fieldActionHandlers.get(`${action.plugin_id}:${action.id}`);
+  if (!handler) throw new Error(`${action.label} is not ready yet`);
+  return handler(context);
+}
 
 function resetStudioEvents() {
   Object.values(studioListeners).forEach((set) => set.clear());
@@ -78,6 +100,15 @@ function studioBridge(host) {
     uploadMedia(files, options) {
       return host.uploadMedia(files, options);
     },
+    getSelection() {
+      return host.getSelection();
+    },
+    replaceSelection(text, options) {
+      return host.replaceSelection(text, options);
+    },
+    setField(blockId, key, value, options) {
+      return host.patchBlockData(blockId, { [String(key)]: value }, options);
+    },
     on(event, fn) {
       const set = studioListeners[event];
       if (!set || typeof fn !== 'function') return () => {};
@@ -100,12 +131,32 @@ async function bootScript(contribution, studio) {
   try {
     const mod = await import(apiUrl(contribution.script_url));
     if (typeof mod.default === 'function') {
+      const pluginId = contribution.plugin_id;
       await mod.default({
         api,
         stream,
         url: apiUrl,
-        plugin: { id: contribution.plugin_id, name: contribution.plugin_name },
-        studio,
+        plugin: { id: pluginId, name: contribution.plugin_name },
+        studio: {
+          ...studio,
+          registerCommand(cmd) {
+            return registerPluginCommand(pluginId, contribution.plugin_name, cmd, (error) => {
+              console.error(error);
+              studio.notify(error.message || 'Command failed', true);
+            });
+          },
+          onFieldAction(id, fn) {
+            if (typeof fn !== 'function') return () => {};
+            fieldActionHandlers.set(`${pluginId}:${id}`, fn);
+            return () => fieldActionHandlers.delete(`${pluginId}:${id}`);
+          },
+          getPageField(key) {
+            return studio.getState().page?.meta?.[pluginId]?.[key];
+          },
+          setPageField(key, value) {
+            return studio.setPageField(pluginId, key, value);
+          },
+        },
       });
     }
   } catch (error) {
@@ -117,7 +168,12 @@ async function bootScript(contribution, studio) {
 export async function mountPlugins(host) {
   resetStudioEvents();
   clearPluginUi();
+  fieldActionHandlers.clear();
+  clearPluginCommands();
+  pageFields = [];
+  fieldActions = [];
   const studio = studioBridge(host);
+  studio.setPageField = (pluginId, key, value) => host.setPageField(pluginId, key, value);
   window.Sneeze = { api, stream, url: apiUrl, studio };
 
   let payload;
@@ -138,11 +194,14 @@ export async function mountPlugins(host) {
     ['media_panels', (item) => mountSlot('media-plugin-slots', item)],
     ['settings_panels', (item) => mountSlot('settings-plugin-slots', item)],
     ['toolbar_items', (item) => mountSlot('toolbar-plugin-slots', item)],
+    ['field_actions', (item) => fieldActions.push(item)],
+    ['page_settings_panels', (item) => mountSlot('page-plugin-slots', item)],
   ];
 
   for (const plugin of payload.plugins || []) {
     if (!plugin.enabled) continue;
     const contributions = plugin.contributions || {};
+    pageFields.push(...(contributions.page_fields || []).map((f) => ({ ...f, plugin_name: plugin.name })));
     for (const [key, mount] of groups) {
       for (const item of contributions[key] || []) {
         if (item.admin && !host.isAdmin) continue;
@@ -161,6 +220,7 @@ export async function mountPlugins(host) {
     document.head.appendChild(link);
   });
 
+  host.pluginsMounted?.();
   for (const item of scripts) {
     await bootScript(item, studio);
   }

@@ -283,14 +283,25 @@ SQL);
         self::ensureHistoryTables($pdo);
         // Not tied to a user_version step, so it applies whatever order other schema steps land in.
         self::ensurePublishedSlugs($pdo);
+        self::ensurePageFolders($pdo);
         self::ensureDeployTables($pdo);
+        ActivityLog::ensureColumns($pdo);
+        self::ensureAuthTables($pdo);
+        Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
+        Collaboration::ensureTables($pdo);
+        Notifications::ensureTable($pdo);
+        PageMeta::ensureTable($pdo);
+        PluginJobs::ensureTable($pdo);
+        PluginUsage::ensureTable($pdo);
 
         $count = (int) $pdo->query('SELECT COUNT(*) FROM templates')->fetchColumn();
         if ($count === 0) {
             Seed::run($pdo);
         }
         self::ensureSearchBlock($pdo);
+        self::ensureHeroVariants($pdo);
+        self::ensureGlobalSections($pdo);
         Seed::ensureFormBlockType($pdo);
 
         DesignRepository::ensureChrome();
@@ -587,6 +598,74 @@ SQL);
     }
 
     /**
+     * Global sections: pages.kind separates the hidden pages that hold a reusable block tree
+     * ('global') from real pages ('page'), and the system Global section block type is the
+     * reference a page places. Runs on every connect; no user_version step.
+     */
+    private static function ensureGlobalSections(PDO $pdo): void
+    {
+        $cols = [];
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            $cols[$col['name']] = true;
+        }
+        if (!isset($cols['kind'])) {
+            $pdo->exec("ALTER TABLE pages ADD COLUMN kind TEXT NOT NULL DEFAULT 'page'");
+        }
+        $has = $pdo->prepare('SELECT 1 FROM block_types WHERE slug = ?');
+        $has->execute([GlobalSections::TYPE_SLUG]);
+        if ($has->fetchColumn() !== false) {
+            return;
+        }
+        $type = Seed::globalSectionBlockType();
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare(
+            'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+        )->execute([
+            $type['name'], $type['slug'], $type['category'], $type['icon'],
+            Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
+        ]);
+    }
+
+    /**
+     * Give an untouched stock Hero its Style and Layout variants. A Hero someone edited
+     * (different HTML or CSS) is left alone. Runs on every connect; no user_version step.
+     */
+    private static function ensureHeroVariants(PDO $pdo): void
+    {
+        $row = $pdo->query("SELECT id, schema_json, html, css FROM block_types WHERE slug = 'hero' AND is_system = 1")->fetch();
+        if (!$row || str_contains((string) $row['schema_json'], '"variants"')) {
+            return;
+        }
+        $legacyHtml = <<<'HTML'
+<section class="hero">
+  {{#if image}}<div class="hero__media"><img src="{{image}}" alt="" decoding="async"></div>{{/if}}
+  <div class="hero__inner wrap">
+    <h1>{{title}}</h1>
+    {{#if subtitle}}<div class="lede">{{{subtitle}}}</div>{{/if}}
+    {{#if button_label}}<a class="btn" href="{{button_url}}">{{button_label}}</a>{{/if}}
+  </div>
+</section>
+HTML;
+        $legacyCss = <<<'CSS'
+.hero { position: relative; padding: 4.5rem 0 4rem; background: var(--color-white); overflow: hidden; }
+.hero__media { position: absolute; inset: 0; }
+.hero__media img { width: 100%; height: 100%; object-fit: cover; opacity: .28; }
+.hero__inner { position: relative; max-width: 40rem; margin-left: auto; margin-right: auto; text-align: center; }
+.hero .btn { margin-top: .5rem; }
+CSS;
+        if (trim((string) $row['html']) !== trim($legacyHtml) || trim((string) $row['css']) !== trim($legacyCss)) {
+            return;
+        }
+        foreach (Seed::blockTypes() as $type) {
+            if ($type['slug'] === 'hero') {
+                $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ? WHERE id = ?')
+                    ->execute([Json::encode($type['schema']), $type['html'], $type['css'], $row['id']]);
+            }
+        }
+    }
+
+    /**
      * Per-page social and indexing fields. Added by column check rather than a
      * user_version step, so it is safe to run on every connect and does not
      * compete with other schema versions.
@@ -662,6 +741,9 @@ SQL);
             'height' => 'ALTER TABLE media ADD COLUMN height INTEGER',
             'sha1' => 'ALTER TABLE media ADD COLUMN sha1 TEXT',
             'updated_at' => 'ALTER TABLE media ADD COLUMN updated_at TEXT',
+            'focal_x' => 'ALTER TABLE media ADD COLUMN focal_x REAL',
+            'focal_y' => 'ALTER TABLE media ADD COLUMN focal_y REAL',
+            'crops' => 'ALTER TABLE media ADD COLUMN crops TEXT',
         ];
         foreach ($alters as $name => $sql) {
             if (!isset($cols[$name])) {
@@ -729,6 +811,17 @@ SQL);
      * page_id has no foreign key on purpose: unpublishing a deleted page still needs the rows
      * to remove its redirect files, and Publisher drops them afterwards.
      */
+    /** pages.folder groups pages in the Pages list; '' means no folder. Studio-only, never published. */
+    private static function ensurePageFolders(PDO $pdo): void
+    {
+        foreach ($pdo->query('PRAGMA table_info(pages)')->fetchAll() as $col) {
+            if ($col['name'] === 'folder') {
+                return;
+            }
+        }
+        $pdo->exec("ALTER TABLE pages ADD COLUMN folder TEXT NOT NULL DEFAULT ''");
+    }
+
     private static function ensurePublishedSlugs(PDO $pdo): void
     {
         $pdo->exec(<<<'SQL'
@@ -834,5 +927,36 @@ SQL);
             throw new RuntimeException('Database not connected');
         }
         return self::$pdo;
+    }
+
+    /**
+     * Two-factor columns, recovery codes and API tokens. Runs on every connect rather than as a
+     * user_version step, so it does not compete with other schema changes.
+     */
+    private static function ensureAuthTables(PDO $pdo): void
+    {
+        $have = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
+        foreach (
+            [
+                'totp_secret' => 'TEXT',
+                'totp_pending' => 'TEXT',
+                'totp_enabled_at' => 'TEXT',
+                'totp_last_step' => 'INTEGER NOT NULL DEFAULT 0',
+            ] as $column => $type
+        ) {
+            if (!in_array($column, $have, true)) {
+                $pdo->exec("ALTER TABLE users ADD COLUMN {$column} {$type}");
+            }
+        }
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at TEXT
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id)');
+        ApiTokens::ensureTable($pdo);
     }
 }

@@ -125,11 +125,20 @@ class Scheduler
                         $result['unpublished'][] = $id;
                         continue;
                     }
+                    // With review on, a scheduled publish waits for an admin's approval of the draft.
+                    Collaboration::assertApproved($id);
                     $publisher->publishPage($id);
                     $clear->execute([null, $unpublishAt, $id]);
                     $result['published'][] = $id;
                 } catch (Throwable $e) {
                     $result['errors'][] = "page {$id}: " . $e->getMessage();
+                    $slug = (string) ($pdo->query('SELECT slug FROM pages WHERE id = ' . $id)->fetchColumn() ?: '');
+                    Notifications::tryAdd('Scheduled ' . ($unpublishDue && (!$publishDue || $unpublishAt >= $publishAt) ? 'unpublish' : 'publish') . ' failed', [
+                        'kind' => 'publish.failed', 'level' => 'error', 'audience' => 'admins',
+                        'body' => ($slug !== '' ? $slug . ': ' : '') . $e->getMessage(),
+                        'link' => $slug !== '' ? 'pages/' . rawurlencode($slug) : '',
+                        'dedupe_key' => 'sched:' . $id . ':' . md5($e->getMessage()),
+                    ]);
                 }
             }
             $state = [
@@ -143,12 +152,14 @@ class Scheduler
                 ],
             ];
             file_put_contents(self::statePath(), json_encode($state));
+            $jobs = PluginJobs::runDue(20);
             PluginHooks::action(PluginHooks::SCHEDULER_RUN, [
                 'source' => $source,
                 'now' => $utc,
                 'published' => $result['published'],
                 'unpublished' => $result['unpublished'],
                 'errors' => $result['errors'],
+                'jobs' => $jobs,
             ]);
         } finally {
             flock($lock, LOCK_UN);

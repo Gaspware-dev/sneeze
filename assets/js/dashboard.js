@@ -1,0 +1,120 @@
+import { api } from './api.js';
+import { emptyState, timeAgo } from './empty.js';
+
+// Dashboard workspace: counts, recently edited pages and pages waiting for review.
+
+function el(tag, className = '', text = '') {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+/**
+ * @param {object} deps
+ * @param {(id: number) => void} deps.openPage
+ * @param {() => void} deps.newPage
+ * @param {(name: string) => void} deps.goTo  switch workspace
+ * @param {() => void} deps.startTour
+ * @param {() => object|null} deps.getUser
+ */
+export function createDashboard({ openPage, newPage, goTo, startTour, getUser }) {
+  let bound = false;
+
+  function pageItem(page, extra = '') {
+    const row = el('li', 'dash-item');
+    const open = el('button', 'dash-item__title', page.title || page.page_title);
+    open.type = 'button';
+    open.addEventListener('click', () => openPage(page.id ?? page.page_id));
+    row.appendChild(open);
+    if (extra) row.appendChild(el('span', 'badge badge--review', extra));
+    if (page.status) {
+      const published = page.status === 'published';
+      row.appendChild(el('span', `badge ${published ? 'badge--published' : 'badge--draft'}`, published ? 'Published' : 'Draft'));
+    }
+    row.appendChild(el('span', 'muted dash-item__when', timeAgo(page.updated_at || page.created_at)));
+    return row;
+  }
+
+  function render(data) {
+    const root = document.getElementById('dashboard-body');
+    root.innerHTML = '';
+
+    const stats = el('div', 'dash-stats');
+    [['Pages', data.counts.pages], ['Published', data.counts.published], ['Drafts', data.counts.drafts], ['Archived', data.counts.archived]]
+      .forEach(([name, n]) => {
+        const tile = el('div', 'dash-stat');
+        tile.append(el('strong', 'dash-stat__n', String(n)), el('span', 'muted', name));
+        stats.appendChild(tile);
+      });
+    root.appendChild(stats);
+
+    const recent = el('section', 'card card--flat dash-card');
+    recent.appendChild(el('h3', '', 'Recently edited'));
+    if (!data.recent.length) {
+      recent.appendChild(emptyState({
+        title: 'Nothing edited yet',
+        text: 'Pages you edit show up here so you can pick up where you left off.',
+        actions: [{ label: 'Create a page', primary: true, onClick: newPage }],
+      }));
+    } else {
+      const list = el('ul', 'dash-list');
+      const reviewing = new Set(data.reviews.map((r) => r.page_id));
+      data.recent.forEach((page) => list.appendChild(pageItem(page, reviewing.has(page.id) ? 'In review' : '')));
+      recent.appendChild(list);
+    }
+    root.appendChild(recent);
+
+    const waiting = el('section', 'card card--flat dash-card');
+    if (data.review_mode) {
+      waiting.appendChild(el('h3', '', 'Waiting for review'));
+      if (!data.reviews.length) {
+        waiting.appendChild(emptyState({
+          title: 'Nothing waiting',
+          text: getUser()?.role === 'admin'
+            ? 'When an editor asks for a review, the page appears here for you to approve.'
+            : 'Pages you send for review appear here until an admin approves them.',
+        }));
+      } else {
+        const list = el('ul', 'dash-list');
+        data.reviews.forEach((review) => {
+          const row = pageItem({ page_id: review.page_id, page_title: review.page_title, created_at: review.created_at }, review.current ? '' : 'Changed since');
+          const by = review.requested_by_name ? `from ${review.requested_by_name}` : '';
+          if (by) row.querySelector('.dash-item__when').textContent = `${by} · ${timeAgo(review.created_at)}`;
+          list.appendChild(row);
+        });
+        waiting.appendChild(list);
+      }
+    } else {
+      waiting.appendChild(el('h3', '', 'Drafts not yet published'));
+      if (!data.drafts.length) {
+        waiting.appendChild(emptyState({ title: 'All caught up', text: 'Every recently edited page is published.' }));
+      } else {
+        const list = el('ul', 'dash-list');
+        data.drafts.forEach((page) => list.appendChild(pageItem(page)));
+        waiting.appendChild(list);
+      }
+    }
+    root.appendChild(waiting);
+  }
+
+  async function load() {
+    const root = document.getElementById('dashboard-body');
+    try {
+      render(await api('api/dashboard'));
+    } catch (error) {
+      root.innerHTML = '';
+      root.appendChild(emptyState({ title: 'Could not load the dashboard', text: error.message }));
+    }
+  }
+
+  function bind() {
+    if (bound) return;
+    bound = true;
+    document.getElementById('dashboard-new').addEventListener('click', newPage);
+    document.getElementById('dashboard-all').addEventListener('click', () => goTo('all-pages'));
+    document.getElementById('dashboard-tour').addEventListener('click', startTour);
+  }
+
+  return { bind, load };
+}

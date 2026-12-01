@@ -1,16 +1,39 @@
 import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
-import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
-import { emitStudio, mountPlugins } from './plugins.js';
+import { toast as pushToast, undoable, flushUndoables } from './toasts.js';
+import { createNotifications } from './notifications.js';
+import { defaultData, renderFields, flattenTokens, unflattenTokens, activeFieldSelection, replaceActiveSelection } from './fields.js';
+import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldAction } from './plugins.js';
+import { renderPageFields } from './page-fields.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
+import { renderDesign, renderBlockSettings } from './inspector.js';
+import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
+import {
+  GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
+  bindGlobalBanner, showGlobalBanner,
+} from './globals.js';
+import { createCollab } from './collab.js';
+import { bindPalette } from './palette.js';
+import { bindShortcutSheet, openShortcuts } from './shortcuts.js';
+import { bindAppearance, cycleChoice } from './appearance.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindActivity, loadActivity } from './activity.js';
+import { bindSecurity } from './security.js';
+import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
+import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
+import { createPagesList } from './pages-list.js';
+import { createDashboard } from './dashboard.js';
+import { createTour } from './tour.js';
+import { emptyState } from './empty.js';
+import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
+import { loadRedirects } from './redirects.js';
 import { loadDeploy } from './deploy.js';
 import {
   bindCodeTextarea,
@@ -25,6 +48,9 @@ const state = {
   pages: [],
   page: null,
   blockTypes: [],
+  globals: [],
+  returnPageId: null,
+  refKey: '',
   templates: [],
   selectedId: null,
   dirty: false,
@@ -32,13 +58,55 @@ const state = {
   previewTimer: null,
   saveTimer: null,
   tempId: -1,
+  device: 'desktop',
   checkpoints: [],
+  pendingDeletes: new Set(),
+  undoStack: [],
+  redoStack: [],
+  baseline: '',
+  undoOpen: false,
+  undoTimer: null,
+  undoApplying: false,
   codeEditor: null,
   design: { tokens: {}, stylesheets: [], scripts: [], chrome: { header_html: '', footer_html: '' } },
 };
 
+let notifications = null;
 const toast = document.getElementById('global-status');
 const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
+
+const pagesList = createPagesList({
+  getPages: () => state.pages,
+  label: (page) => pageLabel(page),
+  toast,
+  newPage: () => document.getElementById('modal-new-page').showModal(),
+  openPage: async (id) => {
+    try {
+      await openPage(id);
+      switchWorkspace('studio');
+    } catch (e) {
+      showStatus(toast, e.message, true);
+    }
+  },
+  onChanged: (ids) => refreshAfterBulk(ids),
+});
+
+const dashboard = createDashboard({
+  getUser: () => state.user,
+  newPage: () => document.getElementById('modal-new-page').showModal(),
+  goTo: (name) => switchWorkspace(name),
+  startTour: () => tour.start(),
+  openPage: async (id) => {
+    try {
+      await openPage(id);
+      switchWorkspace('studio');
+    } catch (e) {
+      showStatus(toast, e.message, true);
+    }
+  },
+});
+
+const tour = createTour({ getUserId: () => state.user?.id });
 
 function isAdmin() {
   return state.user?.role === 'admin';
@@ -60,8 +128,69 @@ function findBlock(id) {
   return locate(state.page.blocks || [], id)?.node || null;
 }
 
+const SAVE_STATES = {
+  Unsaved: ['unsaved', 'Unsaved changes'],
+  'Saving…': ['saving', 'Saving…'],
+  'Save failed': ['error', 'Save failed. Click to retry'],
+};
+const saveInfo = { savedAt: 0, ticker: null };
+
+function savedLabel() {
+  const s = Math.round((Date.now() - saveInfo.savedAt) / 1000);
+  if (s < 45) return 'Saved just now';
+  if (s < 3600) return `Saved ${Math.max(1, Math.round(s / 60))} min ago`;
+  return `Saved ${Math.round(s / 3600)} h ago`;
+}
+
+/** The indicator in the header: Unsaved changes, Saving…, Saved <when>, or Save failed (click to retry). */
 function setSaveState(text) {
-  document.getElementById('save-state').textContent = text;
+  const node = document.getElementById('save-state');
+  clearInterval(saveInfo.ticker);
+  const known = SAVE_STATES[text];
+  if (known) {
+    node.dataset.state = known[0];
+    node.textContent = known[1];
+  } else if (text === 'Saved') {
+    saveInfo.savedAt = Date.now();
+    node.dataset.state = 'saved';
+    node.textContent = savedLabel();
+    saveInfo.ticker = setInterval(() => {
+      if (node.dataset.state === 'saved') node.textContent = savedLabel();
+    }, 30000);
+  } else {
+    node.dataset.state = 'idle';
+    node.textContent = text;
+  }
+  node.disabled = node.dataset.state !== 'error';
+}
+
+/** Wait for a save in flight, then save what is left. Resolves true when nothing is unsaved. */
+async function flushSave() {
+  clearTimeout(state.saveTimer);
+  for (let i = 0; i < 100 && state.saving; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (state.dirty) await saveDraft(true);
+  return !state.dirty && !state.saving;
+}
+
+/** Ask the browser to confirm before the tab closes or navigates away with unsaved or in-flight edits. */
+function bindSaveGuard() {
+  window.addEventListener('beforeunload', (event) => {
+    if (!state.page || (!state.dirty && !state.saving)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  // Saving is debounced; a hidden tab (switching away, closing on mobile) may never fire beforeunload.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.dirty && !state.saving) saveDraft(true);
+  });
+  window.addEventListener('online', () => {
+    if (state.dirty && !state.saving) saveDraft(true);
+  });
+  document.getElementById('save-state').addEventListener('click', () => {
+    if (state.dirty) saveDraft(false);
+  });
 }
 
 function isHomePage(page) {
@@ -88,19 +217,33 @@ function syncPageActions() {
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
-  publishBtn.disabled = archived;
+  publishBtn.disabled = archived || collab.publishBlocked();
+  const isGlobal = page?.kind === 'global';
+  publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
+  publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : collab.publishHint();
+  if (isGlobal) {
+    archiveBtn.disabled = true;
+    deleteBtn.disabled = true;
+    document.getElementById('btn-duplicate-page').disabled = true;
+  }
   const historyBtn = document.getElementById('btn-history');
-  historyBtn.disabled = !page || archived;
+  historyBtn.disabled = !page || archived || isGlobal;
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
   deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
 }
 
-function markDirty() {
+/**
+ * `preview: false` is for edits made inside the canvas itself: the iframe already shows them,
+ * and reloading it mid-typing would destroy the focused field and drop everything after the first pause.
+ */
+function markDirty({ preview = true } = {}) {
+  recordUndo();
   state.dirty = true;
+  state.rev = (state.rev || 0) + 1;
   setSaveState('Unsaved');
-  schedulePreview();
+  if (preview) schedulePreview();
   scheduleSave();
 }
 
@@ -128,15 +271,33 @@ async function init() {
       if (ver) ver.textContent = `Sneeze v${data.config.version}`;
     }
     setVisualEditors(data.config?.visual_editors !== false);
+    initMode(data.config?.studio_pro_for_editors !== false);
     bindPageCodeEditors();
     if (isAdmin()) {
       document.querySelectorAll('.admin-only').forEach((el) => el.classList.remove('hidden'));
     }
     bindShell();
+    bindSaveGuard();
+    notifications = createNotifications({
+      api,
+      toast: pushToast,
+      navigate: (path) => applyRoute(parseRoute(apiUrl(path)), true).catch((error) => showStatus(toast, error.message, true)),
+    });
     bindStudio();
+    bindGlobals();
+    bindDrawerTabs();
+    collab.bind({ flush: () => saveDraft(true) });
+    bindShortcuts();
+    bindAppearance();
+    bindShortcutSheet();
+    bindPalette({ getCommands: paletteCommands });
+    brand.bind();
+    brand.load().catch((err) => showStatus(toast, err.message, true));
     bindLibrary();
     bindDesign();
     media.bind();
+    pagesList.bind();
+    dashboard.bind();
     bindUsers();
     bindSettings();
     bindPlugins();
@@ -147,15 +308,102 @@ async function init() {
     });
     await Promise.all([
       loadTypes(),
+      loadGlobals().catch(() => {}),
       loadTemplates(),
       loadLanguages().catch(() => {}),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
     ]);
-    if (state.pages[0]) await openPage(state.pages[0].id);
+    route.replace = true;
+    const target = parseRoute(window.location.pathname);
+    if (target) {
+      await applyRoute(target, true);
+    } else if (state.pages[0]) {
+      await openPage((state.pages.find((p) => !p.archived_at) || state.pages[0]).id);
+    }
+    tour.maybeStart();
   } catch (e) {
     window.location.href = apiUrl('login');
+  }
+}
+
+const collab = createCollab({
+  api,
+  toast,
+  showStatus,
+  getPage: () => state.page,
+  getUser: () => state.user,
+  hasBlock: (id) => Boolean(findBlock(id)),
+  selectBlock: (id) => {
+    showDrawer('outline');
+    selectBlock(id);
+  },
+  getSelection: () => {
+    const node = state.selectedId ? findBlock(state.selectedId) : null;
+    if (!node) return null;
+    const type = state.blockTypes.find((t) => Number(t.id) === Number(node.block_type_id));
+    return { id: Number(node.id), label: type?.name || 'Block' };
+  },
+  showDrawer,
+  openPage: (id) => openPage(id),
+  reloadPage: () => openPage(state.page.id),
+  onReviewChange: () => syncPageActions(),
+});
+
+const brand = createBrand({
+  api,
+  isAdmin: () => state.user?.role === 'admin',
+  onSaved: () => schedulePreview(),
+  status: (msg, isError) => showStatus(toast, msg, isError),
+});
+
+function syncFrameFlags() {
+  document.getElementById('preview-frame')?.contentWindow?.postMessage(
+    { type: 'sneeze:flags', mode: state.mode, guides: !!state.guides },
+    '*',
+  );
+}
+
+const MODE_KEY = 'sneeze-studio-mode';
+
+/** Simple (guided) or Pro (raw values, code). Role sets the default; the user's last choice wins. */
+function initMode(proAllowedForEditors) {
+  const canPro = isAdmin() || proAllowedForEditors;
+  let mode = isAdmin() ? 'pro' : 'simple';
+  try {
+    const saved = localStorage.getItem(`${MODE_KEY}:${state.user?.id}`);
+    if (saved === 'simple' || saved === 'pro') mode = saved;
+  } catch {
+    /* storage can be unavailable */
+  }
+  document.getElementById('mode-switch').classList.toggle('hidden', !canPro);
+  setMode(canPro ? mode : 'simple', false);
+  document.getElementById('mode-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mode]');
+    if (btn) setMode(btn.dataset.mode, true);
+  });
+}
+
+function setMode(mode, persist) {
+  state.mode = mode;
+  document.body.dataset.mode = mode;
+  document.querySelectorAll('#mode-switch [data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (mode === 'simple') {
+    const code = document.querySelector('#side-tabs [data-tab="code"]');
+    if (code?.classList.contains('is-active')) document.querySelector('#side-tabs [data-tab="write"]')?.click();
+  }
+  syncFrameFlags();
+  emitStudio('mode', mode);
+  if (!persist) return;
+  try {
+    localStorage.setItem(`${MODE_KEY}:${state.user?.id}`, mode);
+  } catch {
+    /* storage can be unavailable */
   }
 }
 
@@ -188,6 +436,7 @@ function bindShell() {
   });
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
+    if (!(await flushSave()) && !window.confirm('Your latest changes could not be saved. Sign out anyway?')) return;
     await api('api/auth/logout', { method: 'POST' });
     window.location.href = apiUrl('login');
   });
@@ -195,7 +444,10 @@ function bindShell() {
   document.getElementById('workspace-nav').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-workspace]');
     if (!btn) return;
-    switchWorkspace(btn.dataset.workspace);
+    switchWorkspace(btn.dataset.workspace, btn.dataset.sub || null);
+  });
+  window.addEventListener('popstate', () => {
+    applyRoute(parseRoute(window.location.pathname), false).catch((error) => showStatus(toast, error.message, true));
   });
 
   document.getElementById('page-select').addEventListener('change', (e) => {
@@ -219,6 +471,7 @@ function bindShell() {
 
   document.getElementById('new-page-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    await flushUndoables(); // a page deleted a moment ago must be gone before its address is reused
     const page = (await api('api/pages', {
       method: 'POST',
       body: JSON.stringify({
@@ -242,20 +495,57 @@ function bindShell() {
   });
 }
 
-function switchWorkspace(name) {
+const route = { workspace: 'studio', sub: null, replace: true };
+
+/** Reflect the open panel (and page) in the address bar. */
+function syncRoute() {
+  writeRoute({ workspace: route.workspace, sub: route.sub, slug: state.page?.slug }, route.replace);
+}
+
+/** Open the panel an address names; unknown or not-allowed panels fall back to the studio. */
+async function applyRoute(target, push) {
+  let workspace = target?.workspace || 'studio';
+  const nav = document.querySelector(`#workspace-nav [data-workspace="${cssAttr(workspace)}"]`);
+  if (!nav || nav.closest('.hidden')) workspace = 'studio';
+  if (workspace === 'studio' || !state.page) {
+    const page = state.pages.find((p) => p.slug === target?.slug)
+      || state.pages.find((p) => !p.archived_at)
+      || state.pages[0];
+    if (page && page.id !== state.page?.id) await openPage(page.id, { silent: !push });
+  }
+  switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
+}
+
+const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
+
+function switchWorkspace(name, sub = null, { push = true } = {}) {
+  const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
+  route.workspace = name;
+  route.sub = group;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.workspace === name);
+    const subOk = name !== 'settings' || b.dataset.workspace !== 'settings' || (b.dataset.sub || 'general') === group;
+    b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
   });
   document.querySelectorAll('.workspace').forEach((el) => {
     el.classList.toggle('is-active', el.id === `workspace-${name}`);
   });
+  if (group) {
+    document.querySelectorAll('#workspace-settings [data-settings-group]').forEach((el) => {
+      el.classList.toggle('hidden', el.dataset.settingsGroup !== group);
+    });
+  }
+  if (push || route.replace) syncRoute();
+  route.replace = false;
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
+  if (name === 'dashboard') dashboard.load();
+  if (name === 'all-pages') pagesList.render();
   if (name === 'media') media.load();
   if (name === 'forms') loadForms();
   if (name === 'users') loadUsers();
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
+  if (name === 'studio') brand.load().catch(() => {});
   if (name === 'studio') setTimeout(() => state.codeEditor?.refresh(), 50);
 }
 
@@ -282,7 +572,63 @@ function pluginHost() {
     notify: (message, isError) => showStatus(toast, message, !!isError),
     pickMedia: (options) => media.pick(options || {}),
     uploadMedia: (files, options) => media.upload(files, options || {}),
+    getSelection: () => {
+      const sel = activeFieldSelection();
+      return sel ? { blockId: state.selectedId, ...sel } : null;
+    },
+    replaceSelection: (text, options) => {
+      if (options?.checkpoint !== false) pushCheckpoint();
+      return replaceActiveSelection(text);
+    },
+    setPageField: (pluginId, key, value) => setPageMetaValue(pluginId, key, value),
+    pluginsMounted: () => renderPageFieldsUi(),
   };
+}
+
+function setPageMetaValue(pluginId, key, value, rerender = true) {
+  if (!state.page) return false;
+  const meta = state.page.meta && typeof state.page.meta === 'object' ? state.page.meta : {};
+  state.page.meta = { ...meta, [pluginId]: { ...(meta[pluginId] || {}), [key]: value } };
+  markDirty();
+  if (rerender) renderPageFieldsUi();
+  return true;
+}
+
+function renderPageFieldsUi() {
+  renderPageFields(
+    document.getElementById('page-plugin-fields'),
+    getPageFields(),
+    state.page,
+    (pluginId, key, value) => setPageMetaValue(pluginId, key, value, false),
+    { pickMedia: (cb) => pickMedia(cb) }
+  );
+}
+
+async function onFieldAction(action, field, button) {
+  const node = findBlock(state.selectedId);
+  if (!node) return;
+  const selection = activeFieldSelection();
+  const value = node.data?.[field.name] ?? '';
+  const context = {
+    blockId: node.id,
+    blockType: node.block_type?.slug || '',
+    field: { name: field.name, label: field.label || field.name, type: field.type || 'text' },
+    value,
+    selection: selection && selection.field === field.name ? selection : null,
+    page: { id: state.page?.id, title: state.page?.title, slug: state.page?.slug },
+  };
+  button.disabled = true;
+  try {
+    const result = await runFieldAction(action, context);
+    if (typeof result === 'string') {
+      if (context.selection) replaceActiveSelection(result);
+      else pluginPatchBlockData(node.id, { [field.name]: result });
+    }
+  } catch (error) {
+    showStatus(toast, error.message || 'Action failed', true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function syncDraftForm() {
@@ -296,6 +642,7 @@ function syncDraftForm() {
   setCodeValue(document.getElementById('page-header-html'), state.page.header_html || '');
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html || '');
   syncChromeModeUi();
+  renderPageFieldsUi();
 }
 
 function syncLanguageForm() {
@@ -330,6 +677,206 @@ function syncSocialForm() {
   document.getElementById('page-noindex').checked = !!state.page.noindex;
   document.getElementById('page-publish-at').value = scheduleToInput(state.page.publish_at);
   document.getElementById('page-unpublish-at').value = scheduleToInput(state.page.unpublish_at);
+}
+
+const UNDO_LIMIT = 40;
+
+function snapPage() {
+  try {
+    return JSON.stringify(state.page);
+  } catch {
+    return '';
+  }
+}
+
+/** Fresh history for a newly opened page. */
+function resetUndo() {
+  clearTimeout(state.undoTimer);
+  state.undoStack = [];
+  state.redoStack = [];
+  state.undoOpen = false;
+  state.baseline = snapPage();
+  syncUndoButtons();
+}
+
+/** Called after every edit. Edits within 700 ms (typing) share one undo step. */
+function recordUndo() {
+  if (state.undoApplying || !state.page) return;
+  if (!state.undoOpen) {
+    if (state.baseline) state.undoStack.push(state.baseline);
+    if (state.undoStack.length > UNDO_LIMIT) state.undoStack.shift();
+    state.redoStack = [];
+    state.undoOpen = true;
+  }
+  clearTimeout(state.undoTimer);
+  state.undoTimer = setTimeout(() => {
+    state.baseline = snapPage();
+    state.undoOpen = false;
+    syncUndoButtons();
+  }, 700);
+  syncUndoButtons();
+}
+
+function syncUndoButtons() {
+  const undo = document.getElementById('btn-undo');
+  const redo = document.getElementById('btn-redo');
+  if (undo) undo.disabled = !state.undoStack.length;
+  if (redo) redo.disabled = !state.redoStack.length;
+}
+
+function stepHistory(from, to) {
+  const target = from.pop();
+  if (!target || !state.page) return;
+  clearTimeout(state.undoTimer);
+  to.push(snapPage());
+  const page = JSON.parse(target);
+  page.id = state.page.id;
+  state.undoApplying = true;
+  state.page = page;
+  if (!findBlock(state.selectedId)) state.selectedId = state.page.blocks?.[0]?.id ?? null;
+  syncDraftForm();
+  renderOutline();
+  renderWrite();
+  markDirty();
+  state.undoApplying = false;
+  state.baseline = target;
+  state.undoOpen = false;
+  syncUndoButtons();
+  refreshPreview();
+}
+
+const undo = () => stepHistory(state.undoStack, state.redoStack);
+const redo = () => stepHistory(state.redoStack, state.undoStack);
+
+/**
+ * Keyboard shortcuts. `editing` is true when the key was typed in a text field, where
+ * the browser's own undo and delete must win.
+ */
+function handleShortcut(e, editing) {
+  const mod = e.ctrlKey || e.metaKey;
+  const key = String(e.key || '').toLowerCase();
+  if (mod && key === 's') {
+    saveDraft(false);
+    return true;
+  }
+  if (editing) return false;
+  if (mod && key === 'z') {
+    (e.shiftKey ? redo : undo)();
+    return true;
+  }
+  if (mod && key === 'y') {
+    redo();
+    return true;
+  }
+  if (mod && key === 'd' && state.selectedId) {
+    duplicateBlock(state.selectedId);
+    return true;
+  }
+  if (e.altKey && (key === 'arrowup' || key === 'arrowdown') && state.selectedId) {
+    moveBlock(state.selectedId, key === 'arrowup' ? -1 : 1);
+    return true;
+  }
+  if (key === 'delete' && state.selectedId && state.page) {
+    removeBlock(state.selectedId);
+    return true;
+  }
+  if (e.altKey && key === 'm') {
+    const next = state.mode === 'pro' ? 'simple' : 'pro';
+    if (!document.getElementById('mode-switch').classList.contains('hidden')) setMode(next, true);
+    return true;
+  }
+  return false;
+}
+
+/** Everything the command palette (Ctrl/Cmd+K) lists besides plugin commands. */
+function paletteCommands() {
+  const cmds = [];
+  const click = (id) => () => {
+    const btn = document.getElementById(id);
+    if (btn && !btn.disabled && !btn.closest('.hidden')) btn.click();
+  };
+  const inStudio = (fn) => () => {
+    switchWorkspace('studio');
+    fn();
+  };
+  state.pages.forEach((page) => {
+    cmds.push({
+      group: 'Pages',
+      label: page.title || page.slug,
+      hint: `/${page.slug}${page.archived_at ? ' · archived' : ''}`,
+      keywords: page.slug,
+      run: async () => {
+        switchWorkspace('studio');
+        try {
+          await openPage(page.id);
+        } catch (error) {
+          showStatus(toast, error.message, true);
+        }
+      },
+    });
+  });
+  document.querySelectorAll('#workspace-nav button[data-workspace]').forEach((btn) => {
+    if (btn.closest('.hidden')) return;
+    const label = btn.textContent.trim();
+    const parent = btn.classList.contains('studio-workspaces__btn--sub') ? 'Settings · ' : '';
+    cmds.push({
+      group: 'Go to',
+      label: `${parent}${label}`,
+      keywords: `open ${label} ${btn.dataset.workspace}`,
+      run: () => switchWorkspace(btn.dataset.workspace, btn.dataset.sub || null),
+    });
+  });
+  const actions = [
+    ['New page', 'btn-new-page', 'create add'],
+    ['Save draft', 'btn-save-draft', 'store'],
+    ['Publish', 'btn-publish', 'live deploy'],
+    ['Duplicate page', 'btn-duplicate-page', 'copy'],
+    ['Page history', 'btn-history', 'versions rollback revisions'],
+    ['Archive page', 'btn-archive-page', ''],
+    ['Import HTML', 'btn-import-html', ''],
+    ['Security', 'btn-security', 'two-factor 2fa password tokens'],
+    ['Change password', 'btn-change-password', ''],
+  ];
+  actions.forEach(([label, id, keywords]) => {
+    const btn = document.getElementById(id);
+    if (!btn || btn.disabled || btn.closest('.hidden')) return;
+    cmds.push({ group: 'Actions', label, keywords, run: inStudio(click(id)) });
+  });
+  if (state.page) {
+    cmds.push({ group: 'Actions', label: 'Undo', keywords: 'revert', run: inStudio(undo) });
+    cmds.push({ group: 'Actions', label: 'Redo', run: inStudio(redo) });
+  }
+  if (!document.getElementById('mode-switch').classList.contains('hidden')) {
+    cmds.push({
+      group: 'Actions',
+      label: state.mode === 'pro' ? 'Switch to Simple mode' : 'Switch to Pro mode',
+      keywords: 'interface advanced',
+      run: () => setMode(state.mode === 'pro' ? 'simple' : 'pro', true),
+    });
+  }
+  cmds.push({ group: 'Actions', label: 'Change studio theme (auto, light, dark)', keywords: 'dark mode light appearance', run: cycleChoice });
+  cmds.push({ group: 'Actions', label: 'Keyboard shortcuts', hint: '?', keywords: 'help keys cheat sheet', run: openShortcuts });
+  cmds.push({ group: 'Actions', label: 'Log out', keywords: 'sign out', run: click('btn-logout') });
+  return cmds;
+}
+
+function bindShortcuts() {
+  document.getElementById('btn-versions')?.addEventListener('click', () => openHistory());
+  document.getElementById('btn-guides')?.addEventListener('click', (e) => {
+    state.guides = !state.guides;
+    e.currentTarget.setAttribute('aria-pressed', state.guides ? 'true' : 'false');
+    e.currentTarget.classList.toggle('is-active', state.guides);
+    syncFrameFlags();
+  });
+  document.getElementById('btn-undo')?.addEventListener('click', undo);
+  document.getElementById('btn-redo')?.addEventListener('click', redo);
+  document.addEventListener('keydown', (e) => {
+    if (!document.getElementById('workspace-studio').classList.contains('is-active')) return;
+    if (document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    const editing = !!t?.closest?.('input, textarea, select, [contenteditable="true"], .CodeMirror, .ql-editor');
+    if (handleShortcut(e, editing)) e.preventDefault();
+  });
 }
 
 function pushCheckpoint() {
@@ -368,6 +915,10 @@ function cssAttr(value) {
 }
 
 function openPluginSideTab(name) {
+  if (name === 'blocks') {
+    showDrawer('sections');
+    return true;
+  }
   const btn = document.querySelector(`#side-tabs button[data-tab="${cssAttr(name)}"]`);
   if (!btn) return false;
   btn.click();
@@ -475,8 +1026,8 @@ function bindStudio() {
     document.querySelectorAll('.side-tab').forEach((tab) => {
       tab.classList.toggle('is-active', tab.id === `tab-${btn.dataset.tab}`);
     });
-    if (btn.dataset.tab === 'write') {
-      renderWrite();
+    if (btn.dataset.tab === 'write' || btn.dataset.tab === 'settings') {
+      if (btn.dataset.tab === 'write') renderWrite();
       refreshCodeEditor(document.getElementById('page-header-html'));
       refreshCodeEditor(document.getElementById('page-footer-html'));
     }
@@ -486,13 +1037,9 @@ function bindStudio() {
     }
   });
 
-  document.querySelectorAll('.preview-widths button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.preview-widths button').forEach((b) => b.classList.remove('is-active'));
-      btn.classList.add('is-active');
-      document.getElementById('preview-frame').style.width = btn.dataset.width;
-    });
-  });
+  bindDevicePreview();
+  bindBlockClipboard();
+  bindFileDrops();
 
   window.addEventListener('message', (e) => {
     if (e.data?.type === 'sneeze:select') {
@@ -511,6 +1058,34 @@ function bindStudio() {
     }
     if (e.data?.type === 'sneeze:add') {
       addBlockAt(Number(e.data.typeId), e.data.parentId, e.data.slot, e.data.index);
+      return;
+    }
+    if (e.data?.type === 'sneeze:add-menu') {
+      openAddSection(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:variant') {
+      setBlockVariant(e.data.id, e.data.name, e.data.value);
+      return;
+    }
+    if (e.data?.type === 'sneeze:action') {
+      blockAction(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:key') {
+      handleShortcut(e.data, !!e.data.editing);
+      return;
+    }
+    if (e.data?.type === 'sneeze:paste') {
+      pasteBlocks(e.data.text);
+      return;
+    }
+    if (e.data?.type === 'sneeze:drop-files') {
+      dropFilesOnBlock(e.data);
+      return;
+    }
+    if (e.data?.type === 'sneeze:padding') {
+      setBlockPadding(e.data.id, e.data.side, e.data.value, e.data.prop);
     }
   });
 
@@ -609,7 +1184,7 @@ function renderPageAssetExcludes() {
 
 async function loadPages() {
   const data = await api('api/pages');
-  state.pages = data.pages;
+  state.pages = data.pages.filter((page) => !state.pendingDeletes.has(page.id));
   const select = document.getElementById('page-select');
   select.innerHTML = '';
   const addGroup = (label, pages) => {
@@ -630,6 +1205,19 @@ async function loadPages() {
   if (state.page) {
     select.value = String(state.page.id);
   }
+  pagesList.render();
+}
+
+/** After a bulk publish/archive/move: reload the list and sync the open page's status. */
+async function refreshAfterBulk(ids) {
+  await loadPages();
+  if (!state.page || !ids.includes(state.page.id)) return;
+  const row = state.pages.find((p) => p.id === state.page.id);
+  if (!row) return;
+  Object.assign(state.page, {
+    status: row.status, archived_at: row.archived_at, published_at: row.published_at, folder: row.folder,
+  });
+  syncPageActions();
 }
 
 async function openNextActive(excludeId) {
@@ -647,7 +1235,7 @@ async function loadTemplates() {
   state.templates = (await api('api/templates')).templates;
 }
 
-async function openPage(id) {
+async function openPage(id, { silent = false } = {}) {
   if (state.dirty && state.page) {
     await saveDraft(true);
   }
@@ -656,6 +1244,7 @@ async function openPage(id) {
   state.selectedId = state.page.blocks?.[0]?.id ?? null;
   state.dirty = false;
   state.checkpoints = [];
+  resetUndo();
   document.getElementById('page-select').value = String(id);
   document.getElementById('page-title').value = state.page.title || '';
   document.getElementById('page-slug').value = state.page.slug || '';
@@ -673,6 +1262,7 @@ async function openPage(id) {
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html);
   syncChromeModeUi();
   renderPageAssetExcludes();
+  renderPageFieldsUi();
   const live = document.getElementById('btn-live');
   if (state.page.status === 'published' && !isArchivedPage(state.page)) {
     live.href = appUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
@@ -681,22 +1271,61 @@ async function openPage(id) {
     live.classList.add('hidden');
   }
   setSaveState(pageStatusLabel(state.page));
+  if (state.page.kind !== 'global') state.returnPageId = null;
+  state.refKey = refKey(state.page.blocks);
   syncPageActions();
+  collab.pageOpened(state.page);
+  syncGlobalBanner();
+  renderGlobals();
   renderPalette();
   renderOutline();
   renderWrite();
   await refreshPreview();
+  if (!silent && route.workspace === 'studio') syncRoute();
   emitStudio('page', state.page);
 }
 
+const SECTION_CATEGORIES = ['sections', 'content', 'media'];
+
+/** Scaled, lazy-loaded rendering of a section; the icon shows until it loads (or if it fails). */
+function sectionThumb(type) {
+  const wrap = document.createElement('span');
+  wrap.className = 'thumb';
+  wrap.setAttribute('aria-hidden', 'true');
+  const frame = document.createElement('iframe');
+  frame.loading = 'lazy';
+  frame.tabIndex = -1;
+  frame.setAttribute('sandbox', '');
+  frame.src = apiUrl(`api/block-types/${type.id}/sample`);
+  frame.addEventListener('load', () => {
+    const scale = (wrap.clientWidth || 120) / 1200;
+    frame.style.transform = `scale(${scale})`;
+    frame.style.height = `${Math.round(wrap.clientHeight / scale)}px`;
+    wrap.classList.add('is-loaded');
+  });
+  wrap.append(frame);
+  return wrap;
+}
+
 function renderPalette() {
-  const el = document.getElementById('block-palette');
-  el.innerHTML = '';
+  const sections = document.getElementById('block-palette');
+  const primitives = document.getElementById('primitive-palette');
+  sections.innerHTML = '';
+  primitives.innerHTML = '';
   state.blockTypes.forEach((type) => {
+    if (type.slug === GLOBAL_SLUG) return;
+    const isSection = SECTION_CATEGORIES.includes(type.category);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.draggable = true;
-    btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    if (isSection) {
+      btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
+      btn.querySelector('.palette__icon').textContent = type.icon || '■';
+      btn.querySelector('.palette__name').textContent = type.name;
+      btn.prepend(sectionThumb(type));
+    } else {
+      btn.textContent = `${type.icon || ''} ${type.name}`.trim();
+    }
     btn.title = `Add ${type.name} (or drag into preview)`;
     btn.addEventListener('click', () => addBlock(type.id));
     btn.addEventListener('dragstart', (e) => {
@@ -704,7 +1333,7 @@ function renderPalette() {
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
     });
-    el.appendChild(btn);
+    (isSection ? sections : primitives).appendChild(btn);
   });
 }
 
@@ -758,7 +1387,7 @@ function insertIntoSlot(listInfo, node, index) {
   listInfo.list.splice(pos, 0, node);
 }
 
-function addBlock(typeId, parent = null, slot = 'content') {
+async function addBlock(typeId, parent = null, slot = 'content') {
   const type = state.blockTypes.find((t) => t.id === typeId);
   if (!type || !state.page) return;
 
@@ -771,6 +1400,7 @@ function addBlock(typeId, parent = null, slot = 'content') {
     }
   }
 
+  if (parent && !(await ensureUnlocked(parent.id))) return;
   const node = createBlockNode(type, parent?.id ?? null, slot);
   if (parent) {
     parent.children = parent.children || [];
@@ -785,12 +1415,13 @@ function addBlock(typeId, parent = null, slot = 'content') {
   renderWrite();
 }
 
-function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
+async function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
   const type = state.blockTypes.find((t) => Number(t.id) === Number(typeId));
   if (!type || !state.page) return;
   const listInfo = siblingList(parentId, slot);
   if (!listInfo) return;
   const parent = (!parentId || parentId === '0' || parentId === 0) ? null : findBlock(parentId);
+  if (parent && !(await ensureUnlocked(parent.id))) return;
   const node = createBlockNode(type, parent?.id ?? null, slot);
   insertIntoSlot(listInfo, node, Number(index) || 0);
   state.selectedId = node.id;
@@ -799,7 +1430,12 @@ function addBlockAt(typeId, parentId, slot = 'content', index = 0) {
   renderWrite();
 }
 
-function dropBlock(id, parentId, slot = 'content', index = 0) {
+async function dropBlock(id, parentId, slot = 'content', index = 0) {
+  if (!state.page) return;
+  const dragged = findBlock(id);
+  if (!dragged) return;
+  const intoParent = (!parentId || parentId === '0' || parentId === 0) ? null : parentId;
+  if (intoParent && String(dragged.parent_id ?? '') !== String(intoParent) && !(await ensureUnlocked(intoParent))) return;
   if (!state.page) return;
   const found = locate(state.page.blocks || [], id);
   if (!found) return;
@@ -848,7 +1484,7 @@ function applyInlineEdit(id, field, value) {
   node.data = node.data || {};
   if (node.data[field] === value) return;
   node.data[field] = value;
-  markDirty();
+  markDirty({ preview: false });
   if (String(state.selectedId) === String(id)) {
     const active = document.activeElement;
     if (!active || !active.closest?.('#write-fields')) {
@@ -860,15 +1496,51 @@ function applyInlineEdit(id, field, value) {
 function renderOutline() {
   const root = document.getElementById('block-outline');
   root.innerHTML = '';
+  renderCrumbs();
   const label = document.getElementById('selected-label');
   const selected = findBlock(state.selectedId);
   label.textContent = selected ? selected.block_type?.name || '' : '';
   (state.page?.blocks || []).forEach((node) => root.appendChild(outlineItem(node)));
+  if (state.page && !(state.page.blocks || []).length) {
+    root.appendChild(emptyState({
+      title: 'This page is empty',
+      text: 'Add a section to start building it.',
+      actions: [{ label: 'Browse sections', primary: true, onClick: () => showDrawer('sections') }],
+    }));
+  }
 }
 
-function outlineItem(node) {
+function outlineItem(node, parentId = null, slotName = 'content') {
   const wrap = document.createElement('div');
   wrap.className = 'outline-item' + (String(node.id) === String(state.selectedId) ? ' is-selected' : '');
+  wrap.draggable = true;
+  wrap.dataset.blockId = String(node.id);
+  wrap.dataset.parentId = String(parentId ?? 0);
+  wrap.dataset.slot = parentId ? slotName : 'content';
+  wrap.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-sneeze-outline', String(node.id));
+  });
+  wrap.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('application/x-sneeze-outline')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = wrap.firstElementChild.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    clearOutlineDrop();
+    wrap.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+  });
+  wrap.addEventListener('dragleave', () => wrap.classList.remove('is-drop-before', 'is-drop-after'));
+  wrap.addEventListener('drop', (e) => {
+    const dragId = e.dataTransfer.getData('application/x-sneeze-outline');
+    if (!dragId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const after = wrap.classList.contains('is-drop-after');
+    clearOutlineDrop();
+    reorderInto(dragId, wrap.dataset.parentId, wrap.dataset.slot, node.id, after);
+  });
   const row = document.createElement('div');
   row.className = 'outline-item__row';
   const pick = document.createElement('button');
@@ -921,12 +1593,436 @@ function outlineItem(node) {
       lab.appendChild(add);
       kids.appendChild(lab);
       (node.children || []).filter((c) => c.slot === slot).forEach((child) => {
-        kids.appendChild(outlineItem(child));
+        kids.appendChild(outlineItem(child, node.id, slot));
       });
     });
     wrap.appendChild(kids);
   }
   return wrap;
+}
+
+/** Floating "+ Add section" on the canvas: pick a section, insert it at that gap. */
+function openAddSection({ parentId, slot, index }) {
+  const grid = document.getElementById('add-section-grid');
+  grid.innerHTML = '';
+  state.blockTypes
+    .filter((t) => SECTION_CATEGORIES.includes(t.category))
+    .forEach((type) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'add-section__card';
+      btn.innerHTML = '<span class="palette__icon"></span><span></span>';
+      btn.firstChild.textContent = type.icon || '■';
+      btn.lastChild.textContent = type.name;
+      btn.prepend(sectionThumb(type));
+      btn.addEventListener('click', () => {
+        document.getElementById('modal-add-section').close();
+        addBlockAt(type.id, parentId, slot || 'content', index);
+      });
+      grid.appendChild(btn);
+    });
+  document.getElementById('modal-add-section').showModal();
+}
+
+/** Pro canvas handle: set top/bottom padding or margin for the breakpoint the preview is showing. */
+function setBlockPadding(id, side, px, prop = 'padding') {
+  if (!['padding', 'margin'].includes(prop)) return;
+  const node = findBlock(id);
+  if (!node || !['top', 'bottom'].includes(side)) return;
+  const bp = { phone: 'mobile', tablet: 'tablet' }[state.device] || 'desktop';
+  node.data = node.data || {};
+  const design = node.data._design || {};
+  const custom = design.custom || {};
+  const spacing = { ...(custom[prop] || {}) };
+  spacing[bp] = { ...(spacing[bp] || {}), [side]: `${Math.max(0, Math.round(Number(px) || 0))}px` };
+  node.data._design = { ...design, custom: { ...custom, on: true, [prop]: spacing } };
+  markDirty();
+  renderInspector();
+}
+
+/** A section is locked when its settings say so, or (unless overridden) when it is a stock section with slots. */
+function isLocked(node) {
+  const flag = node?.data?._settings?.locked;
+  if (typeof flag === 'boolean') return flag;
+  return node?.block_type?.category === 'sections' && (node.block_type.schema?.slots || []).length > 0;
+}
+
+const UNLOCK_KEY = 'sneeze-unlock-prompt';
+
+function unlockPromptOff() {
+  try {
+    return localStorage.getItem(UNLOCK_KEY) === 'off';
+  } catch {
+    return false;
+  }
+}
+
+/** Gentle prompt before changing the contents of a locked section. Resolves true to go ahead. */
+function ensureUnlocked(parentId) {
+  const parent = findBlock(parentId);
+  if (!parent || !isLocked(parent)) return Promise.resolve(true);
+  if (state.mode === 'pro' && unlockPromptOff()) return Promise.resolve(true);
+  const dialog = document.getElementById('modal-unlock');
+  const never = document.getElementById('unlock-never');
+  never.checked = false;
+  document.getElementById('unlock-name').textContent = parent.block_type?.name || 'section';
+  return new Promise((resolve) => {
+    const finish = (ok) => {
+      dialog.removeEventListener('close', onClose);
+      if (ok) {
+        parent.data = parent.data || {};
+        parent.data._settings = { ...(parent.data._settings || {}), locked: false };
+        if (state.mode === 'pro' && never.checked) {
+          try {
+            localStorage.setItem(UNLOCK_KEY, 'off');
+          } catch {
+            /* storage can be unavailable */
+          }
+        }
+      }
+      resolve(ok);
+    };
+    const onClose = () => finish(dialog.returnValue === 'unlock');
+    dialog.returnValue = 'cancel';
+    dialog.addEventListener('close', onClose);
+    dialog.showModal();
+  });
+}
+
+function setBlockVariant(id, name, value) {
+  const node = findBlock(id);
+  if (!node) return;
+  node.data = node.data || {};
+  node.data._variants = { ...(node.data._variants || {}), [name]: value };
+  markDirty();
+}
+
+function blockAction({ id, action, src }) {
+  if (action === 'up') moveBlock(id, -1);
+  else if (action === 'down') moveBlock(id, 1);
+  else if (action === 'duplicate') duplicateBlock(id);
+  else if (action === 'copy') copyBlock(id, false);
+  else if (action === 'remove') removeBlock(id);
+  else if (action === 'image') changeBlockImage(id, src);
+  else if (action === 'edit-global') {
+    const node = findBlock(id);
+    if (node) editGlobal(Number(node.data?.section_id));
+  }
+}
+
+/** The image field a clicked or dropped image belongs to: the one whose value matches `src`, else the first. */
+function imageFieldOf(node, src) {
+  const fields = (node?.block_type?.schema?.fields || []).filter((f) => f.type === 'image');
+  if (!fields.length) return null;
+  const base = (v) => String(v || '').split('?')[0].split('/').pop();
+  return fields.find((f) => src && base(node.data?.[f.name]) === base(src)) || fields[0];
+}
+
+/** Set an image field and refresh the canvas (unlike typed text, an image change needs a re-render). */
+function setBlockImage(node, field, url) {
+  node.data = node.data || {};
+  if (node.data[field.name] === url) return;
+  node.data[field.name] = url;
+  markDirty();
+  if (String(state.selectedId) === String(node.id)) renderWrite();
+}
+
+/** Swap an image: pick the field whose value matches the clicked src, else the first image field. */
+function changeBlockImage(id, src) {
+  const node = findBlock(id);
+  const field = imageFieldOf(node, src);
+  if (!field) return;
+  pickMedia((url) => setBlockImage(node, field, url));
+}
+
+// ---- Device preview --------------------------------------------------------------------
+
+/** Canvas widths. Phone and tablet sit inside the focal-crop breakpoints (ImageOptimizer::CROP_BREAKPOINTS). */
+const DEVICES = { desktop: '100%', tablet: '768px', phone: '390px' };
+const CROP_BREAKPOINTS = { sm: 640, md: 1024 };
+const DEVICE_KEY = 'sneeze.studio.device';
+
+function cropLabel(width) {
+  if (width <= CROP_BREAKPOINTS.sm) return 'small crop';
+  if (width <= CROP_BREAKPOINTS.md) return 'medium crop';
+  return 'full image';
+}
+
+function setDevice(device, { remember = true } = {}) {
+  if (!DEVICES[device]) return;
+  state.device = device;
+  document.body.dataset.device = device;
+  document.querySelectorAll('.preview-widths button').forEach((b) => {
+    const on = b.dataset.device === device;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.getElementById('preview-frame').closest('.preview-stage')?.classList.toggle('is-device', device !== 'desktop');
+  fitPreview();
+  if (remember) {
+    try {
+      localStorage.setItem(DEVICE_KEY, device);
+    } catch {
+      /* storage can be unavailable */
+    }
+  }
+  updatePreviewSize();
+  emitStudio('device', device);
+}
+
+/**
+ * Phone and tablet previews keep their real width, so the page's media queries (and the focal-crop
+ * breakpoints) match a device even when the canvas pane is narrower; the frame is scaled down to fit.
+ */
+function fitPreview() {
+  const frame = document.getElementById('preview-frame');
+  const stage = document.getElementById('preview-stage');
+  if (!frame || !stage) return;
+  const css = DEVICES[state.device];
+  if (state.device === 'desktop') {
+    Object.assign(frame.style, { width: css, height: '', transform: '', transformOrigin: '', flex: '' });
+  } else {
+    const room = stage.clientWidth - 24;
+    const scale = Math.min(1, room > 0 ? room / parseInt(css, 10) : 1);
+    Object.assign(frame.style, {
+      width: css,
+      flex: 'none',
+      transformOrigin: 'top center',
+      transform: scale < 1 ? `scale(${scale})` : '',
+      height: scale < 1 ? `${Math.floor(stage.clientHeight / scale)}px` : '',
+    });
+  }
+  updatePreviewSize();
+}
+
+function updatePreviewSize() {
+  const label = document.getElementById('preview-size');
+  const stage = document.getElementById('preview-stage');
+  if (!label || !stage) return;
+  // Worked out from the target width: the frame itself animates between sizes.
+  const room = Math.max(0, stage.clientWidth - 24);
+  const width = state.device === 'desktop' ? room : parseInt(DEVICES[state.device], 10);
+  const scale = state.device === 'desktop' || !room ? 1 : Math.min(1, room / width);
+  const zoom = scale < 0.995 ? ` · shown at ${Math.round(scale * 100)}%` : '';
+  label.textContent = width ? `${width}px${zoom} · ${cropLabel(width)}` : '';
+}
+
+function bindDevicePreview() {
+  document.querySelectorAll('.preview-widths button').forEach((btn) => {
+    btn.addEventListener('click', () => setDevice(btn.dataset.device));
+  });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fitPreview).observe(document.getElementById('preview-stage'));
+  else window.addEventListener('resize', fitPreview);
+  let saved = '';
+  try {
+    saved = localStorage.getItem(DEVICE_KEY) || '';
+  } catch {
+    /* storage can be unavailable */
+  }
+  setDevice(DEVICES[saved] ? saved : 'desktop', { remember: false });
+}
+
+// ---- Copy and paste blocks ----------------------------------------------------------------
+
+const CLIP_FALLBACK_KEY = 'sneeze.studio.clip';
+
+function inTextField(target) {
+  return !!target?.closest?.('input, textarea, select, [contenteditable="true"], .CodeMirror, .ql-editor');
+}
+
+/** Block clip text for the selected block (or `id`), or null. Cut also removes it. */
+function copyBlock(id, cut, viaEvent = false) {
+  const node = findBlock(id || state.selectedId);
+  if (!node || !state.page) return null;
+  const text = serializeBlocks(node);
+  try {
+    localStorage.setItem(CLIP_FALLBACK_KEY, text);
+  } catch {
+    /* storage can be unavailable */
+  }
+  // Best effort for the Copy button; real Ctrl+C writes through the copy event instead.
+  if (!viaEvent && !cut && navigator.clipboard?.writeText && document.hasFocus()) navigator.clipboard.writeText(text).catch(() => {});
+  if (cut) removeBlock(node.id);
+  showStatus(toast, cut ? 'Block cut. Paste it on any page.' : 'Block copied. Paste it on any page.');
+  return text;
+}
+
+/** Paste block clip text after the selected block, or at the end of the page. */
+async function pasteBlocks(text) {
+  const entries = parseClip(text);
+  if (!entries || !state.page) return false;
+  const isGlobalPage = state.page.kind === 'global';
+  const selected = findBlock(state.selectedId);
+  const found = selected ? locate(state.page.blocks || [], selected.id) : null;
+  const parentId = found?.node.parent_id ?? found?.parent?.id ?? null;
+  if (parentId && !(await ensureUnlocked(parentId))) return false;
+  const { nodes, skipped } = inflateBlocks(entries, {
+    parentId,
+    slot: found ? (found.node.slot || 'content') : 'content',
+    nextId: () => state.tempId--,
+    resolveType: (entry) => state.blockTypes.find((t) => t.slug === entry.type_slug)
+      || state.blockTypes.find((t) => Number(t.id) === Number(entry.type_id) && !entry.type_slug) || null,
+    accept: (type, entry) => type.slug !== GLOBAL_SLUG
+      || (!isGlobalPage && state.globals.some((g) => g.id === Number(entry.data?.section_id))),
+  });
+  if (!nodes.length) {
+    showStatus(toast, 'Nothing to paste: those blocks do not exist on this site.', true);
+    return false;
+  }
+  const list = found ? found.list : (state.page.blocks = state.page.blocks || []);
+  list.splice(found ? found.index + 1 : list.length, 0, ...nodes);
+  state.selectedId = nodes[nodes.length - 1].id;
+  markDirty();
+  renderOutline();
+  renderWrite();
+  selectBlock(state.selectedId);
+  showStatus(toast, skipped ? `Pasted. ${skipped} ${skipped === 1 ? 'block was' : 'blocks were'} skipped (not available here).` : 'Pasted.');
+  return true;
+}
+
+function bindBlockClipboard() {
+  // The canvas iframe is same-origin srcdoc, so it can ask for the clip text inside its own copy event.
+  window.sneezeClipboard = {
+    copy: (cut) => (studioActive() && state.selectedId ? copyBlock(state.selectedId, !!cut, true) : null),
+  };
+  const studioActive = () => document.getElementById('workspace-studio')?.classList.contains('is-active')
+    && !document.querySelector('dialog[open]');
+  const hasTextSelection = () => {
+    const sel = window.getSelection?.();
+    return !!sel && !sel.isCollapsed && String(sel).length > 0;
+  };
+  ['copy', 'cut'].forEach((name) => {
+    document.addEventListener(name, (e) => {
+      if (!studioActive() || inTextField(e.target) || hasTextSelection() || !state.selectedId) return;
+      const text = copyBlock(state.selectedId, name === 'cut', true);
+      if (!text) return;
+      e.clipboardData?.setData('text/plain', text);
+      e.preventDefault();
+    });
+  });
+  document.addEventListener('paste', (e) => {
+    if (!studioActive() || inTextField(e.target)) return;
+    const text = e.clipboardData?.getData('text/plain') || '';
+    if (!parseClip(text)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation(); // media.js would otherwise look at the clipboard too
+    pasteBlocks(text);
+  }, true);
+  document.getElementById('btn-paste-block')?.addEventListener('click', async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      /* permission denied or unsupported: use the last copy from this browser */
+    }
+    if (!parseClip(text)) {
+      try {
+        text = localStorage.getItem(CLIP_FALLBACK_KEY) || '';
+      } catch {
+        text = '';
+      }
+    }
+    if (!(await pasteBlocks(text))) showStatus(toast, 'No copied block to paste. Select a block and press Ctrl+C first.', true);
+  });
+}
+
+// ---- Drop files to upload -----------------------------------------------------------------
+
+function hasFileDrag(e) {
+  return Array.from(e.dataTransfer?.types || []).includes('Files');
+}
+
+/** Upload dropped files; resolves with the stored media items. Rows and totals show in the toast. */
+async function uploadDropped(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return [];
+  showStatus(toast, `Uploading ${list.length} ${list.length === 1 ? 'file' : 'files'}…`);
+  const items = await media.upload(list, {});
+  if (items.length < list.length) {
+    showStatus(toast, `${list.length - items.length} of ${list.length} files were not uploaded. See Media for details.`, true);
+  }
+  return items;
+}
+
+/** A file dropped on the canvas: replace the image of the block under the cursor, or just upload. */
+async function dropFilesOnBlock({ id, src, files }) {
+  const all = Array.from(files || []);
+  const images = all.filter((f) => String(f.type).startsWith('image/'));
+  const items = await uploadDropped(images.length ? images : all);
+  const url = items[0]?.path || items[0]?.url;
+  if (!url || !images.length || !id) return;
+  // Walk up from the block under the cursor to the first block that has an image field.
+  const path = blockPath(id).reverse();
+  const node = path.find((n) => imageFieldOf(n, src));
+  if (!node) {
+    showStatus(toast, 'Uploaded to Media. That block has no image to replace.');
+    return;
+  }
+  setBlockImage(node, imageFieldOf(node, String(node.id) === String(id) ? src : ''), url);
+  selectBlock(node.id);
+  showStatus(toast, items.length > 1 ? `Image replaced. ${items.length - 1} more added to Media.` : 'Image replaced.');
+}
+
+/** Dropping files anywhere in the Studio uploads them instead of letting the browser open them. */
+function bindFileDrops() {
+  const active = () => document.getElementById('workspace-studio')?.classList.contains('is-active');
+  document.addEventListener('dragover', (e) => {
+    if (active() && hasFileDrag(e) && !e.target.closest?.('dialog')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  });
+  document.addEventListener('drop', (e) => {
+    if (!active() || !hasFileDrag(e) || e.target.closest?.('dialog')) return;
+    e.preventDefault();
+    uploadDropped(e.dataTransfer.files);
+  });
+}
+
+function blockPath(id) {
+  const walk = (nodes, trail) => {
+    for (const n of nodes) {
+      const next = [...trail, n];
+      if (String(n.id) === String(id)) return next;
+      const hit = walk(n.children || [], next);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(state.page?.blocks || [], []) || [];
+}
+
+function renderCrumbs() {
+  const root = document.getElementById('canvas-crumbs');
+  if (!root) return;
+  root.innerHTML = '';
+  blockPath(state.selectedId).forEach((node, i) => {
+    if (i) root.append(' › ');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = node.block_type?.name || 'Block';
+    b.addEventListener('click', () => selectBlock(node.id));
+    root.appendChild(b);
+  });
+}
+
+function clearOutlineDrop() {
+  document.querySelectorAll('.outline-item.is-drop-before, .outline-item.is-drop-after').forEach((el) => {
+    el.classList.remove('is-drop-before', 'is-drop-after');
+  });
+}
+
+/** Move a block next to a sibling in the outline (before or after it). */
+function reorderInto(dragId, parentId, slot, targetId, after) {
+  if (String(dragId) === String(targetId)) return;
+  const dragged = findBlock(dragId);
+  if (!dragged || (parentId && isDescendant(dragged, parentId))) return;
+  const pid = !parentId || parentId === '0' ? null : parentId;
+  const info = siblingList(pid, slot);
+  if (!info) return;
+  const siblings = info.list.filter(info.filter);
+  const at = siblings.findIndex((n) => String(n.id) === String(targetId));
+  dropBlock(dragId, pid, slot, at + (after ? 1 : 0));
 }
 
 function selectBlock(id) {
@@ -935,6 +2031,7 @@ function selectBlock(id) {
   renderWrite();
   const frame = document.getElementById('preview-frame');
   frame.contentWindow?.postMessage({ type: 'sneeze:highlight', id: String(id) }, '*');
+  collab.selectionChanged();
   emitStudio('selection', { id, block: findBlock(id) });
 }
 
@@ -983,7 +2080,14 @@ function removeBlock(id) {
   renderWrite();
 }
 
+function renderInspector() {
+  const node = findBlock(state.selectedId);
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector });
+  renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
+}
+
 function renderWrite() {
+  renderInspector();
   const box = document.getElementById('write-fields');
   const node = findBlock(state.selectedId);
   if (!node) {
@@ -991,11 +2095,168 @@ function renderWrite() {
     return;
   }
   box.innerHTML = '';
+  if (isGlobalRef(node)) {
+    const section = state.globals.find((g) => g.id === Number(node.data?.section_id)) || null;
+    renderGlobalPanel(box, node, section, {
+      onEdit: editGlobal,
+      onDetach: () => detachGlobal(node.id),
+    });
+    return;
+  }
+  const nodeId = node.id;
   renderFields(box, node.block_type?.schema, node.data || {}, (name, value) => {
-    node.data = node.data || {};
-    node.data[name] = value;
+    // Look the block up live: a save replaces state.page, which would leave `node` detached.
+    const live = findBlock(nodeId);
+    if (!live) return;
+    live.data = live.data || {};
+    live.data[name] = value;
     markDirty();
-  }, { pickMedia });
+  }, { pickMedia, uploadMedia: uploadDropped, fieldActions: getFieldActions(), runFieldAction: onFieldAction });
+  if (state.page?.kind !== 'global') {
+    renderMakeGlobal(box, node, { onMake: (name) => makeGlobal(node.id, name) });
+  }
+}
+
+/* ---- Global sections ---- */
+
+async function loadGlobals() {
+  state.globals = (await api('api/globals')).sections;
+  renderGlobals();
+  if (state.page) {
+    syncGlobalBanner();
+    // Re-render only when the panel shows section details; elsewhere it would steal focus mid-typing.
+    if (isGlobalRef(findBlock(state.selectedId))) renderWrite();
+  }
+}
+
+function renderGlobals() {
+  renderGlobalList(document.getElementById('global-list'), state.globals, {
+    onInsert: insertGlobal,
+    onEdit: editGlobal,
+    canInsert: () => !!state.page && state.page.kind !== 'global',
+  });
+}
+
+function currentGlobal() {
+  return state.page?.kind === 'global' ? state.globals.find((g) => g.id === state.page.id) || null : null;
+}
+
+function syncGlobalBanner() {
+  const back = state.returnPageId ? state.pages.find((p) => p.id === state.returnPageId) : null;
+  showGlobalBanner(currentGlobal(), state.page || {}, back?.title || '');
+}
+
+function bindGlobals() {
+  bindGlobalBanner({
+    onName: (value) => {
+      const field = document.getElementById('page-title');
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    onUpdate: () => updateGlobalPages(),
+    onBack: () => leaveGlobal(),
+    onDelete: () => deleteGlobal(),
+  });
+}
+
+async function leaveGlobal() {
+  const target = state.pages.find((p) => p.id === state.returnPageId) || state.pages.find((p) => !p.archived_at);
+  if (target) await openPage(target.id);
+}
+
+async function editGlobal(id) {
+  if (!id || !state.page) return;
+  if (state.page.kind !== 'global') state.returnPageId = state.page.id;
+  await openPage(id);
+}
+
+async function insertGlobal(section) {
+  const type = state.blockTypes.find((t) => t.slug === GLOBAL_SLUG);
+  if (!type || !state.page || state.page.kind === 'global') return;
+  const node = createBlockNode(type, null, 'content');
+  node.data = { section_id: section.id };
+  state.page.blocks = state.page.blocks || [];
+  const selected = state.selectedId ? locate(state.page.blocks, state.selectedId) : null;
+  if (selected && !selected.parent) selected.list.splice(selected.index + 1, 0, node);
+  else state.page.blocks.push(node);
+  state.selectedId = node.id;
+  markDirty();
+  renderOutline();
+  renderWrite();
+}
+
+async function makeGlobal(id, name) {
+  const found = locate(state.page.blocks || [], id);
+  const type = state.blockTypes.find((t) => t.slug === GLOBAL_SLUG);
+  if (!found || !type) return;
+  if (!name) {
+    showStatus(toast, 'Name the section first', true);
+    return;
+  }
+  try {
+    const data = await api('api/globals', { method: 'POST', body: JSON.stringify({ name, blocks: [found.node] }) });
+    Object.assign(found.node, {
+      block_type_id: type.id,
+      block_type: type,
+      data: { section_id: data.section.id },
+      children: [],
+    });
+    await loadGlobals();
+    markDirty();
+    renderOutline();
+    renderWrite();
+    showStatus(toast, `${name} is now a global section`);
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function detachGlobal(id) {
+  const found = locate(state.page.blocks || [], id);
+  if (!found) return;
+  try {
+    const data = await api(`api/pages/${Number(found.node.data?.section_id)}`);
+    const copies = (data.page.blocks || []).map((block) => cloneBlockNode(block, found.node.parent_id ?? null));
+    copies.forEach((copy) => { copy.slot = found.node.slot; });
+    found.list.splice(found.index, 1, ...copies);
+    state.selectedId = copies[0]?.id ?? null;
+    markDirty();
+    await loadGlobals();
+    renderOutline();
+    renderWrite();
+    showStatus(toast, 'Detached. This page now has its own copy.');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function updateGlobalPages() {
+  const section = currentGlobal();
+  if (!section) return;
+  await saveDraft(true);
+  try {
+    const data = await api(`api/globals/${section.id}/publish`, { method: 'POST', body: '{}' });
+    await loadGlobals();
+    const n = data.pages?.length || 0;
+    showStatus(toast, n ? `Updated ${n} published page${n === 1 ? '' : 's'}` : 'Saved. No published page uses it yet.');
+    setSaveState('Saved');
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+async function deleteGlobal() {
+  const section = currentGlobal();
+  if (!section) return;
+  if (!window.confirm(`Delete the global section ${section.name}? This cannot be undone.`)) return;
+  try {
+    await api(`api/globals/${section.id}`, { method: 'DELETE' });
+    state.dirty = false;
+    await loadGlobals();
+    await leaveGlobal();
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
 }
 
 function renderCode() {
@@ -1107,6 +2368,7 @@ async function saveCodeTarget() {
 
 async function refreshPreview() {
   if (!state.page) return;
+  const seq = (state.previewSeq = (state.previewSeq || 0) + 1);
   try {
     const data = await api(`api/pages/${state.page.id}/preview`, {
       method: 'POST',
@@ -1132,9 +2394,13 @@ async function refreshPreview() {
         blocks: state.page.blocks,
       }),
     });
+    if (seq !== state.previewSeq) return; // a newer request superseded this one
     const frame = document.getElementById('preview-frame');
+    const active = frame.contentDocument?.activeElement;
+    if (active?.closest?.('[contenteditable="true"]')) return; // never replace a field being typed in
     frame.srcdoc = data.html;
     frame.onload = () => {
+      syncFrameFlags();
       if (state.selectedId) {
         frame.contentWindow?.postMessage({ type: 'sneeze:highlight', id: String(state.selectedId) }, '*');
       }
@@ -1147,6 +2413,7 @@ async function refreshPreview() {
 async function saveDraft(silent) {
   if (!state.page || state.saving) return;
   state.saving = true;
+  const revAtStart = state.rev || 0;
   setSaveState('Saving…');
   try {
     const data = await api(`api/pages/${state.page.id}`, {
@@ -1173,22 +2440,33 @@ async function saveDraft(silent) {
         disabled_script_ids: state.page.disabled_script_ids || [],
         ...(state.page.lang !== undefined ? { lang: state.page.lang } : {}),
         ...(state.page.translation_of !== undefined ? { translation_of: state.page.translation_of } : {}),
+        ...(state.page.meta ? { meta: state.page.meta } : {}),
         blocks: state.page.blocks,
       }),
     });
     const prevSelected = state.selectedId;
-    state.page = data.page;
+    const editedMeanwhile = (state.rev || 0) !== revAtStart;
+    // Edits typed while the request was in flight are newer than the response: keep them.
+    state.page = editedMeanwhile ? { ...data.page, blocks: state.page.blocks } : data.page;
     applyLocalTypes(state.page.blocks || []);
+    if (!state.undoOpen) state.baseline = snapPage();
     if (!findBlock(prevSelected)) {
       state.selectedId = state.page.blocks?.[0]?.id ?? null;
     } else {
       state.selectedId = prevSelected;
     }
-    state.dirty = false;
-    setSaveState(isArchivedPage(state.page) ? 'Archived' : 'Saved');
+    state.dirty = editedMeanwhile;
+    if (editedMeanwhile) scheduleSave();
+    setSaveState(editedMeanwhile ? 'Unsaved' : isArchivedPage(state.page) ? 'Archived' : 'Saved');
     syncPageActions();
     await loadPages();
     renderOutline();
+    const key = refKey(state.page.blocks);
+    if (state.page.kind === 'global' || key !== state.refKey) {
+      state.refKey = key;
+      await loadGlobals().catch(() => {});
+    }
+    collab.noteSaved(state.page);
     emitStudio('saved', state.page);
     if (!silent) showStatus(toast, 'Draft saved');
   } catch (e) {
@@ -1218,7 +2496,6 @@ async function archiveOrRestorePage() {
     }
     return;
   }
-  if (!window.confirm(`Archive ${page.title}? The live HTML file will be removed. You can restore it later.`)) return;
   try {
     if (state.dirty) {
       await saveDraft(true);
@@ -1229,7 +2506,21 @@ async function archiveOrRestorePage() {
     state.dirty = false;
     await loadPages();
     await openNextActive(leftId);
-    showStatus(toast, 'Page archived');
+    pushToast(`Archived ${page.title}. Its live page is removed.`, {
+      undo: () => undoArchive(page),
+    });
+  } catch (e) {
+    showStatus(toast, e.message, true);
+  }
+}
+
+/** Put an archived page back as a draft and open it again. */
+async function undoArchive(page) {
+  try {
+    await api(`api/pages/${page.id}/restore`, { method: 'POST' });
+    await loadPages();
+    await openPage(page.id);
+    showStatus(toast, `${page.title} is back as a draft`);
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -1239,6 +2530,7 @@ async function duplicateCurrentPage() {
   const page = state.page;
   if (!page) return;
   try {
+    await flushUndoables();
     if (state.dirty) {
       await saveDraft(true);
       if (state.dirty) return;
@@ -1255,15 +2547,37 @@ async function duplicateCurrentPage() {
 async function deleteCurrentPage() {
   const page = state.page;
   if (!page || isHomePage(page) || !isAdmin()) return;
-  if (!window.confirm(`Delete ${page.title} permanently? This cannot be undone.`)) return;
   try {
-    await api(`api/pages/${page.id}`, { method: 'DELETE' });
+    // Save first, so Undo brings back the page as it was a moment ago.
+    if (state.dirty && !(await flushSave())) return;
     const leftId = page.id;
     state.dirty = false;
     state.page = null;
+    // The page disappears now; the server delete runs when the Undo toast closes.
+    state.pendingDeletes.add(leftId);
     await loadPages();
     await openNextActive(leftId);
-    showStatus(toast, 'Page deleted');
+    undoable({
+      message: `Deleted ${page.title}`,
+      commit: async () => {
+        try {
+          await api(`api/pages/${leftId}`, { method: 'DELETE', keepalive: true });
+        } finally {
+          state.pendingDeletes.delete(leftId);
+        }
+        notifications?.refresh();
+      },
+      onUndo: async () => {
+        state.pendingDeletes.delete(leftId);
+        await loadPages();
+        await openPage(leftId);
+        showStatus(toast, `${page.title} is back`);
+      },
+      onError: async (error) => {
+        await loadPages();
+        showStatus(toast, `${page.title} could not be deleted: ${error.message}`, true);
+      },
+    });
   } catch (e) {
     showStatus(toast, e.message, true);
   }
@@ -1308,7 +2622,7 @@ function askOldSlugAction(page) {
  * Warn about broken links before publishing. Resolves true to go ahead. A failed check never
  * blocks publishing.
  */
-async function confirmLinks(url) {
+async function confirmLinks(url, kind = 'links') {
   let pages;
   try {
     pages = (await api(url)).pages.filter((p) => p.issues.length);
@@ -1316,18 +2630,33 @@ async function confirmLinks(url) {
     return true;
   }
   if (!pages.length) return true;
-  const labels = {
+  const a11y = kind === 'a11y';
+  const labels = a11y ? {
+    missing_alt: 'Missing alt text',
+    skipped_heading: 'Skipped heading level',
+    multiple_h1: 'Several main headings',
+    empty_link: 'Link without text',
+    empty_button: 'Button without text',
+    vague_link: 'Vague link text',
+    unlabelled_field: 'Field without label',
+    missing_lang: 'No page language',
+    low_contrast: 'Low contrast',
+  } : {
     missing_page: 'No such page',
     archived_page: 'Archived page',
     unpublished_page: 'Not published yet',
     missing_media: 'Missing media',
     missing_file: 'Missing file',
   };
+  document.getElementById('link-check-title').textContent = a11y ? 'Some accessibility issues found' : 'Some links look broken';
+  document.getElementById('link-check-lead').textContent = a11y
+    ? 'These can make the page hard to use for some visitors. You can still publish and fix them later.'
+    : 'Visitors would hit these after publishing. You can still publish and fix them later.';
   const list = document.getElementById('link-check-list');
   list.innerHTML = pages.map((p) => `
     <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
     <ul class="media-detail__usage">${p.issues.map((i) =>
-      `<li><strong>${labels[i.type] ?? 'Broken'}</strong> <code>${escapeHtml(i.url)}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
+      `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
     ).join('')}</ul>`).join('');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
@@ -1355,9 +2684,11 @@ function movedMessage(moved) {
 }
 
 async function publishPage() {
+  if (state.page?.kind === 'global') return updateGlobalPages();
   if (!state.page || isArchivedPage(state.page)) return;
   await saveDraft(true);
   if (!(await confirmLinks(`api/pages/${state.page.id}/link-check`))) return;
+  if (!(await confirmLinks(`api/pages/${state.page.id}/a11y-check`, 'a11y'))) return;
   const oldSlugAction = await askOldSlugAction(state.page);
   if (!oldSlugAction) return;
   try {
@@ -1373,11 +2704,13 @@ async function publishPage() {
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
-    live.href = data.url;
+    live.href = liveHref(data.url);
     live.classList.remove('hidden');
     showStatus(toast, `Published to ${data.path}.${movedMessage(data.moved)}`);
+    emitStudio('publish', { page: state.page, path: data.path, url: data.url });
   } catch (e) {
     showStatus(toast, e.message, true);
+    notifications?.refresh();
   }
 }
 
@@ -1412,6 +2745,11 @@ function renderHistoryList() {
       <span class="history-list__meta">${who} · ${formatBytes(rev.bytes)}${live}${pin}${htmlOnly}</span>
     </button></li>`;
   }).join('');
+}
+
+/** Published address as a full URL: relative ones (about.html) belong to the site, not to the studio panel URL. */
+function liveHref(url) {
+  return new URL(url, siteBaseHref()).href;
 }
 
 function siteBaseHref() {
@@ -1510,7 +2848,7 @@ async function rollBackToSelected() {
     setSaveState('Published');
     syncPageActions();
     const live = document.getElementById('btn-live');
-    live.href = data.url;
+    live.href = liveHref(data.url);
     live.classList.remove('hidden');
     await loadPages();
     await selectRevision(revisionHistory.revisions[0]?.id ?? id);
@@ -2150,6 +3488,7 @@ function openResetPassword(user) {
 
 function bindUsers() {
   bindPasswordForms();
+  bindSecurity(toast);
   document.getElementById('add-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -2243,7 +3582,7 @@ async function loadUsers() {
   tbody.innerHTML = '';
   data.users.forEach((u) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
+    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -2251,6 +3590,23 @@ async function loadUsers() {
       reset.textContent = 'Reset password';
       reset.addEventListener('click', () => openResetPassword(u));
       tr.lastChild.appendChild(reset);
+      if (u.two_factor) {
+        const off = document.createElement('button');
+        off.type = 'button';
+        off.className = 'btn btn--ghost btn--sm';
+        off.textContent = 'Reset 2FA';
+        off.addEventListener('click', async () => {
+          if (!window.confirm(`Turn off two-factor login for ${u.username}? They can sign in with a password alone until they set it up again.`)) return;
+          try {
+            await api(`api/users/${u.id}/2fa/reset`, { method: 'POST' });
+            showStatus(toast, `Two-factor login reset for ${u.username}`);
+            await loadUsers();
+          } catch (err) {
+            showStatus(toast, err.message, true);
+          }
+        });
+        tr.lastChild.appendChild(off);
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--ghost btn--sm';
@@ -2379,6 +3735,7 @@ function bindImport() {
 }
 
 function bindPlugins() {
+  document.getElementById('btn-marketplace-browse')?.addEventListener('click', loadMarketplace);
   document.getElementById('btn-install-plugin')?.addEventListener('click', async () => {
     const input = document.getElementById('plugin-zip');
     const file = input?.files?.[0];
@@ -2396,6 +3753,75 @@ function bindPlugins() {
     } catch (error) {
       showStatus(toast, error.message, true);
     }
+  });
+}
+
+async function loadMarketplace() {
+  const list = document.getElementById('marketplace-list');
+  if (!list) return;
+  list.innerHTML = '<p class="muted">Loading…</p>';
+  let data;
+  try {
+    data = await api('api/plugins/marketplace');
+  } catch (error) {
+    list.innerHTML = '';
+    showStatus(toast, error.message, true);
+    return;
+  }
+  const source = document.getElementById('marketplace-source');
+  if (source) source.dataset.repo = data.repo;
+  list.innerHTML = '';
+  if (!data.plugins?.length) {
+    list.innerHTML = '<p class="muted">The marketplace list is empty.</p>';
+    return;
+  }
+  data.plugins.forEach((plugin) => {
+    const card = document.createElement('article');
+    card.className = 'card card--flat';
+    const head = document.createElement('div');
+    head.className = 'plugin-card__head';
+    const title = document.createElement('div');
+    title.innerHTML = '<strong></strong> <span class="muted"></span><p class="muted"></p>';
+    title.querySelector('strong').textContent = plugin.name;
+    const bits = [plugin.repo];
+    if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
+    if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
+    title.querySelector('span').textContent = bits.join(' · ');
+    title.querySelector('p').textContent = plugin.error || plugin.description || '';
+    head.appendChild(title);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--primary btn--sm';
+    if (plugin.bundled) {
+      button.textContent = 'Bundled';
+      button.disabled = true;
+    } else if (plugin.update_available) {
+      button.textContent = `Update to v${plugin.latest_version}`;
+    } else if (plugin.installed) {
+      button.textContent = 'Up to date';
+      button.disabled = true;
+    } else if (!plugin.latest_version) {
+      button.textContent = 'No release';
+      button.disabled = true;
+    } else {
+      button.textContent = 'Install';
+    }
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
+        showStatus(toast, plugin.installed ? `${plugin.name} updated` : `${plugin.name} installed. Enable it to load it.`);
+        await loadPlugins();
+        await mountPlugins(pluginHost());
+        await loadMarketplace();
+      } catch (error) {
+        button.disabled = false;
+        showStatus(toast, error.message, true);
+      }
+    });
+    head.appendChild(button);
+    card.appendChild(head);
+    list.appendChild(card);
   });
 }
 
@@ -2420,6 +3846,14 @@ async function loadPlugins() {
     title.querySelector('strong').textContent = plugin.name || plugin.id;
     title.querySelector('span').textContent = `v${plugin.version || '0'} · API ${plugin.api ?? '—'} · ${plugin.origin}`;
     title.querySelector('p').textContent = plugin.description || '';
+    if (plugin.premium) {
+      const badge = document.createElement('span');
+      badge.className = 'badge plugin-card__premium';
+      const lic = plugin.license || {};
+      badge.textContent = lic.valid ? `Premium · ${lic.plan || 'licensed'}` : 'Premium · no valid license';
+      badge.title = lic.expires ? `License expires ${lic.expires}` : '';
+      title.querySelector('strong').after(' ', badge);
+    }
     head.appendChild(title);
     const actions = document.createElement('div');
     const toggle = document.createElement('button');
@@ -2563,6 +3997,8 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
+          review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
@@ -2573,6 +4009,7 @@ function bindSettings() {
       if (data.settings?.version) {
         document.getElementById('settings-version').textContent = `Sneeze v${data.settings.version}`;
       }
+      if (state.page) collab.pageOpened(state.page);
       showStatus(toast, 'Settings saved');
     } catch (err) {
       showStatus(toast, err.message, true);
@@ -2580,6 +4017,7 @@ function bindSettings() {
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
     if (!(await confirmLinks('api/link-check'))) return;
+    if (!(await confirmLinks('api/a11y-check', 'a11y'))) return;
     try {
       const data = await api('api/publish-all', { method: 'POST' });
       showStatus(toast, `Published ${data.pages.length} pages`);
@@ -2589,6 +4027,8 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindActivity();
+  bindTheme(toast);
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
@@ -2673,6 +4113,8 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
+  document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
@@ -2680,10 +4122,12 @@ async function loadSettings() {
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();
+  loadActivity();
   loadSchedule();
   loadSiteRollback();
   loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
+  loadRedirects().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
   loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }

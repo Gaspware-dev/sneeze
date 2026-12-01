@@ -17,8 +17,8 @@ class GitHubUpdater
     public const DEFAULT_REPO = 'Gaspware-dev/sneeze';
     public const CHANNELS = ['stable', 'prerelease', 'tag'];
 
-    private const API = 'https://api.github.com';
-    private const MAX_ZIP_BYTES = 80 * 1024 * 1024;
+    public const API = 'https://api.github.com';
+    public const MAX_ZIP_BYTES = 80 * 1024 * 1024;
 
     /**
      * Test seam. When set, called as fn(string $url, ?string $saveTo): string
@@ -200,7 +200,7 @@ class GitHubUpdater
     /**
      * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string}>
      */
-    private static function releases(string $repo): array
+    public static function releases(string $repo): array
     {
         $data = self::fetchJson(self::API . '/repos/' . $repo . '/releases?per_page=50');
         $out = [];
@@ -253,7 +253,7 @@ class GitHubUpdater
     /**
      * GET a URL. With $saveTo, stream the body to that file and return ''.
      */
-    private static function fetch(string $url, ?string $saveTo): string
+    public static function fetch(string $url, ?string $saveTo): string
     {
         if (self::$fetcher !== null) {
             return (string) (self::$fetcher)($url, $saveTo);

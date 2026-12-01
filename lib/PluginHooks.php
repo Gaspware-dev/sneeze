@@ -18,6 +18,10 @@ class PluginHooks
     public const COMPILE_ASSETS = 'compile.assets';
     public const COMPILE_HTML = 'compile.html';
     public const BLOCK_HTML = 'block.html';
+    public const BLOCK_DATA = 'block.data';
+    public const HEAD_TAGS = 'head.tags';
+    public const ROBOTS_TXT = 'robots.txt';
+    public const FEED_ENTRIES = 'feed.entries';
     public const PUBLISH_BEFORE = 'publish.before';
     public const PUBLISH_AFTER = 'publish.after';
     public const PUBLISH_FINISHED = 'publish.finished';
@@ -35,6 +39,10 @@ class PluginHooks
     public const SEARCH_ENTRIES = 'search.entries';
     public const LLMS_ENTRIES = 'llms.entries';
     public const SCHEDULER_RUN = 'scheduler.run';
+    public const COMMENT_CREATED = 'comment.created';
+    public const COMMENT_RESOLVED = 'comment.resolved';
+    public const REVIEW_REQUESTED = 'review.requested';
+    public const REVIEW_DECIDED = 'review.decided';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -57,6 +65,10 @@ class PluginHooks
             self::COMPILE_ASSETS,
             self::COMPILE_HTML,
             self::BLOCK_HTML,
+            self::BLOCK_DATA,
+            self::HEAD_TAGS,
+            self::ROBOTS_TXT,
+            self::FEED_ENTRIES,
             self::PUBLISH_BEFORE,
             self::PUBLISH_AFTER,
             self::PUBLISH_FINISHED,
@@ -74,6 +86,10 @@ class PluginHooks
             self::SEARCH_ENTRIES,
             self::LLMS_ENTRIES,
             self::SCHEDULER_RUN,
+            self::COMMENT_CREATED,
+            self::COMMENT_RESOLVED,
+            self::REVIEW_REQUESTED,
+            self::REVIEW_DECIDED,
         ];
     }
 
@@ -114,6 +130,30 @@ class PluginHooks
                 'arguments' => 'value: string html; context: {preview: bool, block: {id: int|string, slug: string, slot: string}}',
             ],
             [
+                'name' => self::BLOCK_DATA,
+                'kind' => 'filter',
+                'summary' => 'Data one block renders with, after variants and built-in preparation and before its template runs. Add or change keys to build a dynamic block, for example a "latest posts" list, and read them in the block template as {{key}}. The returned array replaces the data; child slots are added afterwards. The same hook runs for preview and publish.',
+                'arguments' => 'value: array data; context: {preview: bool, page: array, block: {id: int|string, slug: string, slot: string}}',
+            ],
+            [
+                'name' => self::HEAD_TAGS,
+                'kind' => 'filter',
+                'summary' => 'Tags Sneeze adds to <head> (canonical, hreflang, Open Graph, Twitter, noindex), as a list of HTML strings, before they are inserted. Append tags such as a feed link (<link rel="alternate" type="application/atom+xml" ...>) or structured data, or remove ones you replace. Runs for preview and publish and also when the list is empty.',
+                'arguments' => 'value: list<string> tags; context: {preview: bool, meta: {title, slug, seo_description, og_title, og_image, canonical, noindex, ...}}',
+            ],
+            [
+                'name' => self::ROBOTS_TXT,
+                'kind' => 'filter',
+                'summary' => 'Text of robots.txt before it is written, for the generated and the custom mode. Append Disallow, Allow or Sitemap lines for content a plugin publishes.',
+                'arguments' => 'value: string robots.txt; context: {mode: "generated"|"custom"}',
+            ],
+            [
+                'name' => self::FEED_ENTRIES,
+                'kind' => 'filter',
+                'summary' => 'Entries of a feed rendered with PluginApi::renderFeed(), before they are sorted and written. Each entry is {title, url, date, summary?, content?, author?, id?}. Add, remove or edit entries; the context names the feed so listeners can tell feeds apart.',
+                'arguments' => 'value: list<array> entries; context: {feed: string, format: "atom"|"rss"}',
+            ],
+            [
                 'name' => self::PUBLISH_BEFORE,
                 'kind' => 'action',
                 'summary' => 'Runs before a page is compiled and written.',
@@ -135,7 +175,7 @@ class PluginHooks
                 'name' => self::PAGE_SAVED,
                 'kind' => 'action',
                 'summary' => 'Runs after a page is created or updated. Fired from PageRepository::create and PageRepository::update, so the HTTP API and PluginApi both reach it.',
-                'arguments' => 'context: {page_id: int, slug: string, created: bool, user_id: int|null}',
+                'arguments' => 'context: {page_id: int, slug: string, old_slug: string|null, created: bool, user_id: int|null}',
             ],
             [
                 'name' => self::PAGE_DELETED,
@@ -214,6 +254,30 @@ class PluginHooks
                 'kind' => 'action',
                 'summary' => 'Runs at the end of every scheduler run, after due pages were published or unpublished, whether or not any were due. A run starts from cron.php (CLI), the token-protected /cron/run endpoint, or, when no cron job exists, from a studio request at most once a minute. A run that finds another run still going is skipped and does not fire. With a cron job calling every minute, a plugin gets a tick on the minute. Without one it only ticks while someone uses the studio. Keep the work short and safe to repeat; a throwing listener is recorded and skipped.',
                 'arguments' => 'context: {source: "cli"|"http"|"studio"|string, now: string UTC "Y-m-d H:i:s", published: list<int>, unpublished: list<int>, errors: list<string>}',
+            ],
+            [
+                'name' => self::COMMENT_CREATED,
+                'kind' => 'action',
+                'summary' => 'Runs after someone comments on a page or one of its blocks, or replies to a comment.',
+                'arguments' => 'context: {comment_id: int, page_id: int, slug: string, block_id: int|null, parent_id: int|null, user_id: int, body: string}',
+            ],
+            [
+                'name' => self::COMMENT_RESOLVED,
+                'kind' => 'action',
+                'summary' => 'Runs after a comment thread is resolved or reopened.',
+                'arguments' => 'context: {comment_id: int, page_id: int, resolved: bool, user_id: int}',
+            ],
+            [
+                'name' => self::REVIEW_REQUESTED,
+                'kind' => 'action',
+                'summary' => 'Runs after an editor asks for a review of a page draft (Settings → Review before publishing is on).',
+                'arguments' => 'context: {review_id: int, page_id: int, slug: string, user_id: int, note: string}',
+            ],
+            [
+                'name' => self::REVIEW_DECIDED,
+                'kind' => 'action',
+                'summary' => 'Runs after an admin approves a page draft or sends it back with a note.',
+                'arguments' => 'context: {review_id: int, page_id: int, slug: string, approved: bool, user_id: int, requested_by: int|null, note: string}',
             ],
         ];
     }
