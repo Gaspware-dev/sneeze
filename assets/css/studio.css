@@ -1556,3 +1556,13 @@ body[data-mode="simple"] .pro-only {
   padding-top: 0.3rem;
   padding-bottom: 0.3rem;
 }
+
+.field-actions {
+  float: right;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.field-actions__btn {
+  padding-block: 0;
+}

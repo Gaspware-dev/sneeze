@@ -1,4 +1,4 @@
-# Plugin API
+# Plugin-API: V2.0.0-RC1
 
 Plugin API version **5** (this Sneeze also loads plugins written for API 1 through 4). This page is the full contract for a Sneeze plugin: the manifest, every `PluginApi` method, every core hook, the lifecycle interface, and the studio `boot(sneeze)` bridge.
 
@@ -28,6 +28,11 @@ A plugin declares the API it was written for in `plugin.json` (`"api": 5`). Snee
 - GET /api/plugins/reference returns this document. Render it for Plugin API documentation.
 - Sneeze loads plugins written for API 1 through 5. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; API 5 adds listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks (and fixes preview images that repeated the studio address); every API 1 to 4 plugin keeps working unchanged.
 - Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags.
+- Secrets: a setting of type secret is stored encrypted (AES-256-GCM, key in data/deploy.key) and option() returns it as plain text. setSecret() and secret() store and read any other value the same way. Values saved before this change stay readable and are encrypted the next time they are saved.
+- Outbound HTTP: the http capability and PluginApi::http() reach only the hosts in plugin.json http_hosts, over https, never to private addresses and without following redirects. on_chunk streams a response body, so a route with stream: true can pass an AI service answer on to the studio.
+- Page fields: pageField() declares a custom page field. The value is page.meta[plugin id][key] in page(), pages() and the studio page, and {{page.meta.<plugin id>.<key>}} in templates. Only declared fields are saved from the studio, and setPageMeta() writes any key.
+- Dynamic blocks: the block.data filter receives the data of each block before its template runs, with the page and block in the context. Add keys there and use them as {{key}} in a block type template.
+- Marketplace: GET /api/plugins/marketplace (admin) lists the plugins in registry.json of the marketplace GitHub repo (config marketplace_repo, default Gaspware-dev/sneeze-plugins) with install state and the newest stable release of each plugin repo. POST /api/plugins/marketplace/install takes {id}, downloads that release and installs it like a zip upload, which also updates an installed plugin; settings are kept and the plugin stays disabled until enabled. Registry entries are {id, name, description, repo}. The repo needs a GitHub release whose zip holds plugin.json with the same id.
 - Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.
 - Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.
 
@@ -81,7 +86,13 @@ Each plugin directory has `plugin.json`. `parse()` accepts only these fields.
 
 - Type: `list<string>`
 - required
-- Subset of site.read, site.write, studio, routes, compile, deploy. PluginApi refuses methods the list does not include.
+- Subset of site.read, site.write, studio, routes, compile, deploy, http. PluginApi refuses methods the list does not include. http needs http_hosts.
+
+### `http_hosts`
+
+- Type: `list<string>`
+- optional
+- Hosts PluginApi::http() may call, such as "api.example.com" or "*.example.com". Required when capabilities include http. Requests go over https only, never to private addresses.
 
 ### `settings`
 
@@ -89,7 +100,7 @@ Each plugin directory has `plugin.json`. `parse()` accepts only these fields.
 - optional
 - Options the Plugins screen edits. type is text, secret, number, checkbox, or select. select requires options as strings or {value, label} pairs. Secret values are write-only in JSON.
 
-Capabilities are `site.read`, `site.write`, `studio`, `routes`, `compile`, `deploy`. Setting types are `text`, `secret`, `number`, `checkbox`, `select`. A `select` setting requires an `options` list.
+Capabilities are `site.read`, `site.write`, `studio`, `routes`, `compile`, `deploy`, `http`. Setting types are `text`, `secret`, `number`, `checkbox`, `select`. A `select` setting requires an `options` list.
 
 ## PluginApi methods
 
@@ -164,9 +175,25 @@ Store a JSON value for this plugin. Null deletes the key.
 
 #### `options`
 
-Every stored value for this plugin, including secrets.
+Every stored value for this plugin, including secrets (decrypted).
 
 - Returns: `array<string, mixed>`
+- Capability: none
+
+#### `secret`
+
+One encrypted value stored with setSecret(), or null. Encrypted with AES-256-GCM under data/deploy.key, apart from the database, so a copy of sneeze.db or a site backup does not carry it. Settings of type "secret" in plugin.json are stored the same way, and option() returns them as plain text.
+
+- Params: `key: string`
+- Returns: `string|null`
+- Capability: none
+
+#### `setSecret`
+
+Store an encrypted value. Null or an empty string deletes it. Needs the PHP openssl extension.
+
+- Params: `key: string, value: string|null`
+- Returns: `void`
 - Capability: none
 
 ### hooks
@@ -265,10 +292,26 @@ Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requi
 
 #### `contributions`
 
-Workspaces, side tabs, write panels, media panels, settings panels, and toolbar items registered during boot(). The loader reads this.
+Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields and field actions registered during boot(). The loader reads this.
 
-- Returns: `{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list}`
+- Returns: `{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list}`
 - Capability: none
+
+#### `pageField`
+
+Declare a custom page field. The studio draws it in the page settings and saves it with the page. The value is in page.meta[plugin id][key] (also in pages() and page()), readable with pageMeta(), and in templates as {{page.meta.<plugin id>.<key>}}. spec: key (lowercase, digits, underscore), label, type (text, textarea, number, checkbox, select, date, image), options for select, help. Call it from boot().
+
+- Params: `spec: {key: string, label: string, type?: string, options?: list, help?: string}`
+- Returns: `void`
+- Capability: `studio`
+
+#### `fieldAction`
+
+Add a small button next to block fields in the Write tab, for example "Improve" or "Write alt text". types lists the field types it shows on (default text, textarea, richtext; also image, url, number, select, code). The studio script registers the handler with sneeze.studio.onFieldAction(id, fn). A handler that returns a string replaces the selection, or the whole field when nothing is selected. icon is up to 4 characters shown before the label.
+
+- Params: `spec: {id: string, label: string, types?: list<string>, icon?: string, script?: string, style?: string, admin?: bool}`
+- Returns: `void`
+- Capability: `studio`
 
 #### `studioUrl`
 
@@ -326,7 +369,7 @@ Strip disallowed tags and attributes. Same cleaner the studio uses for rich text
 
 #### `pages`
 
-Pages without block trees, including archived pages. Same rows as GET /api/pages. archived_at is null unless the page is archived.
+Pages without block trees, including archived pages. Same rows as GET /api/pages, plus meta: this plugin's page fields as {key: value}. archived_at is null unless the page is archived.
 
 - Returns: `list`
 - Capability: `site.read`
@@ -334,6 +377,21 @@ Pages without block trees, including archived pages. Same rows as GET /api/pages
 #### `page`
 
 One page, including its block tree. Same shape as GET /api/pages/{id}.
+
+- Params: `id: int`
+- Returns: `array`
+- Capability: `site.read`
+
+#### `globalSections`
+
+Global sections (reusable block trees placed on pages by a Global section block) with id, name, updated_at, uses, and the pages that use each. Same rows as GET /api/globals. They are not in pages().
+
+- Returns: `list`
+- Capability: `site.read`
+
+#### `globalSection`
+
+One global section with its block tree in blocks.
 
 - Params: `id: int`
 - Returns: `array`
@@ -466,6 +524,14 @@ List the files and folders under a folder of the site root, for example "posts".
 
 - Params: `path?: string, recursive?: bool`
 - Returns: `list<array>`
+- Capability: `site.read`
+
+#### `pageMeta`
+
+Values this plugin stored on one page, as {key: value}. Written by pageField() inputs in the studio and by setPageMeta().
+
+- Params: `pageId: int`
+- Returns: `array`
 - Capability: `site.read`
 
 ### site.write
@@ -725,6 +791,14 @@ Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json from the current
 - Returns: `void`
 - Capability: `site.write`
 
+#### `setPageMeta`
+
+Store one value on a page for this plugin. Null deletes it. Does not touch the page draft or fire page.saved.
+
+- Params: `pageId: int, key: string, value: mixed`
+- Returns: `void`
+- Capability: `site.write`
+
 ### compile
 
 #### `compileDocument`
@@ -744,6 +818,16 @@ Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. cl
 - Params: `class: string`
 - Returns: `void`
 - Capability: `deploy`
+
+### http
+
+#### `http`
+
+Call an https API. Only hosts in plugin.json "http_hosts" are reachable (exact or "*.example.com"). Private and local addresses are refused, redirects are not followed, and the resolved address is pinned for the request. opts: headers (name => value), json (encoded as the body) or body, timeout in seconds (default 60, max 300), on_chunk (function (string $chunk): void) to receive a streamed body, such as server-sent events, instead of buffering it. Returns {status, headers, body, json}; json is the decoded body or null. A non-2xx status is returned, not thrown. Requires the http capability.
+
+- Params: `method: string, url: string, opts?: array`
+- Returns: `{status: int, headers: array, body: string, json: mixed}`
+- Capability: `http`
 
 ## Lifecycle
 
@@ -797,6 +881,12 @@ Register with `filter()` or `on()`. Lower priority runs first. Plugins may also 
 - Kind: `filter`
 - HTML of one block before preview selection chrome is wrapped around it.
 - Arguments: `value: string html; context: {preview: bool, block: {id: int|string, slug: string, slot: string}}`
+
+### `block.data`
+
+- Kind: `filter`
+- Data one block renders with, after variants and built-in preparation and before its template runs. Add or change keys to build a dynamic block, for example a "latest posts" list, and read them in the block template as {{key}}. The returned array replaces the data; child slots are added afterwards. The same hook runs for preview and publish.
+- Arguments: `value: array data; context: {preview: bool, page: array, block: {id: int|string, slug: string, slot: string}}`
 
 ### `publish.before`
 
@@ -946,6 +1036,8 @@ Slots mount into the admin shell. HTML is the contribution `html`. A script unde
 | `mediaPanel()` | `#media-plugin-slots`, at the end of Media |
 | `settingsPanel()` | `#settings-plugin-slots`, at the end of Settings |
 | `toolbarItem()` | `#toolbar-plugin-slots`, in the top bar before the user menu |
+| `pageField()` | A section named after the plugin in the page settings, below SEO & social. Values are saved with the page. |
+| `fieldAction()` | A button in the label of each matching block field in the Write tab |
 
 The sidebar is hidable. Its toggle stores `sneeze-nav-collapsed` in `localStorage`. Below 1100px the sidebar overlays and starts collapsed until that preference is set.
 
@@ -1111,6 +1203,54 @@ Upload files into the media library with the studio upload queue (progress, size
 
 ```
 (files: File[] | FileList, options?: { folderId?: number, tags?: string[] }): Promise<object[]>
+```
+
+### `sneeze.studio.getSelection`
+
+The Write field the person last edited and what is selected in it: {blockId, field, type, start, end, text, value}, or null when no field of the open block was touched. Selection offsets count plain text. Use it to send the selected text to an AI service.
+
+```
+(): { blockId: number | string, field: string, type: string, start: number, end: number, text: string, value: string } | null
+```
+
+### `sneeze.studio.replaceSelection`
+
+Replace the selected text of that field, or the whole field value when nothing is selected, and mark the draft unsaved. Works for text, textarea and rich text fields. Pushes an undo checkpoint unless options.checkpoint is false. Returns false when there is no active field.
+
+```
+(text: string, options?: { checkpoint?: boolean }): boolean
+```
+
+### `sneeze.studio.setField`
+
+Set one field of one block by name, for example the alt text field next to an image. Same as patchBlockData(blockId, {[key]: value}). Pushes an undo checkpoint unless options.checkpoint is false.
+
+```
+(blockId: number | string, key: string, value: any, options?: { checkpoint?: boolean }): boolean
+```
+
+### `sneeze.studio.onFieldAction`
+
+Register the handler for a fieldAction() button of this plugin. The handler gets {blockId, blockType, field: {name, label, type}, value, selection, page: {id, title, slug}} and may be async. Return a string to replace the selection (or the whole field when nothing is selected). The button is disabled while the handler runs, and a thrown error shows as a toast. Returns an unregister function.
+
+```
+(id: string, handler: (context: object) => string | void | Promise<string | void>): () => void
+```
+
+### `sneeze.studio.getPageField`
+
+Value of a page field this plugin declared with pageField() on the open page, or undefined.
+
+```
+(key: string): any
+```
+
+### `sneeze.studio.setPageField`
+
+Set a page field of this plugin on the open page and mark the draft unsaved. The value is saved with the page.
+
+```
+(key: string, value: any): boolean
 ```
 
 ### `sneeze.studio.on`

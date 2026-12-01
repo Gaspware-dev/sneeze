@@ -11,7 +11,7 @@ class PluginManifest
     public const ID_PATTERN = '/^[a-z][a-z0-9-]{0,40}$/';
 
     /** @var list<string> */
-    public const CAPABILITIES = ['site.read', 'site.write', 'studio', 'routes', 'compile', 'deploy'];
+    public const CAPABILITIES = ['site.read', 'site.write', 'studio', 'routes', 'compile', 'deploy', 'http'];
 
     /** @var list<string> */
     public const SETTING_TYPES = ['text', 'secret', 'number', 'checkbox', 'select'];
@@ -58,7 +58,12 @@ class PluginManifest
         'capabilities' => [
             'type' => 'list<string>',
             'required' => true,
-            'summary' => 'Subset of site.read, site.write, studio, routes, compile, deploy. PluginApi refuses methods the list does not include.',
+            'summary' => 'Subset of site.read, site.write, studio, routes, compile, deploy, http. PluginApi refuses methods the list does not include. http needs http_hosts.',
+        ],
+        'http_hosts' => [
+            'type' => 'list<string>',
+            'required' => false,
+            'summary' => 'Hosts PluginApi::http() may call, such as "api.example.com" or "*.example.com". Required when capabilities include http. Requests go over https only, never to private addresses.',
         ],
         'settings' => [
             'type' => 'list<{key, label, type}>',
@@ -201,6 +206,22 @@ class PluginManifest
             $capabilities[$capability] = $capability;
         }
 
+        $hosts = [];
+        if (array_key_exists('http_hosts', $data)) {
+            if (!is_array($data['http_hosts']) || !array_is_list($data['http_hosts'])) {
+                throw new PluginException('http_hosts must be a list');
+            }
+            foreach ($data['http_hosts'] as $host) {
+                if (!is_string($host) || !preg_match('/^(\*\.)?[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/i', $host) || !str_contains(ltrim($host, '*.'), '.')) {
+                    throw new PluginException('http_hosts entries must be host names such as api.example.com or *.example.com');
+                }
+                $hosts[strtolower($host)] = strtolower($host);
+            }
+        }
+        if (isset($capabilities['http']) && $hosts === []) {
+            throw new PluginException('The http capability needs a non-empty http_hosts list');
+        }
+
         if (array_key_exists('settings', $data) && (!is_array($data['settings']) || !array_is_list($data['settings']))) {
             throw new PluginException('settings must be a list');
         }
@@ -242,6 +263,7 @@ class PluginManifest
             'entry' => $entry,
             'class' => $class,
             'capabilities' => array_values($capabilities),
+            'http_hosts' => array_values($hosts),
             'settings' => $settings,
         ];
     }

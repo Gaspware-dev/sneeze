@@ -177,6 +177,8 @@ function pluginApiMarkdown(): string
     $out[] = '| `mediaPanel()` | `#media-plugin-slots`, at the end of Media |';
     $out[] = '| `settingsPanel()` | `#settings-plugin-slots`, at the end of Settings |';
     $out[] = '| `toolbarItem()` | `#toolbar-plugin-slots`, in the top bar before the user menu |';
+    $out[] = '| `pageField()` | A section named after the plugin in the page settings, below SEO & social. Values are saved with the page. |';
+    $out[] = '| `fieldAction()` | A button in the label of each matching block field in the Write tab |';
     $out[] = '';
     $out[] = 'The sidebar is hidable. Its toggle stores `sneeze-nav-collapsed` in `localStorage`. Below 1100px the sidebar overlays and starts collapsed until that preference is set.';
     $out[] = '';

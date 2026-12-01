@@ -1,6 +1,7 @@
 import { api, setCsrf, showStatus, hideStatus, apiUrl, appUrl } from './api.js';
-import { defaultData, renderFields, flattenTokens, unflattenTokens } from './fields.js';
-import { emitStudio, mountPlugins } from './plugins.js';
+import { defaultData, renderFields, flattenTokens, unflattenTokens, activeFieldSelection, replaceActiveSelection } from './fields.js';
+import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldAction } from './plugins.js';
+import { renderPageFields } from './page-fields.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { renderDesign, renderBlockSettings } from './inspector.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
@@ -421,7 +422,63 @@ function pluginHost() {
     notify: (message, isError) => showStatus(toast, message, !!isError),
     pickMedia: (options) => media.pick(options || {}),
     uploadMedia: (files, options) => media.upload(files, options || {}),
+    getSelection: () => {
+      const sel = activeFieldSelection();
+      return sel ? { blockId: state.selectedId, ...sel } : null;
+    },
+    replaceSelection: (text, options) => {
+      if (options?.checkpoint !== false) pushCheckpoint();
+      return replaceActiveSelection(text);
+    },
+    setPageField: (pluginId, key, value) => setPageMetaValue(pluginId, key, value),
+    pluginsMounted: () => renderPageFieldsUi(),
   };
+}
+
+function setPageMetaValue(pluginId, key, value, rerender = true) {
+  if (!state.page) return false;
+  const meta = state.page.meta && typeof state.page.meta === 'object' ? state.page.meta : {};
+  state.page.meta = { ...meta, [pluginId]: { ...(meta[pluginId] || {}), [key]: value } };
+  markDirty();
+  if (rerender) renderPageFieldsUi();
+  return true;
+}
+
+function renderPageFieldsUi() {
+  renderPageFields(
+    document.getElementById('page-plugin-fields'),
+    getPageFields(),
+    state.page,
+    (pluginId, key, value) => setPageMetaValue(pluginId, key, value, false),
+    { pickMedia: (cb) => pickMedia(cb) }
+  );
+}
+
+async function onFieldAction(action, field, button) {
+  const node = findBlock(state.selectedId);
+  if (!node) return;
+  const selection = activeFieldSelection();
+  const value = node.data?.[field.name] ?? '';
+  const context = {
+    blockId: node.id,
+    blockType: node.block_type?.slug || '',
+    field: { name: field.name, label: field.label || field.name, type: field.type || 'text' },
+    value,
+    selection: selection && selection.field === field.name ? selection : null,
+    page: { id: state.page?.id, title: state.page?.title, slug: state.page?.slug },
+  };
+  button.disabled = true;
+  try {
+    const result = await runFieldAction(action, context);
+    if (typeof result === 'string') {
+      if (context.selection) replaceActiveSelection(result);
+      else pluginPatchBlockData(node.id, { [field.name]: result });
+    }
+  } catch (error) {
+    showStatus(toast, error.message || 'Action failed', true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function syncDraftForm() {
@@ -435,6 +492,7 @@ function syncDraftForm() {
   setCodeValue(document.getElementById('page-header-html'), state.page.header_html || '');
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html || '');
   syncChromeModeUi();
+  renderPageFieldsUi();
 }
 
 function syncLanguageForm() {
@@ -965,6 +1023,7 @@ async function openPage(id, { silent = false } = {}) {
   setCodeValue(document.getElementById('page-footer-html'), state.page.footer_html);
   syncChromeModeUi();
   renderPageAssetExcludes();
+  renderPageFieldsUi();
   const live = document.getElementById('btn-live');
   if (state.page.status === 'published' && !isArchivedPage(state.page)) {
     live.href = appUrl(state.page.slug === 'index' ? '../index.html' : `../${state.page.slug}.html`);
@@ -1548,7 +1607,7 @@ function renderWrite() {
     live.data = live.data || {};
     live.data[name] = value;
     markDirty();
-  }, { pickMedia });
+  }, { pickMedia, fieldActions: getFieldActions(), runFieldAction: onFieldAction });
   if (state.page?.kind !== 'global') {
     renderMakeGlobal(box, node, { onMake: (name) => makeGlobal(node.id, name) });
   }
@@ -1877,6 +1936,7 @@ async function saveDraft(silent) {
         disabled_script_ids: state.page.disabled_script_ids || [],
         ...(state.page.lang !== undefined ? { lang: state.page.lang } : {}),
         ...(state.page.translation_of !== undefined ? { translation_of: state.page.translation_of } : {}),
+        ...(state.page.meta ? { meta: state.page.meta } : {}),
         blocks: state.page.blocks,
       }),
     });

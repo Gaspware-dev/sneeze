@@ -73,6 +73,7 @@ class Plugins
         self::$records = [];
         self::$routes = [];
         PluginHooks::reset();
+        PageMeta::reset();
         self::boot();
     }
 
@@ -82,6 +83,7 @@ class Plugins
         self::$records = [];
         self::$routes = [];
         PluginHooks::reset();
+        PageMeta::reset();
     }
 
     /**
@@ -322,6 +324,10 @@ class Plugins
                 'GET /api/plugins/reference returns this document. Render it for Plugin API documentation.',
                 'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; API 5 adds listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks (and fixes preview images that repeated the studio address); every API 1 to 4 plugin keeps working unchanged.',
                 'Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags.',
+                'Secrets: a setting of type secret is stored encrypted (AES-256-GCM, key in data/deploy.key) and option() returns it as plain text. setSecret() and secret() store and read any other value the same way. Values saved before this change stay readable and are encrypted the next time they are saved.',
+                'Outbound HTTP: the http capability and PluginApi::http() reach only the hosts in plugin.json http_hosts, over https, never to private addresses and without following redirects. on_chunk streams a response body, so a route with stream: true can pass an AI service answer on to the studio.',
+                'Page fields: pageField() declares a custom page field. The value is page.meta[plugin id][key] in page(), pages() and the studio page, and {{page.meta.<plugin id>.<key>}} in templates. Only declared fields are saved from the studio, and setPageMeta() writes any key.',
+                'Dynamic blocks: the block.data filter receives the data of each block before its template runs, with the page and block in the context. Add keys there and use them as {{key}} in a block type template.',
                 'Marketplace: GET /api/plugins/marketplace (admin) lists the plugins in registry.json of the marketplace GitHub repo (config marketplace_repo, default Gaspware-dev/sneeze-plugins) with install state and the newest stable release of each plugin repo. POST /api/plugins/marketplace/install takes {id}, downloads that release and installs it like a zip upload, which also updates an installed plugin; settings are kept and the plugin stays disabled until enabled. Registry entries are {id, name, description, repo}. The repo needs a GitHub release whose zip holds plugin.json with the same id.',
                 'Uninstall: POST /api/plugins/{id}/uninstall runs onDisable (when enabled) and onUninstall, then removes the plugin options and enabled flag and keeps the files. DELETE /api/plugins/{id} does the same and then deletes data/plugins/{id}. Bundled plugins cannot be deleted. When cleanup cannot run or throws, both answer 409 with cleanup_failed and change nothing; send force (body {"force": true}, or ?force=1 on DELETE) to remove core data anyway.',
                 'Core hooks in PluginHooks::catalog() require the compile capability. writePanel, mediaPanel, settingsPanel, toolbarItem, workspace, and sideTab require studio. A listener that throws is recorded and skipped. The admin sidebar sections are content, site, system, and plugins.',
@@ -715,6 +721,7 @@ class Plugins
             $record['booted'] = true;
         } catch (Throwable $e) {
             PluginHooks::forget($id);
+            PageMeta::forget($id);
             Deploy::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
@@ -903,6 +910,8 @@ class Plugins
             'media_panels' => [],
             'settings_panels' => [],
             'toolbar_items' => [],
+            'page_fields' => [],
+            'field_actions' => [],
         ];
     }
 

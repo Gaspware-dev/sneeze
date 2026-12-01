@@ -42,6 +42,7 @@ class PageRepository
         }
         $page = self::formatPage($row);
         if ($withTree) {
+            $page['meta'] = PageMeta::forPage($id);
             $page['blocks'] = self::tree($id);
         }
         return $page;
@@ -307,6 +308,9 @@ class PageRepository
         }
 
         self::applyLanguage($id, $body, $lang);
+        if (isset($body['meta']) && is_array($body['meta'])) {
+            PageMeta::saveSubmitted($id, $body['meta']);
+        }
         if (isset($body['blocks']) && is_array($body['blocks'])) {
             if ($page['kind'] === 'global') {
                 GlobalSections::assertNoReferences($body['blocks']);
@@ -414,6 +418,7 @@ class PageRepository
         $pageId = (int) $page['id'];
         $slug = (string) $page['slug'];
         Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$id]);
+        PageMeta::deleteForPage($pageId);
         $user = Auth::user();
         PluginHooks::action(PluginHooks::PAGE_DELETED, [
             'page_id' => $pageId,
