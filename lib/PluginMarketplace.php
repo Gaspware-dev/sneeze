@@ -163,9 +163,6 @@ class PluginMarketplace
     {
         $best = null;
         foreach (GitHubUpdater::releases($repo) as $release) {
-            if ($release['prerelease']) {
-                continue;
-            }
             if ($best === null || Version::compare($release['version'], $best['version']) > 0) {
                 $best = ['tag' => $release['tag'], 'version' => $release['version']];
             }
