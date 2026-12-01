@@ -13,6 +13,7 @@ import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindTheme } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
+import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
@@ -191,7 +192,13 @@ async function init() {
       isAdmin() ? loadDesign() : Promise.resolve(),
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
     ]);
-    if (state.pages[0]) await openPage(state.pages[0].id);
+    route.replace = true;
+    const target = parseRoute(window.location.pathname);
+    if (target) {
+      await applyRoute(target, true);
+    } else if (state.pages[0]) {
+      await openPage((state.pages.find((p) => !p.archived_at) || state.pages[0]).id);
+    }
   } catch (e) {
     window.location.href = apiUrl('login');
   }
@@ -289,7 +296,10 @@ function bindShell() {
   document.getElementById('workspace-nav').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-workspace]');
     if (!btn) return;
-    switchWorkspace(btn.dataset.workspace);
+    switchWorkspace(btn.dataset.workspace, btn.dataset.sub || null);
+  });
+  window.addEventListener('popstate', () => {
+    applyRoute(parseRoute(window.location.pathname), false).catch((error) => showStatus(toast, error.message, true));
   });
 
   document.getElementById('page-select').addEventListener('change', (e) => {
@@ -336,13 +346,47 @@ function bindShell() {
   });
 }
 
-function switchWorkspace(name) {
+const route = { workspace: 'studio', sub: null, replace: true };
+
+/** Reflect the open panel (and page) in the address bar. */
+function syncRoute() {
+  writeRoute({ workspace: route.workspace, sub: route.sub, slug: state.page?.slug }, route.replace);
+}
+
+/** Open the panel an address names; unknown or not-allowed panels fall back to the studio. */
+async function applyRoute(target, push) {
+  let workspace = target?.workspace || 'studio';
+  const nav = document.querySelector(`#workspace-nav [data-workspace="${cssAttr(workspace)}"]`);
+  if (!nav || nav.closest('.hidden')) workspace = 'studio';
+  if (workspace === 'studio') {
+    const page = state.pages.find((p) => p.slug === target?.slug)
+      || state.pages.find((p) => !p.archived_at)
+      || state.pages[0];
+    if (page && page.id !== state.page?.id) await openPage(page.id, { silent: !push });
+  }
+  switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
+}
+
+const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'themes', 'updates'];
+
+function switchWorkspace(name, sub = null, { push = true } = {}) {
+  const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
+  route.workspace = name;
+  route.sub = group;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.workspace === name);
+    const subOk = name !== 'settings' || b.dataset.workspace !== 'settings' || (b.dataset.sub || 'general') === group;
+    b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
   });
   document.querySelectorAll('.workspace').forEach((el) => {
     el.classList.toggle('is-active', el.id === `workspace-${name}`);
   });
+  if (group) {
+    document.querySelectorAll('#workspace-settings [data-settings-group]').forEach((el) => {
+      el.classList.toggle('hidden', el.dataset.settingsGroup !== group);
+    });
+  }
+  if (push || route.replace) syncRoute();
+  route.replace = false;
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
   if (name === 'media') media.load();
@@ -894,7 +938,7 @@ async function loadTemplates() {
   state.templates = (await api('api/templates')).templates;
 }
 
-async function openPage(id) {
+async function openPage(id, { silent = false } = {}) {
   if (state.dirty && state.page) {
     await saveDraft(true);
   }
@@ -938,6 +982,7 @@ async function openPage(id) {
   renderOutline();
   renderWrite();
   await refreshPreview();
+  if (!silent && route.workspace === 'studio') syncRoute();
   emitStudio('page', state.page);
 }
 
@@ -952,7 +997,7 @@ function sectionThumb(type) {
   frame.loading = 'lazy';
   frame.tabIndex = -1;
   frame.setAttribute('sandbox', '');
-  frame.src = `api/block-types/${type.id}/sample`;
+  frame.src = apiUrl(`api/block-types/${type.id}/sample`);
   frame.addEventListener('load', () => {
     const scale = (wrap.clientWidth || 120) / 1200;
     frame.style.transform = `scale(${scale})`;

@@ -1537,3 +1537,22 @@ body[data-mode="simple"] .pro-only {
 .global-banner__label { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .global-banner input { min-width: 12rem; }
 .global-banner__spacer { flex: 1; }
+
+.studio-nav-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0.1rem 0 0.2rem 0.75rem;
+  padding-left: 0.5rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.studio-nav-sub.hidden {
+  display: none;
+}
+
+.studio-workspaces__btn--sub {
+  font-size: 0.8125rem;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
