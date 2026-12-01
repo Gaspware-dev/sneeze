@@ -29,6 +29,7 @@
   --color-text: #2c2438;
   --color-text-muted: #5c5468;
   --color-border: #e8ddd9;
+  --surface: var(--color-white);
 
   --font-display: "Playfair Display", Georgia, serif;
   --font-body: "Source Sans 3", system-ui, sans-serif;

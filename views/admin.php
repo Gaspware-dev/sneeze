@@ -8,6 +8,16 @@ $user = Auth::user();
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Apply the saved studio theme before first paint (see assets/js/appearance.js).
+    (function () {
+      var c = null;
+      try { c = localStorage.getItem('sneeze.studio.appearance'); } catch (e) {}
+      var dark = c === 'dark' || (c !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
   <meta name="sneeze-route" content="<?= htmlspecialchars($routePrefix ?? '') ?>">
   <title><?= htmlspecialchars($title) ?></title>
   <?php require __DIR__ . '/partials/favicon.php'; ?>
@@ -16,6 +26,8 @@ $user = Auth::user();
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/components.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/admin.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/studio.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/palette.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/dark.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
 </head>
@@ -26,6 +38,8 @@ $user = Auth::user();
         <div class="studio-nav-section" data-nav-section="content">
           <p class="studio-nav-section__label">Content</p>
           <div class="studio-nav-section__links">
+            <button type="button" class="studio-workspaces__btn" data-workspace="dashboard">Dashboard</button>
+            <button type="button" class="studio-workspaces__btn" data-workspace="all-pages">Pages</button>
             <button type="button" class="studio-workspaces__btn is-active" data-workspace="studio">Studio</button>
             <button type="button" class="studio-workspaces__btn pro-only admin-only hidden" data-workspace="library">Library</button>
             <button type="button" class="studio-workspaces__btn" data-workspace="media">Media</button>
@@ -81,19 +95,45 @@ $user = Auth::user();
 
     <div class="studio-top__spacer"></div>
 
+    <button type="button" class="btn btn--header btn--sm" id="btn-palette" title="Search pages, settings and actions (Ctrl+K)">Search</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-appearance" title="Studio theme">Theme: Auto</button>
+
     <div class="mode-switch" id="mode-switch" role="group" aria-label="Interface mode">
       <button type="button" data-mode="simple" aria-pressed="true" title="Guided editing with safe presets">Simple</button>
       <button type="button" data-mode="pro" aria-pressed="false" title="Raw values, code and layer tools">Pro</button>
     </div>
 
     <div class="studio-top__status">
-      <span id="save-state" class="save-state">Ready</span>
+      <button type="button" id="save-state" class="save-state" data-state="idle" disabled aria-live="polite">Ready</button>
       <button type="button" class="btn btn--header btn--sm hidden" id="btn-review" title="Open the review step for this page"></button>
       <button type="button" class="btn btn--header btn--sm" id="btn-save-draft">Save draft</button>
       <button type="button" class="btn btn--primary btn--sm" id="btn-publish">Publish</button>
     </div>
 
     <div id="toolbar-plugin-slots" class="studio-toolbar-slots"></div>
+
+    <div class="notif" id="notif">
+      <button type="button" class="btn btn--header btn--sm notif__bell" id="notif-bell" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-panel" title="Notifications">
+        <span aria-hidden="true">&#128276;</span><span class="sr-only">Notifications</span>
+        <span class="notif__badge hidden" id="notif-badge" aria-hidden="true">0</span>
+      </button>
+      <section class="notif__panel hidden" id="notif-panel" role="dialog" aria-label="Notifications">
+        <header class="notif__head">
+          <strong>Notifications</strong>
+          <span class="notif__head-actions">
+            <button type="button" class="btn btn--ghost btn--sm" id="notif-read-all">Mark all read</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="notif-clear">Clear all</button>
+          </span>
+        </header>
+        <div class="notif__filters" role="group" aria-label="Filter notifications">
+          <button type="button" class="notif__filter is-active" data-notif-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="notif__filter" data-notif-filter="unread" aria-pressed="false">Unread</button>
+        </div>
+        <ul class="notif__list" id="notif-list"></ul>
+        <p class="muted notif__empty hidden" id="notif-empty">Nothing here. Comments, review requests, failed publishes and plugin notices show up in this list.</p>
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="notif-more">Show older</button>
+      </section>
+    </div>
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
@@ -103,7 +143,7 @@ $user = Auth::user();
     </div>
   </header>
 
-  <div id="global-status" class="studio-toast hidden" role="alert"></div>
+  <div id="global-status" class="toast-stack"></div>
 
   <!-- Studio -->
   <div class="workspace is-active" id="workspace-studio">
@@ -192,11 +232,13 @@ $user = Auth::user();
           <button type="button" id="btn-undo" disabled title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" id="btn-redo" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
         </div>
-        <div class="preview-widths">
-          <button type="button" class="is-active" data-width="100%">Desktop</button>
-          <button type="button" data-width="768px">Tablet</button>
-          <button type="button" data-width="390px">Phone</button>
+        <div class="preview-widths" role="group" aria-label="Preview width">
+          <button type="button" class="is-active" data-device="desktop" aria-pressed="true" title="Desktop (full width)">Desktop</button>
+          <button type="button" data-device="tablet" aria-pressed="false" title="Tablet, 768px (images use the medium crop up to 1024px)">Tablet</button>
+          <button type="button" data-device="phone" aria-pressed="false" title="Phone, 390px (images use the small crop up to 640px)">Phone</button>
         </div>
+        <span class="preview-size muted" id="preview-size" aria-live="polite"></span>
+        <button type="button" id="btn-paste-block" class="preview-tool" title="Paste a copied block after the selected one (Ctrl+V)">Paste block</button>
         <button type="button" id="btn-versions" class="preview-tool" title="Browse earlier versions and revert">Versions</button>
         <button type="button" id="btn-guides" class="preview-tool pro-only" aria-pressed="false" title="Show column guides">Guides</button>
         <a href="#" class="preview-live hidden" id="btn-live" target="_blank" rel="noopener">Open published</a>
@@ -336,6 +378,59 @@ $user = Auth::user();
         <div class="codemirror-wrap" id="code-wrap"></div>
       </div>
     </aside>
+  </div>
+
+  <!-- Dashboard -->
+  <div class="workspace workspace--scroll" id="workspace-dashboard">
+    <div class="ws-head">
+      <div>
+        <h2>Dashboard</h2>
+        <p class="muted">Pick up where you left off.</p>
+      </div>
+      <div class="ws-head__actions">
+        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-tour">Take the tour</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-all">All pages</button>
+        <button type="button" class="btn btn--primary btn--sm" id="dashboard-new">New page</button>
+      </div>
+    </div>
+    <div id="dashboard-body" class="dash"></div>
+  </div>
+
+  <!-- Pages -->
+  <div class="workspace workspace--scroll" id="workspace-all-pages">
+    <div class="ws-head">
+      <div>
+        <h2>Pages</h2>
+        <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
+      </div>
+      <div class="ws-head__actions">
+        <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
+      </div>
+    </div>
+    <div class="pages-tools">
+      <label class="sr-only" for="pages-search">Search pages</label>
+      <input type="search" id="pages-search" placeholder="Search by title, address or folder" autocomplete="off">
+      <label class="sr-only" for="pages-status">Show</label>
+      <select id="pages-status">
+        <option value="active">Active</option>
+        <option value="published">Published</option>
+        <option value="draft">Drafts</option>
+        <option value="archived">Archived</option>
+        <option value="all">All</option>
+      </select>
+    </div>
+    <div class="pages-bar">
+      <label class="pages-bar__all"><input type="checkbox" id="pages-select-all"> <span>Select all</span></label>
+      <div class="pages-bulk hidden" id="pages-bulk">
+        <span id="pages-bulk-count" class="muted"></span>
+        <button type="button" class="btn btn--primary btn--sm" id="pages-bulk-publish">Publish</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-archive">Archive</button>
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="pages-bulk-restore">Restore</button>
+        <select id="pages-bulk-move" aria-label="Move selected pages to a folder"></select>
+        <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-clear">Clear</button>
+      </div>
+    </div>
+    <div id="pages-list" class="pages-list"></div>
   </div>
 
   <!-- Library -->
@@ -530,7 +625,7 @@ $user = Auth::user();
         <label for="forms-filter">Form</label>
         <select id="forms-filter"><option value="">All forms</option></select>
       </div>
-      <p class="muted hidden" id="forms-empty">No submissions yet.</p>
+      <p class="muted hidden" id="forms-empty">No submissions yet. Add a Form block to a page and publish it: messages sent from it land here.</p>
       <div id="forms-list"></div>
     </section>
     <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">

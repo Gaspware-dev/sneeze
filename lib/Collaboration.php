@@ -179,6 +179,7 @@ SQL);
             'user_id' => $userId,
             'body' => $comment['body'],
         ]);
+        self::notifyComment($page, $comment, $userId, $parentId);
         return $comment;
     }
 
@@ -359,6 +360,15 @@ SQL);
             'user_id' => $userId,
             'note' => $review['request_note'],
         ]);
+        Notifications::addForUsers(
+            Notifications::userIdsWithRole('admin'),
+            self::username($userId) . ' asked for a review of ' . $page['title'],
+            [
+                'kind' => 'review.requested', 'body' => $review['request_note'], 'link' => self::pageLink($page),
+                'dedupe_key' => 'review:' . $review['id'],
+            ],
+            $userId
+        );
         return $review;
     }
 
@@ -404,7 +414,74 @@ SQL);
             'requested_by' => $review['requested_by'],
             'note' => $note,
         ]);
+        if ($review['requested_by'] !== null) {
+            Notifications::addForUsers(
+                [(int) $review['requested_by']],
+                $approve ? $page['title'] . ' was approved' : 'Changes requested on ' . $page['title'],
+                [
+                    'kind' => 'review.decided', 'level' => $approve ? 'success' : 'info', 'body' => $note,
+                    'link' => self::pageLink($page), 'dedupe_key' => 'review-decided:' . $review['id'],
+                ],
+                $adminId
+            );
+        }
         return $review;
+    }
+
+    /**
+     * Tell the people in the conversation about a new comment: for a reply, whoever wrote in the
+     * thread; for a new comment, earlier commenters and the review requester, or the admins when
+     * nobody else is involved yet. The author is never told about their own comment.
+     *
+     * @param array<string, mixed> $page
+     * @param array<string, mixed> $comment
+     */
+    private static function notifyComment(array $page, array $comment, int $authorId, ?int $parentId): void
+    {
+        try {
+            $pdo = Database::pdo();
+            if ($parentId !== null) {
+                $stmt = $pdo->prepare('SELECT DISTINCT user_id FROM page_comments WHERE (id = ? OR parent_id = ?) AND user_id IS NOT NULL');
+                $stmt->execute([$parentId, $parentId]);
+            } else {
+                $stmt = $pdo->prepare('SELECT DISTINCT user_id FROM page_comments WHERE page_id = ? AND user_id IS NOT NULL');
+                $stmt->execute([(int) $page['id']]);
+            }
+            $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+            $stmt = $pdo->prepare('SELECT requested_by FROM page_reviews WHERE page_id = ? AND requested_by IS NOT NULL');
+            $stmt->execute([(int) $page['id']]);
+            $ids = array_merge($ids, array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
+            $ids = array_values(array_diff(array_unique($ids), [$authorId]));
+            if ($ids === []) {
+                $ids = array_values(array_diff(Notifications::userIdsWithRole('admin'), [$authorId]));
+            }
+            $on = $comment['block_label'] !== '' && $comment['block_label'] !== null ? ' (' . $comment['block_label'] . ')' : '';
+            Notifications::addForUsers(
+                $ids,
+                self::username($authorId) . ($parentId !== null ? ' replied on ' : ' commented on ') . $page['title'] . $on,
+                [
+                    'kind' => 'comment', 'body' => mb_substr((string) $comment['body'], 0, 200), 'link' => self::pageLink($page),
+                    'dedupe_key' => 'comment:' . $comment['id'],
+                ],
+                $authorId
+            );
+        } catch (Throwable $e) {
+            error_log('Sneeze comment notification skipped: ' . $e->getMessage());
+        }
+    }
+
+    private static function username(int $userId): string
+    {
+        $stmt = Database::pdo()->prepare('SELECT username FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        $name = $stmt->fetchColumn();
+        return $name === false ? 'Someone' : (string) $name;
+    }
+
+    /** @param array<string, mixed> $page */
+    private static function pageLink(array $page): string
+    {
+        return 'pages/' . rawurlencode((string) $page['slug']);
     }
 
     /** Withdraw an open request. The requester or an admin may. */

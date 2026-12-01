@@ -1,4 +1,5 @@
 import { api, apiUrl, stream } from './api.js';
+import { clearPluginCommands, registerPluginCommand } from './palette.js';
 
 const studioListeners = {
   page: new Set(),
@@ -138,6 +139,12 @@ async function bootScript(contribution, studio) {
         plugin: { id: pluginId, name: contribution.plugin_name },
         studio: {
           ...studio,
+          registerCommand(cmd) {
+            return registerPluginCommand(pluginId, contribution.plugin_name, cmd, (error) => {
+              console.error(error);
+              studio.notify(error.message || 'Command failed', true);
+            });
+          },
           onFieldAction(id, fn) {
             if (typeof fn !== 'function') return () => {};
             fieldActionHandlers.set(`${pluginId}:${id}`, fn);
@@ -162,6 +169,7 @@ export async function mountPlugins(host) {
   resetStudioEvents();
   clearPluginUi();
   fieldActionHandlers.clear();
+  clearPluginCommands();
   pageFields = [];
   fieldActions = [];
   const studio = studioBridge(host);

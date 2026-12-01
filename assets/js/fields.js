@@ -161,6 +161,27 @@ export function renderFields(container, schema, data, onChange, helpers) {
       }));
       row.appendChild(el);
       row.appendChild(btn);
+      if (helpers.uploadMedia) {
+        // Drop a file on the field to upload it and use it.
+        row.addEventListener('dragover', (e) => {
+          if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+          e.preventDefault();
+          row.classList.add('is-dropping');
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('is-dropping'));
+        row.addEventListener('drop', async (e) => {
+          if (!e.dataTransfer?.files?.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          row.classList.remove('is-dropping');
+          const [file] = Array.from(e.dataTransfer.files).filter((f) => String(f.type).startsWith('image/'));
+          const item = file ? (await helpers.uploadMedia([file]))[0] : null;
+          const url = item?.path || item?.url;
+          if (!url) return;
+          el.value = url;
+          onChange(field.name, url);
+        });
+      }
       wrap.appendChild(row);
     } else if (type === 'number') {
       const el = document.createElement('input');

@@ -12,6 +12,25 @@ The switch in the top bar changes how much the Studio shows. The layout is the s
 
 Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
 
+## Dashboard, Pages list and first-run tour
+
+- **Dashboard** (`/dashboard`): page counts, **Recently edited** (latest eight pages), and **Waiting for review** (all pending reviews for admins, your own requests for editors). With review turned off the second card lists unpublished drafts. Data comes from `GET /api/dashboard`.
+- **Pages** (`/all-pages`): every page in one list. Search matches title, address and folder; the filter shows Active, Published, Drafts, Archived or All. Select pages for **Publish**, **Archive**, **Restore** or **Move to folder**. Pages that cannot take the action (home page, archived, needs approval) are skipped and named in the notice. `POST /api/pages/bulk` takes `{ "action": "publish|archive|restore|move", "ids": [...], "folder": "..." }` (200 ids at most) and answers `{ done, skipped }`.
+- **Folders** are a Studio-only label in `pages.folder` (one level, 60 characters). They never change a page's URL. Page rows from `GET /api/pages` and the plugin `pages()` call carry an additive `folder` string; `PUT /api/pages/{id}` accepts `folder`.
+- **First-run tour:** a short, dismissible walkthrough shows once per person per browser. **Take the tour** on the dashboard starts it again.
+
+## Device preview
+
+**Desktop**, **Tablet** (768px) and **Phone** (390px) in the canvas toolbar resize the preview. Tablet and Phone keep their real width even when the canvas pane is narrower; the frame is scaled down to fit, so the page's media queries match a device. The readout beside the buttons shows the width and which image crop applies: small up to 640px, medium up to 1024px (the focal-crop breakpoints), otherwise the full image. The choice is remembered per browser, padding handles in Pro mode edit the active breakpoint, and plugins can listen with `sneeze.studio.on("device", fn)` (`"desktop"`, `"tablet"` or `"phone"`).
+
+## Copy and paste blocks
+
+Select a block and press Ctrl/Cmd+C (or **Copy** on its toolbar), then Ctrl/Cmd+V on any page, including in another browser tab. Ctrl/Cmd+X cuts. The block (with everything inside it) goes to the clipboard as text, so it also works between browsers; paste puts it after the selected block, or at the end of the page when nothing is selected. **Paste block** in the canvas toolbar does the same from a button. Blocks whose type does not exist on the site are skipped, and a global section can only be pasted if it exists here and the page is not itself a global section.
+
+## Drop files to upload
+
+Drop an image on the canvas to upload it to Media and use it: the image under the cursor, or the first image field of the block under it, is replaced. Dropping on a block without an image only uploads. Image fields in the inspector accept a dropped file too, and files dropped anywhere else in the Studio are uploaded to Media instead of being opened by the browser.
+
 ## Global sections
 
 A global section is a block (with anything inside it) that you edit once and show on many pages.
@@ -61,6 +80,7 @@ Undo and Redo cover structure, text, presets and page fields for the open page (
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y | Undo, redo |
 | Ctrl/Cmd+S | Save draft |
 | Ctrl/Cmd+D | Duplicate the selected block |
+| Ctrl/Cmd+C, X, V | Copy, cut and paste the selected block |
 | Alt+Up / Alt+Down | Move the selected block |
 | Delete | Remove the selected block (undoable) |
 | Alt+M | Switch Simple and Pro |
@@ -94,3 +114,15 @@ Tokens never reach account endpoints: password, two-factor, token management and
 - **Review before publishing** (Settings → General): with it on, an editor's Publish needs an admin's approval. Editors use Request review; admins Approve or Send back with a note. An approval only counts for the draft it was given on, so any later change needs a new one. Admins publish without review. Scheduled publishing waits for approval too.
 - **Presence**: the studio pings the page every 15 seconds. A banner says who else has the page open, and warns when someone else saved it after you opened it (Reload page).
 - API: `GET/POST /api/pages/{id}/comments`, `PUT/DELETE /api/comments/{id}`, `POST /api/comments/{id}/resolve`, `GET/POST /api/pages/{id}/review`, `GET /api/reviews` (admin), `POST/DELETE /api/pages/{id}/presence`. Plugins get the `comment.created`, `comment.resolved`, `review.requested` and `review.decided` hooks plus `comments()`, `review()`, `editors()` and `addComment()` (Plugin API stays at version 5).
+
+## Command palette, shortcuts and dark mode
+
+- **Command palette:** `Ctrl/Cmd+K` (or the Search button) opens a fuzzy search over pages, panels and settings routes, and actions (new page, save, publish, switch mode, change theme, log out). Entries respect what the signed-in user can see. Plugins add entries with `sneeze.studio.registerCommand({ id, label, hint, keywords, shortcut, run })`.
+- **Shortcut sheet:** `?` (outside text fields) opens the list of keyboard shortcuts, including `shortcut` text declared by plugin commands.
+- **Dark mode:** the Theme button cycles Auto (follow the system), Light and Dark; the choice is kept in `localStorage` (`sneeze.studio.appearance`). Colors come from the tokens in `assets/css/tokens.css`; `assets/css/dark.css` overrides them under `html[data-theme="dark"]`. The page preview stays light because it shows the published site.
+
+## Saving, undo and notifications
+
+- **Save indicator** (top bar): "Unsaved changes", "Saving…", "Saved just now" and "Save failed. Click to retry". Drafts save a moment after you stop typing, when the tab is hidden, and when the connection comes back. Closing the tab with unsaved or in-flight edits asks first.
+- **Undo toasts**: archiving a page shows an Undo that restores it as a draft. Deleting a page hides it at once and removes it on the server when the toast closes (about 10 seconds, or when you close the tab or start another delete). Undo within that time brings it back untouched.
+- **Notifications** (bell in the top bar): comments and replies, review requests and decisions, failed publishes (including scheduled ones), failed deploys, failed background jobs and notices from plugins (`PluginApi::notify()`). Each person has their own read and dismissed state. Notices are kept for 90 days.

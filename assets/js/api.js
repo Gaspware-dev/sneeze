@@ -1,3 +1,5 @@
+import { toast } from './toasts.js';
+
 const moduleUrl = new URL(import.meta.url);
 const assetBase = moduleUrl.pathname.replace(/\/js\/[^/]+$/, '');
 const appRoot = assetBase.replace(/\/assets$/, '');
@@ -111,6 +113,11 @@ export async function stream(path, options = {}, onEvent) {
 
 export function showStatus(el, message, isError = false) {
   if (!el) return;
+  // The studio's global status element is the toast stack (toasts.js).
+  if (el.id === 'global-status') {
+    toast(message, { error: isError });
+    return;
+  }
   el.textContent = message;
   el.classList.remove('hidden', 'contact-form__status--error');
   if (isError) el.classList.add('contact-form__status--error');
