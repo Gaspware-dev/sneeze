@@ -162,7 +162,16 @@ class PluginApi
             self::method('site.read', 'review', 'Review state of a page when review before publishing is on: required, approved, can_publish, and review (the latest request or decision with state, notes, requester and reviewer, and current: whether it was given on the draft as it is now). Same payload as GET /api/pages/{id}/review.', 'pageId: int', 'array', 'site.read'),
             self::method('site.read', 'editors', 'Other people with a page open in the studio right now: user_id, username, since, last_seen.', 'pageId: int', 'list', 'site.read'),
             self::method('site.write', 'addComment', 'Comment on a page as the signed-in user. blockId pins it to one block of the page; parentId replies to a comment. Runs comment.created.', 'pageId: int, body: string, blockId?: int|null, parentId?: int|null', 'array', 'site.write'),
-            self::method('site.read', 'user', 'The signed-in user (id, username, role), or null.', '', 'array|null', 'site.read'),
+            self::method('site.read', 'user', 'The signed-in user (id, username, role, display_name), or null.', '', 'array|null', 'site.read'),
+            self::method('site.read', 'users', 'Studio users with their public profile, ordered by username. Each is {id, username, role, display_name (the username when none is set), has_display_name, bio, avatar_media_id, links: [{label, url}], meta, created_at}. meta is {plugin id: {key: value}} for the values userField() inputs and setUserMeta() stored; a plugin normally reads its own. filter: ids (list of user ids) and role (admin or editor). No password, 2FA or session data is ever included. Use avatar_media_id with mediaItem() for the image.', 'filter?: {ids?: list<int>, role?: string}', 'list', 'site.read'),
+            self::method('site.read', 'userProfile', 'One user as users() gives it, or null.', 'id: int', 'array|null', 'site.read'),
+            self::method('site.read', 'userMeta', 'Values this plugin stored on one user, as {key: value}. Written by userField() inputs and setUserMeta().', 'userId: int', 'array', 'site.read'),
+            self::method('site.write', 'setUserMeta', 'Store one value on a user for this plugin (JSON up to 20 KB). Null removes it. Not limited to declared fields. Values are removed with the user and when the plugin is uninstalled.', 'userId: int, key: string, value: mixed', 'void', 'site.write'),
+            self::method('studio', 'userField', 'Add a field to the profile form every user sees in the studio ("Profile" in the header), for example a Mastodon address on an author. The value is saved with the profile and read with userMeta() or users()[..].meta. spec: key (lowercase, digits, underscore), label, type (text, textarea, number, checkbox, select, url), options for select, help. Call it from boot().', 'spec: {key: string, label: string, type?: string, options?: list, help?: string}', 'void', 'studio'),
+            self::method('site.write', 'permission', 'Declare a permission for a feature of this plugin, such as "cms.publish" (the name starts with the plugin id and a dot). roles are the roles that have it by default, "admin" always does. An admin can then grant or refuse it for one person with setUserPermission(). Sneeze does not check plugin permissions itself: ask can() where it matters, for example in a publish.before listener. Call it from boot().', 'key: string, roles?: list<string>, label?: string', 'void', 'site.write'),
+            self::method('site.read', 'can', 'Whether a user has a permission declared with permission(). userId defaults to the signed-in user; with nobody signed in the answer is false. Admins always may; a permission nobody declared is for admins only.', 'permission: string, userId?: int', 'bool', 'site.read'),
+            self::method('site.write', 'setUserPermission', 'Grant (true), refuse (false) or return to the role default (null) one of this plugin\'s permissions for a user. Only an admin, or code running with nobody signed in (a job), may call it.', 'userId: int, permission: string, allowed: bool|null', 'void', 'site.write'),
+            self::method('site.read', 'userPermissions', 'Every permission declared by any plugin and whether the user has it: {permission: bool}. For a settings screen.', 'userId: int', 'array', 'site.read'),
             self::method('site.read', 'preview', 'Preview HTML for a page. draft uses the same keys as POST /api/pages/{id}/preview, including blocks and template. Includes preview chrome and is not minified.', 'pageId: int, draft?: array|null', 'string', 'site.read'),
             self::method('site.write', 'createPage', 'Create a page. Same fields as POST /api/pages, plus kind (a page kind this plugin declared with pageKind(), such as "cms.post"), slug_locked, body_html (the page body as one rich text block, see setPageBody()), blocks and meta ({key: value} stored as this plugin\'s page meta). Returns the page with page_kind and slug_locked.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'updatePage', 'Update a page. Include blocks to replace the tree. Same fields as PUT /api/pages/{id}, plus kind, slug_locked, body_html and meta as in createPage(). Pass kind "page" to take a page out of this plugin\'s kind.', 'id: int, data: array', 'array', 'site.write'),
@@ -1445,7 +1454,89 @@ class PluginApi
     }
 
     /**
-     * @return array{id: int, username: string, role: string}|null
+     * @param array{ids?: list<int>, role?: string} $filter
+     * @return list<array<string, mixed>>
+     */
+    public function users(array $filter = []): array
+    {
+        $this->requireCapability('site.read');
+        return UserProfiles::all($filter);
+    }
+
+    /** @return array<string, mixed>|null */
+    public function userProfile(int $id): ?array
+    {
+        $this->requireCapability('site.read');
+        return UserProfiles::get($id);
+    }
+
+    /** @return array<string, mixed> */
+    public function userMeta(int $userId): array
+    {
+        $this->requireCapability('site.read');
+        return UserProfiles::meta($userId, $this->pluginId);
+    }
+
+    public function setUserMeta(int $userId, string $key, mixed $value): void
+    {
+        $this->requireCapability('site.write');
+        UserProfiles::setMeta($userId, $this->pluginId, $key, $value);
+    }
+
+    /**
+     * @param array{key: string, label: string, type?: string, options?: list<string|array{value: string, label?: string}>, help?: string} $spec
+     */
+    public function userField(array $spec): void
+    {
+        $this->requireCapability('studio');
+        UserProfiles::declare($this->pluginId, $spec);
+    }
+
+    /**
+     * @param list<string> $roles
+     */
+    public function permission(string $key, array $roles = ['admin'], string $label = ''): void
+    {
+        $this->requireCapability('site.write');
+        UserPermissions::declare($this->pluginId, $key, $roles, $label);
+    }
+
+    public function can(string $permission, ?int $userId = null): bool
+    {
+        $this->requireCapability('site.read');
+        if ($userId === null) {
+            $user = Auth::user();
+            if (!$user) {
+                return false;
+            }
+            $userId = (int) $user['id'];
+        }
+        return UserPermissions::can($userId, $permission);
+    }
+
+    public function setUserPermission(int $userId, string $permission, ?bool $allowed): void
+    {
+        $this->requireCapability('site.write');
+        $declared = UserPermissions::declared()[$permission] ?? null;
+        if ($declared === null || $declared['plugin_id'] !== $this->pluginId) {
+            throw new PluginException('Permission ' . $permission . ' is not declared by this plugin');
+        }
+        $actor = Auth::user();
+        if ($actor && ($actor['role'] ?? '') !== 'admin') {
+            throw new PluginException('Only an admin can change permissions');
+        }
+        UserPermissions::set($userId, $permission, $allowed);
+    }
+
+    /** @return array<string, bool> */
+    public function userPermissions(int $userId): array
+    {
+        $this->requireCapability('site.read');
+        return UserPermissions::forUser($userId);
+    }
+
+    /**
+     * @return array{id: int, username: string, role: string, display_name: string}|null
      */
     public function user(): ?array
     {
@@ -1458,6 +1549,7 @@ class PluginApi
             'id' => (int) $user['id'],
             'username' => (string) $user['username'],
             'role' => (string) $user['role'],
+            'display_name' => (string) (UserProfiles::get((int) $user['id'])['display_name'] ?? $user['username']),
         ];
     }
 

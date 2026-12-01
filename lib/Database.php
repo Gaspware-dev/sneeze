@@ -293,6 +293,8 @@ SQL);
         Collaboration::ensureTables($pdo);
         Notifications::ensureTable($pdo);
         PageMeta::ensureTable($pdo);
+        UserProfiles::ensureTables($pdo);
+        UserPermissions::ensureTable($pdo);
         PluginJobs::ensureTable($pdo);
         PluginUsage::ensureTable($pdo);
 

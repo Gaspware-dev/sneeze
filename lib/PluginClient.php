@@ -157,6 +157,16 @@ class PluginClient
                 'signature' => '(event: "page" | "selection" | "saved" | "publish" | "mode" | "device" | "route" | "focus", fn: (payload: any) => void): () => void',
             ],
             [
+                'name' => 'sneeze.studio.user',
+                'summary' => 'The signed-in person: {id, username, role, display_name}, or null.',
+                'signature' => '(): { id: number, username: string, role: "admin" | "editor", display_name: string } | null',
+            ],
+            [
+                'name' => 'sneeze.studio.can',
+                'summary' => 'Whether the signed-in person has a permission a plugin declared with permission() (admins always do). Use it to hide controls; the server check is PluginApi::can().',
+                'signature' => '(permission: string): boolean',
+            ],
+            [
                 'name' => 'sneeze.studio.setFocusMode',
                 'summary' => 'Hide the studio sidebar, top bar and plugin slots so a plugin editor fills the window. Esc or the floating Exit button leaves it. A slot with the class plugin-slot--focus stays visible. Listen with on("focus").',
                 'signature' => '(on: boolean): void',

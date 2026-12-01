@@ -137,6 +137,7 @@ $user = Auth::user();
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
+      <button type="button" class="btn btn--header btn--sm" id="btn-profile">Profile</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-security">Security</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-change-password">Change password</button>
       <button type="button" class="btn btn--header btn--sm" id="btn-logout">Logout</button>
@@ -1255,6 +1256,41 @@ $user = Auth::user();
           <input type="number" id="token-days" min="1" max="3650">
         </div>
         <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Create token</button></div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-profile">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Profile of <span id="profile-username"></span></h2>
+      <form id="profile-form">
+        <p class="muted">Shown on the site where it lists authors. Leave a field empty to keep it private.</p>
+        <div class="contact-form__field">
+          <label for="profile-display-name">Display name</label>
+          <input type="text" id="profile-display-name" maxlength="80" autocomplete="name">
+        </div>
+        <div class="contact-form__field">
+          <label>Picture</label>
+          <img id="profile-avatar-preview" class="hidden" alt="" width="64" height="64" style="border-radius:50%;object-fit:cover">
+          <div>
+            <button type="button" class="btn btn--ghost btn--sm" id="profile-avatar-pick">Choose from media</button>
+            <button type="button" class="btn btn--ghost btn--sm hidden" id="profile-avatar-clear">Remove</button>
+          </div>
+        </div>
+        <div class="contact-form__field">
+          <label for="profile-bio">Bio</label>
+          <textarea id="profile-bio" rows="4" maxlength="2000"></textarea>
+        </div>
+        <div class="contact-form__field">
+          <label for="profile-links">Links</label>
+          <textarea id="profile-links" rows="3" placeholder="Mastodon | https://example.social/@me"></textarea>
+          <p class="muted">One per line as "Label | https://address". Up to 10.</p>
+        </div>
+        <div id="profile-plugin-fields" class="hidden"></div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save profile</button>
+        </div>
       </form>
     </div>
   </dialog>

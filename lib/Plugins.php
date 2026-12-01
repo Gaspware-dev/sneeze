@@ -74,6 +74,8 @@ class Plugins
         self::$routes = [];
         PluginHooks::reset();
         PageMeta::reset();
+        UserProfiles::reset();
+        UserPermissions::reset();
         PluginJobs::reset();
         self::$licenseVerifiers = [];
         PageRepository::forgetPrefixes();
@@ -88,6 +90,8 @@ class Plugins
         self::$routes = [];
         PluginHooks::reset();
         PageMeta::reset();
+        UserProfiles::reset();
+        UserPermissions::reset();
         PluginJobs::reset();
         PageRepository::forgetPrefixes();
         PageKinds::reset();
@@ -334,6 +338,7 @@ class Plugins
                 'Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags. POST api/media/chunk (multipart: upload_id of 16 to 64 hex characters, index, total, size of the whole file, name, the piece as chunk, and the folder_id, tags, title and alt of a normal upload) sends a file that is larger than one request can carry. GET api/media/library limits give max_bytes (one request), type_max_bytes (total size per type, audio is the media_audio_max_mb setting), chunk_bytes and extension_types; sneeze.studio.uploadMedia switches to pieces by itself.',
                 'Pages workspace routes (signed-in user, writes need the CSRF header): GET /api/dashboard returns page counts, recently edited pages and pages waiting for review. POST /api/pages/bulk takes {action: "publish"|"archive"|"restore"|"move", ids: [int] (200 at most), folder?: string} and answers {done: [int], skipped: [{id, title, reason}]}. Page rows from GET /api/pages and PluginApi::pages() carry an additive folder string (a Studio-only label that never changes the URL); PUT /api/pages/{id} accepts folder.',
                 'Media and images (API 5): mediaByPath() finds the library item behind a stored path. rendition() writes a resized copy into the published media folder (uploads/renditions/), so it is an ordinary file on the site and keeps working without the studio; it is not a library item and is removed with the original. renderImage() returns PNG bytes for cards and covers, and the plugin stores them with importMediaBytes() or writeSiteFile(). setMediaReferences() lets a plugin say which files something it owns uses, so mediaUsage() lists it and deleteMedia() asks first. Audio may be larger than 10 MB (setting media_audio_max_mb, default 100).',
+                'People (API 5): users() lists studio users with a public profile (display name, bio, avatar, links; never a password or 2FA data). Everyone edits their own profile from Profile in the studio header, and userField() adds plugin fields to that form. Sneeze keeps two roles, admin and editor. A plugin declares its own permissions with permission("cms.publish", ["admin"]); an admin can grant or refuse one for a person (PUT /api/users/{id}/permissions {permission, allowed}, or setUserPermission()), admins always have every permission, and the plugin asks can() where it matters (a publish.before listener, a route). sneeze.studio.user() and sneeze.studio.can() give the studio script the same answers for hiding controls.',
                 'Secrets: a setting of type secret is stored encrypted (AES-256-GCM, key in data/deploy.key) and option() returns it as plain text. setSecret() and secret() store and read any other value the same way. Values saved before this change stay readable and are encrypted the next time they are saved.',
                 'Outbound HTTP: the http capability and PluginApi::http() reach only the hosts in plugin.json http_hosts, over https, never to private addresses and without following redirects. on_chunk streams a response body, so a route with stream: true can pass an AI service answer on to the studio.',
                 'Page fields: pageField() declares a custom page field. The value is page.meta[plugin id][key] in page(), pages() and the studio page, and {{page.meta.<plugin id>.<key>}} in templates. Only declared fields are saved from the studio, and setPageMeta() writes any key.',
@@ -752,6 +757,8 @@ class Plugins
         } catch (Throwable $e) {
             PluginHooks::forget($id);
             PageMeta::forget($id);
+            UserProfiles::forget($id);
+            UserPermissions::forget($id);
             PluginJobs::forget($id);
             unset(self::$licenseVerifiers[$id]);
             PageRepository::forgetPrefixes($id);
@@ -806,6 +813,8 @@ class Plugins
         self::forgetRoutes($id);
         Database::pdo()->prepare('DELETE FROM plugin_options WHERE plugin_id = ?')->execute([$id]);
         Database::pdo()->prepare('DELETE FROM media_refs WHERE plugin_id = ?')->execute([$id]);
+        Database::pdo()->prepare('DELETE FROM user_meta WHERE plugin_id = ?')->execute([$id]);
+        Database::pdo()->prepare("DELETE FROM user_permissions WHERE permission LIKE ? ESCAPE '\\'")->execute([str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $id) . '.%']);
         Database::pdo()->prepare('DELETE FROM plugins WHERE id = ?')->execute([$id]);
         return [
             'cleanup' => $cleanup,

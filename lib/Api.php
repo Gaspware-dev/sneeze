@@ -92,6 +92,9 @@ class Api
                 Response::json(['user' => null]);
             }
             $user['two_factor'] = Auth::twoFactorStatus((int) $user['id'])['enabled'];
+            $profile = UserProfiles::get((int) $user['id']);
+            $user['display_name'] = $profile['display_name'] ?? $user['username'];
+            $user['permissions'] = UserPermissions::forUser((int) $user['id']);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken(), 'config' => self::publicConfig()]);
         }
 
@@ -852,11 +855,67 @@ class Api
                 'SELECT id, username, role, created_at, (totp_enabled_at IS NOT NULL) AS two_factor FROM users ORDER BY username'
             );
             $users = $stmt->fetchAll();
+            $profiles = [];
+            foreach (UserProfiles::all() as $profile) {
+                $profiles[$profile['id']] = $profile;
+            }
             foreach ($users as &$u) {
                 $u['two_factor'] = (bool) $u['two_factor'];
+                $u['display_name'] = $profiles[(int) $u['id']]['display_name'] ?? $u['username'];
             }
             unset($u);
             Response::json(['users' => $users]);
+        }
+
+        if ($uri === '/api/auth/profile') {
+            if ($method === 'GET') {
+                Response::json(['profile' => UserProfiles::get((int) $user['id']), 'fields' => UserProfiles::declaredList()]);
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                try {
+                    $profile = UserProfiles::save((int) $user['id'], self::jsonBody());
+                } catch (PluginException $e) {
+                    Response::error($e->getMessage());
+                }
+                Auth::audit((int) $user['id'], 'save_profile', $user['username']);
+                Response::json(['profile' => $profile, 'fields' => UserProfiles::declaredList()]);
+            }
+        }
+
+        if (preg_match('#^/api/users/(\d+)/profile$#', $uri, $m) && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            try {
+                $profile = UserProfiles::save((int) $m[1], self::jsonBody());
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'save_profile', $profile['username'] ?? (string) $m[1]);
+            Response::json(['profile' => $profile]);
+        }
+
+        if (preg_match('#^/api/users/(\d+)/permissions$#', $uri, $m)) {
+            Auth::requireAdmin();
+            $target = (int) $m[1];
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                $body = self::jsonBody();
+                $allowed = array_key_exists('allowed', $body) && $body['allowed'] !== null ? (bool) $body['allowed'] : null;
+                try {
+                    UserPermissions::set($target, (string) ($body['permission'] ?? ''), $allowed);
+                } catch (PluginException $e) {
+                    Response::error($e->getMessage());
+                }
+                Auth::audit((int) $user['id'], 'set_permission', (string) ($body['permission'] ?? ''), ['user_id' => $target]);
+            }
+            if ($method === 'GET' || $method === 'PUT') {
+                Response::json([
+                    'declared' => array_values(UserPermissions::declared()),
+                    'overrides' => (object) UserPermissions::overrides($target),
+                    'effective' => (object) UserPermissions::forUser($target),
+                ]);
+            }
         }
 
         if ($uri === '/api/users' && $method === 'POST') {
