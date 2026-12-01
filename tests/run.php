@@ -4919,6 +4919,120 @@ expect('a reserved prefix does not block the folder slug itself', $folderPage['s
 PageRepository::delete((int) $folderPage['id']);
 PageRepository::delete((int) $rbPost['id']);
 
+// Site services (group F)
+$redirectsBefore = count(Redirects::all());
+$rNew = $tApi->createPage(['title' => 'Redirect target', 'slug' => 'posts/new-post', 'template_id' => (int) $home['template_id']]);
+$row = $tApi->redirect('/old-post', '/posts/new-post');
+expect('redirect is stored with the plugin as source', [$row['from_path'], $row['to_url'], $row['status'], $row['source']], ['/old-post', '/posts/new-post', 301, 'tissue2']);
+$staticOld = file_get_contents($siteRoot . '/old-post.html') ?: '';
+expectContains('redirect writes a static page', $staticOld, 'http-equiv="refresh" content="0; url=posts/new-post.html"');
+expectContains('static redirect carries the marker', $staticOld, Redirects::STATIC_MARKER);
+expectContains('static redirect is noindex', $staticOld, 'noindex');
+expectContains('redirect reaches the server rules', Redirects::htaccessBlock(), 'RedirectMatch 301 ^/old-post(?:\.html)?/?$ /posts/new-post');
+$tApi->redirect('/blog/deep/old', '/posts/new-post#top', 302);
+expectContains('nested static redirect is relative to its folder', file_get_contents($siteRoot . '/blog/deep/old.html') ?: '', 'url=../../posts/new-post.html#top');
+$tApi->redirect('/to-elsewhere', 'https://example.org/page');
+expectContains('static redirect to another site keeps the url', file_get_contents($siteRoot . '/to-elsewhere.html') ?: '', 'url=https://example.org/page');
+$tApi->redirect('/gone-for-good', '', 410);
+expect('a 410 has no static page', is_file($siteRoot . '/gone-for-good.html'), false);
+$tApi->redirect('/old-post', '/posts/other');
+expectContains('changing a plugin redirect rewrites the static page', file_get_contents($siteRoot . '/old-post.html') ?: '', 'url=posts/other.html');
+expect('own redirect is replaced, not duplicated', count($tApi->redirects('tissue2')), 4);
+expect('redirects() lists every source', count($tApi->redirects()), $redirectsBefore + 4);
+expect('redirects(source) filters', array_unique(array_column($tApi->redirects('tissue2'), 'source')), ['tissue2']);
+Redirects::upsert('/manual-one', '/x', 301, 'manual');
+Redirects::sync();
+expect('manual redirects get a static page too', is_file($siteRoot . '/manual-one.html'), true);
+try {
+    $tApi->redirect('/manual-one', '/y');
+    expect('plugin cannot take over another source', false, true);
+} catch (PluginException $e) {
+    expectContains('plugin cannot take over another source', $e->getMessage(), 'manual');
+}
+$manualId = Redirects::findByFrom('/manual-one')['id'];
+try {
+    $tApi->removeRedirect($manualId);
+    expect('plugin cannot remove another source', false, true);
+} catch (PluginException $e) {
+    expectContains('plugin cannot remove another source', $e->getMessage(), 'belongs to manual');
+}
+file_put_contents($siteRoot . '/handmade.html', '<p>mine</p>');
+$tApi->redirect('/handmade', '/x');
+expect('a file Sneeze did not write is never replaced', file_get_contents($siteRoot . '/handmade.html'), '<p>mine</p>');
+try {
+    $tApi->redirect('/posts/new-post', '/somewhere');
+    expect('redirect refuses a published page address', true, true);
+} catch (PluginException $e) {
+    expect('redirect refuses a published page address', true, true);
+}
+try {
+    $tApi->redirect('/../x', '/y');
+    expect('redirect validates the address', false, true);
+} catch (PluginException $e) {
+    expectContains('redirect validates the address', $e->getMessage(), '..');
+}
+try {
+    $tApi->redirect('/same', '/same');
+    expect('redirect refuses a loop', false, true);
+} catch (PluginException $e) {
+    expectContains('redirect refuses a loop', $e->getMessage(), 'same');
+}
+$ownRow = Redirects::findByFrom('/old-post');
+$tApi->removeRedirect((int) $ownRow['id']);
+expect('removeRedirect removes the row and the static page', [Redirects::findByFrom('/old-post'), is_file($siteRoot . '/old-post.html')], [null, false]);
+Redirects::delete($manualId);
+expect('deleting a redirect in the studio removes its static page', is_file($siteRoot . '/manual-one.html'), false);
+foreach ($tApi->redirects('tissue2') as $own) {
+    $tApi->removeRedirect($own['id']);
+}
+@unlink($siteRoot . '/handmade.html');
+$tApi->removeRedirect(999999);
+expect('removeRedirect ignores an unknown id', true, true);
+expect('no static redirect pages are left behind', array_filter(['blog/deep/old.html', 'to-elsewhere.html'], static fn (string $f): bool => is_file($siteRoot . '/' . $f)), []);
+PageRepository::delete((int) $rNew['id']);
+
+$rawLanguages = Config::get('languages', []);
+Config::set('languages', Languages::normalize(['items' => []]));
+expect('languages() on a single-language site', $tApi->languages(), ['enabled' => false, 'default' => '', 'items' => []]);
+Config::set('languages', Languages::normalize(['default' => 'en', 'items' => [['code' => 'en', 'label' => 'English'], ['code' => 'nb', 'label' => 'Norsk']]]));
+expect('languages() lists the site languages', $tApi->languages(), ['enabled' => true, 'default' => 'en', 'items' => [['code' => 'en', 'label' => 'English'], ['code' => 'nb', 'label' => 'Norsk']]]);
+expect('langPath leaves the default language alone', $tApi->langPath('posts/hello', 'en'), 'posts/hello');
+expect('langPath prefixes other languages', $tApi->langPath('posts/hello', 'nb'), 'nb/posts/hello');
+try {
+    $tApi->langPath('posts/hello', 'xx');
+    expect('langPath validates the language', false, true);
+} catch (PluginException $e) {
+    expectContains('langPath validates the language', $e->getMessage(), 'Unknown language');
+}
+Config::set('languages', $rawLanguages);
+
+$linkIssues = $tApi->checkLinks('<p><a href="/no-such-page.html">gone</a> <a href="https://example.org/">out</a></p>', 'posts/x');
+expect('checkLinks finds a missing page', array_column($linkIssues, 'type'), [LinkChecker::MISSING_PAGE]);
+expect('checkLinks has nothing to say about clean html', $tApi->checkLinks('<p>plain</p>', 'posts/x'), []);
+$a11y = $tApi->checkAccessibility('<h1>T</h1><img src="a.jpg"><a href="/x"></a>');
+expect('checkAccessibility finds missing alt and empty links', array_column($a11y, 'type'), [AccessibilityChecker::MISSING_ALT, AccessibilityChecker::EMPTY_LINK]);
+
+$sitemap = (new Compiler())->compileSitemap([
+    ['loc' => 'https://example.com/a.html', 'lastmod' => '2026-12-01', 'priority' => 0.8, 'changefreq' => 'weekly',
+        'alternates' => [['lang' => 'nb', 'href' => 'https://example.com/nb/a.html'], ['hreflang' => 'en', 'href' => 'https://example.com/a.html']]],
+    ['loc' => 'https://example.com/b.html', 'lastmod' => '2026-12-01', 'priority' => 7, 'changefreq' => 'sometimes'],
+    ['loc' => 'https://example.com/c.html', 'lastmod' => '2026-12-01', 'priority' => '1'],
+]);
+expectContains('sitemap entry has changefreq then priority', $sitemap, '<lastmod>2026-12-01</lastmod><changefreq>weekly</changefreq><priority>0.8</priority><xhtml:link');
+expectContains('sitemap alternates accept lang', $sitemap, 'hreflang="nb" href="https://example.com/nb/a.html"');
+expectContains('sitemap alternates accept hreflang', $sitemap, 'hreflang="en"');
+expect('sitemap drops an out of range priority and an unknown changefreq', str_contains($sitemap, '<priority>7') || str_contains($sitemap, 'sometimes'), false);
+expectContains('sitemap takes a numeric string priority', $sitemap, '<priority>1.0</priority>');
+expect('sitemap is well-formed', simplexml_load_string($sitemap) !== false, true);
+PluginHooks::listen(PluginHooks::SITEMAP_URLS, static function (array $entries): array {
+    $entries[] = ['loc' => 'https://example.com/plugin-entry.html', 'lastmod' => '2026-12-02', 'priority' => 0.3, 'changefreq' => 'monthly'];
+    return $entries;
+}, 10, 'sitemap-f', 'filter');
+$tApi->refreshSiteFiles();
+expectContains('sitemap.urls priority and changefreq reach sitemap.xml', file_get_contents($siteRoot . '/sitemap.xml') ?: '', '<changefreq>monthly</changefreq><priority>0.3</priority>');
+PluginHooks::forget('sitemap-f');
+$tApi->refreshSiteFiles();
+
 // Background jobs
 $jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);
 $jobLog = [];
