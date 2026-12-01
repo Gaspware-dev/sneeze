@@ -12,6 +12,13 @@ The switch in the top bar changes how much the Studio shows. The layout is the s
 
 Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
 
+## Dashboard, Pages list and first-run tour
+
+- **Dashboard** (`/dashboard`): page counts, **Recently edited** (latest eight pages), and **Waiting for review** (all pending reviews for admins, your own requests for editors). With review turned off the second card lists unpublished drafts. Data comes from `GET /api/dashboard`.
+- **Pages** (`/all-pages`): every page in one list. Search matches title, address and folder; the filter shows Active, Published, Drafts, Archived or All. Select pages for **Publish**, **Archive**, **Restore** or **Move to folder**. Pages that cannot take the action (home page, archived, needs approval) are skipped and named in the notice. `POST /api/pages/bulk` takes `{ "action": "publish|archive|restore|move", "ids": [...], "folder": "..." }` (200 ids at most) and answers `{ done, skipped }`.
+- **Folders** are a Studio-only label in `pages.folder` (one level, 60 characters). They never change a page's URL. Page rows from `GET /api/pages` and the plugin `pages()` call carry an additive `folder` string; `PUT /api/pages/{id}` accepts `folder`.
+- **First-run tour:** a short, dismissible walkthrough shows once per person per browser. **Take the tour** on the dashboard starts it again.
+
 ## Global sections
 
 A global section is a block (with anything inside it) that you edit once and show on many pages.

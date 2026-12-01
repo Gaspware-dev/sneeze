@@ -311,6 +311,15 @@ class Api
             Response::json(['page' => $page]);
         }
 
+        if ($uri === '/api/pages/bulk' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Response::json(self::bulkPages(self::jsonBody(), $user));
+        }
+
+        if ($uri === '/api/dashboard' && $method === 'GET') {
+            Response::json(self::dashboard($user));
+        }
+
         if (preg_match('#^/api/pages/(\d+)/archive$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $id = (int) $m[1];
@@ -1671,6 +1680,131 @@ class Api
             ];
         }
         return $out === [] ? [] : ['changes' => $out];
+    }
+
+    /**
+     * Bulk page actions for the Pages list: publish, archive, restore, move (folder).
+     * Pages that cannot take the action are reported in "skipped" instead of failing the batch.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, mixed> $user
+     * @return array<string, mixed>
+     */
+    private static function bulkPages(array $body, array $user): array
+    {
+        $action = (string) ($body['action'] ?? '');
+        $ids = array_values(array_unique(array_map('intval', is_array($body['ids'] ?? null) ? $body['ids'] : [])));
+        if (!in_array($action, ['publish', 'archive', 'restore', 'move'], true) || $ids === []) {
+            Response::error('Choose pages and an action');
+        }
+        if (count($ids) > 200) {
+            Response::error('Select 200 pages or fewer at a time');
+        }
+        $userId = (int) $user['id'];
+        if ($action === 'move') {
+            $folder = PageRepository::normalizeFolder($body['folder'] ?? '');
+            $n = PageRepository::setFolder($ids, $folder);
+            Auth::audit($userId, 'move_pages', $folder === '' ? '(no folder)' : $folder, ['count' => $n]);
+            return ['done' => $ids, 'skipped' => [], 'folder' => $folder];
+        }
+        $done = [];
+        $skipped = [];
+        $toPublish = [];
+        $publisher = new Publisher();
+        foreach ($ids as $id) {
+            try {
+                $page = PageRepository::get($id, false);
+            } catch (Throwable) {
+                continue;
+            }
+            $archived = ($page['archived_at'] ?? null) !== null;
+            $reason = null;
+            if ($page['kind'] !== 'page') {
+                $reason = 'Not a page';
+            } elseif ($action === 'publish') {
+                if ($archived) {
+                    $reason = 'Archived. Restore it first';
+                } else {
+                    try {
+                        Collaboration::assertCanPublish($id, $userId);
+                        $toPublish[] = $id;
+                    } catch (InvalidArgumentException $e) {
+                        $reason = $e->getMessage();
+                    }
+                }
+            } elseif ($action === 'archive') {
+                if ($page['slug'] === 'index') {
+                    $reason = 'The home page cannot be archived';
+                } elseif ($archived) {
+                    $reason = 'Already archived';
+                } else {
+                    $archivedPage = PageRepository::archive($id);
+                    $publisher->unpublishPage($archivedPage);
+                    Auth::audit($userId, 'archive_page', $page['slug']);
+                    $done[] = $id;
+                }
+            } elseif (!$archived) {
+                $reason = 'Not archived';
+            } else {
+                PageRepository::restore($id);
+                Auth::audit($userId, 'restore_page', $page['slug']);
+                $done[] = $id;
+            }
+            if ($reason !== null) {
+                $skipped[] = ['id' => $id, 'title' => (string) $page['title'], 'reason' => $reason];
+            }
+        }
+        if ($toPublish !== []) {
+            $publisher->publishPages($toPublish, $userId);
+            array_push($done, ...$toPublish);
+        }
+        return ['done' => $done, 'skipped' => $skipped];
+    }
+
+    /**
+     * Data for the Studio dashboard: counts, the latest edits, and pages waiting for review
+     * (all of them for admins, your own requests for editors).
+     *
+     * @param array<string, mixed> $user
+     * @return array<string, mixed>
+     */
+    private static function dashboard(array $user): array
+    {
+        $pages = PageRepository::all();
+        $counts = ['pages' => 0, 'published' => 0, 'drafts' => 0, 'archived' => 0];
+        foreach ($pages as $page) {
+            if ($page['archived_at'] !== null) {
+                $counts['archived']++;
+                continue;
+            }
+            $counts['pages']++;
+            $counts[$page['status'] === 'published' ? 'published' : 'drafts']++;
+        }
+        $reviews = [];
+        if (Collaboration::reviewRequired()) {
+            foreach (Collaboration::pendingReviews() as $review) {
+                if (($user['role'] ?? '') === 'admin' || (int) $review['requested_by'] === (int) $user['id']) {
+                    $reviews[] = $review;
+                }
+            }
+        }
+        $recent = array_map(static fn (array $p): array => [
+            'id' => $p['id'],
+            'title' => $p['title'],
+            'slug' => $p['slug'],
+            'status' => $p['status'],
+            'folder' => $p['folder'],
+            'updated_at' => $p['updated_at'],
+            'published_at' => $p['published_at'],
+        ], PageRepository::recent(8));
+        $drafts = array_values(array_filter($recent, static fn (array $p): bool => $p['status'] !== 'published'));
+        return [
+            'counts' => $counts,
+            'recent' => $recent,
+            'reviews' => $reviews,
+            'review_mode' => Collaboration::reviewRequired(),
+            'drafts' => $drafts,
+        ];
     }
 
     private static function jsonBody(): array

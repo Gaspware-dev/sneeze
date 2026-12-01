@@ -21,6 +21,10 @@ import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
 import { loadSiteFiles } from './site-files.js';
 import { createMediaManager } from './media.js';
+import { createPagesList } from './pages-list.js';
+import { createDashboard } from './dashboard.js';
+import { createTour } from './tour.js';
+import { emptyState } from './empty.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
@@ -61,6 +65,39 @@ const state = {
 
 const toast = document.getElementById('global-status');
 const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
+
+const pagesList = createPagesList({
+  getPages: () => state.pages,
+  label: (page) => pageLabel(page),
+  toast,
+  newPage: () => document.getElementById('modal-new-page').showModal(),
+  openPage: async (id) => {
+    try {
+      await openPage(id);
+      switchWorkspace('studio');
+    } catch (e) {
+      showStatus(toast, e.message, true);
+    }
+  },
+  onChanged: (ids) => refreshAfterBulk(ids),
+});
+
+const dashboard = createDashboard({
+  getUser: () => state.user,
+  newPage: () => document.getElementById('modal-new-page').showModal(),
+  goTo: (name) => switchWorkspace(name),
+  startTour: () => tour.start(),
+  openPage: async (id) => {
+    try {
+      await openPage(id);
+      switchWorkspace('studio');
+    } catch (e) {
+      showStatus(toast, e.message, true);
+    }
+  },
+});
+
+const tour = createTour({ getUserId: () => state.user?.id });
 
 function isAdmin() {
   return state.user?.role === 'admin';
@@ -180,6 +217,8 @@ async function init() {
     bindLibrary();
     bindDesign();
     media.bind();
+    pagesList.bind();
+    dashboard.bind();
     bindUsers();
     bindSettings();
     bindPlugins();
@@ -204,6 +243,7 @@ async function init() {
     } else if (state.pages[0]) {
       await openPage((state.pages.find((p) => !p.archived_at) || state.pages[0]).id);
     }
+    tour.maybeStart();
   } catch (e) {
     window.location.href = apiUrl('login');
   }
@@ -386,7 +426,7 @@ async function applyRoute(target, push) {
   let workspace = target?.workspace || 'studio';
   const nav = document.querySelector(`#workspace-nav [data-workspace="${cssAttr(workspace)}"]`);
   if (!nav || nav.closest('.hidden')) workspace = 'studio';
-  if (workspace === 'studio') {
+  if (workspace === 'studio' || !state.page) {
     const page = state.pages.find((p) => p.slug === target?.slug)
       || state.pages.find((p) => !p.archived_at)
       || state.pages[0];
@@ -417,6 +457,8 @@ function switchWorkspace(name, sub = null, { push = true } = {}) {
   route.replace = false;
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
+  if (name === 'dashboard') dashboard.load();
+  if (name === 'all-pages') pagesList.render();
   if (name === 'media') media.load();
   if (name === 'forms') loadForms();
   if (name === 'users') loadUsers();
@@ -1006,6 +1048,19 @@ async function loadPages() {
   if (state.page) {
     select.value = String(state.page.id);
   }
+  pagesList.render();
+}
+
+/** After a bulk publish/archive/move: reload the list and sync the open page's status. */
+async function refreshAfterBulk(ids) {
+  await loadPages();
+  if (!state.page || !ids.includes(state.page.id)) return;
+  const row = state.pages.find((p) => p.id === state.page.id);
+  if (!row) return;
+  Object.assign(state.page, {
+    status: row.status, archived_at: row.archived_at, published_at: row.published_at, folder: row.folder,
+  });
+  syncPageActions();
 }
 
 async function openNextActive(excludeId) {
@@ -1289,6 +1344,13 @@ function renderOutline() {
   const selected = findBlock(state.selectedId);
   label.textContent = selected ? selected.block_type?.name || '' : '';
   (state.page?.blocks || []).forEach((node) => root.appendChild(outlineItem(node)));
+  if (state.page && !(state.page.blocks || []).length) {
+    root.appendChild(emptyState({
+      title: 'This page is empty',
+      text: 'Add a section to start building it.',
+      actions: [{ label: 'Browse sections', primary: true, onClick: () => showDrawer('sections') }],
+    }));
+  }
 }
 
 function outlineItem(node, parentId = null, slotName = 'content') {
