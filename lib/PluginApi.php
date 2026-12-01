@@ -203,6 +203,13 @@ class PluginApi
             self::method('site.read', 'pageMeta', 'Values this plugin stored on one page, as {key: value}. Written by pageField() inputs in the studio and by setPageMeta().', 'pageId: int', 'array', 'site.read'),
             self::method('site.write', 'setPageMeta', 'Store one value on a page for this plugin. Null deletes it. Does not touch the page draft or fire page.saved.', 'pageId: int, key: string, value: mixed', 'void', 'site.write'),
             self::method('studio', 'pageSettingsPanel', 'Mount HTML in the page settings, below SEO & social, in #page-plugin-slots. Listen with sneeze.studio.on("page") to fill it for the open page. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('site.write', 'redirect', 'Redirect an old address. from is a site address such as "/blog/old-post" (a full URL on this site or ".html" is accepted), to is a site path or an http(s) URL, status is 301 (default), 302, 307, 308 or 410 (no to). The row is stored with this plugin as its source, written into the server rules (.htaccess and the nginx, Caddy and Traefik translations) and also saved as a small static HTML redirect page at the old address, so the redirect still works when only the static files are deployed. Replaces this plugin\'s own redirect from the same address; throws when another source owns it or a published page lives there. Returns the row.', 'from: string, to: string, status?: int', 'array', 'site.write'),
+            self::method('site.read', 'redirects', 'Redirect rows, ordered by address, as {id, from_path, to_url, status, source, page_id, created_at}. Pass a source such as this plugin\'s id to list only its rows.', 'source?: string', 'list', 'site.read'),
+            self::method('site.write', 'removeRedirect', 'Remove one of this plugin\'s redirects, and its static redirect page. Redirects from other sources cannot be removed.', 'id: int', 'void', 'site.write'),
+            self::method('site.read', 'languages', 'The site languages: {enabled, default, items: [{code, label}]}. items is empty and enabled false on a single-language site.', '', 'array', 'site.read'),
+            self::method('site.read', 'langPath', 'The page address (slug) a page has in a language: unchanged for the default language, "nb/posts/hello" for Norwegian. The page URL is pagePath() of the result.', 'slug: string, lang: string', 'string', 'site.read'),
+            self::method('site.read', 'checkLinks', 'Check the links, images and media in an HTML fragment the way the studio\'s link check does: missing or archived pages, missing media and files. slug is the address of the page the fragment belongs to, for relative links. Returns a list of issues {type, url, tag, message}. Reads only; external addresses are not fetched.', 'html: string, slug: string', 'list', 'site.read'),
+            self::method('site.read', 'checkAccessibility', 'Check an HTML fragment or document with the studio\'s accessibility checks (missing alt text, heading order, link names, contrast and more). The missing-language check applies only to a full document. Returns a list of issues {type, target, message}.', 'html: string', 'list', 'site.read'),
             self::method('site.write', 'pageKind', 'Own a kind of page, such as posts. Pages of the kind are ordinary Sneeze pages (published, in the sitemap and search, with history, comments, languages and redirects) that the studio hides from the Pages list, page tree, bulk actions, GET /api/pages and the menu picker. spec: id (the kind is stored as "<plugin id>.<id>"), label, plural, prefix (reserves the address folder like reserveSlugPrefix(); the studio cannot move a page of the kind out of it), editor ({simple, pro}: "canvas" or "workspace:<workspace id>[#fragment]", where {id} in the fragment is the page id; Simple opens the plugin\'s writing editor, Pro the studio canvas), listed ({pages, tree, dashboard, link_picker, nav_picker} booleans; defaults pages false, tree false, dashboard true, link_picker true, nav_picker false), body ({simple_block, simple_field}: the one block Simple mode edits, default "richtext" and "body") and template_id (default template for new pages of the kind). Only this plugin can set a page\'s kind, from createPage() and updatePage(). Hooks carry page_kind. Call it from boot().', 'spec: {id: string, label: string, plural?: string, prefix?: string, editor?: {simple?: string, pro?: string}, listed?: array, body?: {simple_block?: string, simple_field?: string}, template_id?: int}', 'array', 'site.write'),
             self::method('site.read', 'pageBody', 'The HTML of the main rich text block of a page (the one Simple mode edits), or an empty string.', 'pageId: int', 'string', 'site.read'),
             self::method('site.write', 'setPageBody', 'Set the HTML of the main rich text block of a page. The block is created at the top of the tree when there is none; other blocks are left alone. The HTML is cleaned like any rich text field. Returns the page.', 'pageId: int, html: string', 'array', 'site.write'),
@@ -632,6 +639,90 @@ class PluginApi
     {
         $this->requireCapability('studio');
         $this->pageSettingsPanels[] = $this->contribution($spec);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function redirect(string $from, string $to, int $status = 301): array
+    {
+        $this->requireCapability('site.write');
+        try {
+            $existing = Redirects::findByFrom(Redirects::normalizeFrom($from));
+            if ($existing !== null && $existing['source'] !== $this->pluginId) {
+                throw new PluginException('There is already a redirect from ' . $existing['from_path'] . ' (source: ' . $existing['source'] . ')');
+            }
+            $row = Redirects::upsert($from, $to, $status, $this->pluginId)['row'];
+        } catch (InvalidArgumentException $e) {
+            throw new PluginException($e->getMessage());
+        }
+        Redirects::sync();
+        return $row;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function redirects(?string $source = null): array
+    {
+        $this->requireCapability('site.read');
+        $rows = Redirects::all();
+        return $source === null ? $rows : array_values(array_filter($rows, static fn (array $r): bool => $r['source'] === $source));
+    }
+
+    public function removeRedirect(int $id): void
+    {
+        $this->requireCapability('site.write');
+        $row = Redirects::find($id);
+        if ($row === null) {
+            return;
+        }
+        if ($row['source'] !== $this->pluginId) {
+            throw new PluginException('Redirect ' . $id . ' belongs to ' . $row['source'] . ', not to this plugin');
+        }
+        Redirects::delete($id);
+        Redirects::sync();
+    }
+
+    /** @return array{enabled: bool, default: string, items: list<array{code: string, label: string}>} */
+    public function languages(): array
+    {
+        $this->requireCapability('site.read');
+        $enabled = Languages::enabled();
+        $items = [];
+        if ($enabled) {
+            foreach (Languages::codes() as $code) {
+                $items[] = ['code' => $code, 'label' => Languages::label($code)];
+            }
+        }
+        return ['enabled' => $enabled, 'default' => Languages::defaultCode(), 'items' => $items];
+    }
+
+    public function langPath(string $slug, string $lang): string
+    {
+        $this->requireCapability('site.read');
+        $lang = Languages::cleanCode($lang);
+        if ($lang === '' || !Languages::enabled() || !in_array($lang, Languages::codes(), true)) {
+            throw new PluginException('Unknown language');
+        }
+        return Languages::slugFor($slug, $lang);
+    }
+
+    /** @return list<array<string, string>> */
+    public function checkLinks(string $html, string $slug): array
+    {
+        $this->requireCapability('site.read');
+        return (new LinkChecker())->checkHtml($html, $slug);
+    }
+
+    /** @return list<array<string, string>> */
+    public function checkAccessibility(string $html): array
+    {
+        $this->requireCapability('site.read');
+        $issues = (new AccessibilityChecker())->checkHtml($html);
+        if (stripos($html, '<html') === false) {
+            // A fragment has no <html> element to carry a language.
+            $issues = array_values(array_filter($issues, static fn (array $i): bool => $i['type'] !== AccessibilityChecker::MISSING_LANG));
+        }
+        return $issues;
     }
 
     /**

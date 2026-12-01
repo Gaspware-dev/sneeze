@@ -581,14 +581,25 @@ class Compiler
             $last = htmlspecialchars($last, ENT_QUOTES, 'UTF-8');
             $links = '';
             foreach (is_array($entry['alternates'] ?? null) ? $entry['alternates'] : [] as $alt) {
-                if (!is_array($alt) || !is_string($alt['hreflang'] ?? null) || !is_string($alt['href'] ?? null)) {
+                // Plugins may write {lang, href}; core entries use {hreflang, href}.
+                $hreflang = is_array($alt) ? ($alt['hreflang'] ?? $alt['lang'] ?? null) : null;
+                if (!is_array($alt) || !is_string($hreflang) || $hreflang === '' || !is_string($alt['href'] ?? null)) {
                     continue;
                 }
-                $links .= '<xhtml:link rel="alternate" hreflang="' . htmlspecialchars($alt['hreflang'], ENT_QUOTES, 'UTF-8')
+                $links .= '<xhtml:link rel="alternate" hreflang="' . htmlspecialchars($hreflang, ENT_QUOTES, 'UTF-8')
                     . '" href="' . htmlspecialchars($alt['href'], ENT_QUOTES, 'UTF-8') . '"/>';
                 $hasAlternates = true;
             }
-            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$links}</url>\n";
+            $extra = '';
+            $changefreq = $entry['changefreq'] ?? null;
+            if (is_string($changefreq) && in_array($changefreq, ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'], true)) {
+                $extra .= "<changefreq>{$changefreq}</changefreq>";
+            }
+            $priority = $entry['priority'] ?? null;
+            if ((is_int($priority) || is_float($priority) || (is_string($priority) && is_numeric($priority))) && $priority >= 0 && $priority <= 1) {
+                $extra .= '<priority>' . number_format((float) $priority, 1, '.', '') . '</priority>';
+            }
+            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$extra}{$links}</url>\n";
         }
         $xhtml = !empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

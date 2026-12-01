@@ -192,8 +192,8 @@ class PluginHooks
             [
                 'name' => self::SITEMAP_URLS,
                 'kind' => 'filter',
-                'summary' => 'URL entries for sitemap.xml before they are escaped and written. The default value is one entry per page that is not archived. Return the list to keep, append, or replace. Fired from Publisher::writeSitemap.',
-                'arguments' => 'value: list<{loc: string, lastmod: string}>; context: {scope: "page"|"all"|"unpublish"}',
+                'summary' => 'URL entries for sitemap.xml before they are escaped and written. The default value is one entry per page that is not archived. Return the list to keep, append, or replace. An entry may also carry priority (0 to 1), changefreq (always, hourly, daily, weekly, monthly, yearly or never) and alternates ([{lang, href}], hreflang links to translations). Fired from Publisher::writeSitemap.',
+                'arguments' => 'value: list<{loc: string, lastmod: string, priority?: float, changefreq?: string, alternates?: list<{lang: string, href: string}>}>; context: {scope: "page"|"all"|"unpublish"}',
             ],
             [
                 'name' => self::MEDIA_SAVED,

@@ -18,6 +18,8 @@ class Redirects
     public const STATUSES = [301, 302, 307, 308, 410];
     public const MAX_IMPORT_ROWS = 5000;
     public const MAX_IMPORT_BYTES = 1048576;
+    /** Written into the static redirect pages, so Sneeze only ever touches files it made itself. */
+    public const STATIC_MARKER = '<!-- sneeze-redirect -->';
 
     public static function ensureTable(PDO $pdo): void
     {
@@ -44,6 +46,17 @@ SQL);
             $row['page_id'] = $row['page_id'] === null ? null : (int) $row['page_id'];
             return $row;
         }, $rows);
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function findByFrom(string $from): ?array
+    {
+        foreach (self::all() as $row) {
+            if ($row['from_path'] === $from) {
+                return $row;
+            }
+        }
+        return null;
     }
 
     /** @return array<string, mixed>|null */
@@ -213,14 +226,95 @@ SQL);
         if (self::pageLivesAt($from)) {
             throw new InvalidArgumentException('A published page lives at ' . $from . '. Rename or unpublish the page first.');
         }
+        $before = self::find($id);
         $pdo->prepare("UPDATE redirects SET from_path = ?, to_url = ?, status = ?, source = 'manual' WHERE id = ?")
             ->execute([$from, $to, $code, $id]);
+        if ($before !== null && $before['from_path'] !== $from) {
+            self::removeStatic((string) $before['from_path']);
+        }
         return self::find($id) ?? [];
     }
 
     public static function delete(int $id): void
     {
+        $row = self::find($id);
         Database::pdo()->prepare('DELETE FROM redirects WHERE id = ?')->execute([$id]);
+        if ($row !== null) {
+            self::removeStatic((string) $row['from_path']);
+        }
+    }
+
+    // ---- Static fallback -------------------------------------------------------------------
+
+    /**
+     * Redirects also leave a small HTML page at the old address, so they keep working when only the static
+     * files are deployed (no .htaccess, no server rules). A page Sneeze did not write is never replaced.
+     */
+    public static function staticPath(string $from): string
+    {
+        return Compiler::outputPath(ltrim($from, '/'));
+    }
+
+    /** @param array<string, mixed> $row */
+    public static function staticHtml(array $row): string
+    {
+        $to = (string) $row['to_url'];
+        if (preg_match('#^https?://#i', $to) === 1) {
+            $href = $to;
+        } else {
+            [$path, $fragment] = array_pad(explode('#', $to, 2), 2, '');
+            $path = trim($path, '/');
+            $target = $path === '' ? 'index.html' : (str_contains(basename($path), '.') ? $path : $path . '.html');
+            $href = Publisher::relativeUrlTo(self::staticPath((string) $row['from_path']), $target) . ($fragment !== '' ? '#' . $fragment : '');
+        }
+        $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        $canonical = preg_match('#^https?://#i', $to) === 1 ? $to : SiteFiles::absolute(Compiler::absoluteUrl($to));
+        return "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" . self::STATIC_MARKER . "\n"
+            . "<title>Moved</title>\n<meta name=\"robots\" content=\"noindex\">\n"
+            . '<link rel="canonical" href="' . $e($canonical) . "\">\n"
+            . '<meta http-equiv="refresh" content="0; url=' . $e($href) . "\">\n"
+            . "</head>\n<body>\n<p>This page has moved to <a href=\"" . $e($href) . '">' . $e($href) . "</a>.</p>\n</body>\n</html>\n";
+    }
+
+    /** Write the static redirect page of every 3xx row. Never throws; a 410 has no static equivalent. */
+    public static function syncStatic(): void
+    {
+        $root = Config::siteRoot();
+        if ($root === '' || !is_dir($root) || !is_writable($root)) {
+            return;
+        }
+        $publisher = new Publisher();
+        foreach (self::all() as $row) {
+            // Renames keep or drop their small redirect page as the publisher was told; they are not written here.
+            if ($row['status'] === 410 || (string) $row['to_url'] === '' || $row['source'] === 'rename') {
+                continue;
+            }
+            $path = self::staticPath((string) $row['from_path']);
+            try {
+                $existing = $publisher->siteFile($path);
+                if ($existing !== null && is_file($existing) && !str_contains((string) file_get_contents($existing), self::STATIC_MARKER)) {
+                    continue;
+                }
+                $publisher->writeSiteFile($path, self::staticHtml($row));
+            } catch (Throwable) {
+                // The redirect still works through the server rules.
+            }
+        }
+    }
+
+    /** Remove the static redirect page of an address, when Sneeze wrote it. */
+    public static function removeStatic(string $from): void
+    {
+        try {
+            $publisher = new Publisher();
+            $path = self::staticPath($from);
+            $existing = $publisher->siteFile($path);
+            if ($existing !== null && is_file($existing) && str_contains((string) file_get_contents($existing), self::STATIC_MARKER)) {
+                $publisher->removeSiteFile($path);
+            }
+        } catch (Throwable) {
+            // A stray file is harmless.
+        }
     }
 
     /** A published page's live file would be shadowed by a redirect from its own address. */
@@ -399,6 +493,7 @@ SQL);
      */
     public static function sync(): array
     {
+        self::syncStatic();
         $block = self::htaccessBlock();
         $path = ServerConfig::htaccessPath();
         $current = is_file($path) ? (string) file_get_contents($path) : '';
