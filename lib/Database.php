@@ -728,6 +728,17 @@ CREATE TABLE IF NOT EXISTS media_tags (
 )
 SQL);
         $pdo->exec('CREATE INDEX IF NOT EXISTS media_tags_tag ON media_tags(tag)');
+        // Things a plugin keeps outside pages (a podcast episode, say) that use a file, so usage and deletes see them.
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS media_refs (
+    ref TEXT NOT NULL,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    plugin_id TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ref, media_id)
+)
+SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS media_refs_media ON media_refs(media_id)');
 
         $cols = [];
         foreach ($pdo->query('PRAGMA table_info(media)')->fetchAll() as $col) {

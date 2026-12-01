@@ -447,7 +447,7 @@ class ImageOptimizer
      * GD holds a decoded truecolor image at ~4-5 bytes per pixel, and resizing needs a second
      * buffer. Skip images that would blow the memory limit rather than fatal mid-publish.
      */
-    private static function fitsInMemory(int $w, int $h): bool
+    public static function fitsInMemory(int $w, int $h): bool
     {
         $limit = self::bytes((string) ini_get('memory_limit'));
         if ($limit < 1) {

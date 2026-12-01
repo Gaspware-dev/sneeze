@@ -272,10 +272,38 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     const limits = library.limits;
     if (!limits) return null;
     const ext = (file.name.split('.').pop() || '').toLowerCase();
-    if (file.size > limits.max_bytes) return `Too large (max ${formatBytes(limits.max_bytes)})`;
     if (file.size === 0) return 'The file is empty';
     if (!limits.extensions.includes(ext)) return 'File type not allowed';
+    const allowed = limits.type_max_bytes?.[limits.extension_types?.[ext]] ?? limits.max_bytes;
+    if (file.size > Math.max(allowed, limits.max_bytes)) return `Too large (max ${formatBytes(Math.max(allowed, limits.max_bytes))})`;
     return null;
+  }
+
+  /**
+   * Send a file the server cannot take in one request in pieces of limits.chunk_bytes. The pieces go one
+   * after the other; the answer to the last one is the stored item. Progress counts bytes across all pieces.
+   */
+  async function uploadChunked(file, fields, { onProgress, signal } = {}) {
+    const size = library.limits.chunk_bytes;
+    const total = Math.ceil(file.size / size);
+    const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    let data = null;
+    for (let index = 0; index < total; index += 1) {
+      const body = new FormData();
+      body.append('upload_id', uploadId);
+      body.append('index', String(index));
+      body.append('total', String(total));
+      body.append('size', String(file.size));
+      body.append('name', file.name);
+      for (const [key, value] of Object.entries(fields)) body.append(key, value);
+      body.append('chunk', file.slice(index * size, (index + 1) * size), `${index}.part`);
+      data = await upload('api/media/chunk', body, {
+        signal,
+        onProgress: (part) => onProgress?.(Math.min(0.99, (index + part) / total)),
+      });
+    }
+    onProgress?.(1);
+    return data;
   }
 
   /**
@@ -307,13 +335,20 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
           job.fail(problem);
           continue;
         }
-        const body = new FormData();
-        body.append('file', job.file);
-        if (options.folderId) body.append('folder_id', String(options.folderId));
-        if (options.tags?.length) body.append('tags', options.tags.join(','));
+        const fields = {};
+        if (options.folderId) fields.folder_id = String(options.folderId);
+        if (options.tags?.length) fields.tags = options.tags.join(',');
         job.start();
         try {
-          const data = await upload('api/media', body, { onProgress: job.progress, signal: job.controller.signal });
+          let data;
+          if (library.limits && job.file.size > library.limits.max_bytes) {
+            data = await uploadChunked(job.file, fields, { onProgress: job.progress, signal: job.controller.signal });
+          } else {
+            const body = new FormData();
+            body.append('file', job.file);
+            for (const [key, value] of Object.entries(fields)) body.append(key, value);
+            data = await upload('api/media', body, { onProgress: job.progress, signal: job.controller.signal });
+          }
           job.done(data.item, data.duplicate);
           results.push(data.item);
         } catch (e) {
@@ -480,6 +515,7 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
       return;
     }
     list.innerHTML = usedOn.map((page) => {
+      if (page.ref) return `<li>${esc(page.title)} <span class="muted">(${esc(page.plugin_id)})</span></li>`;
       const where = page.live && page.draft ? 'live and in the draft' : page.live ? 'live page only' : 'draft only';
       return `<li>${esc(page.title)} <span class="muted">(${esc(pageFile(page.slug))}, ${where})</span></li>`;
     }).join('');

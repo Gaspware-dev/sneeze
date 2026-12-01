@@ -249,6 +249,17 @@ class Config
         return min($n, 524288);
     }
 
+    /** Largest audio file the media library accepts, in bytes (setting media_audio_max_mb, 1 to 2048 MB, default 100). */
+    public static function mediaAudioMaxBytes(): int
+    {
+        return self::normalizeMediaAudioMaxMb(self::get('media_audio_max_mb', 100)) * 1024 * 1024;
+    }
+
+    public static function normalizeMediaAudioMaxMb(mixed $mb): int
+    {
+        return max(1, min(2048, (int) $mb));
+    }
+
     public static function imageOptimize(): bool
     {
         return (bool) self::get('image_optimize', true);

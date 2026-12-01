@@ -155,7 +155,9 @@ class PluginApi
             self::method('site.read', 'mediaItem', 'One media item. Same shape as an item in media(). Throws when the id does not exist.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'mediaFolders', 'Every media folder with id, name, parent_id, path ("Photos / 2026"), depth, and its direct item count, sorted by path.', '', 'list', 'site.read'),
             self::method('site.read', 'mediaTags', 'Every media tag in use with how many items carry it, most used first.', '', 'list<{tag: string, count: int}>', 'site.read'),
-            self::method('site.read', 'mediaUsage', 'Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it).', 'id: int', 'list', 'site.read'),
+            self::method('site.read', 'mediaUsage', 'Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it). Rows for things a plugin recorded with setMediaReferences() come after them with id 0, an empty slug, and ref and plugin_id set.', 'id: int', 'list', 'site.read'),
+            self::method('site.read', 'mediaByPath', 'The media item behind a file path as pages store it: "uploads/2026/cat.jpg", with a leading slash or the site base, a storage key, a "../uploads/..." path from a page, or a variant written at publish (cat-960w.jpg, cat.webp). A query string or fragment is ignored. Returns null when no library item matches.', 'path: string', '?array', 'site.read'),
+            self::method('site.read', 'renderImage', 'Draw a picture and return PNG bytes. spec is {w, h (1 to 4096, at most 16 million pixels), background (#rgb, #rrggbb or transparent, default #ffffff), layers}. Layers draw in order, up to 20: {image: mediaId, x, y, w, h, fit: cover|contain, opacity}, {rect: [x, y, w, h], color, opacity} and {text, font, size, color, box: [x, y, w, h], align: left|center|right, valign: top|middle|bottom, line_height, max_lines, shrink}. font is the media id of a font (WOFF; GD cannot read WOFF2) or the path of a .ttf or .otf file in the plugin folder. Text wraps inside box; shrink lowers the size until it fits and max_lines ends the last line with an ellipsis. Nothing is stored: keep the bytes with importMediaBytes() or writeSiteFile().', 'spec: array', 'string', 'site.read'),
             self::method('site.read', 'comments', 'Comment threads on a page, oldest first, with replies nested under each. Each comment has id, block_id (null for the whole page), block_label, block_exists, parent_id, user_id, username, body, resolved_at, created_at. Pass includeResolved false for open threads only.', 'pageId: int, includeResolved?: bool', 'list', 'site.read'),
             self::method('site.read', 'review', 'Review state of a page when review before publishing is on: required, approved, can_publish, and review (the latest request or decision with state, notes, requester and reviewer, and current: whether it was given on the draft as it is now). Same payload as GET /api/pages/{id}/review.', 'pageId: int', 'array', 'site.read'),
             self::method('site.read', 'editors', 'Other people with a page open in the studio right now: user_id, username, since, last_seen.', 'pageId: int', 'list', 'site.read'),
@@ -179,8 +181,10 @@ class PluginApi
             self::method('site.write', 'saveScript', 'Create or update a global script. placement is head or footer.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteScript', 'Delete a global script.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'importMedia', 'Copy a file from this plugin directory into the studio media library. options may set folder_id, tags, title, alt, caption, and dedupe (reuse an identical file already in the library).', 'relativePath: string, options?: array', 'array', 'site.write'),
-            self::method('site.write', 'importMediaBytes', 'Store file bytes in the media library. Same 10 MB and file-type limits as an upload. options as for importMedia().', 'filename: string, contents: string, options?: array', 'array', 'site.write'),
-            self::method('site.write', 'importMediaFromUrl', 'Download an http or https URL into the media library. Same 10 MB and file-type limits as an upload. options as for importMedia().', 'url: string, filename?: string, options?: array', 'array', 'site.write'),
+            self::method('site.write', 'rendition', 'A resized copy of a library image, written into the published media folder (uploads/renditions/) so it survives deleting the studio. options: w and/or h (1 to 4096), fit (cover crops to exactly w by h around the focal point, contain fits inside w by h on a background, inside keeps the ratio and never enlarges; default cover with both sides, else inside), format (jpg, png or webp; default the source format, png for GIF), quality (1 to 100, default 82), background (#rgb, #rrggbb or transparent), and from (a page slug: adds "relative", the path from that page). The same options on the same file return the same file. Returns {media_id, path, url, width, height, mime, size, relative?}. The file is not in the library; it is removed when the item is deleted or replaced.', 'id: int, options: array', 'array', 'site.write'),
+            self::method('site.write', 'setMediaReferences', 'Record the library files something this plugin owns uses, for example "podcast.episode:7" using a cover and an audio file. ref must start with this plugin id followed by "." or ":". The list replaces the one stored for the ref; an empty list clears it. mediaUsage() then reports the ref (id 0, "ref" and "plugin_id" set, title from label) and deleteMedia() refuses without force while it exists. Pages need no reference: their usage is read from the page.', 'ref: string, ids: list<int>, label?: string', 'void', 'site.write'),
+            self::method('site.write', 'importMediaBytes', 'Store file bytes in the media library. Same size (10 MB, audio up to the audio limit) and file-type limits as an upload. options as for importMedia().', 'filename: string, contents: string, options?: array', 'array', 'site.write'),
+            self::method('site.write', 'importMediaFromUrl', 'Download an http or https URL into the media library. Same size (10 MB, audio up to the audio limit) and file-type limits as an upload. options as for importMedia().', 'url: string, filename?: string, options?: array', 'array', 'site.write'),
             self::method('site.write', 'updateMedia', 'Change media metadata. data accepts filename (display name only; the stored file and its URL stay), title, alt, caption, folder_id (null for no folder), tags (replaces all), add_tags, remove_tags, focal ({x, y} in percent 0 to 100, null clears), and crops (map of sm (up to 640px) and md (up to 1024px) to {x, y, w, h} in percent, null clears; replaces all crops). Keys left out keep their value. Fires media.updated with focal or crops in changes.', 'id: int, data: array', 'array', 'site.write'),
             self::method('site.write', 'updateMediaMany', 'Move several media items to a folder and/or change their tags in one call. data accepts folder_id, tags, add_tags, and remove_tags.', 'ids: list<int>, data: array', 'list', 'site.write'),
             self::method('site.write', 'replaceMedia', 'Swap the file behind a media item with a file from this plugin directory. The id, storage key, and URL stay, so every page that uses it shows the new file after the next publish. The new file must have the same extension. Fires media.replaced.', 'id: int, relativePath: string', 'array', 'site.write'),
@@ -1349,6 +1353,56 @@ class PluginApi
         return MediaStore::tags();
     }
 
+    /** @return array<string, mixed>|null */
+    public function mediaByPath(string $path): ?array
+    {
+        $this->requireCapability('site.read');
+        return (new MediaStore())->byPath($path);
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     */
+    public function renderImage(array $spec): string
+    {
+        $this->requireCapability('site.read');
+        foreach ($spec['layers'] ?? [] as $i => $layer) {
+            if (is_array($layer) && isset($layer['text']) && is_string($layer['font'] ?? null)) {
+                $spec['layers'][$i]['font_path'] = $this->path($layer['font']);
+                unset($spec['layers'][$i]['font']);
+            }
+        }
+        return ImageComposer::render($spec);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function rendition(int $id, array $options): array
+    {
+        $this->requireCapability('site.write');
+        if (Compiler::isCompiling()) {
+            throw new PluginException('rendition() cannot be called from a compile hook');
+        }
+        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new PluginException('Media not found');
+        }
+        return MediaRenditions::make($row, $options);
+    }
+
+    /**
+     * @param list<int> $ids
+     */
+    public function setMediaReferences(string $ref, array $ids, string $label = ''): void
+    {
+        $this->requireCapability('site.write');
+        MediaStore::setReferences($this->pluginId, $ref, array_map('intval', $ids), $label);
+    }
+
     /** @return list<array<string, mixed>> */
     public function mediaUsage(int $id): array
     {
@@ -1647,8 +1701,8 @@ class PluginApi
         if ($contents === '') {
             throw new PluginException('File is empty');
         }
-        if (strlen($contents) > 10 * 1024 * 1024) {
-            throw new PluginException('File too large (max 10 MB)');
+        if (strlen($contents) > MediaStore::absoluteMaxBytes()) {
+            throw new PluginException('File too large');
         }
         $filename = basename(str_replace('\\', '/', $filename));
         if ($filename === '' || $filename === '.' || $filename === '..') {
@@ -1710,7 +1764,7 @@ class PluginApi
                 throw new PluginException('Could not store media');
             }
             $size = 0;
-            $max = 10 * 1024 * 1024;
+            $max = MediaStore::absoluteMaxBytes();
             while (!feof($in)) {
                 $chunk = fread($in, 8192);
                 if ($chunk === false) {
@@ -1718,7 +1772,7 @@ class PluginApi
                 }
                 $size += strlen($chunk);
                 if ($size > $max) {
-                    throw new PluginException('File too large (max 10 MB)');
+                    throw new PluginException('File too large');
                 }
                 fwrite($out, $chunk);
             }
