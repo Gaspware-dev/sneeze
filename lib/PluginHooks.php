@@ -157,13 +157,13 @@ class PluginHooks
                 'name' => self::PUBLISH_BEFORE,
                 'kind' => 'action',
                 'summary' => 'Runs before a page is compiled and written.',
-                'arguments' => 'context: {page_id: int, user_id: int|null}',
+                'arguments' => 'context: {page_id: int, page_kind: string, user_id: int|null}',
             ],
             [
                 'name' => self::PUBLISH_AFTER,
                 'kind' => 'action',
                 'summary' => 'Runs after a page file is written.',
-                'arguments' => 'context: {page_id: int, user_id: int|null, result: array}',
+                'arguments' => 'context: {page_id: int, page_kind: string, user_id: int|null, result: array}',
             ],
             [
                 'name' => self::PUBLISH_FINISHED,
@@ -175,13 +175,13 @@ class PluginHooks
                 'name' => self::PAGE_SAVED,
                 'kind' => 'action',
                 'summary' => 'Runs after a page is created or updated. Fired from PageRepository::create and PageRepository::update, so the HTTP API and PluginApi both reach it.',
-                'arguments' => 'context: {page_id: int, slug: string, old_slug: string|null, created: bool, user_id: int|null}',
+                'arguments' => 'context: {page_id: int, slug: string, old_slug: string|null, page_kind: string, created: bool, user_id: int|null}',
             ],
             [
                 'name' => self::PAGE_DELETED,
                 'kind' => 'action',
                 'summary' => 'Runs after a page row is deleted. The slug is captured before the delete. unpublish.after runs separately when the published file is removed.',
-                'arguments' => 'context: {page_id: int, slug: string, user_id: int|null}',
+                'arguments' => 'context: {page_id: int, slug: string, page_kind: string, user_id: int|null}',
             ],
             [
                 'name' => self::UNPUBLISH_AFTER,
@@ -259,25 +259,25 @@ class PluginHooks
                 'name' => self::COMMENT_CREATED,
                 'kind' => 'action',
                 'summary' => 'Runs after someone comments on a page or one of its blocks, or replies to a comment.',
-                'arguments' => 'context: {comment_id: int, page_id: int, slug: string, block_id: int|null, parent_id: int|null, user_id: int, body: string}',
+                'arguments' => 'context: {comment_id: int, page_id: int, slug: string, page_kind: string, block_id: int|null, parent_id: int|null, user_id: int, body: string}',
             ],
             [
                 'name' => self::COMMENT_RESOLVED,
                 'kind' => 'action',
                 'summary' => 'Runs after a comment thread is resolved or reopened.',
-                'arguments' => 'context: {comment_id: int, page_id: int, resolved: bool, user_id: int}',
+                'arguments' => 'context: {comment_id: int, page_id: int, page_kind: string, resolved: bool, user_id: int}',
             ],
             [
                 'name' => self::REVIEW_REQUESTED,
                 'kind' => 'action',
                 'summary' => 'Runs after an editor asks for a review of a page draft (Settings → Review before publishing is on).',
-                'arguments' => 'context: {review_id: int, page_id: int, slug: string, user_id: int, note: string}',
+                'arguments' => 'context: {review_id: int, page_id: int, slug: string, page_kind: string, user_id: int, note: string}',
             ],
             [
                 'name' => self::REVIEW_DECIDED,
                 'kind' => 'action',
                 'summary' => 'Runs after an admin approves a page draft or sends it back with a note.',
-                'arguments' => 'context: {review_id: int, page_id: int, slug: string, approved: bool, user_id: int, requested_by: int|null, note: string}',
+                'arguments' => 'context: {review_id: int, page_id: int, slug: string, page_kind: string, approved: bool, user_id: int, requested_by: int|null, note: string}',
             ],
         ];
     }

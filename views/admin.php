@@ -418,6 +418,8 @@ $user = Auth::user();
         <option value="archived">Archived</option>
         <option value="all">All</option>
       </select>
+      <label class="sr-only" for="pages-kind">Kind of page</label>
+      <select id="pages-kind" class="hidden"></select>
     </div>
     <div class="pages-bar">
       <label class="pages-bar__all"><input type="checkbox" id="pages-select-all"> <span>Select all</span></label>

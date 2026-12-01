@@ -36,10 +36,14 @@ function el(tag, className = '', text = '') {
  * @param {(id: number) => void} deps.openPage  open a page in the Studio
  * @param {() => void} deps.newPage  open the new page dialog
  * @param {(page: object) => string} deps.label  display title
+ * @param {() => object[]} [deps.getKinds]  page kinds plugins declared (they are not in the normal list)
+ * @param {(kind: string) => Promise<object[]>} [deps.loadKind]  fetch the pages of one kind
  * @param {HTMLElement} deps.toast
  */
-export function createPagesList({ getPages, onChanged, openPage, newPage, label, toast }) {
-  const ui = { search: '', status: 'active', selected: new Set(), collapsed: readCollapsed(), bound: false };
+export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPage, newPage, label, toast, getKinds = () => [], loadKind = async () => [] }) {
+  const ui = { search: '', status: 'active', selected: new Set(), collapsed: readCollapsed(), bound: false, kind: '', kindPages: [] };
+  // A page kind filter shows that kind's pages instead of the ordinary ones; they are read-only here (no bulk actions).
+  const getPages = () => (ui.kind ? ui.kindPages : getOrdinaryPages());
   const $ = (id) => document.getElementById(id);
 
   function matches(page) {
@@ -68,6 +72,8 @@ export function createPagesList({ getPages, onChanged, openPage, newPage, label,
     row.dataset.pageId = String(page.id);
     const check = el('input');
     check.type = 'checkbox';
+    check.disabled = !!ui.kind;
+    if (ui.kind) check.classList.add('hidden');
     check.checked = ui.selected.has(page.id);
     check.setAttribute('aria-label', `Select ${page.title}`);
     check.addEventListener('change', () => {
@@ -78,7 +84,7 @@ export function createPagesList({ getPages, onChanged, openPage, newPage, label,
     const open = el('button', 'pages-row__title', label(page));
     open.type = 'button';
     open.title = 'Open in the Studio';
-    open.addEventListener('click', () => openPage(page.id));
+    open.addEventListener('click', () => openPage(page.id, page.page_kind));
     const slug = el('span', 'pages-row__slug muted', `/${page.slug}`);
     const [text, cls] = statusBadge(page);
     const badge = el('span', `badge ${cls}`, text);
@@ -167,7 +173,27 @@ export function createPagesList({ getPages, onChanged, openPage, newPage, label,
         list.appendChild(body);
       }
     }
+    renderKinds();
     renderBulk(visible);
+  }
+
+  function renderKinds() {
+    const select = $('pages-kind');
+    if (!select) return;
+    const kinds = getKinds();
+    select.classList.toggle('hidden', kinds.length === 0);
+    if (select.dataset.kinds === kinds.map((k) => k.id).join(',')) return;
+    select.dataset.kinds = kinds.map((k) => k.id).join(',');
+    select.innerHTML = '';
+    const all = el('option', '', 'Pages');
+    all.value = '';
+    select.appendChild(all);
+    kinds.forEach((kind) => {
+      const opt = el('option', '', kind.plural || kind.label);
+      opt.value = kind.id;
+      select.appendChild(opt);
+    });
+    select.value = ui.kind;
   }
 
   function renderBulk(visible) {
@@ -231,6 +257,18 @@ export function createPagesList({ getPages, onChanged, openPage, newPage, label,
     });
     $('pages-status').addEventListener('change', (e) => {
       ui.status = e.target.value;
+      render();
+    });
+    $('pages-kind')?.addEventListener('change', async (e) => {
+      ui.kind = e.target.value;
+      ui.selected.clear();
+      try {
+        ui.kindPages = ui.kind ? await loadKind(ui.kind) : [];
+      } catch (error) {
+        ui.kind = '';
+        e.target.value = '';
+        showStatus(toast, error.message, true);
+      }
       render();
     });
     $('pages-new').addEventListener('click', newPage);

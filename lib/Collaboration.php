@@ -174,6 +174,7 @@ SQL);
             'comment_id' => $comment['id'],
             'page_id' => $pageId,
             'slug' => (string) $page['slug'],
+            'page_kind' => PageRepository::kindOf($pageId),
             'block_id' => $comment['block_id'],
             'parent_id' => $comment['parent_id'],
             'user_id' => $userId,
@@ -213,6 +214,7 @@ SQL);
         PluginHooks::action(PluginHooks::COMMENT_RESOLVED, [
             'comment_id' => $id,
             'page_id' => $comment['page_id'],
+            'page_kind' => PageRepository::kindOf((int) $comment['page_id']),
             'resolved' => $resolved,
             'user_id' => $userId,
         ]);
@@ -357,6 +359,7 @@ SQL);
             'review_id' => $review['id'],
             'page_id' => $pageId,
             'slug' => (string) $page['slug'],
+            'page_kind' => PageRepository::kindOf($pageId),
             'user_id' => $userId,
             'note' => $review['request_note'],
         ]);
@@ -409,6 +412,7 @@ SQL);
             'review_id' => $review['id'],
             'page_id' => $pageId,
             'slug' => (string) $page['slug'],
+            'page_kind' => PageRepository::kindOf($pageId),
             'approved' => $approve,
             'user_id' => $adminId,
             'requested_by' => $review['requested_by'],
