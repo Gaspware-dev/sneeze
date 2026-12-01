@@ -289,6 +289,7 @@ SQL);
         Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
         Collaboration::ensureTables($pdo);
+        Notifications::ensureTable($pdo);
         PageMeta::ensureTable($pdo);
         PluginJobs::ensureTable($pdo);
         PluginUsage::ensureTable($pdo);

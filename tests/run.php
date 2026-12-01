@@ -4441,6 +4441,90 @@ expect('stale presence expires', Collaboration::editors($collabId, $adminId), []
 Collaboration::leave($collabId, $adminId);
 expect('leaving removes presence', Collaboration::editors($collabId, $editorId), []);
 expect('plugin hook catalog lists collaboration hooks', array_intersect(['comment.created', 'comment.resolved', 'review.requested', 'review.decided'], PluginHooks::names()), ['comment.created', 'comment.resolved', 'review.requested', 'review.decided']);
+// Notification center
+$adminUser = ['id' => $adminId, 'role' => 'admin'];
+$editorUser = ['id' => $editorId, 'role' => 'editor'];
+$titles = static fn (array $list): array => array_column($list['notifications'], 'title');
+$adminList = Notifications::forUser($adminUser, 100);
+$editorList = Notifications::forUser($editorUser, 100);
+expect('comment notifies the other person, not the author', in_array('pw-editor commented on Collab page', $titles($adminList), true), true);
+expect('author is not told about their own comment', in_array('pw-editor commented on Collab page', $titles($editorList), true), false);
+expect('replies notify the thread', in_array('pw-editor replied on Collab page (' . $blockNote['block_label'] . ')', $titles($editorList), true) || in_array('pw-admin replied on Collab page (' . $blockNote['block_label'] . ')', $titles($editorList), true) || in_array('pw-admin replied on Collab page', $titles($editorList), true), true);
+expect('review request goes to admins', in_array('pw-editor asked for a review of Collab page', $titles($adminList), true), true);
+expect('review decision goes to the requester', count(array_filter($titles($editorList), static fn (string $t): bool => $t === 'Collab page was approved' || str_starts_with($t, 'Changes requested on Collab page'))) > 0, true);
+expect('comment notification links to the page', array_values(array_filter($adminList['notifications'], static fn (array $n): bool => $n['kind'] === 'comment'))[0]['link'], 'pages/collab-page');
+expect('everything starts unread', [$adminList['unread'] > 0, $adminList['notifications'][0]['read']], [true, false]);
+
+$noteId = Notifications::add('Test notice', ['body' => 'Hello', 'link' => 'settings/activity', 'dedupe_key' => 'test-notice']);
+expect('notice added', is_int($noteId), true);
+expect('dedupe_key skips an equal notice', Notifications::add('Test notice', ['dedupe_key' => 'test-notice']), null);
+$unreadBefore = Notifications::unreadCount($editorUser);
+Notifications::markRead($editorUser, [$noteId]);
+expect('markRead lowers the unread count for that user only', [Notifications::unreadCount($editorUser), Notifications::unreadCount($adminUser) > 0], [$unreadBefore - 1, true]);
+Notifications::dismiss($editorUser, [$noteId]);
+expect('dismissed notice leaves the list', in_array('Test notice', $titles(Notifications::forUser($editorUser, 100)), true), false);
+expect('dismissing is per user', in_array('Test notice', $titles(Notifications::forUser($adminUser, 100)), true), true);
+$adminOnly = Notifications::add('Admins only', ['audience' => 'admins']);
+$oneUser = Notifications::add('For the admin', ['audience' => 'user', 'user_id' => $adminId]);
+expect('admin audience hidden from editors', in_array('Admins only', $titles(Notifications::forUser($editorUser, 100)), true), false);
+expect('user audience reaches only that user', [
+    in_array('For the admin', $titles(Notifications::forUser($adminUser, 100)), true),
+    in_array('For the admin', $titles(Notifications::forUser($editorUser, 100)), true),
+], [true, false]);
+expect('unread filter', array_unique(array_column(Notifications::forUser($adminUser, 100, true)['notifications'], 'read')), [false]);
+$page1 = Notifications::forUser($adminUser, 2);
+$page2 = Notifications::forUser($adminUser, 2, false, (int) end($page1['notifications'])['id']);
+expect('paging goes backwards', [$page1['has_more'], $page2['notifications'][0]['id'] < end($page1['notifications'])['id']], [true, true]);
+Notifications::markRead($adminUser, null);
+expect('mark all read', Notifications::unreadCount($adminUser), 0);
+Notifications::dismiss($adminUser, null);
+expect('clear all', Notifications::forUser($adminUser, 100)['notifications'], []);
+expect('links are sanitised', array_map([Notifications::class, 'cleanLink'], ['javascript:alert(1)', '../etc', '/abs', 'pages/about', 'https://example.com/x', 'http://example.com']), ['', '', '', 'pages/about', 'https://example.com/x', '']);
+foreach ([['title required', '  ', []], ['audience validated', 'x', ['audience' => 'everyone']], ['user audience needs user_id', 'x', ['audience' => 'user']]] as [$label, $t, $o]) {
+    try {
+        Notifications::add($t, $o);
+        expect($label, false, true);
+    } catch (InvalidArgumentException $e) {
+        expect($label, true, true);
+    }
+}
+
+$notifApi = PluginApi::forPlugin(['id' => 'notifier', 'version' => '1', 'capabilities' => []], $installDir);
+$pluginNote = $notifApi->notify('Export ready', ['body' => 'Download it', 'link' => 'settings/plugins', 'level' => 'success', 'dedupe_key' => 'export-1']);
+expect('plugin notice added', is_int($pluginNote), true);
+expect('plugin notice dedupes per plugin', $notifApi->notify('Export ready', ['dedupe_key' => 'export-1']), null);
+$mine = array_values(array_filter(Notifications::forUser($editorUser, 100)['notifications'], static fn (array $n): bool => $n['source'] === 'notifier'));
+expect('plugin notice carries its source and level', [$mine[0]['title'], $mine[0]['level'], $mine[0]['kind']], ['Export ready', 'success', 'plugin']);
+try {
+    $notifApi->notify('Bad', ['level' => 'loud']);
+    expect('plugin notice level validated', false, true);
+} catch (PluginException $e) {
+    expect('plugin notice level validated', true, true);
+}
+for ($i = 0; $i < 30; $i++) {
+    try {
+        $notifApi->notify('Spam ' . $i);
+    } catch (PluginException $e) {
+        break;
+    }
+}
+expect('plugin notices are rate limited', $i < 30, true);
+expect('notify is in the api catalog', in_array('notify', array_column(PluginApi::reference(), 'method'), true), true);
+
+// Studio front end: save guard, undo toasts, notification center
+$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+expectContains('studio: unsaved edits trigger the browser leave prompt', $adminJs, "window.addEventListener('beforeunload'");
+expectContains('studio: guard covers saves still in flight', $adminJs, '(!state.dirty && !state.saving)');
+expectContains('studio: hidden tab flushes the draft', $adminJs, 'if (document.hidden && state.dirty && !state.saving) saveDraft(true);');
+expectContains('studio: logout saves first', $adminJs, 'flushSave()');
+expectContains('studio: archive offers undo', $adminJs, 'undo: () => undoArchive(page)');
+expectContains('studio: delete is deferred behind undo', $adminJs, 'state.pendingDeletes.add(leftId);');
+expectContains('studio: markDirty still skips the preview for inline edits', $adminJs, 'markDirty({ preview: false });');
+$toastsJs = (string) file_get_contents(__DIR__ . '/../assets/js/toasts.js');
+expectContains('toasts: pending deletes flush when the tab closes', $toastsJs, "window.addEventListener('pagehide'");
+expectContains('api: global status routes into toasts', (string) file_get_contents(__DIR__ . '/../assets/js/api.js'), "el.id === 'global-status'");
+expectContains('notification bell is in the studio header', (string) file_get_contents(__DIR__ . '/../views/admin.php'), 'id="notif-bell"');
+
 // Tissue/Spark API round two: rebuild, feeds, head tags, slug prefixes, jobs, usage, license
 $tApi = PluginApi::forPlugin(['id' => 'tissue2', 'name' => 'Tissue2', 'version' => '1', 'capabilities' => ['site.read', 'site.write', 'studio', 'compile']], $installDir);
 $mpA = PageRepository::create(['title' => 'Rb A', 'slug' => 'rb-a', 'template_id' => (int) $home['template_id']]);
@@ -4573,6 +4657,7 @@ Database::pdo()->prepare('UPDATE plugin_jobs SET run_at = 0 WHERE id = ?')->exec
 expect('flaky job fails after max attempts', $jobApi->runJobs(5)['failed'], 1);
 expect('flaky handler called twice', $flakyCalls, 2);
 expect('failed job status', array_column($jobApi->jobs(null, 20), 'status', 'id')[$jobFlaky], 'failed');
+expect('failed job raises an admin notification', array_column(array_filter(Notifications::forUser(['id' => $adminId, 'role' => 'admin'], 100)['notifications'], static fn (array $n): bool => $n['kind'] === 'job.failed'), 'source'), ['jobber']);
 expect('cancelled job status', array_column($jobApi->jobs(null, 20), 'status', 'id')[$jobGone], 'cancelled');
 expect('cancelJob refuses finished job', $jobApi->cancelJob($jobOk), false);
 try {

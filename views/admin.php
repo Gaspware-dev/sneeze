@@ -87,13 +87,36 @@ $user = Auth::user();
     </div>
 
     <div class="studio-top__status">
-      <span id="save-state" class="save-state">Ready</span>
+      <button type="button" id="save-state" class="save-state" data-state="idle" disabled aria-live="polite">Ready</button>
       <button type="button" class="btn btn--header btn--sm hidden" id="btn-review" title="Open the review step for this page"></button>
       <button type="button" class="btn btn--header btn--sm" id="btn-save-draft">Save draft</button>
       <button type="button" class="btn btn--primary btn--sm" id="btn-publish">Publish</button>
     </div>
 
     <div id="toolbar-plugin-slots" class="studio-toolbar-slots"></div>
+
+    <div class="notif" id="notif">
+      <button type="button" class="btn btn--header btn--sm notif__bell" id="notif-bell" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-panel" title="Notifications">
+        <span aria-hidden="true">&#128276;</span><span class="sr-only">Notifications</span>
+        <span class="notif__badge hidden" id="notif-badge" aria-hidden="true">0</span>
+      </button>
+      <section class="notif__panel hidden" id="notif-panel" role="dialog" aria-label="Notifications">
+        <header class="notif__head">
+          <strong>Notifications</strong>
+          <span class="notif__head-actions">
+            <button type="button" class="btn btn--ghost btn--sm" id="notif-read-all">Mark all read</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="notif-clear">Clear all</button>
+          </span>
+        </header>
+        <div class="notif__filters" role="group" aria-label="Filter notifications">
+          <button type="button" class="notif__filter is-active" data-notif-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="notif__filter" data-notif-filter="unread" aria-pressed="false">Unread</button>
+        </div>
+        <ul class="notif__list" id="notif-list"></ul>
+        <p class="muted notif__empty hidden" id="notif-empty">Nothing here. Comments, review requests, failed publishes and plugin notices show up in this list.</p>
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="notif-more">Show older</button>
+      </section>
+    </div>
 
     <div class="admin-header__user">
       <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
@@ -103,7 +126,7 @@ $user = Auth::user();
     </div>
   </header>
 
-  <div id="global-status" class="studio-toast hidden" role="alert"></div>
+  <div id="global-status" class="toast-stack"></div>
 
   <!-- Studio -->
   <div class="workspace is-active" id="workspace-studio">

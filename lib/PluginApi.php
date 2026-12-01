@@ -209,6 +209,7 @@ class PluginApi
             self::method('jobs', 'runJobs', 'Run this plugin\'s due jobs now for up to this many seconds (max 120). Returns {ran, failed, retried}.', 'seconds?: int', '{ran: int, failed: int, retried: int}', null),
             self::method('jobs', 'jobs', 'This plugin\'s jobs, newest first, as {id, name, status (pending, running, done, failed, cancelled), attempts, max_attempts, run_at, last_error, payload}.', 'status?: string, limit?: int', 'list<array>', null),
             self::method('jobs', 'cancelJob', 'Cancel a pending job. False when it already started or finished.', 'id: int', 'bool', null),
+            self::method('notifications', 'notify', 'Post a notice to the studio notification center (the bell in the header). opts: body, link (a studio route such as "pages/about" or "settings/plugins", or an https URL), level ("info" default, "success" or "error"), audience ("all" default, "admins", or "user" with user_id), dedupe_key (an equal notice posted in the last 24 hours is not added again). A plugin may post 30 notices an hour. Returns the id, or null for a duplicate. Added in API 5.', 'title: string, opts?: {body?: string, link?: string, level?: string, audience?: string, user_id?: int, dedupe_key?: string}', 'int|null', null),
             self::method('usage', 'recordUsage', 'Add to a usage counter of this plugin, such as "tokens" or "requests". Counters are summed per UTC day.', 'metric: string, amount?: float', 'void', null),
             self::method('usage', 'usage', 'Usage totals {metric: total} for "day", "month" (default) or "all", in UTC. Compare with a plan limit to enforce a quota.', 'period?: string', 'array<string, int|float>', null),
             self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
@@ -859,6 +860,43 @@ class PluginApi
     public function cancelJob(int $id): bool
     {
         return PluginJobs::cancel($this->pluginId, $id);
+    }
+
+    /**
+     * Post a notice to the studio notification center (the bell in the header). opts: body, link (a studio
+     * route such as "pages/about" or "settings/plugins", or an https URL), level ("info", "success" or
+     * "error"), audience ("all" by default, "admins", or "user" with user_id), dedupe_key (an equal notice
+     * posted in the last 24 hours is not added again). A plugin may post 30 notices an hour.
+     * Returns the id, or null for a duplicate.
+     *
+     * @param array<string, mixed> $opts
+     */
+    public function notify(string $title, array $opts = []): ?int
+    {
+        foreach (['body', 'link', 'level', 'audience', 'dedupe_key'] as $key) {
+            if (isset($opts[$key]) && !is_string($opts[$key])) {
+                throw new PluginException('notify() option ' . $key . ' must be a string');
+            }
+        }
+        $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM notifications WHERE source = ? AND created_at > datetime('now', '-1 hour')");
+        $stmt->execute([$this->pluginId]);
+        if ((int) $stmt->fetchColumn() >= 30) {
+            throw new PluginException('Plugin ' . $this->pluginId . ' posted too many notifications this hour');
+        }
+        try {
+            return Notifications::add($title, [
+                'kind' => 'plugin',
+                'source' => $this->pluginId,
+                'body' => $opts['body'] ?? '',
+                'link' => $opts['link'] ?? '',
+                'level' => $opts['level'] ?? 'info',
+                'audience' => $opts['audience'] ?? 'all',
+                'user_id' => $opts['user_id'] ?? null,
+                'dedupe_key' => isset($opts['dedupe_key']) ? $this->pluginId . ':' . $opts['dedupe_key'] : null,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            throw new PluginException($e->getMessage());
+        }
     }
 
     /**
