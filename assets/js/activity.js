@@ -56,6 +56,15 @@ const VERBS = {
   logout: 'Signed out',
   restore_site_backup: 'Restored backup',
   download_site_backup: 'Downloaded backup',
+  request_review: 'Requested review',
+  approve_page: 'Approved page',
+  request_page_changes: 'Sent page back',
+  enable_2fa: 'Turned on two-factor',
+  disable_2fa: 'Turned off two-factor',
+  reset_2fa: 'Reset two-factor',
+  regenerate_recovery_codes: 'New recovery codes',
+  create_api_token: 'Created API token',
+  revoke_api_token: 'Revoked API token',
   export_activity: 'Exported activity log',
 };
 

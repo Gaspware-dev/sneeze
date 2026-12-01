@@ -3406,6 +3406,9 @@ expect('activity date filter excludes the future', ActivityLog::query(['from' =>
 expect('activity facets list categories', isset(ActivityLog::facets()['categories']['pages']), true);
 expect('activity legacy row categorised', ActivityLog::categoryFor('core', 'rollback'), 'publishing');
 expect('activity unknown action is other', ActivityLog::categoryFor('core', 'mystery'), 'other');
+expect('review actions categorised', ActivityLog::categoryFor('core', 'approve_page'), 'publishing');
+expect('2fa actions categorised', ActivityLog::categoryFor('core', 'enable_2fa'), 'users');
+expect('token actions categorised', ActivityLog::categoryFor('core', 'create_api_token'), 'users');
 Database::pdo()->exec("INSERT INTO audit_log (user_id, action, created_at) VALUES (NULL, 'ancient', datetime('now', '-400 days'))");
 expect('activity prune removes old rows', ActivityLog::prune(365) >= 1, true);
 $_SERVER['SCRIPT_NAME'] = '/sneeze/index.php';

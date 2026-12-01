@@ -45,6 +45,9 @@ final class ActivityLog
         'install_plugin' => 'plugins', 'enable_plugin' => 'plugins', 'disable_plugin' => 'plugins',
         'plugin_settings' => 'plugins', 'uninstall_plugin' => 'plugins', 'delete_plugin' => 'plugins',
         'create_user' => 'users', 'delete_user' => 'users', 'reset_password' => 'users', 'change_password' => 'users',
+        'request_review' => 'publishing', 'approve_page' => 'publishing', 'request_page_changes' => 'publishing',
+        'enable_2fa' => 'users', 'disable_2fa' => 'users', 'reset_2fa' => 'users', 'regenerate_recovery_codes' => 'users',
+        'create_api_token' => 'users', 'revoke_api_token' => 'users',
         'login' => 'users', 'login_failed' => 'users', 'export_activity' => 'settings', 'logout' => 'users', 'delete_form_submission' => 'users',
     ];
 
