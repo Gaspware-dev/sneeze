@@ -17,6 +17,17 @@ export function clearPluginCommands() {
   plugin.clear();
 }
 
+/** The parsed shortcut when the command asks to be bound and the chord is free, else null (with a notice). */
+function bindable(cmd, pluginName, onError) {
+  if (!cmd.bind || !cmd.shortcut) return null;
+  const chord = parseShortcut(cmd.shortcut);
+  if (!chord || shortcutReserved(cmd.shortcut)) {
+    onError?.(new Error(`${pluginName || 'A plugin'}: the shortcut "${cmd.shortcut}" cannot be bound. Use a modifier and one key that the studio and browser do not use.`));
+    return null;
+  }
+  return chord;
+}
+
 /**
  * Add a plugin command. `cmd` is { id, label, hint?, keywords?, shortcut?, run }.
  * Returns a function that removes it again.
@@ -31,6 +42,7 @@ export function registerPluginCommand(pluginId, pluginName, cmd, onError) {
     hint: cmd.hint ? String(cmd.hint) : '',
     keywords: Array.isArray(cmd.keywords) ? cmd.keywords.map(String).join(' ') : String(cmd.keywords || ''),
     shortcut: cmd.shortcut ? String(cmd.shortcut) : '',
+    chord: bindable(cmd, pluginName, onError),
     run: async () => {
       try {
         await cmd.run();
@@ -40,6 +52,73 @@ export function registerPluginCommand(pluginId, pluginName, cmd, onError) {
     },
   });
   return () => plugin.delete(key);
+}
+
+// ---- Bound shortcuts ---------------------------------------------------------------------
+
+/** Shortcuts the studio or the browser already use. A plugin command cannot bind these. */
+const RESERVED = new Set([
+  'mod+k', 'mod+s', 'mod+z', 'mod+shift+z', 'mod+y', 'mod+d', 'mod+c', 'mod+x', 'mod+v', 'mod+a',
+  'mod+f', 'mod+p', 'mod+n', 'mod+t', 'mod+w', 'mod+r', 'mod+l', 'mod+q', 'mod+h', 'mod+m', 'alt+m', 'alt+up', 'alt+down',
+]);
+
+const KEY_ALIASES = { up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright', esc: 'escape', del: 'delete', space: ' ' };
+
+/**
+ * "mod+shift+e" as {mod, alt, shift, key}, or null when it is not a usable chord: it needs a modifier and one key.
+ * "mod" is Ctrl on Windows and Linux and Command on a Mac; "ctrl" and "cmd" mean those keys exactly.
+ */
+export function parseShortcut(text) {
+  const parts = String(text || '').toLowerCase().split('+').map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const chord = { mod: false, ctrl: false, meta: false, alt: false, shift: false, key: '' };
+  const key = parts.pop();
+  for (const part of parts) {
+    if (part === 'mod') chord.mod = true;
+    else if (part === 'ctrl') chord.ctrl = true;
+    else if (part === 'cmd' || part === 'meta') chord.meta = true;
+    else if (part === 'alt' || part === 'option') chord.alt = true;
+    else if (part === 'shift') chord.shift = true;
+    else return null;
+  }
+  if (!(chord.mod || chord.ctrl || chord.meta || chord.alt)) return null;
+  chord.key = KEY_ALIASES[key] || key;
+  return chord.key.length === 1 || /^(arrow(up|down|left|right)|escape|delete|enter|tab|f([1-9]|1[0-2]))$/.test(chord.key) ? chord : null;
+}
+
+export function shortcutReserved(text) {
+  const chord = parseShortcut(text);
+  if (!chord) return false;
+  const bare = [chord.mod || chord.ctrl || chord.meta ? 'mod' : '', chord.alt ? 'alt' : '', chord.shift ? 'shift' : '', chord.key.replace('arrow', '')]
+    .filter(Boolean).join('+');
+  return RESERVED.has(bare) || RESERVED.has(bare.replace('alt+shift', 'alt'));
+}
+
+export function shortcutMatches(chord, e) {
+  if (!chord || e.key.toLowerCase() !== chord.key) return false;
+  const primary = e.ctrlKey || e.metaKey;
+  if (chord.mod && !primary) return false;
+  if (chord.ctrl !== e.ctrlKey && !chord.mod) return false;
+  if (chord.meta !== e.metaKey && !chord.mod) return false;
+  return chord.alt === e.altKey && chord.shift === e.shiftKey;
+}
+
+let shortcutsBound = false;
+
+/** One keydown listener that runs plugin commands registered with bind: true. */
+export function bindPluginShortcuts() {
+  if (shortcutsBound) return;
+  shortcutsBound = true;
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.repeat || document.querySelector('dialog[open]')) return;
+    for (const cmd of plugin.values()) {
+      if (cmd.chord && shortcutMatches(cmd.chord, e)) {
+        e.preventDefault();
+        cmd.run();
+        return;
+      }
+    }
+  });
 }
 
 /** Score `query` against `text`: higher is better, 0 means no match. */

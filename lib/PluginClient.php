@@ -78,8 +78,8 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.openPage',
-                'summary' => 'Open a page in the studio by id. Clears the undo stack.',
-                'signature' => '(id: number): Promise<void>',
+                'summary' => 'Open a page in the studio by id. Clears the undo stack. A page of a plugin kind opens in the editor its kind declares for the current mode (canvas or a plugin workspace). options.sideTab opens that side tab afterwards.',
+                'signature' => '(id: number, options?: { sideTab?: string }): Promise<void>',
             ],
             [
                 'name' => 'sneeze.studio.openSideTab',
@@ -138,8 +138,8 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.registerCommand',
-                'summary' => 'Add an entry to the command palette (Ctrl/Cmd+K). cmd is {id, label, hint?, keywords?, shortcut?, run}. run may be async and a thrown error shows as a toast. shortcut (for example "mod+shift+E") is only listed in the keyboard shortcut sheet opened with "?": the plugin handles the key itself. The entry is grouped under the plugin name and removed when plugins reload. Returns a function that removes it.',
-                'signature' => '(cmd: { id?: string, label: string, hint?: string, keywords?: string | string[], shortcut?: string, run: () => void | Promise<void> }): () => void',
+                'summary' => 'Add an entry to the command palette (Ctrl/Cmd+K). cmd is {id, label, hint?, keywords?, shortcut?, run}. run may be async and a thrown error shows as a toast. shortcut (for example "mod+shift+E") is listed in the keyboard shortcut sheet opened with "?". With bind: true the studio also runs the command on that shortcut; it needs a modifier plus one key, and a chord the studio already uses is refused with a toast. The entry is grouped under the plugin name and removed when plugins reload. Returns a function that removes it.',
+                'signature' => '(cmd: { id?: string, label: string, hint?: string, keywords?: string | string[], shortcut?: string, bind?: boolean, run: () => void | Promise<void> }): () => void',
             ],
             [
                 'name' => 'sneeze.studio.getPageField',
@@ -153,8 +153,53 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.on',
-                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode), device receives "desktop", "tablet" or "phone" when the canvas preview width changes. Returns an unsubscribe function.',
-                'signature' => '(event: "page" | "selection" | "saved" | "publish" | "mode" | "device", fn: (payload: any) => void): () => void',
+                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode), device receives "desktop", "tablet" or "phone" when the canvas preview width changes, route receives the workspace name when the person switches workspace, focus receives true or false when focus mode changes. Returns an unsubscribe function.',
+                'signature' => '(event: "page" | "selection" | "saved" | "publish" | "mode" | "device" | "route" | "focus", fn: (payload: any) => void): () => void',
+            ],
+            [
+                'name' => 'sneeze.studio.setFocusMode',
+                'summary' => 'Hide the studio sidebar, top bar and plugin slots so a plugin editor fills the window. Esc or the floating Exit button leaves it. A slot with the class plugin-slot--focus stays visible. Listen with on("focus").',
+                'signature' => '(on: boolean): void',
+            ],
+            [
+                'name' => 'sneeze.studio.isFocusMode',
+                'summary' => 'Whether focus mode is on.',
+                'signature' => '(): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.openComments',
+                'summary' => 'Open the core comments panel for a page.',
+                'signature' => '(pageId?: number): void',
+            ],
+            [
+                'name' => 'sneeze.studio.openReview',
+                'summary' => 'Open the core review panel for a page.',
+                'signature' => '(pageId?: number): void',
+            ],
+            [
+                'name' => 'sneeze.studio.openHistory',
+                'summary' => 'Open the core version history for a page.',
+                'signature' => '(pageId?: number): void',
+            ],
+            [
+                'name' => 'sneeze.editors.richText',
+                'summary' => 'Mount the studio rich text editor (Quill) in an element. Returns {kind: "quill" | "textarea", quill, getHtml, setHtml, focus, destroy}. Falls back to a textarea when visual editors are off or Quill did not load. options: html, formats, toolbar, placeholder, onChange(html), pickImage(): Promise<{url, alt}|null>.',
+                'signature' => '(el: HTMLElement, options?: { html?: string, formats?: string[], toolbar?: any, placeholder?: string, onChange?: (html: string) => void, pickImage?: () => Promise<object | null> }): object',
+            ],
+            [
+                'name' => 'sneeze.editors.registerFormat',
+                'summary' => 'Register a custom Quill blot or format for richText(). The name is lowercase letters, digits and dashes (2 to 31 characters). Returns false when Quill is not available.',
+                'signature' => '(name: string, blot: any): boolean',
+            ],
+            [
+                'name' => 'sneeze.editors.code',
+                'summary' => 'Mount a CodeMirror editor in an element. Returns {kind: "codemirror" | "textarea", cm, getValue, setValue, focus, refresh, destroy}; falls back to a textarea when CodeMirror is missing.',
+                'signature' => '(el: HTMLElement, options?: { mode?: string, value?: string, onChange?: (value: string) => void }): object',
+            ],
+            [
+                'name' => 'sneeze.editors.available',
+                'summary' => 'What the studio can mount: {visual: boolean (visual editors are on), quill: boolean, code: boolean (CodeMirror loaded)}.',
+                'signature' => '(): { visual: boolean, quill: boolean, code: boolean }',
             ],
         ];
     }

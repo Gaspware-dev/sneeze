@@ -12,7 +12,7 @@ import {
   bindGlobalBanner, showGlobalBanner,
 } from './globals.js';
 import { createCollab } from './collab.js';
-import { bindPalette } from './palette.js';
+import { bindPalette, bindPluginShortcuts } from './palette.js';
 import { bindShortcutSheet, openShortcuts } from './shortcuts.js';
 import { bindAppearance, cycleChoice } from './appearance.js';
 import { loadNavigation } from './navigation.js';
@@ -292,6 +292,8 @@ async function init() {
     bindAppearance();
     bindShortcutSheet();
     bindPalette({ getCommands: paletteCommands });
+    bindPluginShortcuts();
+    bindFocusEscape();
     brand.bind();
     brand.load().catch((err) => showStatus(toast, err.message, true));
     bindLibrary();
@@ -569,6 +571,8 @@ function pluginHost() {
     openComments: (id) => openCorePanel(id, 'comments'),
     openReview: (id) => openCorePanel(id, 'comments'),
     openHistory: (id) => openCorePanel(id, 'history'),
+    setFocusMode: (on) => setFocusMode(on),
+    isFocusMode: () => document.body.classList.contains('studio-focus'),
     openSideTab: (name) => openPluginSideTab(name),
     openWorkspace: (name) => openPluginWorkspace(name),
     pushCheckpoint: () => pushCheckpoint(),
@@ -927,6 +931,39 @@ function openPluginSideTab(name) {
   if (!btn) return false;
   btn.click();
   return true;
+}
+
+/**
+ * Focus mode hides the sidebar, the top bar and the plugin slots so a writing workspace fills the window.
+ * A floating button and Esc bring everything back.
+ */
+function setFocusMode(on) {
+  const next = !!on;
+  const body = document.body;
+  if (body.classList.contains('studio-focus') === next) return next;
+  body.classList.toggle('studio-focus', next);
+  let exit = document.getElementById('focus-exit');
+  if (next && !exit) {
+    exit = document.createElement('button');
+    exit.type = 'button';
+    exit.id = 'focus-exit';
+    exit.className = 'btn btn--header btn--sm focus-exit';
+    exit.textContent = 'Exit focus mode';
+    exit.title = 'Esc';
+    exit.addEventListener('click', () => setFocusMode(false));
+    body.appendChild(exit);
+  }
+  exit?.classList.toggle('hidden', !next);
+  emitStudio('focus', next);
+  return next;
+}
+
+function bindFocusEscape() {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !document.body.classList.contains('studio-focus')) return;
+    if (document.querySelector('dialog[open]')) return;
+    setFocusMode(false);
+  });
 }
 
 function openPluginWorkspace(name) {

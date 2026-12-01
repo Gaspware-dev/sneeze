@@ -5033,6 +5033,33 @@ expectContains('sitemap.urls priority and changefreq reach sitemap.xml', file_ge
 PluginHooks::forget('sitemap-f');
 $tApi->refreshSiteFiles();
 
+// Studio editor and shell
+$tApi->dashboardPanel(['id' => 'late', 'label' => 'Late', 'entry' => 'panel.js', 'order' => 5000]);
+$tApi->dashboardPanel(['id' => 'early', 'label' => 'Early', 'entry' => 'panel.js', 'order' => -5]);
+$panels = $tApi->contributions()['dashboard_panels'] ?? [];
+expect('dashboard panels registered', array_column($panels, 'id'), ['late', 'early']);
+expect('dashboard panel order is clamped', $panels[0]['order'], 1000);
+PluginHooks::listen(PluginHooks::DASHBOARD_COUNTS, static fn (array $c): array => $c + ['posts' => 7, 'drafty' => ['label' => 'Drafty', 'value' => 3, 'hint' => 'h'], 'bad' => ['label' => 'Bad', 'value' => ['x']], 'pages' => 999], 10, 'dash-d', 'filter');
+$bUser = ['id' => 1, 'role' => 'admin'];
+$dashM = new ReflectionMethod(Api::class, 'dashboard');
+$dashM->setAccessible(true);
+$dashPlug = $dashM->invoke(null, $bUser);
+$dashBase = $dashM->invoke(null, $bUser);
+PluginHooks::forget('dash-d');
+$extraKeys = array_column($dashPlug['extra_counts'], 'key');
+expect('dashboard.counts extras exposed', $extraKeys, ['posts', 'drafty']);
+expect('dashboard.counts extra shape', $dashPlug['extra_counts'][1], ['key' => 'drafty', 'label' => 'Drafty', 'value' => 3, 'hint' => 'h']);
+expect('dashboard.counts leaves core counts', $dashPlug['counts'], $dashBase['counts']);
+$edJs = (string) file_get_contents(__DIR__ . '/../assets/js/editors.js');
+expectContains('editors.js exports richTextEditor', $edJs, 'export function richTextEditor');
+expectContains('editors.js exports codeEditor', $edJs, 'export function codeEditor');
+$plJs = (string) file_get_contents(__DIR__ . '/../assets/js/plugins.js');
+expectContains('bridge exposes editors', $plJs, 'editors: pluginEditors');
+expectContains('bridge exposes focus mode', $plJs, 'setFocusMode');
+expectContains('palette binds plugin shortcuts', (string) file_get_contents(__DIR__ . '/../assets/js/palette.js'), 'bindPluginShortcuts');
+$clientNames = array_column(PluginClient::reference(), 'name');
+expect('client reference lists editors', in_array('sneeze.editors.richText', $clientNames, true) && in_array('sneeze.studio.setFocusMode', $clientNames, true), true);
+
 // Background jobs
 $jobApi = PluginApi::forPlugin(['id' => 'jobber', 'version' => '1', 'capabilities' => []], $installDir);
 $jobLog = [];
@@ -5160,7 +5187,7 @@ if ($home) {
 $dash = new ReflectionMethod(Api::class, 'dashboard');
 $dash->setAccessible(true);
 $dashData = $dash->invoke(null, $bUser);
-expect('dashboard keys', array_keys($dashData), ['counts', 'recent', 'reviews', 'review_mode', 'drafts']);
+expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts']);
 expect('dashboard recent has rows', count($dashData['recent']) > 0, true);
 $pagesJs = (string) file_get_contents(__DIR__ . '/../assets/js/pages-list.js');
 expectContains('pages list bulk endpoint', $pagesJs, "api('api/pages/bulk'");

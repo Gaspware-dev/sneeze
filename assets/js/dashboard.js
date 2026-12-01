@@ -47,6 +47,12 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
         tile.append(el('strong', 'dash-stat__n', String(n)), el('span', 'muted', name));
         stats.appendChild(tile);
       });
+    // Tiles plugins add through the dashboard.counts filter.
+    (data.extra_counts || []).forEach((extra) => {
+      const tile = el('div', 'dash-stat');
+      tile.append(el('strong', 'dash-stat__n', String(extra.value)), el('span', 'muted', extra.hint ? `${extra.label} · ${extra.hint}` : extra.label));
+      stats.appendChild(tile);
+    });
     root.appendChild(stats);
 
     const recent = el('section', 'card card--flat dash-card');

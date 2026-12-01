@@ -1844,6 +1844,49 @@ class Api
     }
 
     /**
+     * Tiles plugins add to the dashboard through the dashboard.counts filter. Core counts are not changeable;
+     * each extra is {key, label, value, hint}. Anything that is not a number or a labelled value is dropped.
+     *
+     * @param array<string, int> $counts
+     * @param array<string, mixed> $user
+     * @return list<array{key: string, label: string, value: int|string, hint: string}>
+     */
+    private static function extraDashboardCounts(array $counts, array $user): array
+    {
+        $filtered = PluginHooks::filter(PluginHooks::DASHBOARD_COUNTS, $counts, [
+            'user_id' => (int) ($user['id'] ?? 0),
+            'role' => (string) ($user['role'] ?? ''),
+        ]);
+        if (!is_array($filtered)) {
+            return [];
+        }
+        $out = [];
+        foreach ($filtered as $key => $entry) {
+            $key = (string) $key;
+            if (array_key_exists($key, $counts) || count($out) >= 8) {
+                continue;
+            }
+            $label = $key;
+            $hint = '';
+            $value = $entry;
+            if (is_array($entry)) {
+                $label = trim((string) ($entry['label'] ?? $key));
+                $hint = mb_substr(trim((string) ($entry['hint'] ?? '')), 0, 60);
+                $value = $entry['value'] ?? null;
+            }
+            if (is_string($value) && mb_strlen($value) <= 12) {
+                $value = trim($value);
+            } elseif (is_float($value) || is_int($value)) {
+                $value = (int) $value;
+            } else {
+                continue;
+            }
+            $out[] = ['key' => $key, 'label' => mb_substr($label !== '' ? $label : $key, 0, 30), 'value' => $value, 'hint' => $hint];
+        }
+        return $out;
+    }
+
+    /**
      * Data for the Studio dashboard: counts, the latest edits, and pages waiting for review
      * (all of them for admins, your own requests for editors).
      *
@@ -1870,6 +1913,7 @@ class Api
                 }
             }
         }
+        $extraCounts = self::extraDashboardCounts($counts, $user);
         $recent = array_map(static fn (array $p): array => [
             'id' => $p['id'],
             'title' => $p['title'],
@@ -1883,6 +1927,7 @@ class Api
         $drafts = array_values(array_filter($recent, static fn (array $p): bool => $p['status'] !== 'published'));
         return [
             'counts' => $counts,
+            'extra_counts' => $extraCounts,
             'recent' => $recent,
             'reviews' => $reviews,
             'review_mode' => Collaboration::reviewRequired(),

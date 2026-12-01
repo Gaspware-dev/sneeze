@@ -1,5 +1,6 @@
 import { api, apiUrl, stream } from './api.js';
 import { clearPluginCommands, registerPluginCommand } from './palette.js';
+import { codeEditor, editorsAvailable, registerEditorFormat, richTextEditor } from './editors.js';
 
 const studioListeners = {
   page: new Set(),
@@ -7,6 +8,7 @@ const studioListeners = {
   saved: new Set(),
   mode: new Set(),
   route: new Set(),
+  focus: new Set(),
   publish: new Set(),
 };
 
@@ -49,6 +51,14 @@ export function emitStudio(event, payload) {
   });
 }
 
+/** sneeze.editors: the studio's own Quill and CodeMirror, so a plugin never reads window.Quill itself. */
+const pluginEditors = {
+  richText: richTextEditor,
+  registerFormat: registerEditorFormat,
+  code: codeEditor,
+  available: editorsAvailable,
+};
+
 function studioBridge(host) {
   return {
     getState() {
@@ -88,6 +98,12 @@ function studioBridge(host) {
     },
     openHistory(pageId) {
       return host.openHistory(pageId);
+    },
+    setFocusMode(on) {
+      return host.setFocusMode(!!on);
+    },
+    isFocusMode() {
+      return host.isFocusMode();
     },
     openSideTab(name) {
       return host.openSideTab(name);
@@ -146,6 +162,7 @@ async function bootScript(contribution, studio) {
         api,
         stream,
         url: apiUrl,
+        editors: pluginEditors,
         plugin: { id: pluginId, name: contribution.plugin_name },
         studio: {
           ...studio,
@@ -184,7 +201,7 @@ export async function mountPlugins(host) {
   fieldActions = [];
   const studio = studioBridge(host);
   studio.setPageField = (pluginId, key, value) => host.setPageField(pluginId, key, value);
-  window.Sneeze = { api, stream, url: apiUrl, studio };
+  window.Sneeze = { api, stream, url: apiUrl, studio, editors: pluginEditors };
 
   let payload;
   try {
@@ -203,6 +220,7 @@ export async function mountPlugins(host) {
     ['write_panels', (item) => mountSlot('write-plugin-slots', item)],
     ['media_panels', (item) => mountSlot('media-plugin-slots', item)],
     ['settings_panels', (item) => mountSlot('settings-plugin-slots', item)],
+    ['dashboard_panels', (item) => mountSlot('dashboard-plugin-slots', item)],
     ['toolbar_items', (item) => mountSlot('toolbar-plugin-slots', item)],
     ['field_actions', (item) => fieldActions.push(item)],
     ['page_settings_panels', (item) => mountSlot('page-plugin-slots', item)],
@@ -274,8 +292,12 @@ function mountSlot(id, item) {
   const wrap = document.createElement('div');
   wrap.className = 'plugin-slot';
   wrap.dataset.pluginUi = '1';
+  wrap.dataset.order = String(Number.isFinite(Number(item.order)) ? Number(item.order) : 0);
   wrap.innerHTML = item.html || '';
-  host.appendChild(wrap);
+  // Panels with an order sit in that order, whichever plugin mounted them first.
+  const next = [...host.children].find((child) => Number(child.dataset.order || 0) > Number(wrap.dataset.order));
+  if (next) host.insertBefore(wrap, next);
+  else host.appendChild(wrap);
 }
 
 function mountSideTab(tabs, tab) {

@@ -60,6 +60,9 @@ class PluginApi
     private array $mediaPanels = [];
 
     /** @var list<array<string, mixed>> */
+    private array $dashboardPanels = [];
+
+    /** @var list<array<string, mixed>> */
     private array $settingsPanels = [];
 
     /** @var list<array<string, mixed>> */
@@ -123,10 +126,11 @@ class PluginApi
             self::method('studio', 'workspace', 'Add a studio workspace button in the admin sidebar and a scrollable panel. script and style are files under assets/. The script module default-exports boot(sneeze). section is content, site, system, or plugins. An unknown section is plugins. order is an integer; lower numbers come first among plugin links in that section.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string, section?: string, order?: int}', 'void', 'studio'),
             self::method('studio', 'sideTab', 'Add a tab beside Blocks, Write, and Code. Same spec as workspace(), except section and order are ignored.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'writePanel', 'Mount HTML under the Write tab in #write-plugin-slots. The panel stays when the selected block changes. Listen with sneeze.studio.on("selection"). Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
+            self::method('studio', 'dashboardPanel', 'Mount HTML on the studio dashboard, below the recently edited and review cards, in #dashboard-plugin-slots. Same spec as mediaPanel(), plus order (an integer; lower numbers come first). The script module default-exports boot(sneeze) like a workspace script and can fill the panel from its own routes. To add numbers to the core tiles, use the dashboard.counts filter instead. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string, order?: int}', 'void', 'studio'),
             self::method('studio', 'mediaPanel', 'Mount HTML at the end of the Media workspace in #media-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'settingsPanel', 'Mount HTML at the end of the Settings workspace in #settings-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'toolbarItem', 'Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, settings panels, toolbar items, page fields, field actions and page settings panels registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list, page_kinds: list}', null),
+            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, dashboard panels, settings panels, toolbar items, page fields, field actions, page settings panels and page kinds registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list, page_kinds: list, dashboard_panels: list}', null),
             self::method('draft', 'insertBlock', 'Return a new block tree with one block inserted. Does not write the database. index counts blocks in the same slot. A missing index appends. The new block uses a negative id, which saveBlocks stores as an insert.', 'tree: list, spec: {type_id?: int, slug?: string, parent_id?: int|string|null, slot?: string, index?: int, data?: array}', 'list', null),
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
@@ -555,6 +559,19 @@ class PluginApi
     }
 
     /**
+     * Mount a panel on the studio dashboard, below the core cards, in #dashboard-plugin-slots.
+     *
+     * @param array{id: string, label: string, admin?: bool, html?: string, script?: string, style?: string, order?: int} $spec
+     */
+    public function dashboardPanel(array $spec): void
+    {
+        $this->requireCapability('studio');
+        $panel = $this->contribution($spec);
+        $panel['order'] = max(-1000, min(1000, (int) ($spec['order'] ?? 0)));
+        $this->dashboardPanels[] = $panel;
+    }
+
+    /**
      * Mount a panel at the end of the Settings workspace.
      *
      * @param array<string, mixed> $spec
@@ -586,6 +603,7 @@ class PluginApi
             'side_tabs' => $this->sideTabs,
             'write_panels' => $this->writePanels,
             'media_panels' => $this->mediaPanels,
+            'dashboard_panels' => $this->dashboardPanels,
             'settings_panels' => $this->settingsPanels,
             'toolbar_items' => $this->toolbarItems,
             'page_fields' => $this->pageFields,

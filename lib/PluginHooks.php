@@ -29,6 +29,7 @@ class PluginHooks
     public const PAGE_DELETED = 'page.deleted';
     public const UNPUBLISH_AFTER = 'unpublish.after';
     public const SITEMAP_URLS = 'sitemap.urls';
+    public const DASHBOARD_COUNTS = 'dashboard.counts';
     public const MEDIA_SAVED = 'media.saved';
     public const MEDIA_DELETED = 'media.deleted';
     public const MEDIA_UPDATED = 'media.updated';
@@ -76,6 +77,7 @@ class PluginHooks
             self::PAGE_DELETED,
             self::UNPUBLISH_AFTER,
             self::SITEMAP_URLS,
+            self::DASHBOARD_COUNTS,
             self::MEDIA_SAVED,
             self::MEDIA_DELETED,
             self::MEDIA_UPDATED,
@@ -194,6 +196,12 @@ class PluginHooks
                 'kind' => 'filter',
                 'summary' => 'URL entries for sitemap.xml before they are escaped and written. The default value is one entry per page that is not archived. Return the list to keep, append, or replace. An entry may also carry priority (0 to 1), changefreq (always, hourly, daily, weekly, monthly, yearly or never) and alternates ([{lang, href}], hreflang links to translations). Fired from Publisher::writeSitemap.',
                 'arguments' => 'value: list<{loc: string, lastmod: string, priority?: float, changefreq?: string, alternates?: list<{lang: string, href: string}>}>; context: {scope: "page"|"all"|"unpublish"}',
+            ],
+            [
+                'name' => self::DASHBOARD_COUNTS,
+                'kind' => 'filter',
+                'summary' => 'The counts on the studio dashboard. The value holds the core counts (pages, published, drafts, archived). Add an entry to show one more tile: a number, or {label: string, value: int|string, hint?: string} such as {label: "Posts", value: 12, hint: "3 scheduled"}. Entries are shown after the core tiles in the order added. Core keys are kept as they are. Fired from GET /api/dashboard.',
+                'arguments' => 'value: array<string, int|array{label: string, value: int|string, hint?: string}>; context: {user_id: int, role: string}',
             ],
             [
                 'name' => self::MEDIA_SAVED,

@@ -2210,3 +2210,23 @@ button.collab-anchor { cursor: pointer; }
   outline: 2px dashed var(--color-gold-light, #d04c4c);
   outline-offset: 2px;
 }
+
+/* Focus mode (sneeze.studio.setFocusMode): the workspace fills the window. */
+body.studio-focus .studio-sidebar,
+body.studio-focus .studio-top,
+body.studio-focus .plugin-slot:not(.plugin-slot--focus) {
+  display: none;
+}
+
+.focus-exit {
+  position: fixed;
+  top: 0.6rem;
+  right: 0.8rem;
+  z-index: 60;
+  opacity: 0.55;
+}
+
+.focus-exit:hover,
+.focus-exit:focus-visible {
+  opacity: 1;
+}
