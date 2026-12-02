@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * A place the published site can be pushed to. Built-in targets are FTP, SFTP, S3-compatible
- * storage and Netlify. A plugin adds one with PluginApi::deployTarget() (capability `deploy`).
+ * storage, Netlify and GitHub. A plugin adds one with PluginApi::deployTarget() (capability `deploy`).
  *
  * The studio draws the settings form from describe()['fields'], stores non-secret values as
  * JSON and secret values encrypted, and passes both to the constructor as one array keyed by

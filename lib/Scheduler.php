@@ -152,6 +152,7 @@ class Scheduler
                 ],
             ];
             file_put_contents(self::statePath(), json_encode($state));
+            BackupSchedule::maybeRun();
             $jobs = PluginJobs::runDue(20);
             PluginHooks::action(PluginHooks::SCHEDULER_RUN, [
                 'source' => $source,

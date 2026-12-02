@@ -174,6 +174,14 @@ A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). 
 
 `insertBlock`, `updateBlockData`, `patchBlockData`, and `removeBlock` edit a block tree in memory. The same names on `sneeze.studio` edit the open draft, refresh the preview, and keep an undo stack (`pushCheckpoint` / `undoCheckpoint`). `importMedia`, `importMediaBytes`, and `importMediaFromUrl` add files to the media library (optionally into a folder, with tags, title, and alt text). Plugin API 3 adds the rest of the Media Manager: `media($filter)` searches by folder, tag, type, and text; `mediaItem`, `mediaFolders`, `mediaTags`, and `mediaUsage` read; `updateMedia`, `updateMediaMany`, `replaceMedia`, `deleteMedia`, and the `*MediaFolder` methods write. In the studio, `sneeze.studio.pickMedia()` opens the library picker and `sneeze.studio.uploadMedia()` uploads with the studio queue. `saveToolchain` writes the design toolchain. A setting of type `select` takes an `options` list.
 
+## Backups
+
+Settings → Backup & rollback → Scheduled backups makes a backup every day or week (run `cron.php` from cron, or the studio does it when someone is using it), keeps the newest N on the server, and can copy each one to an S3 bucket or an SFTP server. Older copies are deleted in both places. Use a private bucket or folder, never the one that serves the site.
+
+## Command line
+
+`php cli.php help` lists the commands: `status`, `health`, `publish --all` or `publish <slug>...`, `backup [file]`, `deploy [target-id] [--full]`, `cron`, `users`, `user:add`, `user:password`, `user:reset-link` and `trash:empty`. Passwords are never taken as arguments: give them in the `SNEEZE_PASSWORD` environment variable or with `--password-stdin`, or type them at the hidden prompt. Exit code 0 means done, 1 means the command failed, 2 means the command line was wrong, so scripts and CI can tell.
+
 ## Scheduled publishing
 
 Each page has **Publish at** and **Unpublish at** fields (page settings, your local time). The saved draft goes live, or the live file is removed, once the time has passed. Publishing manually clears a pending publish time.

@@ -3746,6 +3746,87 @@ $deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [
 expect('netlify test ok', Deploy::instance($netlify['id'])->test(), 'Connected to Netlify site my-site.');
 Deploy::remove($netlify['id']);
 
+// GitHub: one commit per deploy through blobs, a tree and a ref update.
+$gh = Deploy::save(['type' => 'github', 'name' => 'GitHub', 'auto' => false, 'config' => ['repo' => 'acme/site', 'branch' => 'gh-pages', 'token' => 'ghp_secret', 'folder' => 'docs']], null);
+$deployCalls = [];
+$deployReply = static function (array $req): array {
+    $ok = static fn (int $s, array $b): array => ['status' => $s, 'headers' => [], 'body' => json_encode($b), 'error' => '', 'errno' => 0];
+    $u = $req['url'];
+    if ($req['method'] === 'GET' && str_contains($u, '/git/ref/heads/')) {
+        return $ok(200, ['object' => ['sha' => 'c0']]);
+    }
+    if ($req['method'] === 'GET' && str_contains($u, '/git/commits/')) {
+        return $ok(200, ['tree' => ['sha' => 't0']]);
+    }
+    if (str_contains($u, '/git/blobs')) {
+        return $ok(201, ['sha' => sha1($req['body'])]);
+    }
+    if (str_contains($u, '/git/trees')) {
+        return $ok(201, ['sha' => 't1']);
+    }
+    if (str_contains($u, '/git/commits')) {
+        return $ok(201, ['sha' => 'abcdef1234']);
+    }
+    if ($req['method'] === 'PATCH') {
+        return $ok(200, []);
+    }
+    return $ok(200, ['permissions' => ['push' => true]]);
+};
+$gRun = Deployer::run($gh['id'], 'manual', 1)[0];
+expect('github run ok', $gRun['status'], 'ok');
+$gTree = null;
+foreach ($deployCalls as $c) {
+    if (str_contains($c['url'], '/git/trees')) {
+        $gTree = json_decode($c['body'], true);
+        break;
+    }
+}
+expect('github tree builds on the branch tree', $gTree['base_tree'] ?? '', 't0');
+expect('github files go under the folder', str_starts_with($gTree['tree'][0]['path'] ?? '', 'docs/'), true);
+$gLast = end($deployCalls);
+expect('github moves the branch last', $gLast['method'], 'PATCH');
+expect('github header carries the token', in_array('Authorization: Bearer ghp_secret', $gLast['headers'], true), true);
+Deploy::remove($gh['id']);
+
+// Scheduled backups: local retention, off-site copy, remote retention.
+$bk = Deploy::save(['type' => 's3', 'purpose' => 'backup', 'name' => 'Offsite', 'config' => ['bucket' => 'bk', 'region' => 'eu-north-1', 'access_key' => 'AKIA', 'secret_key' => 'shh']], null);
+expect('backup target has its own purpose', $bk['purpose'], 'backup');
+expect('site target list leaves backup targets out', in_array($bk['id'], array_column(Deploy::all(), 'id'), true), false);
+expect('backup targets list has it', array_column(Deploy::all('backup'), 'id'), [$bk['id']]);
+$nlBackup = '';
+try {
+    Deploy::save(['type' => 'netlify', 'purpose' => 'backup', 'config' => ['site_id' => 'x', 'token' => 'y']], null);
+} catch (InvalidArgumentException $e) {
+    $nlBackup = $e->getMessage();
+}
+expectContains('netlify cannot hold backups', $nlBackup, 'S3 or SFTP');
+expect('no backup is due while off', BackupSchedule::due(), false);
+$sched = BackupSchedule::save(['frequency' => 'daily', 'keep' => 2, 'target_id' => $bk['id']]);
+expect('schedule saved', [$sched['frequency'], $sched['keep'], $sched['target_id']], ['daily', 2, $bk['id']]);
+expect('first backup is due', BackupSchedule::due(), true);
+$deployCalls = [];
+$deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [], 'body' => '', 'error' => '', 'errno' => 0];
+$b1 = BackupSchedule::run('manual', 1);
+expect('backup ok', $b1['ok'], true);
+expect('backup zip exists', is_file(Config::dataDir() . '/scheduled-backups/' . $b1['name']), true);
+expect('backup went off-site', $b1['offsite']['status'], 'ok');
+expect('uploaded with PUT', in_array('PUT', array_column($deployCalls, 'method'), true), true);
+expect('no backup is due right after one', BackupSchedule::due(), false);
+expect('due again a day later', BackupSchedule::due(time() + 86400), true);
+BackupSchedule::run('manual', 1);
+BackupSchedule::run('manual', 1);
+expect('local retention keeps 2', count(BackupSchedule::list()), 2);
+expect('oldest backup name is not kept', in_array($b1['name'], array_column(BackupSchedule::list(), 'name'), true), false);
+$deletes = array_filter($deployCalls, static fn (array $r): bool => $r['method'] === 'DELETE');
+expect('older remote copies are deleted', count($deletes) >= 1, true);
+expect('path guard', BackupSchedule::path('../sneeze.db'), null);
+Deploy::remove($bk['id']);
+expect('removing the target clears it from the schedule', BackupSchedule::settings()['target_id'], null);
+BackupSchedule::save(['frequency' => 'off']);
+foreach (BackupSchedule::list() as $f) {
+    @unlink(Config::dataDir() . '/scheduled-backups/' . $f['name']);
+}
+
 // FTP / SFTP URLs, authentication and deletes.
 $ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
 $deployCalls = [];

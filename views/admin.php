@@ -1036,6 +1036,45 @@ $user = Auth::user();
       <div class="contact-form__actions">
         <a class="btn btn--primary" id="backup-download" href="#" download>Download backup</a>
       </div>
+      <h4 style="margin-top:1.5rem">Scheduled backups</h4>
+      <p class="muted">Sneeze makes a backup on its own schedule (it needs the cron job from Settings, or someone using the studio), keeps the newest ones here and can copy each to S3 or an SFTP server. Older copies are deleted in both places.</p>
+      <div class="contact-form__field">
+        <label for="backup-frequency">How often</label>
+        <select id="backup-frequency"><option value="off">Off</option><option value="daily">Every day</option><option value="weekly">Every week</option></select>
+      </div>
+      <div class="contact-form__field">
+        <label for="backup-keep">Backups to keep</label>
+        <input type="number" id="backup-keep" min="1" max="100" value="7">
+      </div>
+      <div class="contact-form__field">
+        <label for="backup-target">Off-site copy</label>
+        <select id="backup-target"></select>
+      </div>
+      <div class="server-rules__row">
+        <label class="sr-only" for="backup-add-type">Off-site type</label>
+        <select id="backup-add-type"></select>
+        <button type="button" class="btn btn--ghost" id="btn-backup-target-add">Add off-site target</button>
+        <button type="button" class="btn btn--ghost" id="btn-backup-target-edit">Edit selected</button>
+      </div>
+      <form class="deploy__form hidden" id="backup-target-form" autocomplete="off">
+        <h4 id="backup-target-title"></h4>
+        <p class="muted">Use a private bucket or folder. A backup holds your database and uploads, so it must not be publicly readable. Keep it apart from the bucket that serves your website.</p>
+        <div class="contact-form__field"><label for="backup-target-name">Name</label><input type="text" id="backup-target-name" maxlength="80"></div>
+        <div id="backup-target-fields"></div>
+        <p class="contact-form__status hidden" id="backup-target-status" role="status"></p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save target</button>
+          <button type="button" class="btn btn--ghost" id="btn-backup-target-test">Test connection</button>
+          <button type="button" class="btn btn--ghost" id="btn-backup-target-delete">Delete</button>
+          <button type="button" class="btn btn--ghost" id="btn-backup-target-close">Close</button>
+        </div>
+      </form>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-backup-schedule-save">Save schedule</button>
+        <button type="button" class="btn btn--ghost" id="btn-backup-run">Back up now</button>
+      </div>
+      <p class="muted" id="backup-schedule-info" aria-live="polite"></p>
+      <ul class="backup-safety-list" id="backup-scheduled-list" style="padding-left:1.25rem"></ul>
       <h4 style="margin-top:1.5rem">Restore from a backup</h4>
       <p class="muted">This replaces everything in the studio with the backup. A safety backup of the current site is saved first and listed below. <span id="backup-upload-limit"></span></p>
       <div class="contact-form__field">

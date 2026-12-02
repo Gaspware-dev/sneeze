@@ -1253,7 +1253,7 @@ Render an Atom or RSS feed as XML. spec: title, link, url (the feed's own addres
 
 #### `deployTarget`
 
-Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.
+Add a deploy target type next to the built-in FTP, SFTP, S3, Netlify and GitHub ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.
 
 - Params: `class: string`
 - Returns: `void`

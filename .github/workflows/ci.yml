@@ -27,5 +27,7 @@ jobs:
           find . -name '*.php' -not -path './data/*' -print0 | xargs -0 -n1 -P4 php -l > /dev/null
       - name: Test suite
         run: php tests/run.php
+      - name: Command-line tool
+        run: php tests/cli.php
       - name: Upgrade from the latest release
         run: php tests/upgrade.php

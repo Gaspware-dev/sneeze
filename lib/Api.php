@@ -1418,7 +1418,43 @@ class Api
                 'safety_backups' => SiteBackup::safetyBackups(),
                 'max_upload_bytes' => SiteBackup::maxUploadBytes(),
                 'zip_available' => class_exists('ZipArchive'),
+                'schedule' => BackupSchedule::status(),
+                'scheduled' => BackupSchedule::list(),
+                'targets' => Deploy::all('backup'),
+                'types' => array_values(array_filter(Deploy::typeCatalog(), static fn (array $t): bool => in_array($t['type'], Deploy::BACKUP_TYPES, true))),
             ]);
+        }
+
+        if ($uri === '/api/backup/schedule' && $method === 'PUT') {
+            Auth::requireAdmin();
+            Auth::verifyCsrf();
+            try {
+                $schedule = BackupSchedule::save(self::jsonBody());
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'backup_schedule_save', $schedule['frequency']);
+            Response::json(['schedule' => BackupSchedule::status()]);
+        }
+
+        if ($uri === '/api/backup/run' && $method === 'POST') {
+            Auth::requireAdmin();
+            Auth::verifyCsrf();
+            try {
+                $result = BackupSchedule::run('manual', (int) $user['id']);
+            } catch (Throwable $e) {
+                Response::error($e->getMessage(), 500);
+            }
+            Response::json(['result' => $result, 'schedule' => BackupSchedule::status(), 'scheduled' => BackupSchedule::list(), 'targets' => Deploy::all('backup')]);
+        }
+
+        if (preg_match('#^/api/backup/scheduled/([A-Za-z0-9.-]+)$#', $uri, $m) && $method === 'GET') {
+            Auth::requireAdmin();
+            $path = BackupSchedule::path($m[1]);
+            if ($path === null) {
+                Response::error('Not found', 404);
+            }
+            SiteBackup::send($path, $m[1], false);
         }
 
         if ($uri === '/api/backup/download' && $method === 'GET') {
