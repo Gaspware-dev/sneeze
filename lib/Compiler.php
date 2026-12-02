@@ -84,7 +84,7 @@ class Compiler
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
                 'header_mode', 'footer_mode', 'header_html', 'footer_html',
                 'disabled_stylesheet_ids', 'disabled_script_ids',
-                'og_title', 'og_image', 'canonical_url', 'noindex', 'lang',
+                'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex', 'lang',
             ] as $key) {
                 if (array_key_exists($key, $draft)) {
                     $page[$key] = $draft[$key];
@@ -115,7 +115,7 @@ class Compiler
 
         $html = $this->interpolator->render($template['html'], $context);
         $html = $this->injectChrome($html, $page, $context, $preview);
-        $assets = $this->collectAssets($template, $blocks, $page);
+        $assets = $this->collectAssets($template, $blocks, $page, $preview);
         $assets = $this->compileLanguages($html, $assets);
 
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
@@ -138,7 +138,7 @@ class Compiler
         ];
         $html = $this->interpolator->render($template['html'], $context);
         $html = $this->injectChrome($html, $page, $context, $preview);
-        $assets = $this->collectAssets($template, $blocks, $page);
+        $assets = $this->collectAssets($template, $blocks, $page, $preview);
         $assets = $this->compileLanguages($html, $assets);
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
     }
@@ -278,7 +278,7 @@ class Compiler
         if (!isset($context['page']) || !is_array($context['page'])) {
             $context['page'] = [];
         }
-        foreach (['robots', 'canonical', 'og_image', 'json_ld', 'og_type'] as $key) {
+        foreach (['robots', 'canonical', 'og_image', 'og_image_alt', 'json_ld', 'og_type'] as $key) {
             if (array_key_exists($key, $pageSpec) && is_scalar($pageSpec[$key])) {
                 $context['page'][$key] = (string) $pageSpec[$key];
             }
@@ -310,7 +310,7 @@ class Compiler
         ];
         $html = $this->interpolator->render((string) ($template['html'] ?? ''), $context);
         $html = $this->injectChrome($html, $page, $context, $preview);
-        $assets = $this->collectAssets($template, [], $page);
+        $assets = $this->collectAssets($template, [], $page, $preview);
         $extra = (string) ($spec['extra_css'] ?? '');
         if (trim($extra) !== '') {
             $assets['css'] .= ($assets['css'] !== '' ? "\n\n" : '') . $extra;
@@ -594,6 +594,8 @@ class Compiler
                 'url' => self::pageUrl((string) ($page['slug'] ?? 'index'), $webBase),
                 'og_title' => $ogTitle,
                 'og_image' => trim((string) ($page['og_image'] ?? '')),
+                'og_image_alt' => trim((string) ($page['og_image_alt'] ?? '')),
+                'site_name' => $siteTitle,
                 'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
                 'noindex' => $noindex,
                 'robots' => $noindex ? 'noindex' : '',
@@ -1037,12 +1039,16 @@ class Compiler
         return $html;
     }
 
-    private function collectAssets(array $template, array $blocks, array $page): array
+    private function collectAssets(array $template, array $blocks, array $page, bool $preview = false): array
     {
         $disabledSheets = array_fill_keys(PageRepository::idList($page['disabled_stylesheet_ids'] ?? []), true);
         $disabledScripts = array_fill_keys(PageRepository::idList($page['disabled_script_ids'] ?? []), true);
 
-        $cssParts = [DesignRepository::tokensToCss(DesignRepository::tokens())];
+        $cssParts = [DesignRepository::tokensToCss(Fonts::applyToTokens(DesignRepository::tokens()))];
+        $fontFaces = Fonts::css($preview);
+        if ($fontFaces !== '') {
+            array_unshift($cssParts, $fontFaces);
+        }
         foreach (DesignRepository::stylesheets() as $sheet) {
             $id = (int) ($sheet['id'] ?? 0);
             if (isset($disabledSheets[$id])) {
@@ -1244,6 +1250,25 @@ class Compiler
         return $new === null ? $html : substr_replace($html, $new, (int) strpos($html, $tag), strlen($tag));
     }
 
+    /** og:locale from a language code: "nb" -> nb_NO, "en-gb" -> en_GB. Codes with no known region are left out. */
+    public static function ogLocale(string $lang): string
+    {
+        $lang = strtolower(str_replace('_', '-', trim($lang)));
+        if (preg_match('/^([a-z]{2,3})-([a-z]{2})$/', $lang, $m)) {
+            return $m[1] . '_' . strtoupper($m[2]);
+        }
+        $regions = [
+            'en' => 'US', 'nb' => 'NO', 'no' => 'NO', 'nn' => 'NO', 'sv' => 'SE', 'da' => 'DK', 'fi' => 'FI', 'de' => 'DE',
+            'fr' => 'FR', 'es' => 'ES', 'it' => 'IT', 'nl' => 'NL', 'pt' => 'PT', 'pl' => 'PL', 'is' => 'IS', 'cs' => 'CZ',
+            'ja' => 'JP', 'zh' => 'CN', 'ko' => 'KR', 'ru' => 'RU', 'ar' => 'AR', 'tr' => 'TR', 'el' => 'GR', 'hu' => 'HU',
+        ];
+        $base = explode('-', $lang)[0];
+        if ($base === 'no') {
+            $base = 'nb';
+        }
+        return isset($regions[$base]) ? $base . '_' . $regions[$lang === 'no' ? 'nb' : $base] : '';
+    }
+
     /**
      * Add robots, canonical, Open Graph and Twitter tags to <head>. Runs after the media rewrite so
      * og:image is never inlined as a data URI. A tag the template already outputs is left alone.
@@ -1266,13 +1291,18 @@ class Compiler
         $title = (string) ($meta['og_title'] ?? '');
         $description = trim((string) ($meta['seo_description'] ?? ''));
         $image = MediaStore::shareUrl((string) ($meta['og_image'] ?? ''), $preview, $origin);
+        $size = $image !== '' ? MediaStore::shareSize((string) ($meta['og_image'] ?? '')) : null;
+        $imageAlt = $image !== '' ? trim((string) ($meta['og_image_alt'] ?? '')) : '';
+        $siteName = trim((string) ($meta['site_name'] ?? ''));
+        $locale = preg_match('/<html\b[^>]*\blang\s*=\s*["\']?([A-Za-z0-9-]+)/i', $html, $lm) ? self::ogLocale($lm[1]) : '';
 
         $tags = [];
         if (!$core) {
             // Only the head.tags filter below adds tags.
             $canonical = '';
             $meta['alternates'] = [];
-            $title = $description = $image = '';
+            $title = $description = $image = $imageAlt = $siteName = $locale = '';
+            $size = null;
             $meta['noindex'] = false;
         }
         if (!empty($meta['noindex']) && !$has('name', 'robots')) {
@@ -1296,6 +1326,11 @@ class Compiler
             'og:description' => $description,
             'og:url' => $canonical,
             'og:image' => $image,
+            'og:image:width' => $size !== null ? (string) $size['width'] : '',
+            'og:image:height' => $size !== null ? (string) $size['height'] : '',
+            'og:image:alt' => $imageAlt,
+            'og:site_name' => $siteName,
+            'og:locale' => $locale,
         ];
         if (!$core) {
             $og = [];
@@ -1310,6 +1345,7 @@ class Compiler
             'twitter:title' => $title,
             'twitter:description' => $description,
             'twitter:image' => $image,
+            'twitter:image:alt' => $imageAlt,
         ];
         if (!$core) {
             $twitter = [];
@@ -1318,6 +1354,9 @@ class Compiler
             if ($value !== '' && !$has('name', $name)) {
                 $tags[] = '<meta name="' . $name . '" content="' . $esc($value) . '">';
             }
+        }
+        if ($core) {
+            $tags = array_merge($tags, Fonts::preloadTags($preview));
         }
         $filteredTags = PluginHooks::filter(PluginHooks::HEAD_TAGS, $tags, ['preview' => $preview, 'meta' => $meta]);
         if (is_array($filteredTags)) {

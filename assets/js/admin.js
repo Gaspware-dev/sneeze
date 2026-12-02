@@ -36,6 +36,8 @@ import { createDashboard } from './dashboard.js';
 import { createTour } from './tour.js';
 import { emptyState } from './empty.js';
 import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
+import { bindSiteTexts, loadSiteTexts } from './site-texts.js';
+import { bindFonts, loadFonts } from './fonts.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
@@ -318,6 +320,8 @@ async function init() {
     bindSettings();
     bindPlugins();
     bindImport();
+    bindSiteTexts();
+    bindFonts(() => schedulePreview());
     bindLanguagesSettings(async () => {
       await loadPages();
       syncLanguageForm();
@@ -327,6 +331,8 @@ async function init() {
       loadGlobals().catch(() => {}),
       loadTemplates(),
       loadLanguages().catch(() => {}),
+      isAdmin() ? loadSiteTexts().catch(() => {}) : Promise.resolve(),
+      isAdmin() ? loadFonts().catch(() => {}) : Promise.resolve(),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
@@ -731,6 +737,7 @@ function syncSocialForm() {
   syncLanguageForm();
   document.getElementById('page-og-title').value = state.page.og_title || '';
   document.getElementById('page-og-image').value = state.page.og_image || '';
+  document.getElementById('page-og-image-alt').value = state.page.og_image_alt || '';
   document.getElementById('page-canonical').value = state.page.canonical_url || '';
   document.getElementById('page-noindex').checked = !!state.page.noindex;
   document.getElementById('page-publish-at').value = scheduleToInput(state.page.publish_at);
@@ -1048,7 +1055,7 @@ function applyPluginPage(partial, options = {}) {
   const keys = [
     'title', 'slug', 'seo_title', 'seo_description', 'template_id', 'custom_css', 'custom_js',
     'header_mode', 'footer_mode', 'header_html', 'footer_html',
-    'og_title', 'og_image', 'canonical_url', 'noindex',
+    'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex',
     'disabled_stylesheet_ids', 'disabled_script_ids', 'blocks',
   ];
   const present = keys.filter((key) => Object.prototype.hasOwnProperty.call(partial, key));
@@ -1217,13 +1224,14 @@ function bindStudio() {
     if (!state.page) return;
     state.page.og_title = document.getElementById('page-og-title').value;
     state.page.og_image = document.getElementById('page-og-image').value;
+    state.page.og_image_alt = document.getElementById('page-og-image-alt').value;
     state.page.canonical_url = document.getElementById('page-canonical').value;
     state.page.noindex = document.getElementById('page-noindex').checked;
     state.page.publish_at = inputToSchedule(document.getElementById('page-publish-at').value);
     state.page.unpublish_at = inputToSchedule(document.getElementById('page-unpublish-at').value);
     markDirty();
   };
-  ['page-og-title', 'page-og-image', 'page-canonical'].forEach((id) => {
+  ['page-og-title', 'page-og-image', 'page-og-image-alt', 'page-canonical'].forEach((id) => {
     document.getElementById(id)?.addEventListener('input', readSocialForm);
   });
   document.getElementById('page-noindex')?.addEventListener('change', readSocialForm);
@@ -2614,6 +2622,7 @@ async function refreshPreview() {
         footer_html: state.page.footer_html,
         og_title: state.page.og_title || '',
         og_image: state.page.og_image || '',
+        og_image_alt: state.page.og_image_alt || '',
         canonical_url: state.page.canonical_url || '',
         noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
@@ -2661,6 +2670,7 @@ async function saveDraft(silent) {
         footer_html: state.page.footer_html,
         og_title: state.page.og_title || '',
         og_image: state.page.og_image || '',
+        og_image_alt: state.page.og_image_alt || '',
         canonical_url: state.page.canonical_url || '',
         noindex: !!state.page.noindex,
         publish_at: state.page.publish_at || '',

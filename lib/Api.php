@@ -486,7 +486,7 @@ class Api
                 $page = PageRepository::update($id, $body);
                 Auth::audit((int) $user['id'], 'save_page', $page['slug'], self::changes($before, $page, [
                     'title', 'slug', 'template_id', 'lang', 'seo_title', 'seo_description', 'status', 'noindex',
-                    'og_title', 'og_image', 'canonical_url', 'publish_at', 'unpublish_at',
+                    'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'publish_at', 'unpublish_at',
                 ]) + ['page_id' => $id]);
                 Response::json(['page' => $page]);
             }
@@ -967,6 +967,32 @@ class Api
                 'header_html' => ChromeLayouts::renderHeader($layout['header']),
                 'footer_html' => ChromeLayouts::renderFooter($layout['footer']),
             ]);
+        }
+
+        if ($uri === '/api/design/fonts') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(['fonts' => Fonts::settings()]);
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                $fonts = Fonts::save(self::jsonBody());
+                Auth::audit((int) $user['id'], 'save_fonts', (string) count($fonts['files']) . ' files');
+                Response::json(['fonts' => $fonts]);
+            }
+        }
+
+        if ($uri === '/api/site-texts') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(['site_texts' => SiteTexts::settings()]);
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                $texts = SiteTexts::save(self::jsonBody());
+                Auth::audit((int) $user['id'], 'save_site_texts', $texts['preset']);
+                Response::json(['site_texts' => $texts]);
+            }
         }
 
         if ($uri === '/api/design/tokens' && $method === 'PUT') {

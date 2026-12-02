@@ -115,7 +115,7 @@ SQL);
 
         $elapsed = (int) ($post['_elapsed'] ?? 0);
         if ($elapsed < $settings['min_seconds'] * 1000) {
-            return ['status' => 422, 'body' => ['error' => 'Please take a moment to fill in the form, then send it again.']];
+            return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_wait')]];
         }
 
         $ipHash = hash('sha256', $ip . '|' . (string) Config::get('site_title', ''));
@@ -123,12 +123,12 @@ SQL);
             $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM form_submissions WHERE ip_hash = ? AND created_at > datetime('now', '-60 seconds')");
             $stmt->execute([$ipHash]);
             if ((int) $stmt->fetchColumn() >= self::RATE_LIMIT) {
-                return ['status' => 429, 'body' => ['error' => 'Too many submissions. Try again in a minute.']];
+                return ['status' => 429, 'body' => ['error' => SiteTexts::get('form_err_rate')]];
             }
 
             $all = Database::pdo()->query("SELECT COUNT(*) FROM form_submissions WHERE created_at > datetime('now', '-60 seconds')");
             if ((int) $all->fetchColumn() >= self::GLOBAL_RATE_LIMIT) {
-                return ['status' => 429, 'body' => ['error' => 'The form is busy. Try again in a minute.']];
+                return ['status' => 429, 'body' => ['error' => SiteTexts::get('form_err_busy')]];
             }
         }
 
@@ -136,7 +136,7 @@ SQL);
         if ($provider !== 'none' && isset(FormBlock::CAPTCHA[$provider]) && $settings['captcha_secret'] !== '') {
             $token = (string) ($post[FormBlock::CAPTCHA[$provider]['field']] ?? '');
             if (!self::verifyCaptcha($provider, $settings['captcha_secret'], $token, $ip)) {
-                return ['status' => 422, 'body' => ['error' => 'Captcha check failed. Please try again.']];
+                return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_captcha')]];
             }
         }
 
@@ -156,13 +156,13 @@ SQL);
             return ['status' => 413, 'body' => ['error' => 'The message is too long.']];
         }
         if (implode('', $fields) === '') {
-            return ['status' => 422, 'body' => ['error' => 'The form is empty.']];
+            return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_empty')]];
         }
 
         $formId = FormBlock::formId((string) ($post['form_id'] ?? ''));
         $verdict = PluginHooks::filter(PluginHooks::FORMS_SPAM_CHECK, true, ['form_id' => $formId, 'fields' => $fields, 'ip' => $ip]);
         if ($verdict === false) {
-            return ['status' => 422, 'body' => ['error' => 'Your message could not be sent.']];
+            return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_send')]];
         }
 
         $page = substr(preg_match('#^https?://#i', $referer) === 1 && filter_var($referer, FILTER_VALIDATE_URL) ? $referer : '', 0, 500);

@@ -106,13 +106,26 @@ class FormBlock
             'f_action' => $action,
             'f_mode' => $external ? 'external' : 'sneeze',
             'f_form_id' => $formId,
-            'f_success' => $success !== '' ? $success : 'Thanks, your message was sent.',
-            'f_submit' => $submit !== '' ? $submit : 'Send',
+            'f_success' => $success !== '' ? $success : SiteTexts::get('form_success'),
+            'f_submit' => $submit !== '' ? $submit : SiteTexts::get('form_submit'),
+            'f_texts' => self::textAttributes(),
+            'f_noscript' => SiteTexts::get('form_noscript'),
+            'f_trap_label' => SiteTexts::get('form_trap'),
             'f_fields_html' => $hidden . $fieldsHtml,
             'f_trap' => $trap,
             'f_captcha_html' => self::captchaHtml($provider, $siteKey),
             'f_misconfigured' => $action === '' ? '1' : '',
         ];
+    }
+
+    /** data-* attributes the form script reads for its status messages; the published site's words. */
+    private static function textAttributes(): string
+    {
+        $out = '';
+        foreach (['no_destination' => 'form_no_destination', 'wait' => 'form_wait', 'failed' => 'form_failed', 'network' => 'form_network'] as $attr => $key) {
+            $out .= ' data-t-' . str_replace('_', '-', $attr) . '="' . SiteTexts::e($key) . '"';
+        }
+        return $out;
     }
 
     public static function formId(string $raw): string
