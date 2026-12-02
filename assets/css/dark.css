@@ -37,7 +37,6 @@
 :root[data-theme="dark"] #btn-review[data-state="changes_requested"],
 :root[data-theme="dark"] #btn-review[data-state="stale"] { background: #45301a; color: #f0b067; }
 :root[data-theme="dark"] .preview-stage iframe,
-:root[data-theme="dark"] .thumb iframe { color-scheme: light; background: #fff; }
 :root[data-theme="dark"] .history-diff__line--add { background: #1d3a29; }
 :root[data-theme="dark"] .history-diff__line--del { background: #45242a; }
 :root[data-theme="dark"] .global-banner { background: #2b2545; border-color: #4a4070; color: #d8d0f5; }
