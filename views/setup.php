@@ -75,6 +75,14 @@
           <input type="password" id="admin-password2" autocomplete="new-password" required>
         </div>
         <div class="contact-form__field">
+          <label for="site-language">Language of the site</label>
+          <select id="site-language">
+            <option value="en">English</option>
+            <option value="nb">Norsk bokmål</option>
+          </select>
+          <p class="card__meta" style="margin-top:0.5rem">The words on the published site (form messages, “Back to top”) and the starters' placeholder text. The studio itself stays in English.</p>
+        </div>
+        <div class="contact-form__field">
           <label for="site-starter">Starting point</label>
           <select id="site-starter">
             <option value="standard">Standard site (a few sample pages)</option>

@@ -8,7 +8,7 @@ declare(strict_types=1);
  * heading ("display") and body fonts, and puts the chosen family first in the font.display and font.body
  * design tokens. The stored tokens are not changed: remove the choice and the old font stack is back.
  *
- * Stored in config.json under "fonts": {"files": [{id, media_id, family, weight, style}], "display": "", "body": ""}.
+ * Stored in config.json under "fonts": {"files": [{id, media_id, family, weight, weight_to?, style}], "display": "", "body": ""}.
  */
 final class Fonts
 {
@@ -19,7 +19,7 @@ final class Fonts
 
     private const STYLES = ['normal', 'italic'];
 
-    /** @return array{files: list<array{id: string, media_id: int, family: string, weight: int, style: string}>, display: string, body: string} */
+    /** @return array{files: list<array{id: string, media_id: int, family: string, weight: int, weight_to: int, style: string}>, display: string, body: string} */
     public static function stored(): array
     {
         $raw = Config::get('fonts', []);
@@ -46,9 +46,11 @@ final class Fonts
         }
         $weight = (int) ($file['weight'] ?? 400);
         $weight = max(100, min(900, (int) (round($weight / 100) * 100)));
+        // A variable font covers a range of weights: weight_to is the top of it (the same as weight for one weight).
+        $weightTo = max($weight, min(900, (int) (round((int) ($file['weight_to'] ?? $weight) / 100) * 100)));
         $style = is_string($file['style'] ?? null) && in_array($file['style'], self::STYLES, true) ? $file['style'] : 'normal';
         $id = is_string($file['id'] ?? null) && preg_match('/^[a-z0-9]{6,20}$/', $file['id']) ? $file['id'] : substr(bin2hex(random_bytes(6)), 0, 10);
-        return ['id' => $id, 'media_id' => $mediaId, 'family' => $family, 'weight' => $weight, 'style' => $style];
+        return ['id' => $id, 'media_id' => $mediaId, 'family' => $family, 'weight' => $weight, 'weight_to' => $weightTo, 'style' => $style];
     }
 
     public static function cleanFamily(mixed $value): string
@@ -120,6 +122,30 @@ final class Fonts
         return self::settings();
     }
 
+    /**
+     * Replace the registered files and the two role choices without a request (starters, import). Files that are
+     * not valid are dropped, and a role that names no registered family is cleared.
+     *
+     * @param list<array<string, mixed>> $files
+     */
+    public static function install(array $files, string $display, string $body): void
+    {
+        $clean = [];
+        foreach (array_slice($files, 0, self::MAX_FILES) as $file) {
+            $one = is_array($file) ? self::cleanFile($file) : null;
+            if ($one !== null) {
+                $clean[] = $one;
+            }
+        }
+        $families = array_column($clean, 'family');
+        Config::set('fonts', [
+            'files' => $clean,
+            'display' => in_array($display, $families, true) ? $display : '',
+            'body' => in_array($body, $families, true) ? $body : '',
+        ]);
+        Config::save();
+    }
+
     /** @return array<string, array<string, mixed>> media id => row, for the registered files that still exist */
     private static function rows(array $stored): array
     {
@@ -155,7 +181,7 @@ final class Fonts
                 continue;
             }
             $out .= '@font-face { font-family: "' . $file['family'] . '"; font-style: ' . $file['style'] . '; font-weight: '
-                . $file['weight'] . '; font-display: swap; src: url("' . self::url($row, $preview) . '") format("woff2"); }' . "\n";
+                . $file['weight'] . ($file['weight_to'] > $file['weight'] ? ' ' . $file['weight_to'] : '') . '; font-display: swap; src: url("' . self::url($row, $preview) . '") format("woff2"); }' . "\n";
         }
         return $out;
     }

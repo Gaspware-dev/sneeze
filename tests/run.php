@@ -417,7 +417,7 @@ $contactHtml = (new Compiler())->blockPreview('contact', ['heading' => 'Hi', 'em
 expectContains('contact block form posts to the inbox', $contactHtml, 'api/forms/submit');
 expectContains('contact block shows email', $contactHtml, 'mailto:a@b.test');
 expectContains('contact block names the form', $contactHtml, 'name="form_id" value="contact"');
-expect('one-page starters listed', array_column(Starter::onePageTemplates(), 'id'), ['landing', 'portfolio', 'event', 'restaurant']);
+expect('one-page starters listed', array_column(Starter::onePageTemplates(), 'id'), ['landing', 'portfolio', 'event', 'restaurant', 'association']);
 $homeBlocksBefore = Database::pdo()->query('SELECT * FROM page_blocks WHERE page_id = ' . (int) $home['id'])->fetchAll(PDO::FETCH_ASSOC);
 foreach (array_column(Starter::onePageTemplates(), 'id') as $tplId) {
     Starter::applyOnePage($tplId);
@@ -428,9 +428,41 @@ foreach (array_column(Starter::onePageTemplates(), 'id') as $tplId) {
     expect("starter {$tplId} ends with the contact form", end($tplSections)['anchor'] === 'contact' || in_array(end($tplSections)['anchor'], ['rsvp', 'book'], true), true);
     $tplHtml = (new Compiler())->compilePage((int) $home['id'], false);
     expectContains("starter {$tplId} compiles the form", $tplHtml, 'sz-contact__form');
+    if ($tplId === 'restaurant') {
+        expect('starter sets the section menu', NavRepository::settings()['mode'], 'sections');
+        expect('starter turns extras on', OnePage::settings()['shrink_header'], true);
+    }
 }
+// Association starter: grouped menu, logo tab, floating button, privacy link, brand theme, Bokmål
+expect('association uses a custom menu', NavRepository::settings()['mode'], 'custom');
+expect('association menu has groups', array_column(NavRepository::settings()['items'], 'type'), ['group', 'group', 'link', 'link']);
+$assocLayout = DesignRepository::chrome()['layout'];
+expect('association header is the logo tab', $assocLayout['header']['layout'], 'logotab');
+expect('association has a floating contact button', $assocLayout['onepage']['contact_button'], 'Contact us');
+expect('association footer links to privacy', $assocLayout['footer']['links'][0]['url'], '#privacy');
+expect('association brand colour', DesignRepository::tokens()['color']['brand'], '#b5252f');
+expect('association chooses the bundled fonts', [Fonts::stored()['display'], Fonts::stored()['body']], ['Playfair Display', 'Source Sans 3']);
+expectContains('association font faces use a weight range', Fonts::css(true), 'font-weight: 600 700');
+$assocHtml = (new Compiler())->compilePage((int) $home['id'], false);
+foreach (['sz-hd--logotab', 'sz-cards', 'sz-table', 'sz-callout', 'sz-privacy', 'id="privacy"', 'href="#about"'] as $needle) {
+    expectContains("association page has {$needle}", $assocHtml, $needle);
+}
+Starter::applyLanguage('nb');
+Starter::applyOnePage('association', 'nb');
+expect('language sets the site texts', SiteTexts::stored()['preset'], 'nb');
+expect('base template says nb', str_contains((string) Database::pdo()->query("SELECT html FROM templates WHERE slug = 'base'")->fetchColumn(), 'lang="nb"'), true);
+$nbHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('Bokmål starter text', $nbHtml, 'Foreningens navn');
+expectContains('Bokmål privacy text', $nbHtml, 'Personvernerklæring');
+expect('Bokmål menu', NavRepository::settings()['items'][0]['label'], 'Om oss');
+Config::set('site_texts', ['preset' => 'en', 'texts' => []]);
+Database::pdo()->exec("UPDATE templates SET html = replace(html, 'lang=\"nb\"', 'lang=\"en\"')");
+Starter::applyOnePage('restaurant');
+Starter::apply('daylight', false);
+expect('daylight lets go of the bundled fonts', [Fonts::stored()['display'], Fonts::stored()['body']], ['', '']);
+Config::set('fonts', []);
+Starter::applyOnePage('restaurant');
 expect('starter sets the section menu', NavRepository::settings()['mode'], 'sections');
-expect('starter turns extras on', OnePage::settings()['shrink_header'], true);
 $threw = false;
 try {
     Starter::applyOnePage('nope');
@@ -4084,7 +4116,7 @@ expect('buttons never lack a type', preg_match('/<button(?![^>]*\btype=)[^>]*>/'
 expect('images in the studio have alt text', preg_match('/<img(?![^>]*\balt=)[^>]*>/', $adminView), 0);
 
 // Starter themes and the sample site.
-expect('three starter themes', array_column(Starter::themes(), 'id'), ['daylight', 'midnight', 'riso']);
+expect('four starter themes', array_column(Starter::themes(), 'id'), ['daylight', 'midnight', 'riso', 'heritage']);
 expect('one is dark', count(array_filter(Starter::themes(), static fn (array $t): bool => $t['mode'] === 'dark')), 1);
 foreach (Starter::themes() as $theme) {
     expect('starter pack validates: ' . $theme['id'], is_array(ThemePack::validate(Starter::pack($theme['id']))), true);

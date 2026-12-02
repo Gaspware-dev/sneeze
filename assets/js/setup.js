@@ -115,6 +115,7 @@ document.getElementById('btn-finish').addEventListener('click', async () => {
         upload_dir: document.getElementById('upload-dir').value || 'uploads',
         site_title: document.getElementById('site-title').value || 'Sneeze Admin',
         starter: document.getElementById('site-starter')?.value || 'standard',
+        language: document.getElementById('site-language')?.value || 'en',
         username,
         password,
       }),
