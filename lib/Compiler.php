@@ -834,6 +834,7 @@ class Compiler
         if (($type['slug'] ?? '') === 'form') {
             $data = array_merge($data, FormBlock::context($data));
         }
+        $data = array_merge($data, CoreBlocks::context((string) ($type['slug'] ?? ''), $data));
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
             $data['height'] = 48;
         }

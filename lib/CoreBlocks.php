@@ -1,0 +1,346 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Core block types added after the first seed (layout, media, lists, tables, embeds, accordions, tabs).
+ *
+ * All of them publish as plain HTML. Interactive ones (tabs, gallery lightbox, embed) start from
+ * markup that works without script and use a few lines of inline JS to enhance it.
+ * Database::ensureCoreBlocks() adds the missing ones to installs created earlier.
+ */
+final class CoreBlocks
+{
+    /** @return list<array<string, mixed>> */
+    public static function types(): array
+    {
+        $opt = static fn(array $pairs): array => array_map(
+            static fn($v, $l): array => ['value' => $v, 'label' => $l],
+            array_keys($pairs),
+            array_values($pairs)
+        );
+        $t = static fn(string $name, string $slug, string $cat, string $icon, array $fields, array $slots, array $variants, string $html, string $css, string $js = ''): array => [
+            'name' => $name, 'slug' => $slug, 'category' => $cat, 'icon' => $icon,
+            'schema' => ['fields' => $fields, 'slots' => $slots] + ($variants ? ['variants' => $variants] : []),
+            'html' => $html, 'css' => $css, 'js' => $js,
+        ];
+        $f = static fn(string $name, string $label, string $type = 'text', array $extra = []): array => ['name' => $name, 'label' => $label, 'type' => $type] + $extra;
+        $v = static fn(string $name, string $label, array $pairs): array => ['name' => $name, 'label' => $label, 'options' => $opt($pairs)];
+
+        return [
+            $t('Button', 'button', 'content', '▭',
+                [$f('label', 'Label'), $f('url', 'URL', 'url')], [],
+                [$v('style', 'Style', ['primary' => 'Primary', 'secondary' => 'Secondary', 'outline' => 'Outline'])],
+                '<a class="sz-btn {{variant_class}}" href="{{url}}">{{label}}</a>',
+                <<<'CSS'
+.sz-btn { display: inline-block; padding: .7rem 1.3rem; border-radius: var(--radius-md); border: 2px solid var(--color-brand); background: var(--color-brand); color: var(--color-white); font-weight: 600; text-decoration: none; }
+.sz-btn.v-style-secondary { background: var(--color-navy); border-color: var(--color-navy); }
+.sz-btn.v-style-outline { background: transparent; color: var(--color-brand); }
+.sz-btn:hover { opacity: .88; }
+CSS),
+            $t('Buttons', 'buttons', 'layout', '▭▭', [], ['buttons'],
+                [$v('align', 'Align', ['left' => 'Left', 'center' => 'Centered', 'right' => 'Right'])],
+                '<div class="sz-buttons wrap {{variant_class}}">{{slot:buttons}}</div>',
+                <<<'CSS'
+.sz-buttons { display: flex; flex-wrap: wrap; gap: .75rem; padding: 1rem 0; }
+.sz-buttons.v-align-center { justify-content: center; }
+.sz-buttons.v-align-right { justify-content: flex-end; }
+CSS),
+            $t('Group', 'group', 'layout', '▦', [], ['content'],
+                [
+                    $v('layout', 'Layout', ['stack' => 'Stack', 'row' => 'Row', 'grid' => 'Grid']),
+                    $v('columns', 'Grid columns', ['2' => '2', '3' => '3', '4' => '4']),
+                    $v('gap', 'Gap', ['m' => 'Medium', 's' => 'Small', 'l' => 'Large']),
+                    $v('align', 'Align items', ['start' => 'Start', 'center' => 'Center', 'end' => 'End', 'stretch' => 'Stretch']),
+                    $v('width', 'Width', ['wrap' => 'Page width', 'narrow' => 'Narrow', 'full' => 'Full']),
+                ],
+                '<div class="sz-group {{variant_class}}">{{slot:content}}</div>',
+                <<<'CSS'
+.sz-group { display: flex; flex-direction: column; gap: 1.25rem; margin: 1rem auto; width: min(100% - 2rem, var(--wrap, 72rem)); }
+.sz-group.v-width-narrow { width: min(100% - 2rem, 42rem); }
+.sz-group.v-width-full { width: 100%; }
+.sz-group.v-gap-s { gap: .5rem; } .sz-group.v-gap-l { gap: 2.5rem; }
+.sz-group.v-align-start { align-items: flex-start; } .sz-group.v-align-center { align-items: center; }
+.sz-group.v-align-end { align-items: flex-end; } .sz-group.v-align-stretch { align-items: stretch; }
+.sz-group.v-layout-row { flex-direction: row; flex-wrap: wrap; }
+.sz-group.v-layout-row > * { flex: 1 1 14rem; }
+.sz-group.v-layout-grid { display: grid; grid-template-columns: repeat(2, 1fr); }
+.sz-group.v-layout-grid.v-columns-3 { grid-template-columns: repeat(3, 1fr); }
+.sz-group.v-layout-grid.v-columns-4 { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 800px) { .sz-group.v-layout-grid, .sz-group.v-layout-grid.v-columns-3, .sz-group.v-layout-grid.v-columns-4 { grid-template-columns: 1fr; } }
+CSS),
+            $t('List', 'list', 'content', '☰',
+                [$f('items_text', 'Items (one per line)', 'code', ['mode' => 'text'])], [],
+                [$v('style', 'Style', ['bullet' => 'Bullets', 'number' => 'Numbered', 'check' => 'Checklist'])],
+                <<<'HTML'
+{{#if ordered}}<ol class="sz-list wrap {{variant_class}}">{{#each items}}<li>{{text}}</li>{{/each}}</ol>{{/if}}{{#unless ordered}}<ul class="sz-list wrap {{variant_class}}">{{#each items}}<li>{{text}}</li>{{/each}}</ul>{{/unless}}
+HTML,
+                <<<'CSS'
+.sz-list { padding-top: .5rem; padding-bottom: 1rem; }
+.sz-list.v-style-check { list-style: none; padding-left: 0; }
+.sz-list.v-style-check li { padding-left: 1.75rem; position: relative; }
+.sz-list.v-style-check li::before { content: "✓"; position: absolute; left: 0; color: var(--color-brand); font-weight: 700; }
+CSS),
+            $t('Separator', 'separator', 'layout', '―', [], [],
+                [$v('style', 'Style', ['line' => 'Line', 'dots' => 'Dots', 'thick' => 'Thick'])],
+                '<hr class="sz-sep {{variant_class}}">',
+                <<<'CSS'
+.sz-sep { border: 0; border-top: 1px solid var(--color-border); margin: 2rem auto; width: min(100% - 2rem, var(--wrap, 72rem)); }
+.sz-sep.v-style-thick { border-top-width: 4px; width: 6rem; }
+.sz-sep.v-style-dots { border: 0; height: 1rem; text-align: center; width: auto; }
+.sz-sep.v-style-dots::before { content: "···"; letter-spacing: .75em; color: var(--color-muted); font-size: 1.5rem; }
+CSS),
+            $t('Table', 'table', 'content', '▤',
+                [$f('caption', 'Caption'), $f('rows_text', 'Rows (one per line, cells split by |)', 'code', ['mode' => 'text'])], [],
+                [$v('header', 'First row', ['header' => 'Header row', 'none' => 'No header']), $v('stripes', 'Rows', ['plain' => 'Plain', 'striped' => 'Striped'])],
+                <<<'HTML'
+<div class="sz-table wrap {{variant_class}}"><table>{{#if caption}}<caption>{{caption}}</caption>{{/if}}{{#if head}}<thead><tr>{{#each head}}<th scope="col">{{text}}</th>{{/each}}</tr></thead>{{/if}}<tbody>{{#each rows}}<tr>{{#each cells}}<td>{{text}}</td>{{/each}}</tr>{{/each}}</tbody></table></div>
+HTML,
+                <<<'CSS'
+.sz-table { overflow-x: auto; padding: 1rem 0 2rem; }
+.sz-table table { width: 100%; border-collapse: collapse; }
+.sz-table caption { text-align: left; color: var(--color-muted); padding-bottom: .5rem; }
+.sz-table th, .sz-table td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--color-border); }
+.sz-table th { border-bottom-width: 2px; }
+.sz-table.v-stripes-striped tbody tr:nth-child(even) { background: rgba(127,127,127,.08); }
+CSS),
+            $t('Video', 'video', 'media', '▶',
+                [$f('src', 'Video file', 'image'), $f('poster', 'Poster image', 'image'), $f('caption', 'Caption'), $f('captions', 'Captions file (.vtt)', 'url')], [],
+                [$v('loop', 'Playback', ['controls' => 'Controls', 'loop' => 'Looping, muted, no controls'])],
+                '<figure class="sz-video wrap {{variant_class}}"><video {{#if poster}}poster="{{poster}}" {{/if}}preload="metadata" playsinline controls><source src="{{src}}">{{#if captions}}<track kind="captions" src="{{captions}}" default>{{/if}}</video>{{#if caption}}<figcaption>{{caption}}</figcaption>{{/if}}</figure>',
+                <<<'CSS'
+.sz-video { padding: 1rem 0 2rem; margin: 0 auto; }
+.sz-video video { width: 100%; border-radius: var(--radius-md); background: #000; }
+.sz-video figcaption { margin-top: .5rem; color: var(--color-muted); font-size: .9rem; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-video.v-loop-loop video').forEach(function (v) { v.controls = false; v.loop = v.muted = v.autoplay = true; v.play().catch(function () {}); });
+JS),
+            $t('Audio', 'audio', 'media', '♪',
+                [$f('src', 'Audio file', 'image'), $f('title', 'Title'), $f('caption', 'Caption')], [], [],
+                '<figure class="sz-audio wrap">{{#if title}}<strong>{{title}}</strong>{{/if}}<audio controls preload="none" src="{{src}}"></audio>{{#if caption}}<figcaption>{{caption}}</figcaption>{{/if}}</figure>',
+                <<<'CSS'
+.sz-audio { padding: 1rem 0 2rem; margin: 0 auto; }
+.sz-audio audio { display: block; width: 100%; margin-top: .4rem; }
+.sz-audio figcaption { margin-top: .5rem; color: var(--color-muted); font-size: .9rem; }
+CSS),
+            $t('Embed', 'embed', 'media', '⧉',
+                [$f('url', 'Link (YouTube, Vimeo, Spotify, Dailymotion, TED)', 'url'), $f('title', 'Title (for screen readers)'), $f('caption', 'Caption')], [],
+                [],
+                <<<'HTML'
+<figure class="sz-embed wrap">
+  {{#if embed_src}}<div class="sz-embed__frame" data-src="{{embed_src}}" data-title="{{title}}" style="aspect-ratio: {{embed_ratio}}"><a class="sz-embed__play" href="{{url}}" rel="noopener">{{#if title}}{{title}}{{/if}}{{#unless title}}Load {{embed_provider}}{{/unless}}<small>Loads content from {{embed_provider}}</small></a></div>{{/if}}
+  {{#unless embed_src}}{{#if url}}<p><a href="{{url}}" rel="noopener">{{url}}</a></p>{{/if}}{{/unless}}
+  {{#if caption}}<figcaption>{{caption}}</figcaption>{{/if}}
+</figure>
+HTML,
+                <<<'CSS'
+.sz-embed { padding: 1rem 0 2rem; margin: 0 auto; }
+.sz-embed__frame { position: relative; width: 100%; background: var(--color-navy); border-radius: var(--radius-md); overflow: hidden; }
+.sz-embed__frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.sz-embed__play { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; color: #fff; text-decoration: none; font-weight: 600; }
+.sz-embed__play small { font-weight: 400; opacity: .75; }
+.sz-embed figcaption { margin-top: .5rem; color: var(--color-muted); font-size: .9rem; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-embed__frame').forEach(function (box) {
+  box.querySelector('a').addEventListener('click', function (e) {
+    e.preventDefault();
+    var f = document.createElement('iframe');
+    f.src = box.dataset.src; f.title = box.dataset.title || 'Embedded content'; f.loading = 'lazy';
+    f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'; f.allowFullscreen = true;
+    box.innerHTML = ''; box.appendChild(f);
+  });
+});
+JS),
+            $t('Cover', 'cover', 'sections', '◩',
+                [$f('image', 'Background image', 'image'), $f('min_height', 'Minimum height (px)', 'number')], ['content'],
+                [$v('overlay', 'Overlay', ['dark' => 'Dark', 'light' => 'Light', 'none' => 'None']), $v('align', 'Text', ['center' => 'Centered', 'left' => 'Left'])],
+                '<section class="sz-cover {{variant_class}}" style="min-height: {{min_height}}px">{{#if image}}<img class="sz-cover__img" src="{{image}}" alt="" decoding="async" loading="lazy">{{/if}}<div class="sz-cover__inner wrap">{{slot:content}}</div></section>',
+                <<<'CSS'
+.sz-cover { position: relative; display: flex; align-items: center; overflow: hidden; background: var(--color-navy); color: #fff; padding: 3rem 0; }
+.sz-cover__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sz-cover::before { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 1; }
+.sz-cover.v-overlay-light { color: var(--color-navy); }
+.sz-cover.v-overlay-light::before { background: rgba(255,255,255,.6); }
+.sz-cover.v-overlay-none::before { display: none; }
+.sz-cover__inner { position: relative; z-index: 2; text-align: center; width: 100%; }
+.sz-cover.v-align-left .sz-cover__inner { text-align: left; }
+.sz-cover h1, .sz-cover h2, .sz-cover h3, .sz-cover p { color: inherit; }
+CSS),
+            $t('Gallery', 'gallery', 'media', '▦', [], ['images'],
+                [$v('columns', 'Columns', ['3' => '3', '2' => '2', '4' => '4']), $v('lightbox', 'Click image', ['on' => 'Open larger', 'off' => 'Do nothing'])],
+                '<div class="sz-gallery wrap {{variant_class}}">{{slot:images}}</div>',
+                <<<'CSS'
+.sz-gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; padding: 1rem 0 2rem; }
+.sz-gallery.v-columns-2 { grid-template-columns: repeat(2, 1fr); }
+.sz-gallery.v-columns-4 { grid-template-columns: repeat(4, 1fr); }
+.sz-gallery .figure { padding: 0; margin: 0; width: 100%; max-width: none; }
+.sz-gallery .figure img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.sz-gallery.v-lightbox-on img { cursor: zoom-in; }
+@media (max-width: 700px) { .sz-gallery, .sz-gallery.v-columns-4 { grid-template-columns: repeat(2, 1fr); } }
+.sz-lightbox { border: 0; padding: 0; background: transparent; max-width: 95vw; max-height: 95vh; }
+.sz-lightbox::backdrop { background: rgba(0,0,0,.85); }
+.sz-lightbox img { max-width: 95vw; max-height: 90vh; display: block; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-gallery.v-lightbox-on').forEach(function (g) {
+  g.addEventListener('click', function (e) {
+    var img = e.target.closest('img'); if (!img || typeof HTMLDialogElement === 'undefined') return;
+    var d = document.createElement('dialog'); d.className = 'sz-lightbox';
+    d.innerHTML = '<img alt="">'; d.firstChild.src = img.currentSrc || img.src; d.firstChild.alt = img.alt;
+    d.addEventListener('click', function () { d.close(); }); d.addEventListener('close', function () { d.remove(); });
+    document.body.appendChild(d); d.showModal();
+  });
+});
+JS),
+            $t('Accordion', 'accordion', 'content', '≣', [], ['items'], [],
+                '<div class="sz-accordion wrap">{{slot:items}}</div>',
+                <<<'CSS'
+.sz-accordion { padding: 1rem 0 2rem; }
+.sz-accordion details { border-bottom: 1px solid var(--color-border); padding: .9rem 0; }
+.sz-accordion summary { cursor: pointer; font-weight: 600; }
+.sz-accordion details > div { padding-top: .6rem; }
+CSS),
+            $t('Accordion item', 'accordion-item', 'content', '▾',
+                [$f('title', 'Title'), $f('body', 'Content', 'richtext')], [],
+                [$v('open', 'Initially', ['closed' => 'Closed', 'open' => 'Open'])],
+                '<details class="{{variant_class}}"{{#if open_attr}} open{{/if}}><summary>{{title}}</summary><div>{{{body}}}</div></details>',
+                ''),
+            $t('Tabs', 'tabs', 'content', '▭▭', [], ['tabs'], [],
+                '<div class="sz-tabs wrap"><div class="sz-tabs__list" role="tablist" hidden></div>{{slot:tabs}}</div>',
+                <<<'CSS'
+.sz-tabs { padding: 1rem 0 2rem; }
+.sz-tabs__list { display: flex; gap: .25rem; border-bottom: 1px solid var(--color-border); margin-bottom: 1rem; flex-wrap: wrap; }
+.sz-tabs__list button { background: none; border: 0; border-bottom: 3px solid transparent; padding: .6rem 1rem; font: inherit; cursor: pointer; color: inherit; }
+.sz-tabs__list button[aria-selected="true"] { border-bottom-color: var(--color-brand); font-weight: 600; }
+.sz-tabs.is-ready .sz-tab > h3 { display: none; }
+.sz-tabs.is-ready .sz-tab[hidden] { display: none; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-tabs').forEach(function (root) {
+  var list = root.querySelector('.sz-tabs__list'), panels = root.querySelectorAll(':scope > .sz-tab');
+  if (!panels.length) return;
+  panels.forEach(function (p, i) {
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'tab');
+    b.textContent = p.querySelector('h3').textContent; p.setAttribute('role', 'tabpanel'); list.appendChild(b);
+    b.addEventListener('click', function () { show(i); });
+  });
+  function show(n) {
+    panels.forEach(function (p, i) { p.hidden = i !== n; list.children[i].setAttribute('aria-selected', i === n ? 'true' : 'false'); });
+  }
+  list.hidden = false; root.classList.add('is-ready'); show(0);
+});
+JS),
+            $t('Tab', 'tab', 'content', '▭',
+                [$f('label', 'Tab label'), $f('body', 'Content', 'richtext')], [], [],
+                '<div class="sz-tab"><h3>{{label}}</h3>{{{body}}}</div>',
+                ''),
+            $t('Media & text', 'media-text', 'sections', '◧',
+                [$f('image', 'Image', 'image'), $f('alt', 'Alt text'), $f('body', 'Text', 'richtext')], [],
+                [$v('side', 'Image side', ['left' => 'Left', 'right' => 'Right']), $v('valign', 'Align', ['center' => 'Center', 'top' => 'Top'])],
+                '<section class="sz-mt wrap {{variant_class}}"><div class="sz-mt__media">{{#if image}}<img src="{{image}}" alt="{{alt}}" loading="lazy" decoding="async">{{/if}}</div><div class="sz-mt__text">{{{body}}}</div></section>',
+                <<<'CSS'
+.sz-mt { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center; padding: 2rem 0; }
+.sz-mt.v-valign-top { align-items: start; }
+.sz-mt.v-side-right .sz-mt__media { order: 2; }
+.sz-mt__media img { width: 100%; border-radius: var(--radius-md); }
+@media (max-width: 800px) { .sz-mt { grid-template-columns: 1fr; } .sz-mt.v-side-right .sz-mt__media { order: 0; } }
+CSS),
+        ];
+    }
+
+    /**
+     * Extra template keys for a core block (list items, table rows, embed source, ...).
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public static function context(string $slug, array $data): array
+    {
+        switch ($slug) {
+            case 'list':
+                return [
+                    'items' => array_map(static fn(string $l): array => ['text' => $l], self::lines((string) ($data['items_text'] ?? ''))),
+                    'ordered' => ($data['variant_style'] ?? '') === 'number' ? '1' : '',
+                ];
+            case 'table':
+                $rows = [];
+                foreach (self::lines((string) ($data['rows_text'] ?? '')) as $line) {
+                    $rows[] = array_map(static fn(string $c): array => ['text' => trim($c)], explode('|', $line));
+                }
+                $head = [];
+                if (($data['variant_header'] ?? 'header') !== 'none' && $rows) {
+                    $head = array_shift($rows);
+                }
+                return [
+                    'head' => $head,
+                    'rows' => array_map(static fn(array $cells): array => ['cells' => $cells], $rows),
+                ];
+            case 'embed':
+                $e = self::embed((string) ($data['url'] ?? ''));
+                return $e ? ['embed_src' => $e['src'], 'embed_ratio' => $e['ratio'], 'embed_provider' => $e['provider']] : ['embed_src' => ''];
+            case 'accordion-item':
+                return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
+        }
+        return [];
+    }
+
+    /** @return list<string> */
+    private static function lines(string $text): array
+    {
+        $out = [];
+        foreach (preg_split('/\R/', $text) ?: [] as $line) {
+            $line = trim($line);
+            if ($line !== '') {
+                $out[] = $line;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Turn a share link into an iframe src from a fixed allowlist of providers.
+     *
+     * @return array{src: string, ratio: string, provider: string}|null
+     */
+    public static function embed(string $url): ?array
+    {
+        $url = trim($url);
+        $p = parse_url($url);
+        if (!$p || !in_array($p['scheme'] ?? '', ['http', 'https'], true) || empty($p['host'])) {
+            return null;
+        }
+        $host = preg_replace('/^(www|m)\./', '', strtolower((string) $p['host']));
+        $path = (string) ($p['path'] ?? '');
+        parse_str((string) ($p['query'] ?? ''), $q);
+        $id = static fn(string $s): bool => (bool) preg_match('/^[A-Za-z0-9_-]{3,64}$/', $s);
+
+        if ($host === 'youtu.be') {
+            $vid = trim($path, '/');
+        } elseif ($host === 'youtube.com' || $host === 'youtube-nocookie.com') {
+            $vid = (string) ($q['v'] ?? '');
+            if ($vid === '' && preg_match('#^/(embed|shorts|live)/([^/]+)#', $path, $m)) {
+                $vid = $m[2];
+            }
+        } else {
+            $vid = '';
+        }
+        if ($vid !== '' && $id($vid)) {
+            return ['src' => 'https://www.youtube-nocookie.com/embed/' . $vid . '?autoplay=1', 'ratio' => '16 / 9', 'provider' => 'YouTube'];
+        }
+        if (($host === 'vimeo.com' || $host === 'player.vimeo.com') && preg_match('#/(\d{4,12})(?:/|$)#', $path, $m)) {
+            return ['src' => 'https://player.vimeo.com/video/' . $m[1] . '?dnt=1&autoplay=1', 'ratio' => '16 / 9', 'provider' => 'Vimeo'];
+        }
+        if ($host === 'open.spotify.com' && preg_match('#^/(track|album|playlist|episode|show|artist)/([A-Za-z0-9]{10,30})#', $path, $m)) {
+            return ['src' => 'https://open.spotify.com/embed/' . $m[1] . '/' . $m[2], 'ratio' => in_array($m[1], ['track', 'episode'], true) ? '5 / 1' : '1 / 1', 'provider' => 'Spotify'];
+        }
+        if (($host === 'dailymotion.com' && preg_match('#^/video/([A-Za-z0-9]+)#', $path, $m)) || ($host === 'dai.ly' && preg_match('#^/([A-Za-z0-9]+)#', $path, $m))) {
+            return ['src' => 'https://www.dailymotion.com/embed/video/' . $m[1], 'ratio' => '16 / 9', 'provider' => 'Dailymotion'];
+        }
+        if ($host === 'ted.com' && preg_match('#^/talks/([A-Za-z0-9_]+)#', $path, $m)) {
+            return ['src' => 'https://embed.ted.com/talks/' . $m[1], 'ratio' => '16 / 9', 'provider' => 'TED'];
+        }
+        return null;
+    }
+}
