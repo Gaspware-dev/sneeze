@@ -172,6 +172,8 @@ Later adapters (Contentful, Sanity, WordPress REST) implement the same `CmsAdapt
 
 ---
 
+**Cards, callout, section width and logo tab.** The **Cards** block takes **Card** child blocks (icon or emoji, title, text, optional link and label), in 2, 3 or 4 columns, or as "Rows" for event lists; the grid collapses to fewer columns on small screens. The **Callout** block has an icon, title and text in a tone (info, highlight, price). Design → Width (narrow or wide) narrows or widens a block's content through the `--width-wrap` variable. The header layout **Logo tab** puts the logo in a box that overhangs the bar into the first section. The Plugin API stays at version 6: two new core block types, one new header layout (`logotab`) and one new `_design` key (`width`), all additive.
+
 ## Non-goals
 
 - No PHP on the public site at request time

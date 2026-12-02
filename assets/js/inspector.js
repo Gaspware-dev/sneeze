@@ -2,6 +2,7 @@
 
 const BG = [['', 'Default'], ['surface', 'Surface'], ['brand', 'Brand'], ['dark', 'Dark']];
 const SPACE = [['', 'Normal'], ['compact', 'Compact'], ['spacious', 'Spacious']];
+const WIDTH = [['', 'Normal'], ['narrow', 'Narrow'], ['wide', 'Wide']];
 const ALIGN = [['', 'Default'], ['left', 'Left'], ['center', 'Center']];
 const BREAKPOINTS = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']];
 const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']];
@@ -182,6 +183,7 @@ export function renderDesign(root, node, { changed, rerender, colors = {}, pickM
     pills('Background', BG, design.bg, (v) => set({ bg: v })),
     pills('Space around', SPACE, design.space, (v) => set({ space: v })),
     pills('Alignment', ALIGN, design.align, (v) => set({ align: v })),
+    pills('Width', WIDTH, design.width, (v) => set({ width: v })),
   );
   renderStyle(root, node, { changed, rerender, colors });
   renderBackground(root, node, { changed, rerender, pickMedia });

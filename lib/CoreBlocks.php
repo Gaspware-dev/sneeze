@@ -300,6 +300,51 @@ JS),
                 [$f('label', 'Tab label'), $f('body', 'Content', 'richtext')], [], [],
                 '<div class="sz-tab"><h3>{{label}}</h3>{{{body}}}</div>',
                 '.sz-tab .wrap { width: auto; margin-inline: 0; }'),
+            $t('Cards', 'cards', 'sections', '▦', [], ['cards'],
+                [
+                    $v('columns', 'Columns', ['3' => '3', '2' => '2', '4' => '4']),
+                    $v('style', 'Style', ['grid' => 'Cards', 'row' => 'Rows (event list)']),
+                ],
+                '<div class="sz-cards wrap {{variant_class}}">{{slot:cards}}</div>',
+                <<<'CSS'
+.sz-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; padding: 2rem 0; }
+.sz-cards.v-columns-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sz-cards.v-columns-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sz-cards.v-style-row { grid-template-columns: 1fr; gap: 0; }
+.sz-cards .wrap { width: auto; margin-inline: 0; }
+@media (max-width: 960px) { .sz-cards.v-columns-3, .sz-cards.v-columns-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .sz-cards, .sz-cards.v-columns-2, .sz-cards.v-columns-3, .sz-cards.v-columns-4 { grid-template-columns: 1fr; } }
+CSS),
+            $t('Card', 'card', 'content', '▫',
+                [$f('icon', 'Icon or emoji'), $f('title', 'Title'), $f('text', 'Text', 'richtext'), $f('link_label', 'Link label'), $f('url', 'Link URL', 'url')], [], [],
+                '<article class="sz-card"><div class="sz-card__body">{{#if icon}}<span class="sz-card__icon" aria-hidden="true">{{icon}}</span>{{/if}}<h3 class="sz-card__title">{{title}}</h3><div class="sz-card__text">{{{text}}}</div></div>{{#if url}}<a class="sz-card__link" href="{{url}}">{{card_link}}</a>{{/if}}</article>',
+                <<<'CSS'
+.sz-card { display: flex; flex-direction: column; gap: .75rem; padding: 1.5rem; background: var(--color-white, #fff); border: 1px solid var(--color-border, #e8ddd9); border-radius: var(--radius-md, 8px); height: 100%; box-sizing: border-box; }
+.sz-card__icon { display: block; font-size: 2rem; line-height: 1; margin-bottom: .5rem; }
+.sz-card__title { margin: 0 0 .4rem; font-size: 1.15rem; }
+.sz-card__text > :first-child { margin-top: 0; } .sz-card__text > :last-child { margin-bottom: 0; }
+.sz-card__link { margin-top: auto; font-weight: 600; }
+.sz-cards.v-style-row .sz-card { flex-direction: row; align-items: center; justify-content: space-between; gap: 1.5rem; height: auto; border: 0; border-bottom: 1px solid var(--color-border, #e8ddd9); border-radius: 0; background: none; padding: 1.25rem 0; }
+.sz-cards.v-style-row .sz-card__body { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1.25rem; }
+.sz-cards.v-style-row .sz-card__icon { font-size: 1.4rem; margin: 0; }
+.sz-cards.v-style-row .sz-card__title { margin: 0; }
+.sz-cards.v-style-row .sz-card__link { margin: 0; white-space: nowrap; }
+@media (max-width: 600px) { .sz-cards.v-style-row .sz-card { flex-direction: column; align-items: flex-start; gap: .5rem; } }
+CSS),
+            $t('Callout', 'callout', 'content', '❝',
+                [$f('icon', 'Icon or emoji'), $f('title', 'Title'), $f('body', 'Content', 'richtext')], [],
+                [$v('tone', 'Tone', ['info' => 'Info', 'highlight' => 'Highlight', 'price' => 'Price'])],
+                '<aside class="sz-callout wrap {{variant_class}}" role="note">{{#if icon}}<span class="sz-callout__icon" aria-hidden="true">{{icon}}</span>{{/if}}<div class="sz-callout__body">{{#if title}}<h3 class="sz-callout__title">{{title}}</h3>{{/if}}{{{body}}}</div></aside>',
+                <<<'CSS'
+.sz-callout { display: flex; gap: 1rem; align-items: flex-start; margin-block: 1.5rem; padding: 1.25rem 1.5rem; border-left: 4px solid var(--color-brand, #d04c4c); border-radius: var(--radius-md, 8px); background: var(--color-cream, #faf7f5); box-sizing: border-box; }
+.sz-callout.v-tone-highlight { background: var(--color-brand, #d04c4c); border-left-color: var(--color-navy, #2a2438); color: #fff; }
+.sz-callout.v-tone-price { background: var(--color-white, #fff); border: 2px solid var(--color-brand, #d04c4c); text-align: center; flex-direction: column; align-items: center; }
+.sz-callout.v-tone-price .sz-callout__title { font-size: 1.6rem; }
+.sz-callout__icon { font-size: 1.75rem; line-height: 1; }
+.sz-callout__title { margin: 0 0 .4rem; }
+.sz-callout__body > :last-child { margin-bottom: 0; }
+.sz-callout.v-tone-highlight :is(h3, p, a) { color: inherit; }
+CSS),
             $t('Media & text', 'media-text', 'sections', '◧',
                 [$f('image', 'Image', 'image'), $f('alt', 'Alt text'), $f('body', 'Text', 'richtext')], [],
                 [$v('side', 'Image side', ['left' => 'Left', 'right' => 'Right']), $v('valign', 'Align', ['center' => 'Center', 'top' => 'Top']), $v('media', 'Image width', ['half' => 'Half', 'third' => 'One third', 'twothirds' => 'Two thirds'])],
@@ -436,6 +481,9 @@ JS),
                     'h_icon2' => self::icon((string) ($data['button2_icon'] ?? '')),
                     'h_icon3' => self::icon((string) ($data['button3_icon'] ?? '')),
                 ];
+            case 'card':
+                $label = trim((string) ($data['link_label'] ?? ''));
+                return ['card_link' => $label !== '' ? $label : 'Read more'];
             case 'accordion-item':
                 return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
         }
