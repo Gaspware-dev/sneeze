@@ -2294,8 +2294,10 @@ body.studio-focus .plugin-slot:not(.plugin-slot--focus) {
 .settings-section .toolchain-check + .muted { margin: 0.35rem 0 1rem 1.6rem; }
 .settings-advanced { margin: 0.5rem 0 1rem; }
 .settings-advanced > summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--color-text-muted); padding: 0.25rem 0 0.6rem; }
-#workspace-settings [data-settings-group] { scroll-margin-top: 4.5rem; }
-#workspace-settings .is-found { outline: 2px solid var(--color-brand-red); outline-offset: 4px; border-radius: 6px; transition: outline-color 0.3s; }
+#workspace-settings [data-settings-group],
+#workspace-design [data-settings-group] { scroll-margin-top: 4.5rem; }
+#workspace-settings .is-found,
+#workspace-design .is-found { outline: 2px solid var(--color-brand-red); outline-offset: 4px; border-radius: 6px; transition: outline-color 0.3s; }
 .settings-search input {
   padding: 0.5rem 0.8rem; border: 1px solid var(--color-border); border-radius: 999px;
   background: var(--surface); color: var(--color-text); font: inherit; font-size: 0.875rem;
