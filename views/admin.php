@@ -763,6 +763,7 @@ $user = Auth::user();
         <select id="forms-filter"><option value="">All forms</option></select>
       </div>
       <p class="muted hidden" id="forms-empty">No submissions yet. Add a Form block to a page and publish it: messages sent from it land here.</p>
+      <div class="contact-form__actions"><a class="btn btn--ghost btn--sm" id="forms-export" href="#" download>Download CSV</a></div>
       <div id="forms-list"></div>
     </section>
     <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">
@@ -774,6 +775,12 @@ $user = Auth::user();
           <p class="muted">Uses the server's PHP mail(). Leave empty to only store submissions.</p>
         </div>
         <div class="contact-form__field">
+          <label><input type="checkbox" id="forms-honeypot"> Hidden trap field (honeypot) catches simple bots</label>
+        </div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="forms-rate-limit"> Limit how often one visitor, and the site as a whole, can send</label>
+        </div>
+        <div class="contact-form__field">
           <label for="forms-min-seconds">Minimum seconds before a form can be sent</label>
           <input type="number" id="forms-min-seconds" min="0" max="60">
         </div>
@@ -781,7 +788,7 @@ $user = Auth::user();
           <label for="forms-captcha">Captcha provider (verifies the token the block sends)</label>
           <select id="forms-captcha">
             <option value="none">None</option>
-            <option value="turnstile">Cloudflare Turnstile</option>
+            <option value="turnstile">Cloudflare Turnstile (recommended)</option>
             <option value="hcaptcha">hCaptcha</option>
             <option value="recaptcha">reCAPTCHA</option>
           </select>
@@ -1122,6 +1129,30 @@ $user = Auth::user();
         </div>
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
+    </section>
+    <section class="card card--flat admin-only hidden" id="webhooks-settings" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Webhooks</h3>
+      <p class="muted">Sneeze sends a signed JSON message to an https address when the site is published, a form is sent or a page changes. Each request carries <code>X-Sneeze-Signature: t=…,v1=…</code>, an HMAC-SHA256 of <code>t.body</code> made with the webhook's secret.</p>
+      <form class="server-rules__row" id="webhook-form" autocomplete="off">
+        <label class="sr-only" for="webhook-url">Address</label>
+        <input type="url" id="webhook-url" placeholder="https://example.com/hooks/sneeze" required spellcheck="false">
+        <fieldset class="webhook-events" id="webhook-events"></fieldset>
+        <button type="submit" class="btn btn--primary btn--sm">Add webhook</button>
+      </form>
+      <p class="contact-form__status hidden" id="webhooks-status" role="status"></p>
+      <p class="muted" id="webhooks-empty">No webhooks yet.</p>
+      <div id="webhooks-list"></div>
+    </section>
+    <section class="card card--flat admin-only hidden" id="privacy-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Personal data (GDPR)</h3>
+      <p class="muted">Find everything Sneeze stores about one person by email address or username: form submissions and user accounts. Export gives you a JSON file; erase deletes it for good. The activity log keeps its security records.</p>
+      <form class="server-rules__row" id="privacy-form" autocomplete="off">
+        <label class="sr-only" for="privacy-subject">Email or username</label>
+        <input type="text" id="privacy-subject" placeholder="person@example.com" required spellcheck="false">
+        <button type="submit" class="btn btn--ghost btn--sm" id="privacy-export">Export</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="privacy-erase">Erase</button>
+      </form>
+      <p class="contact-form__status hidden" id="privacy-status" role="status"></p>
     </section>
     <section class="card card--flat redirects" id="redirects" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Redirects</h3>

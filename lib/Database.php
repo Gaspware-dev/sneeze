@@ -290,6 +290,7 @@ SQL);
         self::ensureAuthTables($pdo);
         Redirects::ensureTable($pdo);
         Forms::ensureTable($pdo);
+        Webhooks::ensureTables($pdo);
         Collaboration::ensureTables($pdo);
         Notifications::ensureTable($pdo);
         PageMeta::ensureTable($pdo);

@@ -343,6 +343,7 @@ class PluginHooks
 
     public static function action(string $hook, array $context = []): void
     {
+        Webhooks::onAction($hook, $context);
         foreach (self::ordered($hook) as $listener) {
             try {
                 if ($listener['kind'] === 'filter') {
