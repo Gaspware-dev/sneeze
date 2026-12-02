@@ -12,6 +12,14 @@ class Compiler
     /** @var list<string> Preset header/footer JS used by the page being compiled. */
     private array $chromeJs = [];
 
+    /** @var array<int|string, array<string, mixed>> One-page options per top-level section block id (alt, anim, share, title). */
+    private array $sectionExtras = [];
+
+    /** @var list<array{a: string, l: string}> Same-page menu sections of the page being compiled (dot navigation). */
+    private array $onePageSections = [];
+
+    private bool $curPreview = false;
+
     /** @var array<string, mixed> Page being compiled, passed to the block.data hook. */
     private array $currentPage = [];
 
@@ -97,6 +105,7 @@ class Compiler
             $template = array_merge($template, $draft['template']);
         }
         $blocks = $this->filterBlocks($this->expandGlobals($page['blocks'] ?? [], $preview), $page, $preview);
+        $this->planSections($blocks, $preview);
 
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $slotHtml = [
@@ -105,7 +114,7 @@ class Compiler
         $context['_slots'] = $slotHtml;
 
         $html = $this->interpolator->render($template['html'], $context);
-        $html = $this->injectChrome($html, $page, $context);
+        $html = $this->injectChrome($html, $page, $context, $preview);
         $assets = $this->collectAssets($template, $blocks, $page);
         $assets = $this->compileLanguages($html, $assets);
 
@@ -122,12 +131,13 @@ class Compiler
         $page['blocks'] = $blocks;
         $page = $this->normalizePageAssetFields($page);
         $blocks = $this->filterBlocks($this->expandGlobals($blocks, $preview), $page, $preview);
+        $this->planSections($blocks, $preview);
         $context = $this->filterContext($this->siteContext($page), $page, $preview);
         $context['_slots'] = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
         ];
         $html = $this->interpolator->render($template['html'], $context);
-        $html = $this->injectChrome($html, $page, $context);
+        $html = $this->injectChrome($html, $page, $context, $preview);
         $assets = $this->collectAssets($template, $blocks, $page);
         $assets = $this->compileLanguages($html, $assets);
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
@@ -299,7 +309,7 @@ class Compiler
             'content' => (string) ($spec['content'] ?? ''),
         ];
         $html = $this->interpolator->render((string) ($template['html'] ?? ''), $context);
-        $html = $this->injectChrome($html, $page, $context);
+        $html = $this->injectChrome($html, $page, $context, $preview);
         $assets = $this->collectAssets($template, [], $page);
         $extra = (string) ($spec['extra_css'] ?? '');
         if (trim($extra) !== '') {
@@ -359,10 +369,12 @@ class Compiler
     /**
      * @param array<string, mixed> $context
      */
-    private function injectChrome(string $html, array $page, array $context): string
+    private function injectChrome(string $html, array $page, array $context, bool $preview = false): string
     {
         $this->chromeCss = [];
         $this->chromeJs = [];
+        $this->curPreview = $preview;
+        $this->onePageSections = OnePage::sectionsFromNav(is_array($context['nav'] ?? null) ? $context['nav'] : []);
         $hasHeader = str_contains($html, '<!-- sneeze:header -->');
         $hasFooter = str_contains($html, '<!-- sneeze:footer -->');
         if (!$hasHeader && !$hasFooter) {
@@ -407,6 +419,54 @@ class Compiler
             }
         }
         return $html;
+    }
+
+    /**
+     * One-page options for the page's "Show in menu" sections (top-level blocks): alternating colors, a
+     * reveal animation, share buttons and titles that follow the section. Does nothing for pages without
+     * menu sections, or while every switch is off.
+     *
+     * @param list<array<string, mixed>> $blocks
+     */
+    private function planSections(array $blocks, bool $preview): void
+    {
+        $this->sectionExtras = [];
+        $this->curPreview = $preview;
+        $one = OnePage::settings();
+        $index = 0;
+        foreach ($blocks as $block) {
+            if (($block['slot'] ?? 'content') !== 'content') {
+                continue;
+            }
+            $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+            $settings = BlockOptions::cleanSettings($data['_settings'] ?? null);
+            if (empty($settings['menu'])) {
+                continue;
+            }
+            $extra = [];
+            if (!empty($one['alternate']) && $index % 2 === 1) {
+                $extra['alt'] = true;
+            }
+            if (!empty($one['reveal'])) {
+                $extra['anim'] = $one['reveal'];
+            }
+            if (!empty($one['share_links'])) {
+                $extra['share'] = true;
+            }
+            if (!empty($one['hash_title'])) {
+                $extra['title'] = ($settings['menu_label'] ?? '') !== '' ? $settings['menu_label'] : (string) ($block['block_type']['name'] ?? '');
+            }
+            if ($extra !== []) {
+                $this->sectionExtras[$block['id'] ?? 0] = $extra;
+            }
+            $index++;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function extrasFor(int|string $blockId): array
+    {
+        return ($this->sectionExtras[$blockId] ?? []) + ['preview' => $this->curPreview];
     }
 
     private function resolveChromePiece(string $mode, string $custom, string $sitewide): string
@@ -623,7 +683,12 @@ class Compiler
             if ((is_int($priority) || is_float($priority) || (is_string($priority) && is_numeric($priority))) && $priority >= 0 && $priority <= 1) {
                 $extra .= '<priority>' . number_format((float) $priority, 1, '.', '') . '</priority>';
             }
-            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$extra}{$links}</url>\n";
+            $note = '';
+            if (is_array($entry['anchors'] ?? null) && $entry['anchors'] !== []) {
+                $names = array_map(static fn ($a): string => '#' . trim((string) preg_replace('/-{2,}/', '-', (string) $a), '-'), $entry['anchors']);
+                $note = '<!-- sections: ' . str_replace(['<', '>'], '', implode(' ', $names)) . ' -->';
+            }
+            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$extra}{$links}</url>{$note}\n";
         }
         $xhtml = !empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -739,7 +804,7 @@ class Compiler
         if (is_string($filteredInner)) {
             $inner = $filteredInner;
         }
-        $wrap = BlockOptions::wrapper($blockId, $data);
+        $wrap = BlockOptions::wrapper($blockId, $data, $this->extrasFor($blockId));
         if ($wrap !== null) {
             $inner = $wrap['open'] . $inner . '</div>';
         }
@@ -786,7 +851,7 @@ class Compiler
             $inner .= $this->renderBlock($child, false, 0, 'content', $i);
         }
         $data = is_array($block['data'] ?? null) ? $block['data'] : [];
-        $wrap = BlockOptions::wrapper($blockId, $data);
+        $wrap = BlockOptions::wrapper($blockId, $data, $this->extrasFor($blockId));
         if ($wrap !== null) {
             $inner = $wrap['open'] . $inner . '</div>';
         }
@@ -862,7 +927,7 @@ class Compiler
             }
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
         }
-        if (($type['slug'] ?? '') === 'form') {
+        if (in_array($type['slug'] ?? '', ['form', 'contact'], true)) {
             $data = array_merge($data, FormBlock::context($data));
         }
         $data = array_merge($data, CoreBlocks::context((string) ($type['slug'] ?? ''), $data));
@@ -1015,12 +1080,16 @@ class Compiler
         $seenTypes = [];
         $optionCss = [];
         $usesAnim = false;
-        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim): void {
+        $use = ['sections' => $this->onePageSections, 'share' => false, 'sched' => false, 'video' => false, 'titles' => false, 'bgm' => false];
+        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim, &$use): void {
             foreach ($nodes as $block) {
-                $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : []);
+                $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : [], $this->extrasFor($block['id'] ?? 0));
                 if ($wrap !== null) {
                     $optionCss[] = $wrap['css'];
                     $usesAnim = $usesAnim || $wrap['anim'];
+                    foreach (['share', 'sched', 'video', 'titles' => 'title', 'bgm'] as $to => $from) {
+                        $use[is_int($to) ? $from : $to] = $use[is_int($to) ? $from : $to] || $wrap[$from];
+                    }
                 }
                 $type = $block['block_type'] ?? null;
                 if ($type) {
@@ -1048,6 +1117,25 @@ class Compiler
             }
         }
 
+        $one = OnePage::settings();
+        $scripted = !$this->curPreview;
+        $use['titles'] = $use['titles'] && !empty($one['hash_title']);
+        $onePageCss = OnePage::css($one, $scripted);
+        if ($use['share'] || $use['bgm'] || $use['sched']) {
+            $onePageCss .= OnePage::blockCss();
+        }
+        if ($onePageCss !== '') {
+            $cssParts[] = "/* one-page extras */\n" . $onePageCss;
+        }
+        if ($scripted) {
+            $any = array_filter([
+                !empty($one['back_to_top']), !empty($one['progress_bar']), !empty($one['shrink_header']),
+                !empty($one['dot_nav']) && $use['sections'] !== [], $use['share'], $use['sched'], $use['video'], $use['titles'],
+            ]);
+            if ($any !== []) {
+                $jsFoot[] = "/* one-page extras */\n" . OnePage::js($one, $use);
+            }
+        }
         // Preset header/footer styles go after template and block CSS so
         // page CSS can still override them.
         array_push($cssParts, ...$this->chromeCss);

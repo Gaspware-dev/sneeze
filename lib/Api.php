@@ -22,6 +22,10 @@ class Api
             Response::json(SystemHealth::report(false));
         }
 
+        if ($uri === '/api/setup/starters' && $method === 'GET' && !Config::isSetupComplete()) {
+            Response::json(['templates' => Starter::onePageTemplates()]);
+        }
+
         if ($uri === '/api/setup/validate' && $method === 'POST') {
             if (Config::isSetupComplete()) {
                 Response::error('Setup already complete', 403);
@@ -62,8 +66,18 @@ class Api
                 Response::error($e->getMessage(), 500);
             }
 
+            $starter = trim((string) ($body['starter'] ?? ''));
+            $starterError = null;
+            if ($starter !== '' && $starter !== 'standard') {
+                try {
+                    Starter::applyOnePage($starter);
+                } catch (Throwable $e) {
+                    $starterError = $e->getMessage(); // The site still works: it keeps the default home page.
+                }
+            }
+
             Auth::login($username, $password);
-            Response::json(['ok' => true, 'user' => $user]);
+            Response::json(['ok' => true, 'user' => $user] + ($starterError !== null ? ['starter_error' => $starterError] : []));
         }
 
         if ($uri === '/api/auth/login' && $method === 'POST') {

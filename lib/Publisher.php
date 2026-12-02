@@ -317,6 +317,11 @@ class Publisher
                 'loc' => SiteFiles::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? '')))),
                 'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
             ];
+            // One-page sites: list the menu sections' anchors (written as a comment, since sitemaps ignore fragments).
+            $anchors = array_column(BlockOptions::menuSections(PageRepository::tree((int) $page['id'])), 'anchor');
+            if ($anchors !== []) {
+                $entry['anchors'] = $anchors;
+            }
             // Translations list each other, so search engines serve the right language.
             foreach (Languages::alternates($page) as $alt) {
                 $entry['alternates'][] = [

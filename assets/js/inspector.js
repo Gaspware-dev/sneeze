@@ -4,7 +4,8 @@ const BG = [['', 'Default'], ['surface', 'Surface'], ['brand', 'Brand'], ['dark'
 const SPACE = [['', 'Normal'], ['compact', 'Compact'], ['spacious', 'Spacious']];
 const ALIGN = [['', 'Default'], ['left', 'Left'], ['center', 'Center']];
 const BREAKPOINTS = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']];
-const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up']];
+const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']];
+const BG_TYPES = [['', 'None'], ['image', 'Image'], ['video', 'Video'], ['gradient', 'Gradient']];
 
 let breakpoint = 'desktop';
 
@@ -122,8 +123,52 @@ function renderStyle(root, node, { changed, rerender, colors }) {
   );
 }
 
+/** Section background: image, looping video or gradient, with a dark overlay and light text. */
+function renderBackground(root, node, { changed, rerender, pickMedia }) {
+  const bgm = node.data._design?.bgm || {};
+  const set = (patch, redraw = false) => {
+    const next = { ...(node.data._design?.bgm || {}), ...patch };
+    Object.keys(next).forEach((k) => { if (next[k] === '' || next[k] == null) delete next[k]; });
+    const design = { ...(node.data._design || {}) };
+    if (next.type) design.bgm = next; else delete design.bgm;
+    node.data._design = design;
+    changed();
+    if (redraw) rerender();
+  };
+  root.append(el('p', { class: 'block-settings__title', text: 'Section background' }));
+  root.append(pills('Background media', BG_TYPES, bgm.type, (v) => set({ type: v }, true)));
+  if (!bgm.type) return;
+  const media = (key, label) => {
+    const input = el('input', { type: 'text', value: bgm[key] || '', placeholder: 'uploads/photo.jpg or https://…', oninput: (e) => set({ [key]: e.target.value.trim() }) });
+    const row = el('div', { class: 'image-field' }, input);
+    if (pickMedia) {
+      row.append(el('button', { type: 'button', class: 'btn btn--ghost btn--sm', text: 'Choose…', onclick: () => pickMedia((url) => { input.value = url; set({ [key]: url }); }) }));
+    }
+    return field(label, row);
+  };
+  if (bgm.type === 'gradient') {
+    const color = (key, label, fallback) => field(label, el('input', {
+      type: 'color', value: /^#[0-9a-f]{6}$/i.test(bgm[key] || '') ? bgm[key] : fallback, oninput: (e) => set({ [key]: e.target.value }),
+    }));
+    root.append(color('from', 'From', '#2a2438'), color('to', 'To', '#d04c4c'),
+      field('Angle (degrees)', el('input', { type: 'number', min: '0', max: '360', value: String(bgm.angle ?? 135), oninput: (e) => set({ angle: Number(e.target.value) || 0 }) })));
+  } else {
+    root.append(media('src', bgm.type === 'video' ? 'Video file (mp4 or webm)' : 'Image'));
+    if (bgm.type === 'video') {
+      root.append(media('poster', 'Poster image (shown while loading and with reduced motion)'),
+        el('p', { class: 'muted', text: 'The video is muted and loops. It stays paused for visitors who ask for reduced motion.' }));
+    }
+  }
+  root.append(
+    field('Dark overlay (0–80%)', el('input', { type: 'number', min: '0', max: '80', value: String(bgm.overlay ?? 0), oninput: (e) => set({ overlay: Number(e.target.value) || '' }) })),
+    el('label', { class: 'toolchain-check' },
+      el('input', { type: 'checkbox', checked: !!bgm.light, onchange: (e) => set({ light: e.target.checked }) }),
+      ' Light text on this background'),
+  );
+}
+
 /** Design tab: presets for everyone, a Custom toggle with raw values and breakpoints in Pro. */
-export function renderDesign(root, node, { changed, rerender, colors = {} }) {
+export function renderDesign(root, node, { changed, rerender, colors = {}, pickMedia = null }) {
   if (!node) return empty(root, 'Select a block to style it.');
   root.innerHTML = '';
   node.data = node.data || {};
@@ -139,6 +184,7 @@ export function renderDesign(root, node, { changed, rerender, colors = {} }) {
     pills('Alignment', ALIGN, design.align, (v) => set({ align: v })),
   );
   renderStyle(root, node, { changed, rerender, colors });
+  renderBackground(root, node, { changed, rerender, pickMedia });
 
   const cur = () => node.data._design?.custom || {};
   const custom = cur();
@@ -221,6 +267,20 @@ export function renderBlockSettings(root, node, { changed }) {
         oninput: (e) => patch({ menu_label: e.target.value }),
       })),
       el('p', { class: 'muted', text: 'Top-level blocks on the home page. Needs Settings → Navigation set to the one-page menu, or an “Add home page sections” item. Without an anchor ID, one is made from the label.' })),
+    accordion('Share & search',
+      check('Show a “copy link” button on this section', 'share'),
+      field('Title for this section', el('input', {
+        type: 'text', value: settings.seo_title || '', maxlength: '120', placeholder: settings.menu_label || 'Page title is used',
+        oninput: (e) => patch({ seo_title: e.target.value }),
+      })),
+      field('Description for this section', el('textarea', {
+        rows: 2, maxlength: '300', oninput: (e) => patch({ seo_desc: e.target.value }),
+      }, document.createTextNode(settings.seo_desc || ''))),
+      el('p', { class: 'muted', text: 'With “Page title follows the section” on in Design → Header & footer, the tab title and sharing details change as visitors scroll. Search engines that do not run scripts still see the page’s own title.' })),
+    accordion('Schedule',
+      field('Show from', el('input', { type: 'datetime-local', value: settings.show_from || '', onchange: (e) => patch({ show_from: e.target.value }) })),
+      field('Show until', el('input', { type: 'datetime-local', value: settings.show_until || '', onchange: (e) => patch({ show_until: e.target.value }) })),
+      el('p', { class: 'muted', text: 'Outside these times the section and its menu link are hidden. Times follow the server’s time zone. The hidden text is still in the page source.' })),
     accordion('Layout lock',
       el('label', { class: 'toolchain-check' },
         el('input', {

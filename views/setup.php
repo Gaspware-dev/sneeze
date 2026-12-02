@@ -74,6 +74,13 @@
           <label for="admin-password2">Confirm password</label>
           <input type="password" id="admin-password2" autocomplete="new-password" required>
         </div>
+        <div class="contact-form__field">
+          <label for="site-starter">Starting point</label>
+          <select id="site-starter">
+            <option value="standard">Standard site (a few sample pages)</option>
+          </select>
+          <p class="card__meta" style="margin-top:0.5rem">One-page starters fill the home page with menu sections (hero, content, contact form). Everything stays a draft until you publish.</p>
+        </div>
         <div class="contact-form__actions">
           <button type="button" class="btn btn--ghost" id="btn-step3-back">Back</button>
           <button type="button" class="btn btn--primary" id="btn-finish">Complete setup</button>

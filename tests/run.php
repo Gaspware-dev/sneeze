@@ -288,6 +288,110 @@ Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['
 $noSecHome = (new Compiler())->compilePage((int) $home['id'], false);
 expect('no section script without sections', str_contains($noSecHome, 'aria-current="location"'), false);
 
+// One-page extras
+$navBefore = NavRepository::settings();
+NavRepository::save(['mode' => 'sections', 'items' => []]);
+$opA = PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'A', '_settings' => ['menu' => true, 'menu_label' => 'Intro', 'anchor' => 'intro', 'seo_title' => 'Start here', 'seo_desc' => 'About us'], '_design' => ['bgm' => ['type' => 'image', 'src' => 'uploads/bg.jpg', 'overlay' => 40, 'light' => true]]]]);
+$opB = PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'B', '_settings' => ['menu' => true, 'menu_label' => 'Offer', 'share' => true, 'show_until' => '2000-01-01'], '_design' => ['bgm' => ['type' => 'gradient', 'from' => '#112233', 'to' => 'token:brand', 'angle' => 90]]]]);
+$opC = PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'C', '_settings' => ['menu' => true, 'menu_label' => 'Intro', 'anchor' => 'Intro', 'show_from' => '2999-01-01T10:00'], '_design' => ['bgm' => ['type' => 'video', 'src' => 'uploads/bg.mp4']]]]);
+$opHome = (new Compiler())->compilePage((int) $home['id'], false);
+expect('one-page off: no extras script', str_contains($opHome, 'one-page extras'), false);
+expect('one-page off: no progress bar', str_contains($opHome, '.sz-progress{'), false);
+expect('one-page off: only the scheduler runs', str_contains($opHome, 'sz-top'), false);
+expectContains('section image background', $opHome, '<img class="sz-bgm__media" src="uploads/bg.jpg"');
+expectContains('section overlay css', $opHome, '::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,0.4)}');
+expectContains('section gradient css', $opHome, 'linear-gradient(90deg,#112233,var(--color-brand))');
+expectContains('section video background', $opHome, '<video class="sz-bgm__media" src="uploads/bg.mp4"');
+expectContains('share button', $opHome, 'data-sz-share="offer"');
+expectContains('past schedule hides section', $opHome, 'data-sz-sched data-sz-until="2000-01-01T23:59:59');
+expectContains('scheduler script loaded', $opHome, '[data-sz-sched]');
+expect('hidden attribute on expired section', (bool) preg_match('/data-sz-until="[^"]+" hidden>/', $opHome), true);
+expect('future section hidden', (bool) preg_match('/data-sz-from="2999-01-01T10:00:00[^"]*" hidden>/', $opHome), true);
+expect('titles off by default', str_contains($opHome, 'data-sz-title'), true); // seo_title is always emitted, the script is gated
+expect('title script off by default', str_contains($opHome, 'baseOgText'), false);
+expect('progress script off by default', str_contains($opHome, 'sz-progress'), false);
+$opPreview = (new Compiler())->compilePage((int) $home['id'], true);
+expect('schedule never hides in preview', (bool) preg_match('/data-sz-sched[^>]* hidden>/', $opPreview), false);
+expect('no extras script in preview', str_contains($opPreview, 'baseOgText'), false);
+expect('block settings: bad date refused', isset(BlockOptions::cleanSettings(['show_from' => 'tomorrow'])['show_from']), false);
+expect('block design: media url refuses javascript', BlockOptions::cleanBackground(['type' => 'image', 'src' => 'javascript:alert(1)']), []);
+expect('block design: media url refuses quotes', BlockOptions::cleanBackground(['type' => 'image', 'src' => 'a.jpg" onerror="x']), []);
+expect('block design: overlay capped', BlockOptions::cleanBackground(['type' => 'image', 'src' => 'a.jpg', 'overlay' => 99])['overlay'], 80);
+
+$layout = DesignRepository::chrome()['layout'];
+$layout['onepage'] = ['back_to_top' => true, 'progress_bar' => true, 'shrink_header' => true, 'dot_nav' => true, 'alternate' => true, 'share_links' => true, 'hash_title' => true, 'reveal' => 'zoom', 'bogus' => true];
+DesignRepository::saveChrome(['layout' => $layout]);
+expect('one-page settings saved', OnePage::settings()['reveal'], 'zoom');
+expect('one-page settings drop unknown keys', isset(OnePage::settings()['bogus']), false);
+expect('one-page reveal refuses unknown', OnePage::normalize(['reveal' => 'spin'])['reveal'], '');
+$opOn = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('back to top script', $opOn, 'sz-top');
+expectContains('progress bar css', $opOn, '.sz-progress{');
+expectContains('dot nav sections', $opOn, '"dots":[{"a":"intro","l":"Intro"}');
+expectContains('shrink header css', $opOn, '[data-sz-header].is-shrunk');
+expectContains('alternate class on second section', $opOn, 'class="sz-b sz-alt');
+expectContains('reveal class on sections', $opOn, 'sz-anim-zoom');
+expectContains('zoom animation css', $opOn, '.sz-js .sz-anim-zoom{transform:scale(.94)}');
+expectContains('reduced motion respected', $opOn, 'prefers-reduced-motion');
+expectContains('title script on when enabled', $opOn, 'baseOgText');
+expectContains('menu label becomes section title', $opOn, 'data-sz-title="Offer"');
+expectContains('seo title wins over label', $opOn, 'data-sz-title="Start here" data-sz-desc="About us"');
+expect('no extras script in preview with all on', str_contains((new Compiler())->compilePage((int) $home['id'], true), 'baseOgText'), false);
+expect('duplicate anchors found case-insensitively', OnePage::duplicateAnchors(PageRepository::tree((int) $home['id'])), ['Intro']);
+$pre = (new PublishPreflight())->run();
+expect('preflight reports duplicate anchors', ($pre['counts']['anchors'] ?? 0) >= 1, true);
+$sitemap = (new Compiler())->compileSitemap([['loc' => 'https://x.test/', 'anchors' => ['intro', 'a--b', 'offer']]]);
+expectContains('sitemap lists section anchors', $sitemap, '<!-- sections: #intro #a-b #offer -->');
+$dots = OnePage::sectionsFromNav([['section' => true, 'url' => '#a', 'label' => 'A'], ['section' => true, 'url' => 'index.html#b', 'label' => 'B'], ['section' => false, 'url' => '#c', 'label' => 'C']]);
+expect('dot nav only uses same-page sections', $dots, [['a' => 'a', 'l' => 'A']]);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
+Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['id'] . " AND data_json LIKE '%_settings%'");
+
+// Contact section block and one-page starters
+$contactType = null;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'contact') {
+        $contactType = $bt;
+    }
+}
+expect('contact block type exists', $contactType !== null, true);
+$contactHtml = (new Compiler())->blockPreview('contact', ['heading' => 'Hi', 'email' => 'a@b.test', 'fields' => "Name | text | required\nMessage | textarea", 'destination' => 'Sneeze', 'form_id' => 'contact']);
+expectContains('contact block form posts to the inbox', $contactHtml, 'api/forms/submit');
+expectContains('contact block shows email', $contactHtml, 'mailto:a@b.test');
+expectContains('contact block names the form', $contactHtml, 'name="form_id" value="contact"');
+expect('one-page starters listed', array_column(Starter::onePageTemplates(), 'id'), ['landing', 'portfolio', 'event', 'restaurant']);
+$homeBlocksBefore = Database::pdo()->query('SELECT * FROM page_blocks WHERE page_id = ' . (int) $home['id'])->fetchAll(PDO::FETCH_ASSOC);
+foreach (array_column(Starter::onePageTemplates(), 'id') as $tplId) {
+    Starter::applyOnePage($tplId);
+    $tplTree = PageRepository::tree((int) $home['id']);
+    $tplSections = BlockOptions::menuSections($tplTree);
+    expect("starter {$tplId} has a menu of sections", count($tplSections) >= 4, true);
+    expect("starter {$tplId} has no duplicate anchors", OnePage::duplicateAnchors($tplTree), []);
+    expect("starter {$tplId} ends with the contact form", end($tplSections)['anchor'] === 'contact' || in_array(end($tplSections)['anchor'], ['rsvp', 'book'], true), true);
+    $tplHtml = (new Compiler())->compilePage((int) $home['id'], false);
+    expectContains("starter {$tplId} compiles the form", $tplHtml, 'sz-contact__form');
+}
+expect('starter sets the section menu', NavRepository::settings()['mode'], 'sections');
+expect('starter turns extras on', OnePage::settings()['shrink_header'], true);
+$threw = false;
+try {
+    Starter::applyOnePage('nope');
+} catch (InvalidArgumentException) {
+    $threw = true;
+}
+expect('unknown starter refused', $threw, true);
+// Put the home page and menu back as the rest of the tests expect them.
+$pdoRestore = Database::pdo();
+$pdoRestore->prepare('DELETE FROM page_blocks WHERE page_id = ?')->execute([(int) $home['id']]);
+foreach ($homeBlocksBefore as $row) {
+    $cols = array_keys($row);
+    $pdoRestore->prepare('INSERT INTO page_blocks (' . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')')->execute(array_values($row));
+}
+NavRepository::save($navBefore);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
+
 // Custom link items
 expect('nav url keeps https', NavRepository::cleanUrl(' https://example.com/shop?a=1 '), 'https://example.com/shop?a=1');
 expect('nav url keeps anchor', NavRepository::cleanUrl('#contact'), '#contact');

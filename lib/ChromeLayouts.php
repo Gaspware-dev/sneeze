@@ -31,7 +31,7 @@ class ChromeLayouts
     private const MAX_COLUMNS = 4;
     private const MAX_LINKS = 12;
 
-    /** @return array{header: array<string, mixed>, footer: array<string, mixed>} */
+    /** @return array{header: array<string, mixed>, footer: array<string, mixed>, onepage: array<string, mixed>} */
     public static function defaults(): array
     {
         return [
@@ -58,13 +58,14 @@ class ChromeLayouts
                 'columns' => [],
                 'links' => [],
             ],
+            'onepage' => OnePage::defaults(),
         ];
     }
 
     /**
      * Fill gaps and drop anything unknown, so stored settings are always complete.
      *
-     * @return array{header: array<string, mixed>, footer: array<string, mixed>}
+     * @return array{header: array<string, mixed>, footer: array<string, mixed>, onepage: array<string, mixed>}
      */
     public static function normalize(mixed $raw): array
     {
@@ -109,7 +110,7 @@ class ChromeLayouts
             'links' => self::links($f['links'] ?? []),
         ];
 
-        return ['header' => $header, 'footer' => $footer];
+        return ['header' => $header, 'footer' => $footer, 'onepage' => OnePage::normalize($raw['onepage'] ?? [])];
     }
 
     /** Header template (with {{…}} tags) for the given header settings. */

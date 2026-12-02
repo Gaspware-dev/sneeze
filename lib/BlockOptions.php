@@ -14,7 +14,7 @@ final class BlockOptions
     public const BACKGROUNDS = ['surface', 'brand', 'dark'];
     public const SPACES = ['compact', 'spacious'];
     public const ALIGNS = ['left', 'center'];
-    public const ANIMATIONS = ['fade', 'slide'];
+    public const ANIMATIONS = ['fade', 'slide', 'zoom'];
     public const BORDER_STYLES = ['solid', 'dashed', 'dotted'];
     public const SHADOWS = ['soft' => '0 4px 24px rgba(0,0,0,.08)', 'strong' => '0 12px 40px rgba(0,0,0,.22)'];
     public const TEXT_SIZES = ['small' => '.9em', 'large' => '1.15em', 'xlarge' => '1.3em'];
@@ -44,6 +44,10 @@ final class BlockOptions
                 }
             }
         }
+        $bgm = self::cleanBackground($raw['bgm'] ?? null);
+        if ($bgm !== []) {
+            $out['bgm'] = $bgm;
+        }
         $custom = is_array($raw['custom'] ?? null) ? $raw['custom'] : [];
         if (!empty($custom['on'])) {
             $clean = ['on' => true];
@@ -64,6 +68,55 @@ final class BlockOptions
             $out['custom'] = $clean;
         }
         return $out;
+    }
+
+    /**
+     * Section background: a full-bleed image, a looping video or a gradient, with an optional dark overlay.
+     * {type: image|video|gradient, src, poster, from, to, angle, overlay 0-80, light}
+     *
+     * @return array<string, mixed>
+     */
+    public static function cleanBackground(mixed $raw): array
+    {
+        if (!is_array($raw) || !in_array($raw['type'] ?? '', ['image', 'video', 'gradient'], true)) {
+            return [];
+        }
+        $out = ['type' => (string) $raw['type']];
+        if ($out['type'] === 'gradient') {
+            $from = self::cleanColor($raw['from'] ?? null);
+            $to = self::cleanColor($raw['to'] ?? null);
+            if ($from === null || $to === null) {
+                return [];
+            }
+            $out += ['from' => $from, 'to' => $to, 'angle' => max(0, min(360, (int) ($raw['angle'] ?? 135)))];
+        } else {
+            $src = self::cleanMediaUrl($raw['src'] ?? '');
+            if ($src === '') {
+                return [];
+            }
+            $out['src'] = $src;
+            if ($out['type'] === 'video' && ($poster = self::cleanMediaUrl($raw['poster'] ?? '')) !== '') {
+                $out['poster'] = $poster;
+            }
+        }
+        $overlay = (int) ($raw['overlay'] ?? 0);
+        if ($overlay > 0) {
+            $out['overlay'] = min(80, $overlay);
+        }
+        if (!empty($raw['light'])) {
+            $out['light'] = true;
+        }
+        return $out;
+    }
+
+    /** A site path or http(s) address with no characters that could break out of an attribute. */
+    public static function cleanMediaUrl(mixed $v): string
+    {
+        $v = trim((string) $v);
+        if ($v === '' || strlen($v) > 500 || !preg_match('#^(https?://)?[A-Za-z0-9_\-./%@+~:]+$#', $v) || str_contains($v, '..')) {
+            return '';
+        }
+        return preg_match('#^[a-z][a-z0-9+.-]*:#i', $v) && !preg_match('#^https?://#i', $v) ? '' : $v;
     }
 
     /**
@@ -139,7 +192,7 @@ final class BlockOptions
         if (preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/', $anchor)) {
             $out['anchor'] = $anchor;
         }
-        foreach (['hide_mobile', 'hide_desktop', 'menu'] as $flag) {
+        foreach (['hide_mobile', 'hide_desktop', 'menu', 'share'] as $flag) {
             if (!empty($raw[$flag])) {
                 $out[$flag] = true;
             }
@@ -147,6 +200,18 @@ final class BlockOptions
         $menuLabel = trim(preg_replace('/\s+/', ' ', strip_tags((string) ($raw['menu_label'] ?? ''))) ?? '');
         if ($menuLabel !== '') {
             $out['menu_label'] = function_exists('mb_substr') ? mb_substr($menuLabel, 0, 100) : substr($menuLabel, 0, 100);
+        }
+        foreach (['show_from', 'show_until'] as $key) {
+            $when = trim((string) ($raw[$key] ?? ''));
+            if (preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/', $when) && strtotime($when) !== false) {
+                $out[$key] = $when;
+            }
+        }
+        foreach (['seo_title' => 120, 'seo_desc' => 300] as $key => $max) {
+            $text = trim(preg_replace('/\s+/', ' ', strip_tags((string) ($raw[$key] ?? ''))) ?? '');
+            if ($text !== '') {
+                $out[$key] = function_exists('mb_substr') ? mb_substr($text, 0, $max) : substr($text, 0, $max);
+            }
         }
         if (in_array($raw['anim'] ?? '', self::ANIMATIONS, true)) {
             $out['anim'] = $raw['anim'];
@@ -213,26 +278,64 @@ final class BlockOptions
      * @param array<string, mixed> $data
      * @return array{open: string, css: string, anim: bool}|null
      */
-    public static function wrapper(int|string $blockId, array $data): ?array
+    public static function wrapper(int|string $blockId, array $data, array $extra = []): ?array
     {
         $design = self::cleanDesign($data['_design'] ?? null);
         $settings = self::cleanSettings($data['_settings'] ?? null);
         unset($settings['locked']); // Studio-only flag, nothing to render
-        if (!empty($settings['menu']) && !isset($settings['anchor'])) {
+        $share = !empty($settings['share']) || !empty($extra['share']);
+        if ((!empty($settings['menu']) || $share) && !isset($settings['anchor'])) {
             $settings['anchor'] = self::autoAnchor($blockId, $settings);
         }
-        unset($settings['menu'], $settings['menu_label']);
-        if ($design === [] && $settings === []) {
+        // One-page extras: site-wide switches arrive in $extra (alt, anim, share, title, preview).
+        if (!isset($settings['anim']) && in_array($extra['anim'] ?? '', self::ANIMATIONS, true)) {
+            $settings['anim'] = $extra['anim'];
+        }
+        $title = (string) ($settings['seo_title'] ?? '');
+        if ($title === '' && !empty($extra['title'])) {
+            $title = (string) $extra['title'];
+        }
+        $desc = (string) ($settings['seo_desc'] ?? '');
+        $from = $settings['show_from'] ?? null;
+        $until = $settings['show_until'] ?? null;
+        unset($settings['menu'], $settings['menu_label'], $settings['share'], $settings['seo_title'], $settings['seo_desc'], $settings['show_from'], $settings['show_until']);
+        $alt = !empty($extra['alt']);
+        if ($design === [] && $settings === [] && !$alt && !$share && $from === null && $until === null && $title === '' && $desc === '') {
             return null;
         }
         $classes = ['sz-b'];
+        if ($alt) {
+            $classes[] = 'sz-alt';
+        }
+        if ($share) {
+            $classes[] = 'sz-share-host';
+        }
         foreach (['bg', 'space', 'align'] as $key) {
             if (isset($design[$key])) {
                 $classes[] = 'sz-' . $key . '-' . $design[$key];
             }
         }
         $css = '';
-        if (isset($design['custom']) || isset($design['style'])) {
+        $layer = '';
+        $video = false;
+        if (isset($design['bgm'])) {
+            $bgm = $design['bgm'];
+            $classes[] = 'sz-bgm';
+            if (!empty($bgm['light'])) {
+                $classes[] = 'sz-bgm--light';
+            }
+            $esc0 = static fn(string $t): string => htmlspecialchars($t, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            if ($bgm['type'] === 'image') {
+                $layer = '<img class="sz-bgm__media" src="' . $esc0($bgm['src']) . '" alt="" loading="lazy" decoding="async">';
+            } elseif ($bgm['type'] === 'video') {
+                $video = true;
+                $layer = '<video class="sz-bgm__media" src="' . $esc0($bgm['src']) . '"'
+                    . (isset($bgm['poster']) ? ' poster="' . $esc0($bgm['poster']) . '"' : '')
+                    . ' autoplay muted loop playsinline preload="metadata" aria-hidden="true" tabindex="-1"></video>';
+            }
+            $layer = '<div class="sz-bgm__layer" aria-hidden="true">' . $layer . '</div>';
+        }
+        if (isset($design['custom']) || isset($design['style']) || isset($design['bgm'])) {
             $scope = 'szb-' . abs((int) $blockId);
             $classes[] = $scope;
             if (isset($design['style'])) {
@@ -258,6 +361,16 @@ final class BlockOptions
                     $c = self::cssColor($st['text']);
                     $css .= '.' . $scope . ',.' . $scope . ' :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,th,td){color:' . $c . '}';
                 }
+            }
+        }
+        if (isset($design['bgm'])) {
+            $bgm = $design['bgm'];
+            if ($bgm['type'] === 'gradient') {
+                $css .= '.' . $scope . ' .sz-bgm__layer{background:linear-gradient(' . $bgm['angle'] . 'deg,'
+                    . self::cssColor($bgm['from']) . ',' . self::cssColor($bgm['to']) . ')}';
+            }
+            if (isset($bgm['overlay'])) {
+                $css .= '.' . $scope . ' .sz-bgm__layer::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,' . ($bgm['overlay'] / 100) . ')}';
             }
         }
         if (isset($design['custom'])) {
@@ -304,7 +417,48 @@ final class BlockOptions
                 $open .= ' ' . $name . '="' . $esc($value) . '"';
             }
         }
-        return ['open' => $open . '>', 'css' => $css, 'anim' => isset($settings['anim'])];
+        $sched = $from !== null || $until !== null;
+        if ($title !== '') {
+            $open .= ' data-sz-title="' . $esc($title) . '"';
+            if ($desc !== '') {
+                $open .= ' data-sz-desc="' . $esc($desc) . '"';
+            }
+        }
+        if ($sched) {
+            $zone = new DateTimeZone(date_default_timezone_get());
+            $iso = static function (string $when, bool $end) use ($zone): string {
+                $when = strlen($when) === 10 ? $when . ($end ? 'T23:59:59' : 'T00:00:00') : $when;
+                return (new DateTimeImmutable($when, $zone))->format('c');
+            };
+            $open .= ' data-sz-sched';
+            $now = time();
+            $startAt = $from !== null ? strtotime($iso($from, false)) : null;
+            $endAt = $until !== null ? strtotime($iso($until, true)) : null;
+            if ($from !== null) {
+                $open .= ' data-sz-from="' . $esc($iso($from, false)) . '"';
+            }
+            if ($until !== null) {
+                $open .= ' data-sz-until="' . $esc($iso($until, true)) . '"';
+            }
+            if (empty($extra['preview']) && (($startAt !== null && $now < $startAt) || ($endAt !== null && $now > $endAt))) {
+                $open .= ' hidden';
+            }
+        }
+        $open .= '>' . $layer;
+        if ($share) {
+            $open .= '<button type="button" class="sz-share" data-sz-share="' . $esc((string) $settings['anchor'])
+                . '" aria-label="Copy link to this section" title="Copy link to this section">#</button>';
+        }
+        return [
+            'open' => $open,
+            'css' => $css,
+            'anim' => isset($settings['anim']),
+            'share' => $share,
+            'sched' => $sched,
+            'video' => $video,
+            'title' => $title !== '',
+            'bgm' => isset($design['bgm']),
+        ];
     }
 
     /** Preset rules, added to a page once when any block uses options. */
@@ -321,10 +475,11 @@ final class BlockOptions
 .sz-fc :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption){color:inherit}
 @media (max-width:767px){.sz-hide-mobile{display:none!important}}
 @media (min-width:768px){.sz-hide-desktop{display:none!important}}
-.sz-js .sz-anim-fade,.sz-js .sz-anim-slide{opacity:0;transition:opacity .6s ease,transform .6s ease}
+.sz-js .sz-anim-fade,.sz-js .sz-anim-slide,.sz-js .sz-anim-zoom{opacity:0;transition:opacity .6s ease,transform .6s ease}
 .sz-js .sz-anim-slide{transform:translateY(1.5rem)}
-.sz-js .sz-anim-fade.sz-in,.sz-js .sz-anim-slide.sz-in{opacity:1;transform:none}
-@media (prefers-reduced-motion:reduce){.sz-js .sz-anim-fade,.sz-js .sz-anim-slide{opacity:1;transform:none;transition:none}}
+.sz-js .sz-anim-zoom{transform:scale(.94)}
+.sz-js .sz-anim-fade.sz-in,.sz-js .sz-anim-slide.sz-in,.sz-js .sz-anim-zoom.sz-in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.sz-js .sz-anim-fade,.sz-js .sz-anim-slide,.sz-js .sz-anim-zoom{opacity:1;transform:none;transition:none}}
 CSS;
     }
 
@@ -332,7 +487,7 @@ CSS;
     public static function animJs(): string
     {
         return <<<'JS'
-(function(){var els=document.querySelectorAll(".sz-anim-fade,.sz-anim-slide");if(!els.length||!("IntersectionObserver" in window))return;document.documentElement.classList.add("sz-js");var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sz-in");io.unobserve(e.target)}})},{threshold:.12});els.forEach(function(el){io.observe(el)})})();
+(function(){var els=document.querySelectorAll(".sz-anim-fade,.sz-anim-slide,.sz-anim-zoom");if(!els.length||!("IntersectionObserver" in window))return;document.documentElement.classList.add("sz-js");var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sz-in");io.unobserve(e.target)}})},{threshold:.12});els.forEach(function(el){io.observe(el)})})();
 JS;
     }
 }

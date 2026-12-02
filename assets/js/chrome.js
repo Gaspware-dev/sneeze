@@ -299,8 +299,32 @@ function applySource(part) {
 function render() {
   renderHeaderPreset();
   renderFooterPreset();
+  renderOnePage();
   applySource('header');
   applySource('footer');
+}
+
+const ONEPAGE_SWITCHES = [
+  ['shrink_header', 'Sticky header that shrinks once you scroll past the first section'],
+  ['back_to_top', 'Back-to-top button'],
+  ['progress_bar', 'Scroll progress bar'],
+  ['dot_nav', 'Dot navigation on the side (from the section menu; hidden on phones)'],
+  ['alternate', 'Alternate section background colors'],
+  ['share_links', 'Copy-link button on every menu section'],
+  ['hash_title', 'Page title and sharing details follow the section in view'],
+];
+
+/** One-page extras: all off by default, and no script loads for a switch that is off. */
+function renderOnePage() {
+  const box = document.getElementById('chrome-onepage');
+  if (!box) return;
+  const op = (ed.layout.onepage = ed.layout.onepage || {});
+  box.replaceChildren(
+    el('h4', {}, 'One-page extras'),
+    el('p', { class: 'muted' }, 'For sites built from the home page’s “Show in menu” sections. Animations stay off for visitors who ask for reduced motion.'),
+    ...ONEPAGE_SWITCHES.map(([key, label]) => checkbox(label, op[key], (v) => { op[key] = v; })),
+    field('Reveal sections as they scroll into view', selectInput([['', 'No animation'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']], op.reveal || '', (v) => { op.reveal = v; })),
+  );
 }
 
 function bind() {
