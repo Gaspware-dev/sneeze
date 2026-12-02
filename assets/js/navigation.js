@@ -36,16 +36,20 @@ function activePages() {
 
 function usedIds(items = nav.items, out = new Set()) {
   items.forEach((item) => {
-    if (item.type !== 'link') out.add(Number(item.page_id));
+    if (item.type === 'page') out.add(Number(item.page_id));
     usedIds(item.children || [], out);
   });
   return out;
 }
 
 function clone(items) {
-  return items.map((item) => (item.type === 'link'
-    ? { type: 'link', url: item.url || '', label: item.label || '', children: clone(item.children || []) }
-    : { type: 'page', page_id: Number(item.page_id), label: item.label || '', children: clone(item.children || []) }));
+  return items.map((item) => {
+    const children = clone(item.children || []);
+    if (item.type === 'sections') return { type: 'sections', label: '', children: [] };
+    if (item.type === 'group') return { type: 'group', label: item.label || '', children };
+    if (item.type === 'link') return { type: 'link', url: item.url || '', label: item.label || '', children };
+    return { type: 'page', page_id: Number(item.page_id), label: item.label || '', children };
+  });
 }
 
 // Same rules as NavRepository::cleanUrl on the server.
@@ -59,6 +63,7 @@ function validUrl(url) {
 function invalidLinks(items = nav.items, out = []) {
   items.forEach((item) => {
     if (item.type === 'link' && (!item.label.trim() || !validUrl(item.url))) out.push(item);
+    if (item.type === 'group' && !item.label.trim()) out.push(item);
     invalidLinks(item.children || [], out);
   });
   return out;
@@ -116,22 +121,25 @@ function itemRow(item, parentIndex, index, siblings) {
     };
     mk('↑', 'Move up', () => move(parentIndex, index, -1), index === 0);
     mk('↓', 'Move down', () => move(parentIndex, index, 1), index === siblings.length - 1);
+    if (parentIndex !== null) mk('←', 'Make top-level item', () => outdent(parentIndex, index));
+    else mk('→', 'Make subitem of the item above', () => indent(index), index === 0 || siblings[index - 1].type === 'sections');
     mk('✕', 'Remove', () => { siblings.splice(index, 1); render(); });
     main.appendChild(ops);
     row.appendChild(main);
     return row;
   }
   const isLink = item.type === 'link';
-  const page = isLink ? null : pageById(item.page_id);
+  const isGroup = item.type === 'group';
+  const page = isLink || isGroup ? null : pageById(item.page_id);
   const isChild = parentIndex !== null;
   const row = el('li', { class: `nav-editor__item${isChild ? ' nav-editor__item--child' : ''}` });
 
   const main = el('div', { class: 'nav-editor__row' });
-  const name = isLink ? (item.label || 'custom link') : (page ? page.title : 'missing page');
+  const name = isGroup ? (item.label || 'group') : isLink ? (item.label || 'custom link') : (page ? page.title : 'missing page');
   const label = el('input', {
     type: 'text',
     class: 'nav-editor__label',
-    placeholder: isLink ? 'Label (required)' : (page ? page.title : 'Missing page'),
+    placeholder: isLink || isGroup ? 'Label (required)' : (page ? page.title : 'Missing page'),
     'aria-label': `Menu label for ${name}`,
     maxlength: '200',
   });
@@ -141,7 +149,9 @@ function itemRow(item, parentIndex, index, siblings) {
   });
   main.appendChild(label);
 
-  if (isLink) {
+  if (isGroup) {
+    main.appendChild(el('span', { class: 'nav-editor__meta muted' }, 'Group, opens a dropdown'));
+  } else if (isLink) {
     const url = el('input', {
       type: 'text',
       class: 'nav-editor__url',
@@ -178,7 +188,8 @@ function itemRow(item, parentIndex, index, siblings) {
   if (isChild) {
     button('←', 'Make top-level item', () => outdent(parentIndex, index));
   } else {
-    button('→', 'Make subitem of the item above', () => indent(index), index === 0);
+    // A group cannot sit inside another item; any other item can move into the group above it.
+    button('→', 'Make subitem of the item above', () => indent(index), index === 0 || isGroup || siblings[index - 1].type === 'sections');
   }
   button('✕', 'Remove from menu', () => remove(parentIndex, index));
   main.appendChild(ops);
@@ -236,6 +247,20 @@ function bind() {
     });
   });
 
+  box.querySelector('#nav-add-group-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = box.querySelector('#nav-group-label');
+    if (!input.value.trim()) {
+      showStatus(status, 'Give the group a label.', true);
+      input.focus();
+      return;
+    }
+    nav.items.push({ type: 'group', label: input.value.trim(), children: [] });
+    input.value = '';
+    status.classList.add('hidden');
+    render();
+  });
+
   box.querySelector('#nav-add-sections').addEventListener('click', () => {
     nav.items.push({ type: 'sections', label: '', children: [] });
     render();
@@ -271,7 +296,7 @@ function bind() {
 
   box.querySelector('#nav-save').addEventListener('click', async () => {
     if (nav.mode === 'custom' && invalidLinks().length) {
-      showStatus(status, 'Every custom link needs a label and a valid address before saving.', true);
+      showStatus(status, 'Every custom link needs a label and a valid address, and every group a label, before saving.', true);
       return;
     }
     try {
