@@ -66,13 +66,33 @@ class Api
                 Response::json(['two_factor' => true]);
             }
             Auth::audit((int) $user['id'], 'login', $user['username']);
+            self::rememberAdminOrigin($user);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
+        }
+
+        if ($uri === '/api/auth/reset/request' && $method === 'POST') {
+            $body = self::jsonBody();
+            PasswordReset::request(self::stringField($body, 'identifier'), (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'));
+            Response::json(['ok' => true]);
+        }
+
+        if ($uri === '/api/auth/reset/check' && $method === 'POST') {
+            $name = PasswordReset::check(self::stringField(self::jsonBody(), 'token'));
+            Response::json(['valid' => $name !== null, 'username' => $name]);
+        }
+
+        if ($uri === '/api/auth/reset/confirm' && $method === 'POST') {
+            $body = self::jsonBody();
+            $target = PasswordReset::complete(self::stringField($body, 'token'), (string) ($body['password'] ?? ''));
+            Auth::audit((int) $target['id'], 'password_reset_link', $target['username']);
+            Response::json(['ok' => true]);
         }
 
         if ($uri === '/api/auth/login/2fa' && $method === 'POST') {
             $body = self::jsonBody();
             $user = Auth::completeTwoFactor(self::stringField($body, 'code'));
             Auth::audit((int) $user['id'], 'login', $user['username']);
+            self::rememberAdminOrigin($user);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
         }
 
@@ -94,7 +114,8 @@ class Api
             $user['two_factor'] = Auth::twoFactorStatus((int) $user['id'])['enabled'];
             $profile = UserProfiles::get((int) $user['id']);
             $user['display_name'] = $profile['display_name'] ?? $user['username'];
-            $user['permissions'] = UserPermissions::forUser((int) $user['id']);
+            $user['permissions'] = UserPermissions::forUser((int) $user['id']) + [UserPermissions::CORE_PUBLISH => UserPermissions::can((int) $user['id'], UserPermissions::CORE_PUBLISH)];
+            $user['email'] = Auth::email((int) $user['id']);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken(), 'config' => self::publicConfig()]);
         }
 
@@ -302,6 +323,7 @@ class Api
 
         if (preg_match('#^/api/globals/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
+            Auth::requirePermission(UserPermissions::CORE_PUBLISH);
             $result = GlobalSections::publish((int) $m[1], (int) $user['id']);
             Auth::audit((int) $user['id'], 'publish_global_section', $result['section']['name']);
             Response::json($result);
@@ -372,7 +394,12 @@ class Api
             if ($method === 'PUT' || $method === 'POST') {
                 Auth::verifyCsrf();
                 $before = PageRepository::get($id, false);
-                $page = PageRepository::update($id, self::jsonBody());
+                $body = self::jsonBody();
+                if (trim((string) ($body['publish_at'] ?? '')) !== '' && trim((string) ($body['publish_at'] ?? '')) !== trim((string) ($before['publish_at'] ?? ''))) {
+                    // Scheduling a publish is publishing.
+                    Auth::requirePermission(UserPermissions::CORE_PUBLISH);
+                }
+                $page = PageRepository::update($id, $body);
                 Auth::audit((int) $user['id'], 'save_page', $page['slug'], self::changes($before, $page, [
                     'title', 'slug', 'template_id', 'lang', 'seo_title', 'seo_description', 'status', 'noindex',
                     'og_title', 'og_image', 'canonical_url', 'publish_at', 'unpublish_at',
@@ -856,7 +883,7 @@ class Api
         if ($uri === '/api/users' && $method === 'GET') {
             Auth::requireAdmin();
             $stmt = Database::pdo()->query(
-                'SELECT id, username, role, created_at, (totp_enabled_at IS NOT NULL) AS two_factor FROM users ORDER BY username'
+                'SELECT id, username, role, created_at, email, (totp_enabled_at IS NOT NULL) AS two_factor FROM users ORDER BY username'
             );
             $users = $stmt->fetchAll();
             $profiles = [];
@@ -865,6 +892,7 @@ class Api
             }
             foreach ($users as &$u) {
                 $u['two_factor'] = (bool) $u['two_factor'];
+                $u['can_publish'] = UserPermissions::can((int) $u['id'], UserPermissions::CORE_PUBLISH);
                 $u['display_name'] = $profiles[(int) $u['id']]['display_name'] ?? $u['username'];
             }
             unset($u);
@@ -873,15 +901,20 @@ class Api
 
         if ($uri === '/api/auth/profile') {
             if ($method === 'GET') {
-                Response::json(['profile' => UserProfiles::get((int) $user['id']), 'fields' => UserProfiles::declaredList()]);
+                Response::json(['profile' => (UserProfiles::get((int) $user['id']) ?? []) + ['email' => Auth::email((int) $user['id'])], 'fields' => UserProfiles::declaredList()]);
             }
             if ($method === 'PUT') {
                 Auth::verifyCsrf();
+                $body = self::jsonBody();
                 try {
-                    $profile = UserProfiles::save((int) $user['id'], self::jsonBody());
+                    $profile = UserProfiles::save((int) $user['id'], $body);
                 } catch (PluginException $e) {
                     Response::error($e->getMessage());
                 }
+                if (array_key_exists('email', $body)) {
+                    Auth::setEmail((int) $user['id'], (string) $body['email']);
+                }
+                $profile['email'] = Auth::email((int) $user['id']);
                 Auth::audit((int) $user['id'], 'save_profile', $user['username']);
                 Response::json(['profile' => $profile, 'fields' => UserProfiles::declaredList()]);
             }
@@ -931,6 +964,9 @@ class Api
                 self::stringField($body, 'password'),
                 self::stringField($body, 'role', 'editor')
             );
+            if (trim((string) ($body['email'] ?? '')) !== '') {
+                Auth::setEmail((int) $newUser['id'], (string) $body['email']);
+            }
             Auth::audit((int) $user['id'], 'create_user', $newUser['username'] . ' (' . $newUser['role'] . ')');
             Response::json(['user' => $newUser]);
         }
@@ -942,6 +978,25 @@ class Api
             $target = Auth::resetPassword((int) $user['id'], (int) $m[1], (string) ($body['password'] ?? ''));
             Auth::audit((int) $user['id'], 'reset_password', $target['username']);
             Response::json(['ok' => true]);
+        }
+
+        if (preg_match('#^/api/users/(\d+)/reset-link$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            if ((int) $m[1] === (int) $user['id']) {
+                Response::error('Use Change password to change your own password');
+            }
+            $link = PasswordReset::generate((int) $user['id'], (int) $m[1]);
+            Auth::audit((int) $user['id'], 'password_reset_link_created', (string) $m[1]);
+            Response::json($link);
+        }
+
+        if (preg_match('#^/api/users/(\d+)/email$#', $uri, $m) && $method === 'PUT') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $email = Auth::setEmail((int) $m[1], (string) (self::jsonBody()['email'] ?? ''));
+            Auth::audit((int) $user['id'], 'set_user_email', (string) $m[1]);
+            Response::json(['email' => $email]);
         }
 
         if (preg_match('#^/api/users/(\d+)/2fa/reset$#', $uri, $m) && $method === 'POST') {
@@ -1317,6 +1372,29 @@ class Api
             Response::json(['ok' => true]);
         }
         Response::error('Not found', 404);
+    }
+
+    /**
+     * Remember where the studio lives, from a signed-in admin's own request, so emailed links point there
+     * and never at a Host header someone else supplied.
+     *
+     * @param array<string, mixed> $user
+     */
+    private static function rememberAdminOrigin(array $user): void
+    {
+        if (($user['role'] ?? '') !== 'admin') {
+            return;
+        }
+        $origin = Config::sneezeOrigin();
+        if ($origin === '' || Config::get('admin_origin', '') === $origin) {
+            return;
+        }
+        Config::set('admin_origin', $origin);
+        try {
+            Config::save();
+        } catch (RuntimeException) {
+            // The origin is only a convenience for reset emails; never fail a sign-in over it.
+        }
     }
 
     /** Keep a record of a publish that blew up, so it is still there after the toast is gone. */

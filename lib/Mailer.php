@@ -85,6 +85,29 @@ final class Mailer
         return $ok;
     }
 
+    /**
+     * A message from Sneeze itself (a password reset link), plain text, one recipient. Not counted against
+     * any plugin. Returns false when the mail system refused it.
+     */
+    public static function sendSystem(string $to, string $subject, string $text): bool
+    {
+        if (!self::validAddress($to)) {
+            return false;
+        }
+        $name = trim((string) preg_replace('/[\r\n"<>]+/', ' ', (string) Config::get('site_title', 'Sneeze')));
+        $host = preg_replace('/[^a-z0-9.-]/i', '', (string) (parse_url((string) Config::get('admin_origin', ''), PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost'))) ?: 'localhost';
+        $host = preg_replace('/:\d+$/', '', $host) ?: 'localhost';
+        $headers = implode("\r\n", [
+            'MIME-Version: 1.0',
+            'From: ' . self::encodeName($name) . ' <noreply@' . $host . '>',
+            'Content-Type: text/plain; charset=utf-8',
+        ]);
+        $subject = trim((string) preg_replace('/[\r\n]+/', ' ', $subject));
+        return self::$transport !== null
+            ? (bool) (self::$transport)($to, $subject, $text, $headers)
+            : @mail($to, mb_encode_mimeheader($subject, 'UTF-8', 'B', "\r\n"), $text, $headers);
+    }
+
     private static function validAddress(string $address): bool
     {
         return strlen($address) <= 254 && filter_var($address, FILTER_VALIDATE_EMAIL) !== false && !preg_match('/[\r\n,;<>]/', $address);
