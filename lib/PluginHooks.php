@@ -45,6 +45,7 @@ class PluginHooks
     public const COMMENT_RESOLVED = 'comment.resolved';
     public const REVIEW_REQUESTED = 'review.requested';
     public const REVIEW_DECIDED = 'review.decided';
+    public const IMPORT_POST = 'import.post';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -94,6 +95,7 @@ class PluginHooks
             self::COMMENT_RESOLVED,
             self::REVIEW_REQUESTED,
             self::REVIEW_DECIDED,
+            self::IMPORT_POST,
         ];
     }
 
@@ -294,6 +296,12 @@ class PluginHooks
                 'kind' => 'action',
                 'summary' => 'Runs after an admin approves a page draft or sends it back with a note.',
                 'arguments' => 'context: {review_id: int, page_id: int, slug: string, page_kind: string, approved: bool, user_id: int, requested_by: int|null, note: string}',
+            ],
+            [
+                'name' => self::IMPORT_POST,
+                'kind' => 'filter',
+                'summary' => 'A blog post found by the site importer (WordPress export or Markdown under posts/ or blog/). Return an array (optionally with id and slug) once your plugin has stored the post; core then counts it as handed off and creates no page. Return the value unchanged (null) to leave it to core, which imports it as an ordinary draft page.',
+                'arguments' => 'value: null|array; context: {title: string, slug: string, html: string (sanitized), excerpt: string, date: string, status: string (publish|draft|pending|future|private), categories: list<string>, tags: list<string>, author: string, source: string (wordpress|markdown), source_url: string, user_id: int}',
             ],
         ];
     }

@@ -16,6 +16,7 @@ const VERBS = {
   duplicate_page: 'Duplicated page',
   translate_page: 'Translated page',
   import_html: 'Imported HTML',
+  import_site: 'Imported a site',
   publish: 'Published',
   unpublish: 'Unpublished',
   rollback: 'Rolled back page',
