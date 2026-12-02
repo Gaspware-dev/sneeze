@@ -143,7 +143,7 @@ Optional: `php8.3-gd` for upload thumbnails.
 The `Dockerfile` in `docker/` copies Sneeze into `/sneeze/` under Apache’s document root so the public site is served from `/` and the studio from `/sneeze/` — the same drop-in layout as a real install.
 
 ```bash
-docker compose up --build
+docker compose -f docker/docker-compose.yml up --build
 # Studio:  http://localhost:8080/sneeze/
 # Site:    http://localhost:8080/  (after Publish)
 ```
