@@ -4221,7 +4221,7 @@ foreach (BlockTypeRepository::all() as $bt) {
 }
 
 // Core blocks (CoreBlocks)
-$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text'];
+$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text','cards','card','callout'];
 $haveCore = Database::pdo()->query("SELECT slug FROM block_types")->fetchAll(PDO::FETCH_COLUMN);
 expect('core blocks seeded', array_values(array_diff($coreSlugs, $haveCore)), []);
 Database::pdo()->exec("DELETE FROM block_types WHERE slug IN ('list','tabs')");
@@ -4246,6 +4246,30 @@ expect('embed rejects unknown host', CoreBlocks::embed('https://evil.example/x')
 expect('embed rejects javascript url', CoreBlocks::embed('javascript:alert(1)'), null);
 expectContains('buttons nest button', $cbHtml, 'href="/x">Go</a>');
 expectContains('button primary variant class', $cbHtml, 'class="sz-btn v-style-primary');
+// Cards, callout, section width, logo tab
+$cardsPage = PageRepository::create(['title' => 'Cards', 'slug' => 'cards-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $cardsPage['id'], ['blocks' => [
+    ['block_type_id' => $cbId('cards'), 'data' => ['_variants' => ['columns' => '4', 'style' => 'row'], '_design' => ['width' => 'narrow']], 'children' => [
+        ['block_type_id' => $cbId('card'), 'slot' => 'cards', 'data' => ['icon' => '📅', 'title' => 'Spring <b>meet</b>', 'text' => '<p>Come along</p>', 'url' => '/events', 'link_label' => 'Details']],
+        ['block_type_id' => $cbId('card'), 'slot' => 'cards', 'data' => ['title' => 'No link']],
+    ]],
+    ['block_type_id' => $cbId('callout'), 'data' => ['title' => 'Membership', 'body' => '<p>300 kr</p>', '_variants' => ['tone' => 'price']]],
+]]);
+$cardsHtml = (new Compiler())->compilePage((int) $cardsPage['id'], false);
+expectContains('cards grid class', $cardsHtml, 'sz-cards wrap v-columns-4 v-style-row');
+expectContains('card escapes title', $cardsHtml, 'Spring &lt;b&gt;meet&lt;/b&gt;');
+expectContains('card link label', $cardsHtml, 'href="/events">Details</a>');
+expect('card without url has no link', substr_count($cardsHtml, 'class="sz-card__link"'), 1);
+expectContains('callout tone', $cardsHtml, 'sz-callout wrap v-tone-price');
+expectContains('width class on wrapper', $cardsHtml, 'sz-width-narrow');
+expectContains('width css emitted', $cardsHtml, '.sz-width-narrow{--width-wrap:44rem}');
+expect('width design key kept', BlockOptions::cleanDesign(['width' => 'wide'])['width'] ?? '', 'wide');
+expect('width design key rejects junk', BlockOptions::cleanDesign(['width' => 'huge']), []);
+$logoTab = ChromeLayouts::renderHeader(['layout' => 'logotab']);
+expectContains('logo tab layout class', $logoTab, 'sz-hd--logotab');
+expectContains('logo tab layout has menu', $logoTab, '{{#each nav}}');
+expectContains('logo tab css', ChromeLayouts::headerCss(), '.sz-hd--logotab .sz-hd__logo');
+expect('logo tab layout survives normalize', ChromeLayouts::normalize(['header' => ['layout' => 'logotab']])['header']['layout'], 'logotab');
 // Stock block upgrades and block picker support
 $colType = Database::pdo()->query("SELECT * FROM block_types WHERE slug = 'columns'")->fetch();
 expectContains('columns has layout variant', (string) $colType['schema_json'], '"wide-left"');

@@ -9,6 +9,7 @@ const HEADER_LAYOUTS = [
   { id: 'centered', label: 'Centered', hint: 'Logo centered, menu below' },
   { id: 'cta', label: 'With button', hint: 'Logo, menu and a button' },
   { id: 'minimal', label: 'Minimal', hint: 'Logo and a button, no menu' },
+  { id: 'logotab', label: 'Logo tab', hint: 'Logo in a tab that overhangs the bar' },
 ];
 
 const FOOTER_LAYOUTS = [
