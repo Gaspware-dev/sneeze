@@ -86,16 +86,23 @@ $user = Auth::user();
       <span id="app-title"><?= htmlspecialchars($title) ?></span>
     </div>
 
-    <label class="studio-page-picker">
-      <span class="sr-only">Page</span>
-      <select id="page-select"></select>
-    </label>
-    <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
-    <button type="button" class="btn btn--header btn--sm" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
-    <button type="button" class="btn btn--header btn--sm" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
-    <button type="button" class="btn btn--header btn--sm" id="btn-archive-page" disabled>Archive</button>
-    <button type="button" class="btn btn--header btn--sm admin-only hidden" id="btn-delete-page" disabled>Delete</button>
-    <button type="button" class="btn btn--header btn--sm pro-only admin-only hidden" id="btn-import-html">Import HTML</button>
+    <div class="studio-top__page" data-page-only>
+      <label class="studio-page-picker">
+        <span class="sr-only">Page</span>
+        <select id="page-select"></select>
+      </label>
+      <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
+      <div class="menu" data-menu>
+        <button type="button" class="btn btn--header btn--sm" id="btn-page-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu-panel">Page &#8943;</button>
+        <div class="menu__panel" id="page-menu-panel" role="menu" hidden>
+          <button type="button" class="menu__item" role="menuitem" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
+          <button type="button" class="menu__item" role="menuitem" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
+          <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-html">Import HTML</button>
+          <button type="button" class="menu__item" role="menuitem" id="btn-archive-page" disabled>Archive</button>
+          <button type="button" class="menu__item menu__item--danger admin-only hidden" role="menuitem" id="btn-delete-page" disabled>Delete</button>
+        </div>
+      </div>
+    </div>
 
     <div class="studio-top__spacer"></div>
 
@@ -108,9 +115,9 @@ $user = Auth::user();
     </div>
 
     <div class="studio-top__status">
-      <button type="button" id="save-state" class="save-state" data-state="idle" disabled aria-live="polite">Ready</button>
-      <button type="button" class="btn btn--header btn--sm hidden" id="btn-review" title="Open the review step for this page"></button>
-      <button type="button" class="btn btn--header btn--sm" id="btn-save-draft">Save draft</button>
+      <button type="button" id="save-state" class="save-state" data-studio-only data-state="idle" disabled aria-live="polite">Ready</button>
+      <button type="button" class="btn btn--header btn--sm hidden" data-studio-only id="btn-review" title="Open the review step for this page"></button>
+      <button type="button" class="btn btn--header btn--sm" data-studio-only id="btn-save-draft">Save draft</button>
       <button type="button" class="btn btn--primary btn--sm" id="btn-publish">Publish</button>
     </div>
 
@@ -139,12 +146,14 @@ $user = Auth::user();
       </section>
     </div>
 
-    <div class="admin-header__user">
-      <span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span>
-      <button type="button" class="btn btn--header btn--sm" id="btn-profile">Profile</button>
-      <button type="button" class="btn btn--header btn--sm" id="btn-security">Security</button>
-      <button type="button" class="btn btn--header btn--sm" id="btn-change-password">Change password</button>
-      <button type="button" class="btn btn--header btn--sm" id="btn-logout">Logout</button>
+    <div class="menu" data-menu>
+      <button type="button" class="btn btn--header btn--sm" id="btn-account-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-panel" title="Account"><span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span> &#9662;</button>
+      <div class="menu__panel" id="account-menu-panel" role="menu" hidden>
+        <button type="button" class="menu__item" role="menuitem" id="btn-profile">Profile</button>
+        <button type="button" class="menu__item" role="menuitem" id="btn-security">Security</button>
+        <button type="button" class="menu__item" role="menuitem" id="btn-change-password">Change password</button>
+        <button type="button" class="menu__item" role="menuitem" id="btn-logout">Log out</button>
+      </div>
     </div>
   </header>
 
