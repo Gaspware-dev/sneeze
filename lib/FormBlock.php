@@ -83,7 +83,7 @@ class FormBlock
      *
      * @return array<string, string>
      */
-    public static function context(array $data): array
+    public static function context(array $data, bool $preview = false): array
     {
         $external = (string) ($data['destination'] ?? 'Sneeze') === 'External URL';
         $endpoint = trim((string) ($data['endpoint'] ?? ''));
@@ -102,7 +102,15 @@ class FormBlock
         $trap = $external ? self::TRAP_EXTERNAL : self::TRAP_SNEEZE;
         $hidden = $external ? '' : '<input type="hidden" name="form_id" value="' . self::e($formId) . '">';
 
+        // The Studio preview always shows the form itself so it stays editable.
+        $modal = ($data['variant_show'] ?? '') === 'modal' && !$preview;
+        $label = trim((string) ($data['modal_label'] ?? ''));
+        [$open, $close] = $modal ? FormModal::wrap($formId, $label !== '' ? $label : 'Contact us') : ['', ''];
+
         return [
+            'f_open' => $open,
+            'f_close' => $close,
+            'f_dom_id' => $modal ? '' : FormModal::ID_PREFIX . $formId,
             'f_action' => $action,
             'f_mode' => $external ? 'external' : 'sneeze',
             'f_form_id' => $formId,

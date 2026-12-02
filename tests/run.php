@@ -381,6 +381,56 @@ try {
     $threw = true;
 }
 expect('unknown starter refused', $threw, true);
+// Form pop-up, sz:form links, floating button and hero extras
+$typeIds = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $typeIds[$bt['slug']] = (int) $bt['id'];
+}
+expect('sz:form url allowed', Sanitizer::safeUrl('sz:form'), true);
+expect('sz:form:id url allowed', Sanitizer::safeUrl('sz:form:contact-us'), true);
+expect('other sz: urls refused', Sanitizer::safeUrl('sz:evil'), false);
+expect('nav keeps sz:form', NavRepository::cleanUrl('sz:form:contact'), 'sz:form:contact');
+expect('nav refuses sz:other', NavRepository::cleanUrl('sz:other'), '');
+expect('contact block has show-as choice', in_array('show', array_column($contactType['schema']['variants'] ?? [], 'name'), true), true);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['contact'], 'data' => ['heading' => 'Write us', 'form_id' => 'ask', 'modal_label' => 'Ask us', '_variants' => ['show' => 'modal']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['button'], 'data' => ['label' => 'Open form', 'url' => 'sz:form']]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['button'], 'data' => ['label' => 'Open other', 'url' => 'sz:form:other']]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['hero'], 'data' => [
+    'title' => 'Welcome', 'eyebrow' => 'Since 1950', 'note' => 'Free entry', 'button_label' => 'Join', 'button_url' => 'sz:form', 'button_icon' => 'arrow',
+    'button2_label' => 'Facebook', 'button2_url' => 'https://facebook.com/x', 'button2_icon' => 'facebook',
+    'button3_label' => 'Mail us', 'button3_url' => 'mailto:a@b.test', 'button3_icon' => 'mail',
+]]);
+$layout['onepage'] = ['contact_button' => 'Contact us', 'contact_form' => 'Ask Us'];
+DesignRepository::saveChrome(['layout' => $layout]);
+expect('floating button settings saved', [OnePage::settings()['contact_button'], OnePage::settings()['contact_form']], ['Contact us', 'ask-us']);
+$modalHome = (new Compiler())->compilePage((int) $home['id']);
+expectContains('modal: native dialog', $modalHome, '<dialog class="sz-dialog" id="sz-form-ask" aria-label="Ask us">');
+expectContains('modal: open button', $modalHome, 'data-sz-form="ask">Ask us</a>');
+expectContains('modal: close link', $modalHome, 'data-sz-close');
+expectContains('modal: form inside dialog', $modalHome, 'name="form_id" value="ask"');
+expectContains('sz:form button points at first modal form', $modalHome, 'href="#sz-form-ask" data-sz-form="ask">Open form');
+expectContains('sz:form:id button keeps its id', $modalHome, 'href="#sz-form-other" data-sz-form="other">Open other');
+expect('no raw sz:form href left', str_contains($modalHome, 'href="sz:'), false);
+expectContains('hero eyebrow', $modalHome, '<p class="hero__eyebrow">Since 1950</p>');
+expectContains('hero note', $modalHome, '<p class="hero__note">Free entry</p>');
+expectContains('hero sz:form button', $modalHome, 'href="#sz-form-ask" data-sz-form="ask"><svg');
+expectContains('hero second button icon', $modalHome, 'hero__btn-alt" href="https://facebook.com/x"><svg');
+expectContains('hero third button', $modalHome, 'href="mailto:a@b.test"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h18');
+expectContains('dialog script loaded', $modalHome, 'showModal');
+expectContains('floating button script config', $modalHome, '"fab":{"label":"Contact us","form":"ask-us"}');
+expectContains('floating button css', $modalHome, '.sz-fab{');
+expectContains('no-script fallback css', $modalHome, '.sz-dialog:target');
+$modalPreview = (new Compiler())->compilePage((int) $home['id'], true);
+expect('preview shows the form inline', str_contains($modalPreview, '<dialog'), false);
+expect('preview has no dialog script', str_contains($modalPreview, 'showModal'), false);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
+$plainHome = (new Compiler())->compilePage((int) $home['id']);
+expect('floating button off: no fab css', str_contains($plainHome, '.sz-fab{'), false);
+$inlineContact = (new Compiler())->blockPreview('contact', ['heading' => 'Hi', 'form_id' => 'contact']);
+expectContains('inline form gets an anchor id', $inlineContact, 'id="sz-form-contact"');
+expect('inline form has no dialog', str_contains($inlineContact, '<dialog'), false);
+expect('hero without extras renders as before', str_contains((new Compiler())->blockPreview('hero', ['title' => 'T', 'button_label' => 'Go', 'button_url' => '/x']), 'hero__eyebrow'), false);
 // Put the home page and menu back as the rest of the tests expect them.
 $pdoRestore = Database::pdo();
 $pdoRestore->prepare('DELETE FROM page_blocks WHERE page_id = ?')->execute([(int) $home['id']]);
