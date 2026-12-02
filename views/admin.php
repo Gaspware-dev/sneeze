@@ -56,14 +56,18 @@ $user = Auth::user();
           <p class="studio-nav-section__label">System</p>
           <div class="studio-nav-section__links">
             <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="settings" data-sub="general">Settings</button>
-            <div class="studio-nav-sub admin-only hidden" id="settings-subnav" aria-label="Settings sections">
+            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Settings</p>
+            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="settings-subnav" aria-label="Settings sections">
+              <p class="studio-nav-sub__label">Site</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="general">General</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="themes">Themes</button>
+              <p class="studio-nav-sub__label">Maintenance</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
+              <p class="studio-nav-sub__label">Extend</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
             </div>
           </div>
         </div>
@@ -722,65 +726,87 @@ $user = Auth::user();
 
   <!-- Settings -->
   <div class="workspace workspace--scroll" id="workspace-settings">
+    <div class="settings-tools" id="settings-tools">
+      <div class="settings-search">
+        <label class="sr-only" for="settings-search">Find a setting</label>
+        <input type="search" id="settings-search" placeholder="Find a setting…" autocomplete="off" spellcheck="false">
+        <ul class="settings-search__results hidden" id="settings-search-results" aria-label="Matching settings"></ul>
+      </div>
+      <nav class="settings-toc" id="settings-toc" aria-label="On this page"></nav>
+    </div>
     <section class="card card--flat" data-settings-group="general">
-      <h3>Settings</h3>
+      <h3>General</h3>
       <p class="muted" id="settings-version">Sneeze</p>
       <form id="settings-form">
-        <div class="contact-form__field">
-          <label for="settings-site-root">Publish folder (filesystem)</label>
-          <input type="text" id="settings-site-root" readonly>
-          <button type="button" class="btn btn--ghost btn--sm" id="btn-browse-root" style="margin-top:0.5rem">Browse…</button>
+        <div class="settings-section" id="settings-sec-site" data-toc="Site" data-search="site title folder url address web base publish folder asset uploads">
+          <h4 class="settings-section__title">Site &amp; folders</h4>
+          <div class="contact-form__field">
+            <label for="settings-title">Admin / site title</label>
+            <input type="text" id="settings-title">
+          </div>
+          <div class="contact-form__field">
+            <label for="settings-site-root">Publish folder (filesystem)</label>
+            <input type="text" id="settings-site-root" readonly>
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-browse-root">Browse…</button>
+          </div>
+          <div class="contact-form__field">
+            <label for="settings-web-base">Public URL base</label>
+            <input type="text" id="settings-web-base">
+          </div>
+          <div class="contact-form__field">
+            <label for="settings-upload-dir">Published asset folder</label>
+            <input type="text" id="settings-upload-dir" placeholder="uploads">
+            <p class="muted">Relative to the site folder. Used files are copied here on Publish.</p>
+            <p class="muted" id="settings-draft-dir">Studio upload folder: <code>sneeze/data/uploads</code> (not public).</p>
+          </div>
         </div>
-        <div class="contact-form__field">
-          <label for="settings-web-base">Public URL base</label>
-          <input type="text" id="settings-web-base">
+        <div class="settings-section" id="settings-sec-people" data-toc="Editing &amp; review" data-search="editing review editors pro mode simple visual editors quill codemirror approve">
+          <h4 class="settings-section__title">Editing &amp; review</h4>
+          <div class="contact-form__field">
+            <label for="settings-review-mode">Review before publishing</label>
+            <select id="settings-review-mode">
+              <option value="off">Off: editors publish directly</option>
+              <option value="editors">On: an admin approves an editor's changes first</option>
+            </select>
+            <p class="muted">With review on, editors request a review and an admin approves the page as it is. Any change after that needs a new approval. Admins publish without review. Scheduled publishing waits for approval too.</p>
+          </div>
+          <label class="toolchain-check" for="settings-pro-editors">
+            <input type="checkbox" id="settings-pro-editors" checked>
+            Allow editors to use Pro mode
+          </label>
+          <p class="muted">Editors start in Simple mode. Turn this off to hide the Simple | Pro switch from them completely. Admins start in Pro mode.</p>
+          <label class="toolchain-check" for="settings-visual-editors">
+            <input type="checkbox" id="settings-visual-editors" checked>
+            Visual editors
+          </label>
+          <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
         </div>
-        <div class="contact-form__field">
-          <label for="settings-upload-dir">Published asset folder</label>
-          <input type="text" id="settings-upload-dir" placeholder="uploads">
-          <p class="muted" style="margin-top:0.5rem">Relative to the site folder. Used files are copied here on Publish.</p>
+        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp srcset inline kb size width resize backup retention advanced">
+          <h4 class="settings-section__title">Images</h4>
+          <label class="toolchain-check" for="settings-image-optimize">
+            <input type="checkbox" id="settings-image-optimize" checked>
+            Optimize images on publish
+          </label>
+          <p class="muted">Makes published images smaller so pages load faster. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
+          <details class="settings-advanced">
+            <summary>Advanced image and backup options</summary>
+            <div class="contact-form__field">
+              <label for="settings-image-max-width">Largest published image width (px)</label>
+              <input type="number" id="settings-image-max-width" min="320" max="8000" step="10">
+              <p class="muted">Wider images are scaled down, and smaller copies are written for <code>srcset</code>, with WebP copies where they are smaller.</p>
+            </div>
+            <div class="contact-form__field">
+              <label for="settings-inline-kb">Embed images up to (KB)</label>
+              <input type="number" id="settings-inline-kb" min="0" max="512" step="1">
+              <p class="muted">Images this small are embedded in the page HTML. Larger images are copied into the asset folder. 0 never embeds. Default 8, maximum 512.</p>
+            </div>
+            <div class="contact-form__field">
+              <label for="settings-retention">Publish backups to keep</label>
+              <input type="number" id="settings-retention" min="1" max="100">
+              <p class="muted">How many earlier published versions of the site are kept.</p>
+            </div>
+          </details>
         </div>
-        <p class="muted" id="settings-draft-dir">Studio upload folder: <code>sneeze/data/uploads</code> (not public).</p>
-        <div class="contact-form__field">
-          <label for="settings-retention">Publish backup retention</label>
-          <input type="number" id="settings-retention" min="1" max="100">
-        </div>
-        <div class="contact-form__field">
-          <label for="settings-inline-bytes">Inline images at or under (bytes)</label>
-          <input type="number" id="settings-inline-bytes" min="0" max="524288" step="1024">
-          <p class="muted" style="margin-top:0.5rem">Images this size or smaller are embedded as base64 data URIs in the published HTML. Larger images, and anything that is not an image, are copied into the asset folder. Set to 0 to never inline. Default 8192 (8 KB). Maximum 524288 (512 KB).</p>
-        </div>
-        <label class="toolchain-check" for="settings-image-optimize">
-          <input type="checkbox" id="settings-image-optimize" checked>
-          Optimize images on publish
-        </label>
-        <p class="muted">Scales JPEG, PNG and WebP images down to the max width below, writes smaller sizes for <code>srcset</code>, and adds WebP copies when they are smaller. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
-        <div class="contact-form__field">
-          <label for="settings-image-max-width">Max published image width (px)</label>
-          <input type="number" id="settings-image-max-width" min="320" max="8000" step="10">
-        </div>
-        <div class="contact-form__field">
-          <label for="settings-title">Admin / site title</label>
-          <input type="text" id="settings-title">
-        </div>
-        <div class="contact-form__field">
-          <label for="settings-review-mode">Review before publishing</label>
-          <select id="settings-review-mode">
-            <option value="off">Off: editors publish directly</option>
-            <option value="editors">On: an admin approves an editor's changes first</option>
-          </select>
-          <p class="muted">With review on, editors request a review and an admin approves the page as it is. Any change after that needs a new approval. Admins publish without review. Scheduled publishing waits for approval too.</p>
-        </div>
-        <label class="toolchain-check" for="settings-pro-editors">
-          <input type="checkbox" id="settings-pro-editors" checked>
-          Allow editors to use Pro mode
-        </label>
-        <p class="muted">Editors start in Simple mode. Turn this off to hide the Simple | Pro switch from them completely. Admins start in Pro mode.</p>
-        <label class="toolchain-check" for="settings-visual-editors">
-          <input type="checkbox" id="settings-visual-editors" checked>
-          Visual editors
-        </label>
-        <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
           <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>

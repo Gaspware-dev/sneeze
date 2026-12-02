@@ -36,6 +36,7 @@ import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } f
 import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
 import { loadDeploy } from './deploy.js';
+import { createSettingsNav } from './settings-nav.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -520,6 +521,11 @@ async function applyRoute(target, push) {
   switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
 }
 
+const settingsNav = createSettingsNav({
+  root: document.getElementById('workspace-settings'),
+  openGroup: (g) => switchWorkspace('settings', g),
+});
+
 const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
 
 function switchWorkspace(name, sub = null, { push = true } = {}) {
@@ -538,6 +544,7 @@ function switchWorkspace(name, sub = null, { push = true } = {}) {
       el.classList.toggle('hidden', el.dataset.settingsGroup !== group);
     });
   }
+  if (name === 'settings') settingsNav.refresh();
   if (push || route.replace) syncRoute();
   route.replace = false;
   if (name === 'library') renderLibrary();
@@ -4094,7 +4101,7 @@ function bindSettings() {
           visual_editors: document.getElementById('settings-visual-editors').checked,
           studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
           review_mode: document.getElementById('settings-review-mode').value,
-          inline_image_max_bytes: Number(document.getElementById('settings-inline-bytes').value),
+          inline_image_max_bytes: Math.round(Number(document.getElementById('settings-inline-kb').value) * 1024),
           image_optimize: document.getElementById('settings-image-optimize').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
         }),
@@ -4210,7 +4217,7 @@ async function loadSettings() {
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
   document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
   document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
-  document.getElementById('settings-inline-bytes').value = s.inline_image_max_bytes ?? 8192;
+  document.getElementById('settings-inline-kb').value = Math.round((s.inline_image_max_bytes ?? 8192) / 1024);
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
   renderImageSupport(s.image_support);
