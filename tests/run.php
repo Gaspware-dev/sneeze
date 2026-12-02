@@ -3860,6 +3860,27 @@ try {
 }
 expectContains('unknown starter is refused', $unknown, 'Unknown starter');
 
+// A schema step that fails half-way leaves nothing behind and does not move the version.
+$mem = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$mem->exec('PRAGMA user_version = 5');
+$stepError = '';
+try {
+    Database::runStep($mem, 6, static function (PDO $db): void {
+        $db->exec('CREATE TABLE half_done (id INTEGER)');
+        $db->exec('ALTER TABLE does_not_exist ADD COLUMN x TEXT');
+    });
+} catch (RuntimeException $e) {
+    $stepError = $e->getMessage();
+}
+expectContains('failed step says it was rolled back', $stepError, 'rolled back');
+expect('half-made table is gone', (int) $mem->query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'half_done'")->fetchColumn(), 0);
+expect('version did not move', (int) $mem->query('PRAGMA user_version')->fetchColumn(), 5);
+expect('connection is usable after rollback', $mem->inTransaction(), false);
+Database::runStep($mem, 6, static function (PDO $db): void {
+    $db->exec('CREATE TABLE made (id INTEGER)');
+});
+expect('good step commits', [(int) $mem->query('PRAGMA user_version')->fetchColumn(), (int) $mem->query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'made'")->fetchColumn()], [6, 1]);
+
 // FTP / SFTP URLs, authentication and deletes.
 $ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
 $deployCalls = [];

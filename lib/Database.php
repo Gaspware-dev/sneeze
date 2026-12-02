@@ -234,47 +234,17 @@ SQL);
 
         $version = (int) $pdo->query('PRAGMA user_version')->fetchColumn();
         if ($version < 3) {
-            $pdo->exec('PRAGMA user_version = 3');
+            self::runStep($pdo, 3, static function (): void {
+            });
             $version = 3;
         }
-        if ($version < 4) {
-            self::migrateToV4($pdo);
-            $pdo->exec('PRAGMA user_version = 4');
-            $version = 4;
-        }
-        if ($version < 5) {
-            self::migrateToV5($pdo);
-            $pdo->exec('PRAGMA user_version = 5');
-            $version = 5;
-        }
-        if ($version < 6) {
-            self::migrateToV6($pdo);
-            $pdo->exec('PRAGMA user_version = 6');
-            $version = 6;
-        }
-        if ($version < 7) {
-            self::migrateToV7($pdo);
-            $pdo->exec('PRAGMA user_version = 7');
-            $version = 7;
-        }
-        if ($version < 8) {
-            self::migrateToV8($pdo);
-            $pdo->exec('PRAGMA user_version = 8');
-            $version = 8;
-        }
-        if ($version < 9) {
-            self::migrateToV9($pdo);
-            $pdo->exec('PRAGMA user_version = 9');
-            $version = 9;
-        }
-        if ($version < 10) {
-            self::migrateToV10($pdo);
-            $pdo->exec('PRAGMA user_version = 10');
-            $version = 10;
-        }
-        if ($version < 11) {
-            self::migrateToV11($pdo);
-            $pdo->exec('PRAGMA user_version = 11');
+        foreach ([4, 5, 6, 7, 8, 9, 10, 11] as $step) {
+            if ($version < $step) {
+                self::runStep($pdo, $step, static function (PDO $db) use ($step): void {
+                    self::{'migrateToV' . $step}($db);
+                });
+                $version = $step;
+            }
         }
         self::ensurePageSocialColumns($pdo);
         self::ensureMediaLibrary($pdo);
@@ -318,6 +288,28 @@ SQL);
 
         DesignRepository::ensureChrome();
         ToolchainRepository::ensure();
+    }
+
+    /**
+     * Run one versioned schema step all or nothing. SQLite DDL and PRAGMA user_version are
+     * transactional, so a step that fails half-way leaves the database as it was and the version
+     * unchanged, and the next connect starts the step again from the top.
+     *
+     * @param callable(PDO): void $migrate
+     */
+    public static function runStep(PDO $pdo, int $version, callable $migrate): void
+    {
+        $pdo->beginTransaction();
+        try {
+            $migrate($pdo);
+            $pdo->exec('PRAGMA user_version = ' . $version);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw new RuntimeException('Database upgrade to version ' . $version . ' failed and was rolled back: ' . $e->getMessage(), 0, $e);
+        }
     }
 
     private static function migrateToV4(PDO $pdo): void
