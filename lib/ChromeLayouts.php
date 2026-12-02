@@ -17,6 +17,7 @@ class ChromeLayouts
         'centered' => 'Logo centered, menu below',
         'cta' => 'Logo, menu and a button',
         'minimal' => 'Logo and a button, no menu',
+        'logotab' => 'Logo in a tab that overhangs the bar',
     ];
 
     public const FOOTER_LAYOUTS = [
@@ -225,6 +226,8 @@ class ChromeLayouts
 .sz-hd--centered .sz-hd__bar { flex-direction: column; justify-content: center; padding: 1rem 0; }
 .sz-hd--centered .sz-hd__logo { margin: 0; }
 .sz-hd--centered .sz-nav__list { justify-content: center; }
+.sz-hd--logotab .sz-hd__logo { align-self: flex-start; position: relative; z-index: 2; margin-bottom: -2.25rem; padding: 1rem 1.5rem 1.25rem; background: var(--sz-hd-fg); color: var(--sz-hd-bg); border-radius: 0 0 var(--radius-md, 8px) var(--radius-md, 8px); box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.sz-hd--logotab .sz-nav { margin-left: auto; }
 .sz-hd--cta .sz-nav { margin-left: auto; }
 .sz-hd--cta .sz-hd__logo { margin-right: 0; }
 .sz-hd__toggle { display: none; background: none; border: 0; color: inherit; padding: .5rem; cursor: pointer; }
