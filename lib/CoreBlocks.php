@@ -165,6 +165,57 @@ document.querySelectorAll('.sz-embed__frame').forEach(function (box) {
   });
 });
 JS),
+            $t('Cookie consent', 'cookie-consent', 'content', '◔',
+                [$f('message', 'Message', 'textarea'), $f('accept_label', 'Accept button'), $f('reject_label', 'Reject button'), $f('policy_url', 'Policy link', 'url'), $f('policy_label', 'Policy link text')], [],
+                [$v('position', 'Position', ['bar' => 'Bar along the bottom', 'card' => 'Card in the corner'])],
+                '<aside class="sz-consent {{variant_class}}" role="region" aria-label="Cookie consent" data-consent-key="sneeze-consent"><p class="sz-consent__text">{{c_message}}{{#if policy_url}} <a href="{{policy_url}}">{{c_policy}}</a>{{/if}}</p><div class="sz-consent__actions"><button type="button" class="sz-btn sz-consent__reject v-style-outline" data-consent="rejected">{{c_reject}}</button><button type="button" class="sz-btn sz-consent__accept" data-consent="accepted">{{c_accept}}</button></div></aside>',
+                <<<'CSS'
+.sz-consent { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; justify-content: space-between; padding: 1rem 1.25rem; background: var(--color-navy); color: #fff; border-radius: var(--radius-md); }
+.sz-consent a { color: inherit; text-decoration: underline; }
+.sz-consent__text { margin: 0; flex: 1 1 18rem; }
+.sz-consent__actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.sz-consent .sz-btn.v-style-outline { color: #fff; border-color: #fff; }
+.sz-consent.is-floating { position: fixed; z-index: 1000; left: 1rem; right: 1rem; bottom: 1rem; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
+.sz-consent.is-floating.v-position-card { right: auto; max-width: 24rem; }
+.sz-consent[hidden] { display: none; }
+CSS,
+                <<<'JS'
+(function () {
+  var KEY = 'sneeze-consent';
+  function read() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
+  function write(v) { try { if (v) { localStorage.setItem(KEY, v); } else { localStorage.removeItem(KEY); } } catch (e) {} }
+  var boxes = document.querySelectorAll('.sz-consent');
+  function activate() {
+    document.documentElement.setAttribute('data-consent', read() || 'unset');
+    if (read() !== 'accepted') { return; }
+    document.querySelectorAll('script[type="text/plain"][data-sneeze-consent]').forEach(function (old) {
+      if (old.dataset.consentDone) { return; }
+      old.dataset.consentDone = '1';
+      var s = document.createElement('script');
+      Array.prototype.forEach.call(old.attributes, function (a) { if (a.name !== 'type' && a.name !== 'data-sneeze-consent') { s.setAttribute(a.name, a.value); } });
+      s.text = old.text;
+      old.parentNode.insertBefore(s, old.nextSibling);
+    });
+  }
+  function show(box, open) { box.hidden = !open; box.classList.toggle('is-floating', open); }
+  function sync() { boxes.forEach(function (b) { show(b, read() === null); }); activate(); }
+  boxes.forEach(function (box) {
+    box.querySelectorAll('[data-consent]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        write(btn.dataset.consent);
+        sync();
+        document.dispatchEvent(new CustomEvent('sneeze:consent', { detail: { choice: btn.dataset.consent } }));
+      });
+    });
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href="#cookie-settings"]');
+    if (a) { e.preventDefault(); write(null); sync(); }
+  });
+  window.sneezeConsent = { get: read, reset: function () { write(null); sync(); } };
+  sync();
+})();
+JS),
             $t('Cover', 'cover', 'sections', '◩',
                 [$f('image', 'Background image', 'image'), $f('min_height', 'Minimum height (px)', 'number')], ['content'],
                 [$v('overlay', 'Overlay', ['dark' => 'Dark', 'light' => 'Light', 'none' => 'None']), $v('align', 'Text', ['center' => 'Centered', 'left' => 'Left'])],
@@ -297,6 +348,14 @@ CSS),
             case 'embed':
                 $e = self::embed((string) ($data['url'] ?? ''));
                 return $e ? ['embed_src' => $e['src'], 'embed_ratio' => $e['ratio'], 'embed_provider' => $e['provider']] : ['embed_src' => ''];
+            case 'cookie-consent':
+                $text = static fn(string $k, string $d): string => trim((string) ($data[$k] ?? '')) !== '' ? trim((string) $data[$k]) : $d;
+                return [
+                    'c_message' => $text('message', 'We use cookies to understand how the site is used. You can accept or reject them.'),
+                    'c_accept' => $text('accept_label', 'Accept'),
+                    'c_reject' => $text('reject_label', 'Reject'),
+                    'c_policy' => $text('policy_label', 'Cookie policy'),
+                ];
             case 'button':
                 return ['newtab' => ($data['variant_target'] ?? '') === 'new' ? '1' : ''];
             case 'accordion-item':

@@ -447,6 +447,8 @@ $user = Auth::user();
         <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
       </div>
       <div class="ws-head__actions">
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-find>Find &amp; replace</button>
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
         <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
       </div>
     </div>
@@ -692,6 +694,7 @@ $user = Auth::user();
       <div class="panel-head">
         <h3>Media library</h3>
         <div class="media-manager__actions">
+          <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
           <button type="button" class="btn btn--ghost btn--sm" id="media-new-folder">New folder</button>
           <label class="btn btn--primary btn--sm">
             Upload files
@@ -761,6 +764,7 @@ $user = Auth::user();
         <select id="forms-filter"><option value="">All forms</option></select>
       </div>
       <p class="muted hidden" id="forms-empty">No submissions yet. Add a Form block to a page and publish it: messages sent from it land here.</p>
+      <div class="contact-form__actions"><a class="btn btn--ghost btn--sm" id="forms-export" href="#" download>Download CSV</a></div>
       <div id="forms-list"></div>
     </section>
     <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">
@@ -772,6 +776,12 @@ $user = Auth::user();
           <p class="muted">Uses the server's PHP mail(). Leave empty to only store submissions.</p>
         </div>
         <div class="contact-form__field">
+          <label><input type="checkbox" id="forms-honeypot"> Hidden trap field (honeypot) catches simple bots</label>
+        </div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="forms-rate-limit"> Limit how often one visitor, and the site as a whole, can send</label>
+        </div>
+        <div class="contact-form__field">
           <label for="forms-min-seconds">Minimum seconds before a form can be sent</label>
           <input type="number" id="forms-min-seconds" min="0" max="60">
         </div>
@@ -779,7 +789,7 @@ $user = Auth::user();
           <label for="forms-captcha">Captcha provider (verifies the token the block sends)</label>
           <select id="forms-captcha">
             <option value="none">None</option>
-            <option value="turnstile">Cloudflare Turnstile</option>
+            <option value="turnstile">Cloudflare Turnstile (recommended)</option>
             <option value="hcaptcha">hCaptcha</option>
             <option value="recaptcha">reCAPTCHA</option>
           </select>
@@ -1124,6 +1134,30 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
     </section>
+    <section class="card card--flat admin-only hidden" id="webhooks-settings" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Webhooks</h3>
+      <p class="muted">Sneeze sends a signed JSON message to an https address when the site is published, a form is sent or a page changes. Each request carries <code>X-Sneeze-Signature: t=…,v1=…</code>, an HMAC-SHA256 of <code>t.body</code> made with the webhook's secret.</p>
+      <form class="server-rules__row" id="webhook-form" autocomplete="off">
+        <label class="sr-only" for="webhook-url">Address</label>
+        <input type="url" id="webhook-url" placeholder="https://example.com/hooks/sneeze" required spellcheck="false">
+        <fieldset class="webhook-events" id="webhook-events"></fieldset>
+        <button type="submit" class="btn btn--primary btn--sm">Add webhook</button>
+      </form>
+      <p class="contact-form__status hidden" id="webhooks-status" role="status"></p>
+      <p class="muted" id="webhooks-empty">No webhooks yet.</p>
+      <div id="webhooks-list"></div>
+    </section>
+    <section class="card card--flat admin-only hidden" id="privacy-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Personal data (GDPR)</h3>
+      <p class="muted">Find everything Sneeze stores about one person by email address or username: form submissions and user accounts. Export gives you a JSON file; erase deletes it for good. The activity log keeps its security records.</p>
+      <form class="server-rules__row" id="privacy-form" autocomplete="off">
+        <label class="sr-only" for="privacy-subject">Email or username</label>
+        <input type="text" id="privacy-subject" placeholder="person@example.com" required spellcheck="false">
+        <button type="submit" class="btn btn--ghost btn--sm" id="privacy-export">Export</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="privacy-erase">Erase</button>
+      </form>
+      <p class="contact-form__status hidden" id="privacy-status" role="status"></p>
+    </section>
     <section class="card card--flat redirects" id="redirects" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Redirects</h3>
       <p class="muted">Send visitors and search engines from an old address to a new one. Renaming a published page adds a 301 here by itself the next time you publish it. The rules are kept in a marked block of the site's <code>.htaccess</code>, and appear in the nginx, Caddy and Traefik rules below.</p>
@@ -1423,6 +1457,57 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Change password</button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-trash">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Trash</h2>
+      <p class="muted">Deleted pages and media files stay here for <span id="trash-days">30</span> days. Pages come back as drafts; publish them again. Revisions, comments and published files are not kept.</p>
+      <p class="muted" id="trash-empty-note">Nothing in the trash.</p>
+      <div id="trash-list"></div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="trash-empty">Empty trash</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-find">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Find &amp; replace</h2>
+      <form id="find-form">
+        <div class="contact-form__field">
+          <label for="find-needle">Find</label>
+          <input type="text" id="find-needle" maxlength="200" required autocomplete="off">
+        </div>
+        <div class="contact-form__field">
+          <label for="find-scope">Look in</label>
+          <select id="find-scope">
+            <option value="all">Blocks, titles and search fields</option>
+            <option value="blocks">Block text only</option>
+            <option value="fields">Page titles and search fields only</option>
+          </select>
+        </div>
+        <label><input type="checkbox" id="find-case"> Match case</label>
+        <label><input type="checkbox" id="find-whole"> Whole words only</label>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Find</button>
+        </div>
+      </form>
+      <p class="contact-form__status" id="find-status" role="status"></p>
+      <div id="find-results" class="find-results"></div>
+      <div id="find-replace-box" class="hidden">
+        <div class="contact-form__field">
+          <label for="find-with">Replace with</label>
+          <input type="text" id="find-with" maxlength="2000" autocomplete="off">
+        </div>
+        <p class="muted">Edits drafts only. Each page gets a checkpoint first, so Restore a draft undoes it. Nothing goes live until you publish.</p>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="find-replace-go" disabled>Replace</button>
+        </div>
+      </div>
     </div>
   </dialog>
 

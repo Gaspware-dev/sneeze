@@ -160,6 +160,66 @@ class Api
             }
         }
 
+        if ($uri === '/api/forms/export' && $method === 'GET') {
+            $csv = Forms::csv(isset($_GET['form']) && $_GET['form'] !== '' ? (string) $_GET['form'] : null);
+            Auth::audit((int) $user['id'], 'export_form_submissions');
+            http_response_code(200);
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="form-submissions.csv"');
+            header('X-Content-Type-Options: nosniff');
+            echo $csv;
+            exit;
+        }
+
+        if ($uri === '/api/webhooks' || preg_match('#^/api/webhooks/(\d+)(/test|/secret)?$#', $uri, $m)) {
+            Auth::requireAdmin();
+            $id = isset($m[1]) ? (int) $m[1] : null;
+            $sub = $m[2] ?? '';
+            if ($id === null && $method === 'GET') {
+                Response::json(Webhooks::list());
+            }
+            Auth::verifyCsrf();
+            if ($id === null && $method === 'POST') {
+                $hook = Webhooks::save(null, self::jsonBody());
+                Auth::audit((int) $user['id'], 'create_webhook', (string) $hook['id']);
+                Response::json($hook);
+            }
+            if ($id !== null && $sub === '' && $method === 'PUT') {
+                Response::json(Webhooks::save($id, self::jsonBody()));
+            }
+            if ($id !== null && $sub === '' && $method === 'DELETE') {
+                Webhooks::delete($id);
+                Auth::audit((int) $user['id'], 'delete_webhook', (string) $id);
+                Response::json(['ok' => true]);
+            }
+            if ($id !== null && $sub === '/test' && $method === 'POST') {
+                Response::json(Webhooks::ping($id));
+            }
+            if ($id !== null && $sub === '/secret' && $method === 'POST') {
+                Auth::audit((int) $user['id'], 'rotate_webhook_secret', (string) $id);
+                Response::json(['secret' => Webhooks::rotateSecret($id)]);
+            }
+        }
+
+        if ($uri === '/api/privacy/export' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $subject = (string) (self::jsonBody()['subject'] ?? '');
+            Auth::audit((int) $user['id'], 'privacy_export');
+            Response::json(Privacy::export($subject));
+        }
+
+        if ($uri === '/api/privacy/erase' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $subject = trim((string) (self::jsonBody()['subject'] ?? ''));
+            if ($subject === '') {
+                Response::error('Enter an email address or username');
+            }
+            Auth::audit((int) $user['id'], 'privacy_erase');
+            Response::json(Privacy::erase($subject, (int) $user['id']));
+        }
+
         if ($uri === '/api/forms/settings') {
             Auth::requireAdmin();
             if ($method === 'GET') {
@@ -609,6 +669,51 @@ class Api
                 Response::json(['ok' => true]);
             }
             Response::json(Collaboration::heartbeat((int) $m[1], (int) $user['id']));
+        }
+
+        if ($uri === '/api/find' && $method === 'POST') {
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            Response::json(FindReplace::search(self::stringField($body, 'needle'), self::findOptions($body)));
+        }
+
+        if ($uri === '/api/replace' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $only = array_values(array_filter(array_map('strval', is_array($body['only'] ?? null) ? $body['only'] : []), static fn (string $k): bool => preg_match('/^(page:\d+:field:[a-z_]+|block:\d+:.+)$/', $k) === 1));
+            $result = FindReplace::replace(self::stringField($body, 'needle'), (string) ($body['replacement'] ?? ''), self::findOptions($body), $only, (int) $user['id']);
+            Auth::audit((int) $user['id'], 'find_replace', mb_substr(self::stringField($body, 'needle'), 0, 60), $result);
+            Response::json(['ok' => true] + $result);
+        }
+
+        if ($uri === '/api/trash' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['items' => Trash::items(), 'days' => Trash::days()]);
+        }
+
+        if ($uri === '/api/trash' && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $count = Trash::empty();
+            Auth::audit((int) $user['id'], 'empty_trash', null, ['count' => $count]);
+            Response::json(['ok' => true, 'removed' => $count]);
+        }
+
+        if (preg_match('#^/api/trash/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $restored = Trash::restore((int) $m[1]);
+            Auth::audit((int) $user['id'], 'restore_from_trash', (string) ($restored['page']['slug'] ?? $restored['media']['path'] ?? $m[1]), ['type' => $restored['type']]);
+            Response::json(['ok' => true] + $restored);
+        }
+
+        if (preg_match('#^/api/trash/(\d+)$#', $uri, $m) && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Trash::purge((int) $m[1]);
+            Auth::audit((int) $user['id'], 'purge_trash_item', $m[1]);
+            Response::json(['ok' => true]);
         }
 
         if ($uri === '/api/publish-all' && $method === 'POST') {
@@ -1490,6 +1595,20 @@ class Api
         } catch (RuntimeException) {
             // The origin is only a convenience for reset emails; never fail a sign-in over it.
         }
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array{case: bool, whole: bool, scope: string}
+     */
+    private static function findOptions(array $body): array
+    {
+        $scope = (string) ($body['scope'] ?? 'all');
+        return [
+            'case' => !empty($body['case']),
+            'whole' => !empty($body['whole']),
+            'scope' => in_array($scope, ['all', 'blocks', 'fields'], true) ? $scope : 'all',
+        ];
     }
 
     /** Keep a record of a publish that blew up, so it is still there after the toast is gone. */

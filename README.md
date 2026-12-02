@@ -124,7 +124,9 @@ return true;
 - **Studio** — live preview on the left; blocks, writing, and code on the right
 - **Preview DnD & inline edit** — drag blocks in the iframe; edit text fields in place
 - **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
-- **Page archive & delete** — archive or permanently remove studio pages from the Pages workspace
+- **Page archive & delete** — archive studio pages from the Pages workspace, or delete them
+- **Trash** — deleted pages, global sections and media files wait in Trash (Pages and Media headers, admins only) for 30 days (`trash_days` in `data/config.json`, 1 to 365). Restoring brings back the same ids: pages return as drafts with their blocks and plugin fields (revisions, comments and published files are not kept; a taken address gets a number), media files return with their tags and thumbnail. Items older than the limit are removed the next time anyone deletes something or opens the Trash
+- **Find & replace** — Pages → Find & replace searches block text, page titles and search/social fields across every page and global section, with match case and whole word options and a list of hits in context. Untick hits you want to keep, then replace. Admins only. It edits drafts, saves a checkpoint of each page first (so Restore a draft undoes it), and changes the live site only when you publish
 - **Templates & blocks** — stored in SQLite, including HTML/CSS/JS for each definition
 - **Header & footer** — pick a layout (logo, menu, button, footer columns and links, mobile menu) and fill in plain fields, or write custom HTML; pages can inherit, override, or hide them
 - **Design tokens** — JSON tokens compile to `:root` CSS variables and are inlined on publish

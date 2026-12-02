@@ -665,6 +665,7 @@ class PageRepository
         }
         $pageId = (int) $page['id'];
         $slug = (string) $page['slug'];
+        Trash::capturePage($pageId);
         Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$id]);
         PageMeta::deleteForPage($pageId);
         $user = Auth::user();

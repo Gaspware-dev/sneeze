@@ -4042,6 +4042,95 @@ expect('form captcha token required', Forms::submit(['name' => 'A', '_elapsed' =
 Config::set('forms_captcha_provider', 'none');
 Config::set('forms_captcha_secret', '');
 
+// Spam toggles, CSV export, email status, webhooks, privacy, cookie consent
+Config::set('forms_honeypot', false);
+expect('honeypot off: stored', Forms::submit(['name' => 'Odd', 'email' => 'odd@example.com', 'website' => 'x', '_elapsed' => '9000'], '10.1.0.1')['status'], 200);
+expect('honeypot off: trap field not saved', array_key_exists('website', Forms::findBySubject('odd@example.com')[0]['data']), false);
+Config::set('forms_honeypot', true);
+Config::set('forms_rate_limit', false);
+for ($n = 0; $n < 7; $n++) {
+    $last = Forms::submit(['name' => "R{$n}", '_elapsed' => '9000'], '10.1.0.2');
+}
+expect('rate limit off: no 429', $last['status'], 200);
+Config::set('forms_rate_limit', true);
+expect('spam settings default on', [Forms::settings()['honeypot'], Forms::settings()['rate_limit']], [true, true]);
+
+Forms::submit(['name' => '=HYPERLINK("x")', 'message' => 'a,"b"', '_elapsed' => '9000'], '10.1.0.3');
+$csv = Forms::csv();
+expectContains('csv header', $csv, 'id,created_at,form,page,read,email_status,name');
+expectContains('csv formula escaped', $csv, "'=HYPERLINK");
+expectContains('csv quotes escaped', $csv, '"a,""b"""');
+
+Config::set('forms_notify_email', 'owner@example.com');
+Forms::$mailTransport = static fn(): bool => true;
+Forms::submit(['name' => 'Mail ok', '_elapsed' => '9000'], '10.1.0.4');
+Forms::$mailTransport = static fn(): bool => false;
+Forms::submit(['name' => 'Mail bad', '_elapsed' => '9000'], '10.1.0.5');
+Forms::$mailTransport = null;
+Config::set('forms_notify_email', '');
+$statuses = Database::pdo()->query("SELECT notify_status FROM form_submissions WHERE data_json LIKE '%Mail o%' OR data_json LIKE '%Mail b%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+expect('email status recorded', $statuses, ['sent', 'failed']);
+expect('email status in list', Forms::list()['submissions'][0]['email_status'], 'failed');
+
+$hook = Webhooks::save(null, ['url' => 'https://hooks.example.com/in', 'events' => ['form.submitted', 'publish', 'bogus']]);
+expect('webhook saved', [$hook['events'], str_starts_with($hook['secret'], 'whsec_')], [['publish', 'form.submitted'], true]);
+expect('webhook list hides secret', array_key_exists('secret', Webhooks::list()['webhooks'][0]), false);
+$hooksSeen = [];
+PluginHttp::$handler = static function (array $req) use (&$hooksSeen): array {
+    $hooksSeen[] = $req;
+    return ['status' => 200, 'headers' => [], 'body' => 'ok'];
+};
+Forms::submit(['name' => 'Hook me', '_elapsed' => '9000'], '10.1.0.6');
+expect('webhook sent on form', count($hooksSeen), 1);
+$req = $hooksSeen[0];
+expect('webhook url', $req['url'], 'https://hooks.example.com/in');
+preg_match('/^t=(\d+),v1=([0-9a-f]{64})$/', $req['headers']['X-Sneeze-Signature'], $sig);
+expect('webhook signature valid', hash_equals(hash_hmac('sha256', $sig[1] . '.' . $req['body'], $hook['secret']), $sig[2]), true);
+expect('webhook payload', [json_decode($req['body'], true)['event'], json_decode($req['body'], true)['data']['fields']['name']], ['form.submitted', 'Hook me']);
+PluginHooks::action(PluginHooks::PAGE_SAVED, ['page_id' => 1]);
+expect('webhook not sent for unsubscribed event', count($hooksSeen), 1);
+PluginHooks::action(PluginHooks::PUBLISH_FINISHED, ['ok' => true]);
+expect('webhook sent on publish', json_decode($hooksSeen[1]['body'], true)['event'], 'publish');
+PluginHttp::$handler = static fn(array $req): array => ['status' => 500, 'headers' => [], 'body' => ''];
+for ($n = 0; $n < Webhooks::AUTO_DISABLE_AFTER; $n++) {
+    PluginHooks::action(PluginHooks::PUBLISH_FINISHED, []);
+}
+expect('failing webhook switches off', Webhooks::get((int) $hook['id'])['active'], false);
+PluginHttp::$handler = null;
+Webhooks::delete((int) $hook['id']);
+expect('webhook deleted', count(Webhooks::list()['webhooks']), 0);
+
+expect('privacy finds submission', count(Forms::findBySubject('odd@example.com')), 1);
+$admin = Database::pdo()->query("SELECT id FROM users WHERE role = 'admin' LIMIT 1")->fetchColumn();
+Database::pdo()->prepare("INSERT INTO users (username, password_hash, role, email) VALUES ('gdpr-user', 'x', 'editor', 'odd@example.com')")->execute();
+$export = Privacy::export('ODD@example.com');
+expect('privacy export', [count($export['form_submissions']), count($export['users']), $export['users'][0]['username']], [1, 1, 'gdpr-user']);
+$erased = Privacy::erase('odd@example.com', (int) $admin);
+expect('privacy erase', [$erased['form_submissions'], $erased['users'], $erased['kept']], [1, 1, []]);
+expect('privacy erased everything', [count(Forms::findBySubject('odd@example.com')), count(Privacy::export('odd@example.com')['users'])], [0, 0]);
+expect('privacy blank lookup finds nothing', Privacy::export('')['users'], []);
+
+$consentType = null;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'cookie-consent') {
+        $consentType = $bt;
+    }
+}
+expect('cookie consent block seeded', $consentType !== null, true);
+$consentHtml = (new Compiler())->compilePage((int) $home['id'], false, [
+    'blocks' => [[
+        'block_type_id' => (int) $consentType['id'],
+        'block_type' => $consentType,
+        'slot' => 'content',
+        'data' => ['policy_url' => '/privacy.html'],
+        'children' => [],
+    ]],
+]);
+expectContains('consent default message', $consentHtml, 'We use cookies');
+expectContains('consent accept and reject', $consentHtml, 'data-consent="rejected"');
+expectContains('consent policy link', $consentHtml, 'href="/privacy.html"');
+expectContains('consent script gate', $consentHtml, 'data-sneeze-consent');
+
 // Multilingual sites: languages, translation links, language paths, hreflang, sitemap, menu, switcher
 expect('languages off by default', Languages::enabled(), false);
 expect('languages off: no switcher', Languages::switcher($home), []);
@@ -6279,6 +6368,85 @@ expectContains('studio sends HSTS over HTTPS', $indexSource, 'Strict-Transport-S
 expectContains('studio locks base-uri and form-action', $indexSource, "base-uri 'self'; form-action 'self'");
 expectContains('reset page is routed', $indexSource, "'/reset'");
 unset($_SERVER['HTTP_HOST']);
+
+// Trash and find & replace
+$trTypes = array_column(BlockTypeRepository::all(), 'id', 'slug');
+$trHome = PageRepository::get((int) PageRepository::active()[0]['id'], false);
+$trPage = PageRepository::create(['title' => 'Trash me', 'slug' => 'trash-me', 'template_id' => $trHome['template_id'], 'seo_description' => 'Keep the Colour']);
+PageRepository::update((int) $trPage['id'], ['blocks' => [
+    ['block_type_id' => $trTypes['heading'], 'data' => ['text' => 'Colour matters']],
+    ['block_type_id' => $trTypes['columns'], 'data' => [], 'children' => [
+        ['block_type_id' => $trTypes['richtext'], 'slot' => 'left', 'data' => ['body' => '<p>The colour of colourful things</p>']],
+    ]],
+]]);
+$trBefore = PageRepository::get((int) $trPage['id']);
+
+// Find and replace
+$found = FindReplace::search('colour', []);
+expect('find is case-insensitive by default and counts every match', $found['total'], 4);
+expect('find reports the page count', $found['pages'], 1);
+expect('find shows where each hit is', array_column($found['hits'], 'where')[0] ?? '', 'Search description');
+expect('find: case-sensitive', FindReplace::search('Colour', ['case' => true])['total'], 2);
+expect('find: whole words only', FindReplace::search('colour', ['whole' => true])['total'], 3);
+expect('find: scope blocks skips page fields', FindReplace::search('colour', ['scope' => 'blocks'])['total'], 3);
+expect('find: scope fields only', FindReplace::search('colour', ['scope' => 'fields'])['total'], 1);
+expect('find writes nothing', PageRepository::get((int) $trPage['id'])['blocks'] == $trBefore['blocks'], true);
+$oneKey = array_values(array_filter($found['hits'], static fn (array $h): bool => str_starts_with($h['key'], 'page:')))[0]['key'];
+$partial = FindReplace::replace('colour', 'color', [], [$oneKey], null);
+expect('replace only the chosen hit', [$partial['replaced'], FindReplace::search('colour', [])['total']], [1, 3]);
+$all = FindReplace::replace('colour', 'color', ['whole' => false], [], null);
+expect('replace everywhere when none is chosen', $all['replaced'], 3);
+$after = PageRepository::get((int) $trPage['id']);
+expect('replace edits block text', $after['blocks'][0]['data']['text'], 'color matters');
+expect('replace edits nested block text', $after['blocks'][1]['children'][0]['data']['body'] ?? ($after['blocks'][1]['children'][0]['data']['body'] ?? ''), '<p>The color of colorful things</p>');
+expect('replace edits page fields', $after['seo_description'], 'Keep the color');
+expect('replace saves a checkpoint first', (int) Database::pdo()->query("SELECT COUNT(*) FROM draft_checkpoints WHERE page_id = {$trPage['id']} AND label = 'Before find and replace'")->fetchColumn() >= 1, true);
+expectRejected('find needs something to find', $installDir, "FindReplace::search('');", 'Type what to find');
+expect('replace $ in the new text is literal', FindReplace::replace('the color', '$1 \\0', ['case' => true, 'scope' => 'fields'], [], null)['replaced'], 1);
+expect('replacement text is stored as typed', PageRepository::get((int) $trPage['id'])['seo_description'], 'Keep $1 \\0');
+
+// Trash: pages
+Trash::empty();
+$trBefore = PageRepository::get((int) $trPage['id']);
+PageRepository::delete((int) $trPage['id']);
+$trItems = Trash::items();
+expect('deleting a page puts it in the trash', [count($trItems), $trItems[0]['type'], $trItems[0]['title']], [1, 'page', 'Trash me']);
+expect('a trashed page is gone from the lists', array_column(PageRepository::all(), 'slug') === array_values(array_diff(array_column(PageRepository::all(), 'slug'), ['trash-me'])), true);
+$taker = PageRepository::create(['title' => 'Took the address', 'slug' => 'trash-me', 'template_id' => $trHome['template_id']]);
+expect('a trashed page frees its address', $taker['slug'], 'trash-me');
+$back = Trash::restore($trItems[0]['id']);
+expect('restore gives the page back as a draft', [$back['page']['title'], $back['page']['status']], ['Trash me', 'draft']);
+expect('restore avoids a taken address', $back['page']['slug'], 'trash-me-2');
+$trAfter = PageRepository::get((int) $back['page']['id']);
+expect('restore brings the blocks back, nested', [count($trAfter['blocks']), count($trAfter['blocks'][1]['children'] ?? [])], [count($trBefore['blocks']), count($trBefore['blocks'][1]['children'] ?? [])]);
+expect('restore keeps block text', $trAfter['blocks'][0]['data']['text'], $trBefore['blocks'][0]['data']['text']);
+expect('restore empties that trash item', Trash::items(), []);
+PageRepository::delete((int) $taker['id']);
+PageRepository::delete((int) $back['page']['id']);
+expect('two deletes, two trash items', count(Trash::items()), 2);
+Database::pdo()->exec("UPDATE trash_items SET deleted_at = '2000-01-01 00:00:00' WHERE id = (SELECT MIN(id) FROM trash_items)");
+expect('items older than the limit are removed', count(Trash::items()), 1);
+expect('the trash can be emptied', [Trash::empty(), Trash::items()], [1, []]);
+expectRejected('restoring something that is not there fails', $installDir, 'Trash::restore(99999);', 'Not found in the trash');
+
+// Trash: media
+file_put_contents($installDir . '/trash-dot.png', $hookPng);
+$trMedia = (new MediaStore())->ingest($installDir . '/trash-dot.png', 'trash-dot.png', 0);
+(new MediaStore())->update((int) $trMedia['id'], ['title' => 'Dot', 'tags' => ['tiny', 'test']]);
+$trDraft = MediaStore::draftAbs((string) $trMedia['path']);
+expect('media file exists before delete', is_file($trDraft), true);
+(new MediaStore())->delete((int) $trMedia['id']);
+expect('deleting media removes the file and row', [is_file($trDraft), (int) Database::pdo()->query("SELECT COUNT(*) FROM media WHERE id = {$trMedia['id']}")->fetchColumn()], [false, 0]);
+$trMediaItem = Trash::items()[0];
+expect('deleted media is in the trash with its title', [$trMediaItem['type'], $trMediaItem['title']], ['media', 'Dot']);
+$restoredMedia = Trash::restore($trMediaItem['id']);
+expect('restored media has the same id', (int) $restoredMedia['media']['id'], (int) $trMedia['id']);
+expect('restored media has its file back', is_file($trDraft), true);
+expect('restored media has its tags back', Database::pdo()->query("SELECT GROUP_CONCAT(tag) FROM (SELECT tag FROM media_tags WHERE media_id = {$trMedia['id']} ORDER BY tag)")->fetchColumn(), 'test,tiny');
+(new MediaStore())->delete((int) $trMedia['id']);
+expect('media trash keeps the file in data/trash', count(glob(Config::dataDir() . '/trash/*/file') ?: []) >= 1, true);
+Trash::empty();
+expect('emptying the trash removes kept files', count(glob(Config::dataDir() . '/trash/*/file') ?: []), 0);
 
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

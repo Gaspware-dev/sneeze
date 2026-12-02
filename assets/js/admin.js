@@ -20,6 +20,7 @@ import { bindAppearance, cycleChoice } from './appearance.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindTrash, bindFindReplace } from './trash.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
 import { bindProfile } from './profile.js';
@@ -37,6 +38,7 @@ import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
+import { loadWebhooks } from './webhooks.js';
 import { loadDeploy } from './deploy.js';
 import { createSettingsNav } from './settings-nav.js';
 import { initMenus } from './menus.js';
@@ -242,7 +244,7 @@ function syncPageActions() {
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
-  deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
+  deleteBtn.title = home ? homeTitle : 'Move this page to the trash';
 }
 
 /**
@@ -2487,7 +2489,7 @@ async function updateGlobalPages() {
 async function deleteGlobal() {
   const section = currentGlobal();
   if (!section) return;
-  if (!window.confirm(`Delete the global section ${section.name}? This cannot be undone.`)) return;
+  if (!window.confirm(`Delete the global section ${section.name}? It stays in the trash for 30 days.`)) return;
   try {
     await api(`api/globals/${section.id}`, { method: 'DELETE' });
     state.dirty = false;
@@ -3938,6 +3940,7 @@ async function loadForms() {
       filter.appendChild(opt);
     });
   }
+  document.getElementById('forms-export').href = apiUrl(`api/forms/export${wanted ? `?form=${encodeURIComponent(wanted)}` : ''}`);
   const list = document.getElementById('forms-list');
   list.innerHTML = '';
   document.getElementById('forms-empty').classList.toggle('hidden', data.submissions.length > 0);
@@ -3946,7 +3949,8 @@ async function loadForms() {
     card.className = 'site-files__preview';
     const rows = Object.entries(sub.data).map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v).replace(/\n/g, '<br>')}</td></tr>`).join('');
     const first = Object.values(sub.data)[0] || '';
-    card.innerHTML = `<summary>${sub.read ? '' : '● '}${escapeHtml(sub.created_at)} · ${escapeHtml(sub.form_id)} · ${escapeHtml(String(first).slice(0, 60))}</summary><table class="users-table"><tbody>${rows}</tbody></table>${sub.page_url ? `<p class="muted">From ${escapeHtml(sub.page_url)}</p>` : ''}`;
+    const mail = { sent: ' · email sent', failed: ' · email failed' }[sub.email_status] || '';
+    card.innerHTML = `<summary>${sub.read ? '' : '● '}${escapeHtml(sub.created_at)} · ${escapeHtml(sub.form_id)} · ${escapeHtml(String(first).slice(0, 60))}${mail}</summary><table class="users-table"><tbody>${rows}</tbody></table>${sub.page_url ? `<p class="muted">From ${escapeHtml(sub.page_url)}</p>` : ''}`;
     card.addEventListener('toggle', () => {
       if (card.open && !sub.read) {
         sub.read = true;
@@ -3968,6 +3972,8 @@ async function loadForms() {
     const { settings } = await api('api/forms/settings');
     document.getElementById('forms-notify').value = settings.notify_email;
     document.getElementById('forms-min-seconds').value = settings.min_seconds;
+    document.getElementById('forms-honeypot').checked = settings.honeypot;
+    document.getElementById('forms-rate-limit').checked = settings.rate_limit;
     document.getElementById('forms-captcha').value = settings.captcha_provider;
     document.getElementById('forms-captcha-secret').placeholder = settings.captcha_configured ? 'Saved. Leave empty to keep it' : '';
   }
@@ -3982,6 +3988,8 @@ async function saveFormsSettings(e) {
       body: JSON.stringify({
         notify_email: document.getElementById('forms-notify').value,
         min_seconds: Number(document.getElementById('forms-min-seconds').value || 0),
+        honeypot: document.getElementById('forms-honeypot').checked,
+        rate_limit: document.getElementById('forms-rate-limit').checked,
         captcha_provider: document.getElementById('forms-captcha').value,
         captcha_secret: document.getElementById('forms-captcha-secret').value,
       }),
@@ -4531,6 +4539,8 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindTrash(toast, { onRestored: () => { loadPages(); } });
+  bindFindReplace(toast, { onReplaced: () => { loadPages(); } });
   bindActivity();
   bindTheme(toast);
   bindSchedule(toast);
@@ -4637,6 +4647,7 @@ async function loadSettings() {
   loadSiteRollback();
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadRedirects().catch((err) => showStatus(toast, err.message, true));
+  loadWebhooks().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
   loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }
