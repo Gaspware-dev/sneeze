@@ -655,6 +655,15 @@ $user = Auth::user();
         </div>
         <div id="script-list"></div>
       </section>
+      <section class="card card--flat" id="starter-themes" data-settings-group="themes">
+        <h3>Starter themes</h3>
+        <p class="muted">Three ready-made looks to start from. Applying one replaces your brand colours and fonts and the "Starter theme" stylesheet. Your pages, templates and content stay as they are. Publish again to see it on the live site.</p>
+        <div class="starter-grid" id="starter-list"></div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="starter-sample"> Also add sample pages (Services, Contact, Journal) as drafts</label>
+        </div>
+        <p class="contact-form__status hidden" id="starter-status" role="status" aria-live="polite"></p>
+      </section>
       <section class="card card--flat" id="theme-settings" data-settings-group="themes">
         <h3>Theme import &amp; export</h3>
         <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>

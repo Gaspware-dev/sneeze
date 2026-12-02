@@ -1377,6 +1377,24 @@ class Api
             exit;
         }
 
+        if ($uri === '/api/starters' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['themes' => Starter::themes()]);
+        }
+
+        if ($uri === '/api/starters/apply' && $method === 'POST') {
+            Auth::requireAdmin();
+            Auth::verifyCsrf();
+            $body = self::jsonBody();
+            try {
+                $result = Starter::apply((string) ($body['theme'] ?? ''), !empty($body['sample']));
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'apply_starter_theme', $result['theme']);
+            Response::json($result);
+        }
+
         if ($uri === '/api/theme/export' && $method === 'GET') {
             Auth::requireAdmin();
             $parts = isset($_GET['parts']) && $_GET['parts'] !== '' ? explode(',', (string) $_GET['parts']) : null;

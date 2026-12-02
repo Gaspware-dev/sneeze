@@ -61,6 +61,7 @@ const VERBS = {
   logout: 'Signed out',
   restore_site_backup: 'Restored backup',
   download_site_backup: 'Downloaded backup',
+  apply_starter_theme: 'Applied a starter theme',
   request_review: 'Requested review',
   approve_page: 'Approved page',
   request_page_changes: 'Sent page back',

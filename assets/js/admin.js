@@ -25,7 +25,7 @@ import { loadSystem } from './system.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
 import { bindProfile } from './profile.js';
-import { bindTheme } from './theme.js';
+import { bindTheme, loadStarters } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
@@ -4553,6 +4553,7 @@ function bindSettings() {
   bindFindReplace(toast, { onReplaced: () => { loadPages(); } });
   bindActivity();
   bindTheme(toast);
+  loadStarters();
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {

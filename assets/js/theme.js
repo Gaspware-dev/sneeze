@@ -64,6 +64,61 @@ async function send(apply) {
   });
 }
 
+function renderStarters(themes) {
+  const list = el('starter-list');
+  if (!list) return;
+  list.innerHTML = '';
+  themes.forEach((t) => {
+    const card = document.createElement('div');
+    card.className = 'starter-card';
+    const swatch = document.createElement('div');
+    swatch.className = 'starter-card__swatch';
+    swatch.setAttribute('aria-hidden', 'true');
+    t.swatch.forEach((c) => {
+      const chip = document.createElement('span');
+      chip.style.background = c;
+      swatch.appendChild(chip);
+    });
+    const title = document.createElement('h4');
+    title.textContent = `${t.name} (${t.mode})`;
+    const text = document.createElement('p');
+    text.className = 'muted';
+    text.textContent = t.description;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--ghost btn--sm';
+    button.textContent = `Use ${t.name}`;
+    button.addEventListener('click', async () => {
+      const sample = el('starter-sample').checked;
+      if (!window.confirm(`Replace your brand colours and fonts with ${t.name}?`)) return;
+      const status = el('starter-status');
+      button.disabled = true;
+      try {
+        const data = await api('api/starters/apply', { method: 'POST', body: JSON.stringify({ theme: t.id, sample }) });
+        status.textContent = `${t.name} applied.${data.pages.length ? ` Added drafts: ${data.pages.join(', ')}.` : ''} Publish to update the live site. Reload the studio to see the new colours.`;
+        status.classList.remove('hidden', 'contact-form__status--error');
+      } catch (err) {
+        status.textContent = err.message;
+        status.classList.remove('hidden');
+        status.classList.add('contact-form__status--error');
+      } finally {
+        button.disabled = false;
+      }
+    });
+    card.append(swatch, title, text, button);
+    list.appendChild(card);
+  });
+}
+
+export async function loadStarters() {
+  if (!el('starter-list')) return;
+  try {
+    renderStarters((await api('api/starters')).themes || []);
+  } catch {
+    el('starter-list').textContent = 'Starter themes could not be loaded.';
+  }
+}
+
 export function bindTheme(toast) {
   const exportLink = el('theme-export');
   if (!exportLink) return;

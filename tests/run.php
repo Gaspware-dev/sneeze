@@ -3835,6 +3835,31 @@ expect('every modal has a heading to name it', substr_count($adminView, '<dialog
 expect('buttons never lack a type', preg_match('/<button(?![^>]*\btype=)[^>]*>/', $adminView), 0);
 expect('images in the studio have alt text', preg_match('/<img(?![^>]*\balt=)[^>]*>/', $adminView), 0);
 
+// Starter themes and the sample site.
+expect('three starter themes', array_column(Starter::themes(), 'id'), ['daylight', 'midnight', 'riso']);
+expect('one is dark', count(array_filter(Starter::themes(), static fn (array $t): bool => $t['mode'] === 'dark')), 1);
+foreach (Starter::themes() as $theme) {
+    expect('starter pack validates: ' . $theme['id'], is_array(ThemePack::validate(Starter::pack($theme['id']))), true);
+}
+$before = (int) Database::pdo()->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+$applied = Starter::apply('midnight', true);
+expect('midnight sets the brand colour', DesignRepository::tokens()['color']['brand'], '#f5b84b');
+expect('only missing sample pages are added', count($applied['pages']) === (int) Database::pdo()->query('SELECT COUNT(*) FROM pages')->fetchColumn() - $before, true);
+expect('journal page exists', (int) Database::pdo()->query("SELECT COUNT(*) FROM pages WHERE slug = 'journal'")->fetchColumn(), 1);
+expect('all sample slugs exist afterwards', (int) Database::pdo()->query("SELECT COUNT(*) FROM pages WHERE slug IN ('services','contact','journal')")->fetchColumn(), 3);
+expect('new sample pages are drafts', (int) Database::pdo()->query("SELECT COUNT(*) FROM pages WHERE slug = 'journal' AND status = 'draft'")->fetchColumn(), 1);
+expect('journal has its blocks', (int) Database::pdo()->query("SELECT COUNT(*) FROM page_blocks WHERE page_id = (SELECT id FROM pages WHERE slug = 'journal')")->fetchColumn(), 3);
+expect('sample pages are not added twice', Starter::apply('daylight', true)['pages'], []);
+expect('switching replaces the starter stylesheet', (int) Database::pdo()->query("SELECT COUNT(*) FROM stylesheets WHERE name = 'Starter theme'")->fetchColumn(), 1);
+expect('daylight tokens now apply', DesignRepository::tokens()['color']['brand'], '#2563eb');
+$unknown = '';
+try {
+    Starter::apply('nope', false);
+} catch (InvalidArgumentException $e) {
+    $unknown = $e->getMessage();
+}
+expectContains('unknown starter is refused', $unknown, 'Unknown starter');
+
 // FTP / SFTP URLs, authentication and deletes.
 $ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
 $deployCalls = [];

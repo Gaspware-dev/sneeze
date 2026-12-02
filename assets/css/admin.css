@@ -441,3 +441,10 @@ input[type='radio']:focus-visible {
     outline: 2px solid Highlight;
   }
 }
+
+/* Starter themes */
+.starter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.starter-card { border: 1px solid var(--color-border); border-radius: var(--radius); padding: 1rem; background: var(--surface); }
+.starter-card h4 { margin: .5rem 0 .25rem; }
+.starter-card__swatch { display: flex; height: 2.25rem; border-radius: 6px; overflow: hidden; border: 1px solid var(--color-border); }
+.starter-card__swatch span { flex: 1; }
