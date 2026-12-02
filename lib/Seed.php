@@ -451,11 +451,18 @@ HTML;
                     ['name' => 'endpoint', 'label' => 'External URL (e.g. a Formspree endpoint)', 'type' => 'url'],
                     ['name' => 'captcha', 'label' => 'Captcha', 'type' => 'select', 'options' => ['none', 'turnstile', 'hcaptcha', 'recaptcha']],
                     ['name' => 'captcha_site_key', 'label' => 'Captcha site key', 'type' => 'text'],
+                    ['name' => 'modal_label', 'label' => 'Open button label (when shown as a pop-up)', 'type' => 'text'],
                 ],
                 'slots' => [],
+                'variants' => [
+                    ['name' => 'show', 'label' => 'Show as', 'options' => [
+                        ['value' => 'inline', 'label' => 'On the page'],
+                        ['value' => 'modal', 'label' => 'Pop-up (opened by a button or an sz:form link)'],
+                    ]],
+                ],
             ],
             'html' => <<<'HTML'
-<section class="sneeze-form wrap">
+{{{f_open}}}<section class="sneeze-form wrap"{{#if f_dom_id}} id="{{f_dom_id}}"{{/if}}>
   {{#if heading}}<h2>{{heading}}</h2>{{/if}}
   {{#if intro}}<div class="sneeze-form__intro">{{{intro}}}</div>{{/if}}
   <form class="sneeze-form__form" method="post" action="{{f_action}}" data-mode="{{f_mode}}" data-success="{{f_success}}" data-min-seconds="3" data-trap="{{f_trap}}"{{{f_texts}}}>
@@ -466,7 +473,7 @@ HTML;
     <p class="sneeze-form__status" role="status" aria-live="polite"></p>
     <noscript><p>{{f_noscript}}</p></noscript>
   </form>
-</section>
+</section>{{{f_close}}}
 HTML,
             'css' => <<<'CSS'
 .sneeze-form { padding: 2rem 0; max-width: 40rem; }
@@ -524,6 +531,15 @@ JS,
                         ['name' => 'button_label', 'label' => 'Button label', 'type' => 'text'],
                         ['name' => 'button_url', 'label' => 'Button URL', 'type' => 'url'],
                         ['name' => 'image', 'label' => 'Background image', 'type' => 'image'],
+                        ['name' => 'eyebrow', 'label' => 'Eyebrow (small line above the title)', 'type' => 'text'],
+                        ['name' => 'note', 'label' => 'Note (small line under the buttons)', 'type' => 'text'],
+                        ['name' => 'button_icon', 'label' => 'Button icon', 'type' => 'select', 'options' => ['', 'facebook', 'mail', 'phone', 'arrow']],
+                        ['name' => 'button2_label', 'label' => 'Second button label', 'type' => 'text'],
+                        ['name' => 'button2_url', 'label' => 'Second button URL (sz:form opens a form)', 'type' => 'url'],
+                        ['name' => 'button2_icon', 'label' => 'Second button icon', 'type' => 'select', 'options' => ['', 'facebook', 'mail', 'phone', 'arrow']],
+                        ['name' => 'button3_label', 'label' => 'Third button label', 'type' => 'text'],
+                        ['name' => 'button3_url', 'label' => 'Third button URL (sz:form opens a form)', 'type' => 'url'],
+                        ['name' => 'button3_icon', 'label' => 'Third button icon', 'type' => 'select', 'options' => ['', 'facebook', 'mail', 'phone', 'arrow']],
                     ],
                     'slots' => [],
                     'variants' => [
@@ -541,9 +557,13 @@ JS,
 <section class="hero {{variant_class}}">
   {{#if image}}<div class="hero__media"><img src="{{image}}" alt="" decoding="async"></div>{{/if}}
   <div class="hero__inner wrap">
+    {{#if eyebrow}}<p class="hero__eyebrow">{{eyebrow}}</p>{{/if}}
     <h1>{{title}}</h1>
     {{#if subtitle}}<div class="lede">{{{subtitle}}}</div>{{/if}}
-    {{#if button_label}}<a class="btn" href="{{button_url}}">{{button_label}}</a>{{/if}}
+    {{#if button_label}}<a class="btn" href="{{button_url}}">{{{h_icon1}}}{{button_label}}</a>{{/if}}
+    {{#if button2_label}}<a class="btn hero__btn-alt" href="{{button2_url}}">{{{h_icon2}}}{{button2_label}}</a>{{/if}}
+    {{#if button3_label}}<a class="btn hero__btn-alt" href="{{button3_url}}">{{{h_icon3}}}{{button3_label}}</a>{{/if}}
+    {{#if note}}<p class="hero__note">{{note}}</p>{{/if}}
   </div>
 </section>
 HTML,
@@ -553,6 +573,11 @@ HTML,
 .hero__media img { width: 100%; height: 100%; object-fit: cover; opacity: .28; }
 .hero__inner { position: relative; max-width: 40rem; margin-left: auto; margin-right: auto; text-align: center; }
 .hero .btn { margin-top: .5rem; }
+.hero .btn + .btn { margin-left: .5rem; }
+.hero__eyebrow { margin: 0 0 .75rem; font-size: .85rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+.hero__note { margin: 1rem 0 0; font-size: .9rem; opacity: .8; }
+.hero .btn svg { width: 1.1em; height: 1.1em; margin-right: .45em; vertical-align: -.15em; fill: currentColor; }
+.hero .hero__btn-alt { background: transparent; color: inherit; border: 2px solid currentColor; }
 .hero.v-style-dark { background: var(--color-navy); color: var(--color-white); }
 .hero.v-style-dark .lede { color: inherit; opacity: .85; }
 .hero.v-align-left .hero__inner { max-width: none; text-align: left; }

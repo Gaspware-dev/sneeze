@@ -288,6 +288,63 @@ Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['
 $noSecHome = (new Compiler())->compilePage((int) $home['id'], false);
 expect('no section script without sections', str_contains($noSecHome, 'aria-current="location"'), false);
 
+// Menu groups and social icons
+$grpChromeBefore = DesignRepository::chrome()['layout'];
+$grpSaved = NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => (int) $home['id'], 'label' => 'Start'],
+    ['type' => 'group', 'label' => ' About us ', 'url' => 'https://ignored.test', 'page_id' => 5, 'children' => [
+        ['page_id' => $navAboutId],
+        ['type' => 'link', 'label' => 'Shop', 'url' => 'https://shop.example'],
+        ['type' => 'group', 'label' => 'Too nested', 'children' => [['page_id' => (int) $navTeam['id']]]],
+    ]],
+    ['type' => 'group', 'label' => '', 'children' => [['page_id' => $navAboutId]]],
+    ['type' => 'group', 'label' => 'Empty group'],
+]]);
+expect('group types saved', array_column($grpSaved['items'], 'type'), ['page', 'group', 'group']);
+expect('group has no url or page', array_diff_key($grpSaved['items'][1], array_flip(['type', 'label', 'children'])), []);
+expect('group label trimmed', $grpSaved['items'][1]['label'], 'About us');
+expect('group nesting lifts one level', array_column($grpSaved['items'][1]['children'], 'type'), ['page', 'link', 'group', 'page']);
+$grpNav = NavRepository::build(PageRepository::get((int) $home['id'], false));
+expect('empty group left out of the menu', array_column($grpNav, 'title'), ['Start', 'About us']);
+expect('group item flags', [$grpNav[1]['group'], $grpNav[1]['url'], $grpNav[1]['has_children'], $grpNav[0]['group']], [true, '', true, false]);
+expect('group item keeps every key', array_keys($grpNav[1]), array_keys($grpNav[0]));
+expect('link item has group key', $grpNav[1]['children'][1]['group'], false);
+
+$grpLayout = $grpChromeBefore;
+$grpLayout['header']['layout'] = 'classic';
+$grpLayout['header']['show_menu'] = true;
+$grpLayout['header']['social'] = [
+    ['network' => 'facebook', 'url' => 'https://facebook.com/example'],
+    ['network' => 'myspace', 'url' => 'https://myspace.com/x'],
+    ['network' => 'x', 'url' => 'javascript:alert(1)'],
+    ['network' => 'tiktok', 'url' => 'https://www.tiktok.com/@example?a=1&b=2'],
+];
+$grpLayout['footer']['social'] = [['network' => 'youtube', 'url' => 'https://youtube.com/@example'], 'junk'];
+DesignRepository::saveChrome(['layout' => $grpLayout]);
+$grpSavedLayout = DesignRepository::chrome()['layout'];
+expect('social keeps known https profiles', array_column($grpSavedLayout['header']['social'], 'network'), ['facebook', 'tiktok']);
+expect('footer social cleaned', array_column($grpSavedLayout['footer']['social'], 'network'), ['youtube']);
+expect('social off by default', ChromeLayouts::defaults()['header']['social'], []);
+$grpHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('group is a button', $grpHtml, '<button type="button" class="sz-nav__group" aria-expanded="false" aria-haspopup="true">About us');
+expect('group has no empty link', str_contains($grpHtml, 'href=""'), false);
+expectContains('group children listed', $grpHtml, '>Shop</a>');
+expectContains('group script added', $grpHtml, 'sz-nav__item--group');
+expectContains('header social icon', $grpHtml, 'aria-label="Facebook"');
+expectContains('header social link escaped', $grpHtml, 'href="https://www.tiktok.com/@example?a=1&amp;b=2"');
+expectContains('footer social icon', $grpHtml, 'aria-label="YouTube"');
+expect('social icons hide from screen readers', str_contains($grpHtml, '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"'), true);
+expect('header social sits after the menu', strpos($grpHtml, 'sz-hd__social') > strpos($grpHtml, 'id="sz-menu"'), true);
+$grpFooterMenu = $grpLayout;
+$grpFooterMenu['footer']['show_menu'] = true;
+expectContains('footer menu shows group heading', ChromeLayouts::renderFooter($grpFooterMenu['footer']), '<span class="sz-nav__label">{{title}}</span>');
+$grpNoSocial = $grpLayout;
+$grpNoSocial['header']['social'] = [];
+$grpNoSocial['footer']['social'] = [];
+expect('no social list when empty', str_contains(ChromeLayouts::renderHeader($grpNoSocial['header']) . ChromeLayouts::renderFooter($grpNoSocial['footer']), 'sz-social'), false);
+DesignRepository::saveChrome(['layout' => $grpChromeBefore]);
+NavRepository::save(['mode' => 'auto', 'items' => []]);
+
 // One-page extras
 $navBefore = NavRepository::settings();
 NavRepository::save(['mode' => 'sections', 'items' => []]);
@@ -381,6 +438,56 @@ try {
     $threw = true;
 }
 expect('unknown starter refused', $threw, true);
+// Form pop-up, sz:form links, floating button and hero extras
+$typeIds = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $typeIds[$bt['slug']] = (int) $bt['id'];
+}
+expect('sz:form url allowed', Sanitizer::safeUrl('sz:form'), true);
+expect('sz:form:id url allowed', Sanitizer::safeUrl('sz:form:contact-us'), true);
+expect('other sz: urls refused', Sanitizer::safeUrl('sz:evil'), false);
+expect('nav keeps sz:form', NavRepository::cleanUrl('sz:form:contact'), 'sz:form:contact');
+expect('nav refuses sz:other', NavRepository::cleanUrl('sz:other'), '');
+expect('contact block has show-as choice', in_array('show', array_column($contactType['schema']['variants'] ?? [], 'name'), true), true);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['contact'], 'data' => ['heading' => 'Write us', 'form_id' => 'ask', 'modal_label' => 'Ask us', '_variants' => ['show' => 'modal']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['button'], 'data' => ['label' => 'Open form', 'url' => 'sz:form']]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['button'], 'data' => ['label' => 'Open other', 'url' => 'sz:form:other']]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['hero'], 'data' => [
+    'title' => 'Welcome', 'eyebrow' => 'Since 1950', 'note' => 'Free entry', 'button_label' => 'Join', 'button_url' => 'sz:form', 'button_icon' => 'arrow',
+    'button2_label' => 'Facebook', 'button2_url' => 'https://facebook.com/x', 'button2_icon' => 'facebook',
+    'button3_label' => 'Mail us', 'button3_url' => 'mailto:a@b.test', 'button3_icon' => 'mail',
+]]);
+$layout['onepage'] = ['contact_button' => 'Contact us', 'contact_form' => 'Ask Us'];
+DesignRepository::saveChrome(['layout' => $layout]);
+expect('floating button settings saved', [OnePage::settings()['contact_button'], OnePage::settings()['contact_form']], ['Contact us', 'ask-us']);
+$modalHome = (new Compiler())->compilePage((int) $home['id']);
+expectContains('modal: native dialog', $modalHome, '<dialog class="sz-dialog" id="sz-form-ask" aria-label="Ask us">');
+expectContains('modal: open button', $modalHome, 'data-sz-form="ask">Ask us</a>');
+expectContains('modal: close link', $modalHome, 'data-sz-close');
+expectContains('modal: form inside dialog', $modalHome, 'name="form_id" value="ask"');
+expectContains('sz:form button points at first modal form', $modalHome, 'href="#sz-form-ask" data-sz-form="ask">Open form');
+expectContains('sz:form:id button keeps its id', $modalHome, 'href="#sz-form-other" data-sz-form="other">Open other');
+expect('no raw sz:form href left', str_contains($modalHome, 'href="sz:'), false);
+expectContains('hero eyebrow', $modalHome, '<p class="hero__eyebrow">Since 1950</p>');
+expectContains('hero note', $modalHome, '<p class="hero__note">Free entry</p>');
+expectContains('hero sz:form button', $modalHome, 'href="#sz-form-ask" data-sz-form="ask"><svg');
+expectContains('hero second button icon', $modalHome, 'hero__btn-alt" href="https://facebook.com/x"><svg');
+expectContains('hero third button', $modalHome, 'href="mailto:a@b.test"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h18');
+expectContains('dialog script loaded', $modalHome, 'showModal');
+expectContains('floating button script config', $modalHome, '"fab":{"label":"Contact us","form":"ask-us"}');
+expectContains('floating button css', $modalHome, '.sz-fab{');
+expectContains('no-script fallback css', $modalHome, '.sz-dialog:target');
+$modalPreview = (new Compiler())->compilePage((int) $home['id'], true);
+expect('preview shows the form inline', str_contains($modalPreview, '<dialog'), false);
+expect('preview has no dialog script', str_contains($modalPreview, 'showModal'), false);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
+$plainHome = (new Compiler())->compilePage((int) $home['id']);
+expect('floating button off: no fab css', str_contains($plainHome, '.sz-fab{'), false);
+$inlineContact = (new Compiler())->blockPreview('contact', ['heading' => 'Hi', 'form_id' => 'contact']);
+expectContains('inline form gets an anchor id', $inlineContact, 'id="sz-form-contact"');
+expect('inline form has no dialog', str_contains($inlineContact, '<dialog'), false);
+expect('hero without extras renders as before', str_contains((new Compiler())->blockPreview('hero', ['title' => 'T', 'button_label' => 'Go', 'button_url' => '/x']), 'hero__eyebrow'), false);
 // Put the home page and menu back as the rest of the tests expect them.
 $pdoRestore = Database::pdo();
 $pdoRestore->prepare('DELETE FROM page_blocks WHERE page_id = ?')->execute([(int) $home['id']]);
@@ -4221,7 +4328,7 @@ foreach (BlockTypeRepository::all() as $bt) {
 }
 
 // Core blocks (CoreBlocks)
-$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text'];
+$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text','cards','card','callout'];
 $haveCore = Database::pdo()->query("SELECT slug FROM block_types")->fetchAll(PDO::FETCH_COLUMN);
 expect('core blocks seeded', array_values(array_diff($coreSlugs, $haveCore)), []);
 Database::pdo()->exec("DELETE FROM block_types WHERE slug IN ('list','tabs')");
@@ -4246,6 +4353,30 @@ expect('embed rejects unknown host', CoreBlocks::embed('https://evil.example/x')
 expect('embed rejects javascript url', CoreBlocks::embed('javascript:alert(1)'), null);
 expectContains('buttons nest button', $cbHtml, 'href="/x">Go</a>');
 expectContains('button primary variant class', $cbHtml, 'class="sz-btn v-style-primary');
+// Cards, callout, section width, logo tab
+$cardsPage = PageRepository::create(['title' => 'Cards', 'slug' => 'cards-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $cardsPage['id'], ['blocks' => [
+    ['block_type_id' => $cbId('cards'), 'data' => ['_variants' => ['columns' => '4', 'style' => 'row'], '_design' => ['width' => 'narrow']], 'children' => [
+        ['block_type_id' => $cbId('card'), 'slot' => 'cards', 'data' => ['icon' => '📅', 'title' => 'Spring <b>meet</b>', 'text' => '<p>Come along</p>', 'url' => '/events', 'link_label' => 'Details']],
+        ['block_type_id' => $cbId('card'), 'slot' => 'cards', 'data' => ['title' => 'No link']],
+    ]],
+    ['block_type_id' => $cbId('callout'), 'data' => ['title' => 'Membership', 'body' => '<p>300 kr</p>', '_variants' => ['tone' => 'price']]],
+]]);
+$cardsHtml = (new Compiler())->compilePage((int) $cardsPage['id'], false);
+expectContains('cards grid class', $cardsHtml, 'sz-cards wrap v-columns-4 v-style-row');
+expectContains('card escapes title', $cardsHtml, 'Spring &lt;b&gt;meet&lt;/b&gt;');
+expectContains('card link label', $cardsHtml, 'href="/events">Details</a>');
+expect('card without url has no link', substr_count($cardsHtml, 'class="sz-card__link"'), 1);
+expectContains('callout tone', $cardsHtml, 'sz-callout wrap v-tone-price');
+expectContains('width class on wrapper', $cardsHtml, 'sz-width-narrow');
+expectContains('width css emitted', $cardsHtml, '.sz-width-narrow{--width-wrap:44rem}');
+expect('width design key kept', BlockOptions::cleanDesign(['width' => 'wide'])['width'] ?? '', 'wide');
+expect('width design key rejects junk', BlockOptions::cleanDesign(['width' => 'huge']), []);
+$logoTab = ChromeLayouts::renderHeader(['layout' => 'logotab']);
+expectContains('logo tab layout class', $logoTab, 'sz-hd--logotab');
+expectContains('logo tab layout has menu', $logoTab, '{{#each nav}}');
+expectContains('logo tab css', ChromeLayouts::headerCss(), '.sz-hd--logotab .sz-hd__logo');
+expect('logo tab layout survives normalize', ChromeLayouts::normalize(['header' => ['layout' => 'logotab']])['header']['layout'], 'logotab');
 // Stock block upgrades and block picker support
 $colType = Database::pdo()->query("SELECT * FROM block_types WHERE slug = 'columns'")->fetch();
 expectContains('columns has layout variant', (string) $colType['schema_json'], '"wide-left"');

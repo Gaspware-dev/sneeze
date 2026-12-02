@@ -190,6 +190,10 @@ class Sanitizer
         if (in_array($scheme, ['http', 'https', 'mailto', 'tel'], true)) {
             return true;
         }
+        // sz:form and sz:form:<id> open a form dialog; Compiler turns them into an anchor link at publish.
+        if ($scheme === 'sz') {
+            return FormModal::isOpenUrl($probe);
+        }
         return $image && $scheme === 'data'
             && preg_match('#^data:image/(png|jpe?g|gif|webp|avif);#i', $probe) === 1;
     }

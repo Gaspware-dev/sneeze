@@ -14,6 +14,8 @@ final class BlockOptions
     public const BACKGROUNDS = ['surface', 'brand', 'dark'];
     public const SPACES = ['compact', 'spacious'];
     public const ALIGNS = ['left', 'center'];
+    /** Section width; absent means the normal page width. */
+    public const WIDTHS = ['narrow', 'wide'];
     public const ANIMATIONS = ['fade', 'slide', 'zoom'];
     public const BORDER_STYLES = ['solid', 'dashed', 'dotted'];
     public const SHADOWS = ['soft' => '0 4px 24px rgba(0,0,0,.08)', 'strong' => '0 12px 40px rgba(0,0,0,.22)'];
@@ -27,7 +29,7 @@ final class BlockOptions
             return [];
         }
         $out = [];
-        foreach (['bg' => self::BACKGROUNDS, 'space' => self::SPACES, 'align' => self::ALIGNS] as $key => $allowed) {
+        foreach (['bg' => self::BACKGROUNDS, 'space' => self::SPACES, 'align' => self::ALIGNS, 'width' => self::WIDTHS] as $key => $allowed) {
             if (in_array($raw[$key] ?? '', $allowed, true)) {
                 $out[$key] = $raw[$key];
             }
@@ -310,7 +312,7 @@ final class BlockOptions
         if ($share) {
             $classes[] = 'sz-share-host';
         }
-        foreach (['bg', 'space', 'align'] as $key) {
+        foreach (['bg', 'space', 'align', 'width'] as $key) {
             if (isset($design[$key])) {
                 $classes[] = 'sz-' . $key . '-' . $design[$key];
             }
@@ -472,6 +474,8 @@ final class BlockOptions
 .sz-space-spacious{padding-top:4rem;padding-bottom:4rem}
 .sz-align-left{text-align:left}
 .sz-align-center{text-align:center}
+.sz-width-narrow{--width-wrap:44rem}
+.sz-width-wide{--width-wrap:1400px}
 .sz-fc :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption){color:inherit}
 @media (max-width:767px){.sz-hide-mobile{display:none!important}}
 @media (min-width:768px){.sz-hide-desktop{display:none!important}}

@@ -406,7 +406,7 @@ class Compiler
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);
             if ($rendered !== '' && $chrome['header_preset'] && $inherits((string) ($page['header_mode'] ?? 'inherit'))) {
                 $this->chromeCss[] = "/* header preset */\n" . ChromeLayouts::headerCss();
-                if (str_contains($rendered, 'sz-hd__toggle')) {
+                if (str_contains($rendered, 'sz-hd__toggle') || str_contains($rendered, 'sz-nav__group')) {
                     $this->chromeJs[] = "/* header preset */\n" . ChromeLayouts::headerJs();
                 }
             }
@@ -930,7 +930,7 @@ class Compiler
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
         }
         if (in_array($type['slug'] ?? '', ['form', 'contact'], true)) {
-            $data = array_merge($data, FormBlock::context($data));
+            $data = array_merge($data, FormBlock::context($data, $preview));
         }
         $data = array_merge($data, CoreBlocks::context((string) ($type['slug'] ?? ''), $data));
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
@@ -1209,6 +1209,7 @@ class Compiler
         string $forceLang = '',
         bool $coreHeadTags = true
     ): string {
+        [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
         if (

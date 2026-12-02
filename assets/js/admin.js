@@ -1751,6 +1751,7 @@ const SLOT_TYPES = {
   'gallery.images': ['image'],
   'accordion.items': ['accordion-item'],
   'tabs.tabs': ['tab'],
+  'cards.cards': ['card'],
 };
 
 function slotLabel(slot) {
@@ -1771,7 +1772,7 @@ function hoverCanvasBlock(id) {
 }
 
 /** Types that only make sense inside their own parent (offered only where a slot names them). */
-const CHILD_ONLY = ['accordion-item', 'tab'];
+const CHILD_ONLY = ['accordion-item', 'tab', 'card'];
 
 /** Types that may go into a slot of a block. */
 function typesForSlot(parentNode, slot) {

@@ -8,6 +8,7 @@ declare(strict_types=1);
  * Site-wide switches live in the chrome layout JSON under "onepage" (Design → Header & footer):
  *   back_to_top, progress_bar, dot_nav, shrink_header, alternate, share_links, hash_title (bool)
  *   reveal ('' | 'fade' | 'slide' | 'zoom')
+ *   contact_button (label; empty = off), contact_form (form id; empty = first form on the page): floating button that opens a form
  *
  * Alternating colors, reveal, share links and hash titles apply to the home page's "Show in menu"
  * sections (top-level blocks flagged for the menu). Everything that moves respects prefers-reduced-motion.
@@ -29,6 +30,8 @@ final class OnePage
             'share_links' => false,
             'hash_title' => false,
             'reveal' => '',
+            'contact_button' => '',
+            'contact_form' => '',
         ];
     }
 
@@ -42,8 +45,17 @@ final class OnePage
                 $out[$key] = filter_var($raw[$key] ?? false, FILTER_VALIDATE_BOOLEAN);
             }
         }
+        // Floating contact button: its label (empty = off) and the form it opens (empty = the first form on the page).
+        $out['contact_button'] = self::label($raw['contact_button'] ?? '');
+        $out['contact_form'] = trim((string) ($raw['contact_form'] ?? '')) === '' ? '' : FormBlock::formId((string) $raw['contact_form']);
         $out['reveal'] = in_array($raw['reveal'] ?? '', self::REVEALS, true) ? (string) $raw['reveal'] : '';
         return $out;
+    }
+
+    private static function label(mixed $v): string
+    {
+        $v = trim(is_scalar($v) ? (string) $v : '');
+        return function_exists('mb_substr') ? mb_substr($v, 0, 60) : substr($v, 0, 60);
     }
 
     /** @return array<string, mixed> */

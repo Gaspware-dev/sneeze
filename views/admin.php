@@ -649,7 +649,7 @@ $user = Auth::user();
         <div class="nav-editor hidden" id="nav-editor">
           <ul class="nav-editor__list" id="nav-items"></ul>
           <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
-          <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
+          <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. A group is a heading with no link that opens a dropdown of its subitems. Use → to make an item a subitem of the one above it, including a group.</p>
           <div class="nav-editor__add">
             <button type="button" class="btn btn--ghost btn--sm" id="nav-add-sections">Add home page sections</button>
           </div>
@@ -658,6 +658,11 @@ $user = Auth::user();
             <select id="nav-add-page"></select>
             <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
           </div>
+          <form class="nav-editor__add" id="nav-add-group-form">
+            <label class="sr-only" for="nav-group-label">Group label</label>
+            <input type="text" id="nav-group-label" placeholder="Group label, e.g. About us" maxlength="200">
+            <button type="submit" class="btn btn--ghost btn--sm">Add group</button>
+          </form>
           <form class="nav-editor__add" id="nav-add-link-form">
             <label class="sr-only" for="nav-link-label">Custom link label</label>
             <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
