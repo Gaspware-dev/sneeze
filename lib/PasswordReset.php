@@ -107,7 +107,7 @@ SQL);
         }
         $token = self::issue($userId, $actorId, '');
         return [
-            'url' => Config::sneezeOrigin() . Config::routeUrl('reset') . '?token=' . $token,
+            'url' => (Config::sneezeOrigin() ?: (string) Config::get('admin_origin', '')) . Config::routeUrl('reset') . '?token=' . $token,
             'expires_at' => date('Y-m-d H:i:s', time() + self::LIFETIME_SECONDS),
         ];
     }

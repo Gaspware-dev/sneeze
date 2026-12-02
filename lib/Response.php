@@ -4,8 +4,14 @@ declare(strict_types=1);
 
 class Response
 {
+    /** The command-line tool sets this so an error becomes an exception it can report, not JSON and exit. */
+    public static bool $throw = false;
+
     public static function json(mixed $data, int $status = 200): void
     {
+        if (self::$throw && $status >= 400) {
+            throw new RuntimeException(is_array($data) && isset($data['error']) ? (string) $data['error'] : 'Request failed', $status);
+        }
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
