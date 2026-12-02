@@ -324,6 +324,8 @@ function renderOnePage() {
     el('h4', {}, 'One-page extras'),
     el('p', { class: 'muted' }, 'For sites built from the home page’s “Show in menu” sections. Animations stay off for visitors who ask for reduced motion.'),
     ...ONEPAGE_SWITCHES.map(([key, label]) => checkbox(label, op[key], (v) => { op[key] = v; })),
+    field('Floating contact button label', textInput(op.contact_button, (v) => { op.contact_button = v; }, { maxlength: 60, placeholder: 'Contact us' }), 'Leave empty for no button. It opens a form shown as a pop-up on the page, or scrolls to an inline one.'),
+    field('Form the button opens', textInput(op.contact_form, (v) => { op.contact_form = v; }, { maxlength: 40, placeholder: 'Form name, empty for the first form' })),
     field('Reveal sections as they scroll into view', selectInput([['', 'No animation'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']], op.reveal || '', (v) => { op.reveal = v; })),
   );
 }

@@ -123,6 +123,9 @@ class NavRepository
             return '';
         }
         if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $url, $m)) {
+            if (strtolower($m[1]) === 'sz') {
+                return FormModal::isOpenUrl($url) ? $url : '';
+            }
             return in_array(strtolower($m[1]), ['http', 'https', 'mailto', 'tel'], true) ? $url : '';
         }
         return $url;

@@ -928,7 +928,7 @@ class Compiler
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
         }
         if (in_array($type['slug'] ?? '', ['form', 'contact'], true)) {
-            $data = array_merge($data, FormBlock::context($data));
+            $data = array_merge($data, FormBlock::context($data, $preview));
         }
         $data = array_merge($data, CoreBlocks::context((string) ($type['slug'] ?? ''), $data));
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
@@ -1203,6 +1203,7 @@ class Compiler
         string $forceLang = '',
         bool $coreHeadTags = true
     ): string {
+        [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
         if (

@@ -366,10 +366,12 @@ CSS),
                     $f('submit_label', 'Button label'), $f('success_message', 'Success message'),
                     $f('destination', 'Send submissions to', 'select', ['options' => ['Sneeze', 'External URL']]),
                     $f('form_id', 'Form name (groups submissions in Sneeze)'), $f('endpoint', 'External URL (e.g. a Formspree endpoint)', 'url'),
-                    $f('captcha', 'Captcha', 'select', ['options' => ['none', 'turnstile', 'hcaptcha', 'recaptcha']]), $f('captcha_site_key', 'Captcha site key')],
-                [], [],
+                    $f('captcha', 'Captcha', 'select', ['options' => ['none', 'turnstile', 'hcaptcha', 'recaptcha']]), $f('captcha_site_key', 'Captcha site key'),
+                    $f('modal_label', 'Open button label (when shown as a pop-up)')],
+                [],
+                [$v('show', 'Show as', ['inline' => 'On the page', 'modal' => 'Pop-up (opened by a button or an sz:form link)'])],
                 <<<'HTML'
-<section class="sz-contact wrap">
+{{{f_open}}}<section class="sz-contact wrap"{{#if f_dom_id}} id="{{f_dom_id}}"{{/if}}>
   <div class="sz-contact__info">
     {{#if heading}}<h2>{{heading}}</h2>{{/if}}
     {{#if intro}}<div class="sz-contact__intro">{{{intro}}}</div>{{/if}}
@@ -387,7 +389,7 @@ CSS),
     <p class="sz-contact__status" role="status" aria-live="polite"></p>
     <noscript><p>Please enable JavaScript to send this form.</p></noscript>
   </form>
-</section>
+</section>{{{f_close}}}
 HTML,
                 <<<'CSS'
 .sz-contact { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; padding: 3rem 0; align-items: start; }
@@ -473,6 +475,12 @@ JS),
                 ];
             case 'button':
                 return ['newtab' => ($data['variant_target'] ?? '') === 'new' ? '1' : ''];
+            case 'hero':
+                return [
+                    'h_icon1' => self::icon((string) ($data['button_icon'] ?? '')),
+                    'h_icon2' => self::icon((string) ($data['button2_icon'] ?? '')),
+                    'h_icon3' => self::icon((string) ($data['button3_icon'] ?? '')),
+                ];
             case 'card':
                 $label = trim((string) ($data['link_label'] ?? ''));
                 return ['card_link' => $label !== '' ? $label : 'Read more'];
@@ -480,6 +488,20 @@ JS),
                 return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
         }
         return [];
+    }
+
+    /** Inline SVG for a button icon (facebook, mail, phone, arrow); empty for anything else. */
+    public static function icon(string $name): string
+    {
+        $paths = [
+            'facebook' => 'M13.5 22v-8.2h2.8l.5-3.3h-3.3V8.4c0-.9.4-1.7 1.8-1.7h1.6V3.8S15.6 3.6 14.4 3.6c-2.6 0-4.2 1.5-4.2 4.3v2.6H7.4v3.3h2.8V22z',
+            'mail' => 'M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm9 7.2L4.6 7H4v.8l8 5.5 8-5.5V7h-.6z',
+            'phone' => 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.6 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.6 3.6a1 1 0 0 1-.25 1z',
+            'arrow' => 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4z',
+        ];
+        return isset($paths[$name])
+            ? '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' . $paths[$name] . '"/></svg>'
+            : '';
     }
 
     /** @return list<string> */
