@@ -5,6 +5,7 @@
 const KEY = 'sneeze.studio.appearance';
 const CHOICES = ['system', 'light', 'dark'];
 const LABELS = { system: 'Auto', light: 'Light', dark: 'Dark' };
+const ICONS = { system: '\u{1F313}', light: '\u2600\uFE0F', dark: '\u{1F319}' };
 const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
 export function getChoice() {
@@ -28,7 +29,8 @@ function apply(choice) {
   root.style.colorScheme = root.dataset.theme;
   const btn = document.getElementById('btn-appearance');
   if (btn) {
-    btn.textContent = `Theme: ${LABELS[choice]}`;
+    btn.textContent = ICONS[choice];
+    btn.setAttribute('aria-label', `Studio theme: ${LABELS[choice]}. Click to change.`);
     btn.title = `Studio theme: ${LABELS[choice]}. Click to change.`;
   }
   window.dispatchEvent(new CustomEvent('sneeze:theme', { detail: { choice, theme: root.dataset.theme } }));

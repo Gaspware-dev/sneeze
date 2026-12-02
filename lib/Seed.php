@@ -520,7 +520,7 @@ JS,
                 'schema' => [
                     'fields' => [
                         ['name' => 'title', 'label' => 'Title', 'type' => 'text'],
-                        ['name' => 'subtitle', 'label' => 'Subtitle', 'type' => 'textarea'],
+                        ['name' => 'subtitle', 'label' => 'Subtitle', 'type' => 'richtext'],
                         ['name' => 'button_label', 'label' => 'Button label', 'type' => 'text'],
                         ['name' => 'button_url', 'label' => 'Button URL', 'type' => 'url'],
                         ['name' => 'image', 'label' => 'Background image', 'type' => 'image'],

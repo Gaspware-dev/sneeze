@@ -52,7 +52,7 @@
 :root[data-theme="dark"] .ql-snow .ql-fill { fill: var(--color-text); }
 :root[data-theme="dark"] .ql-snow .ql-picker { color: var(--color-text); }
 :root[data-theme="dark"] .ql-snow .ql-picker-options { background: var(--surface); }
-:root[data-theme="dark"] .studio-top { background: #8f3333; }
+
 
 :root[data-theme="dark"] .toast--error { background: #3b2226; }
 :root[data-theme="dark"] .badge--published { color: #6fd08c; }
@@ -66,3 +66,5 @@
 :root[data-theme="dark"] .btn--primary:hover { background: var(--color-brand-red-fill-hover); border-color: var(--color-brand-red-fill-hover); color: #fff; }
 :root[data-theme="dark"] .studio-top .btn--primary { background: #f3eef8; color: #5c2020; border-color: #f3eef8; }
 :root[data-theme="dark"] .studio-top .btn--primary:hover { background: #fff; color: #5c2020; }
+:root[data-theme="dark"] .studio-top { background: #2a2438; }
+:root[data-theme="dark"] .settings-dirty { color: #ff9a9a; }
