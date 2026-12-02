@@ -2444,4 +2444,4 @@ body[data-workspace]:not([data-workspace="studio"]) [data-studio-only] { display
 .color-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 .color-chip { width: 1.7rem; height: 1.7rem; border-radius: 50%; border: 2px solid var(--color-border); padding: 0; cursor: pointer; }
 .color-chip.is-active { box-shadow: 0 0 0 2px var(--color-brand-red); }
-input.color-chip--custom { padding: 0; background: none; }
+.color-chips input[type="color"].color-chip--custom { width: 1.7rem; height: 1.7rem; min-width: 0; padding: 0; background: none; flex: none; border-radius: 50%; }
