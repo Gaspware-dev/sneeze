@@ -203,8 +203,12 @@ $user = Auth::user();
       </div>
       <div class="drawer__body" id="drawer-brand">
         <div id="brand-simple">
+          <p class="muted brand-intro">Hover a color to see where it is used. Changes preview live; Save brand applies them to every page.</p>
+          <div class="brand-preview" id="brand-preview" aria-label="Preview of where each color is used"></div>
           <div class="outline-head"><strong>Colors</strong></div>
-          <div class="brand-swatches" id="brand-colors"></div>
+          <div id="brand-colors"></div>
+          <div class="outline-head"><strong>Shape &amp; size</strong></div>
+          <div id="brand-shape"></div>
           <div class="outline-head"><strong>Font pairing</strong></div>
           <div class="brand-fonts" id="brand-fonts"></div>
         </div>
@@ -527,11 +531,25 @@ $user = Auth::user();
         </div>
       </section>
       <section class="card card--flat" data-settings-group="brand">
-        <h3>Design tokens</h3>
-        <p class="muted">Flattened to CSS variables at publish time (<code>--color-brand</code>, <code>--font-body</code>, …). Tailwind color names match these tokens (<code>bg-brand</code>, <code>text-navy</code>).</p>
-        <div id="token-fields"></div>
+        <h3>Brand colors</h3>
+        <p class="muted">Pick what each color is for. Hover a row to see where it appears on the site; the preview updates as you edit.</p>
+        <div class="brand-layout">
+          <div>
+            <div id="design-colors"></div>
+            <h4>Shape &amp; size</h4>
+            <div id="design-shape"></div>
+            <h4>Fonts</h4>
+            <div class="brand-fonts" id="design-fonts"></div>
+          </div>
+          <div class="brand-preview brand-preview--sticky" id="design-preview" aria-label="Preview of where each color is used"></div>
+        </div>
+        <details class="acc pro-only">
+          <summary>All design tokens (advanced)</summary>
+          <p class="muted">Flattened to CSS variables at publish time (<code>--color-brand</code>, <code>--font-body</code>, …). Tailwind color names match these tokens (<code>bg-brand</code>, <code>text-navy</code>).</p>
+          <div id="token-fields"></div>
+        </details>
         <div class="contact-form__actions">
-          <button type="button" class="btn btn--primary" id="btn-save-tokens">Save tokens</button>
+          <button type="button" class="btn btn--primary" id="btn-save-tokens">Save brand</button>
         </div>
       </section>
       <section class="card card--flat chrome-editor" id="chrome-editor" data-settings-group="layout">

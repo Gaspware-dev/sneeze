@@ -2414,3 +2414,34 @@ body[data-workspace]:not([data-workspace="studio"]) [data-studio-only] { display
 #canvas-menu-panel .menu__item { text-decoration: none; }
 #canvas-menu-panel .preview-live { color: var(--color-text); }
 #canvas-menu-panel [aria-pressed="true"]::after { content: " \2713"; }
+
+/* Brand: plain-language color rows, live preview, chips */
+.brand-intro { font-size: 0.8rem; margin: 0 0 0.6rem; }
+.brand-group { margin-bottom: 0.9rem; }
+.brand-group__title { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.brand-group__hint { margin: 0 0 0.35rem; font-size: 0.75rem; }
+.brand-row { display: grid; grid-template-columns: 2.4rem 1fr auto; gap: 0.6rem; align-items: center; padding: 0.35rem 0.4rem; border-radius: 8px; cursor: pointer; }
+.brand-row:hover, .brand-row:focus-within { background: rgba(127, 127, 127, 0.1); }
+.brand-row input[type="color"] { width: 2.4rem; height: 2.4rem; padding: 0; border: 1px solid var(--color-border); border-radius: 8px; background: none; cursor: pointer; }
+.brand-row__text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.brand-row__text small { font-size: 0.72rem; }
+.brand-row__hex { font-size: 0.7rem; opacity: 0.7; }
+.brand-row--range { grid-template-columns: 1fr minmax(5rem, 8rem) auto; }
+.brand-preview { border: 1px solid var(--color-border); border-radius: 10px; overflow: hidden; margin-bottom: 1rem; font-size: 0.8rem; }
+.brand-preview--sticky { position: sticky; top: 1rem; align-self: start; }
+.brand-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 22rem); gap: 1.5rem; }
+@media (max-width: 800px) { .brand-layout { grid-template-columns: 1fr; } .brand-preview--sticky { position: static; order: -1; } }
+.bp__hdr { display: flex; justify-content: space-between; padding: 0.6rem 0.8rem; }
+.bp__body { padding: 0.8rem; display: grid; gap: 0.5rem; }
+.bp__body h4, .bp__body p { margin: 0; }
+.bp__row { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.bp__btn { padding: 0.3rem 0.7rem; font-weight: 600; }
+.bp__badge { padding: 0.1rem 0.5rem; border-radius: 99px; font-size: 0.7rem; color: #111; }
+.bp__card { padding: 0.6rem 0.8rem; display: grid; gap: 0.3rem; }
+.bp__band { padding: 0.5rem 0.8rem; border-radius: 6px; }
+.bp [data-uses] { transition: outline-color 0.15s; outline: 2px solid transparent; outline-offset: 2px; }
+.bp [data-uses].is-hl { outline-color: #f5a623; }
+.color-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.color-chip { width: 1.7rem; height: 1.7rem; border-radius: 50%; border: 2px solid var(--color-border); padding: 0; cursor: pointer; }
+.color-chip.is-active { box-shadow: 0 0 0 2px var(--color-brand-red); }
+input.color-chip--custom { padding: 0; background: none; }

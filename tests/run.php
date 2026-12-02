@@ -4078,6 +4078,8 @@ expect('no options, no wrapper', BlockOptions::wrapper(5, ['title' => 'x']), nul
 expect('lock flag alone renders nothing', BlockOptions::wrapper(5, ['_settings' => ['locked' => true]]), null);
 expect('lock flag kept', BlockOptions::cleanSettings(['locked' => false, 'junk' => 1]), ['locked' => false]);
 expect('design cleaned', BlockOptions::cleanDesign(['bg' => 'dark', 'space' => 'huge', 'custom' => ['on' => true, 'bg' => 'red;x', 'padding' => ['mobile' => ['top' => '2rem', 'bottom' => 'url(x)']]]]), ['bg' => 'dark', 'custom' => ['on' => true, 'padding' => ['mobile' => ['top' => '2rem']]]]);
+expect('style cleaned', BlockOptions::cleanDesign(['style' => ['text' => 'token:brand', 'border' => ['width' => 2, 'style' => 'dotted', 'color' => 'red;x'], 'radius' => 12, 'shadow' => 'huge', 'size' => 'large']]), ['style' => ['text' => 'token:brand', 'border' => ['width' => 2, 'style' => 'dotted'], 'radius' => 12, 'size' => 'large']]);
+expect('style css', BlockOptions::wrapper(9, ['_design' => ['style' => ['text' => 'token:navy', 'border' => ['width' => 1, 'style' => 'solid', 'color' => '#ccc'], 'radius' => 8]]])['css'], '.szb-9{border:1px solid #ccc;border-radius:8px;overflow:hidden;}.szb-9,.szb-9 :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,th,td){color:var(--color-navy)}');
 expect('margin cleaned', BlockOptions::cleanDesign(['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px', 'bottom' => 'x']]]]), ['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px']]]]);
 $sampleType = BlockTypeRepository::all()[0];
 $sample = (new Compiler())->compileBlockSample($sampleType);
