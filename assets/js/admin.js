@@ -328,7 +328,7 @@ async function init() {
     } else if (state.pages[0]) {
       await openPage((state.pages.find((p) => !p.archived_at) || state.pages[0]).id);
     }
-    tour.maybeStart();
+    if (['studio', 'dashboard', 'all-pages'].includes(route.workspace)) tour.maybeStart();
   } catch (e) {
     window.location.href = apiUrl('login');
   }
@@ -437,6 +437,7 @@ function bindShell() {
   }
   const startCollapsed = stored === '1' || (stored !== '0' && window.matchMedia('(max-width: 1100px)').matches);
   setNavCollapsed(startCollapsed, false);
+  document.getElementById('nav-scrim')?.addEventListener('click', () => setNavCollapsed(true, true));
   document.getElementById('btn-nav-toggle').addEventListener('click', () => {
     setNavCollapsed(!document.body.classList.contains('nav-collapsed'), true);
   });
@@ -1394,7 +1395,7 @@ function sectionThumb(type) {
   frame.setAttribute('sandbox', '');
   frame.src = apiUrl(`api/block-types/${type.id}/sample`);
   frame.addEventListener('load', () => {
-    const scale = (wrap.clientWidth || 120) / 1200;
+    const scale = (wrap.clientWidth || 120) / 900;
     frame.style.transform = `scale(${scale})`;
     frame.style.height = `${Math.round(wrap.clientHeight / scale)}px`;
     wrap.classList.add('is-loaded');
@@ -4091,7 +4092,17 @@ async function loadPlugins() {
 }
 
 function bindSettings() {
-  document.getElementById('settings-form').addEventListener('submit', async (e) => {
+  const settingsForm = document.getElementById('settings-form');
+  const setDirty = (on) => {
+    document.getElementById('settings-dirty')?.classList.toggle('hidden', !on);
+    settingsForm.classList.toggle('is-dirty', on);
+  };
+  settingsForm.addEventListener('input', () => setDirty(true));
+  settingsForm.addEventListener('change', () => setDirty(true));
+  window.addEventListener('beforeunload', (e) => {
+    if (settingsForm.classList.contains('is-dirty')) e.preventDefault();
+  });
+  settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
       const data = await api('api/settings', {
@@ -4116,6 +4127,7 @@ function bindSettings() {
         document.getElementById('settings-version').textContent = `Sneeze v${data.settings.version}`;
       }
       if (state.page) collab.pageOpened(state.page);
+      setDirty(false);
       showStatus(toast, 'Settings saved');
     } catch (err) {
       showStatus(toast, err.message, true);
@@ -4225,6 +4237,8 @@ async function loadSettings() {
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
   renderImageSupport(s.image_support);
+  document.getElementById('settings-dirty')?.classList.add('hidden');
+  document.getElementById('settings-form').classList.remove('is-dirty');
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
   loadBackups();

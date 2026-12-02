@@ -118,7 +118,7 @@ if (!Auth::user()) {
 // The studio answers at /, and at an address per panel (/home, /pages/about, /settings/themes, ...)
 // so a reload or a shared link lands on the same panel. The browser picks the panel from the address.
 if ($uri === '/' || $uri === '' || preg_match(
-    '#^/(home|pages|library|media|forms|design|users|settings|plugin-[A-Za-z0-9_-]+)(/[^/]+)?$#',
+    '#^/(home|dashboard|all-pages|pages|library|media|forms|design|users|settings|plugin-[A-Za-z0-9_-]+)(/[^/]+)?$#',
     $uri
 ) === 1) {
     require __DIR__ . '/views/admin.php';

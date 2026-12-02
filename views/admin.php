@@ -78,6 +78,7 @@ $user = Auth::user();
       </nav>
     </aside>
 
+    <div class="studio-scrim" id="nav-scrim" aria-hidden="true"></div>
     <div class="studio-main" id="studio-main">
   <header class="studio-top">
     <button type="button" class="btn btn--header btn--sm" id="btn-nav-toggle" aria-controls="studio-sidebar" aria-expanded="true">Menu</button>
@@ -109,7 +110,7 @@ $user = Auth::user();
     <div class="studio-top__spacer"></div>
 
     <button type="button" class="btn btn--header btn--sm" id="btn-palette" title="Search pages, settings and actions (Ctrl+K)">Search</button>
-    <button type="button" class="btn btn--header btn--sm" id="btn-appearance" title="Studio theme">Theme: Auto</button>
+    <button type="button" class="btn btn--header btn--sm" id="btn-appearance" title="Studio theme" aria-label="Studio theme">&#127763;</button>
 
     <div class="mode-switch" id="mode-switch" role="group" aria-label="Interface mode">
       <button type="button" data-mode="simple" aria-pressed="true" title="Guided editing with safe presets">Simple</button>
@@ -258,10 +259,15 @@ $user = Auth::user();
           <button type="button" data-device="phone" aria-pressed="false" title="Phone, 390px (images use the small crop up to 640px)">Phone</button>
         </div>
         <span class="preview-size muted" id="preview-size" aria-live="polite"></span>
-        <button type="button" id="btn-paste-block" class="preview-tool" title="Paste a copied block after the selected one (Ctrl+V)">Paste block</button>
-        <button type="button" id="btn-versions" class="preview-tool" title="Browse earlier versions and revert">Versions</button>
-        <button type="button" id="btn-guides" class="preview-tool pro-only" aria-pressed="false" title="Show column guides">Guides</button>
-        <a href="#" class="preview-live hidden" id="btn-live" target="_blank" rel="noopener">Open published</a>
+        <div class="menu menu--right" data-menu>
+          <button type="button" class="preview-tool" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="canvas-menu-panel" title="More canvas actions">More &#8943;</button>
+          <div class="menu__panel" id="canvas-menu-panel" role="menu" hidden>
+            <button type="button" id="btn-paste-block" class="menu__item" role="menuitem" title="Paste a copied block after the selected one (Ctrl+V)">Paste block</button>
+            <button type="button" id="btn-versions" class="menu__item" role="menuitem" title="Browse earlier versions and revert">Versions</button>
+            <button type="button" id="btn-guides" class="menu__item pro-only" role="menuitem" aria-pressed="false" title="Show column guides">Column guides</button>
+            <a href="#" class="menu__item preview-live hidden" id="btn-live" role="menuitem" target="_blank" rel="noopener">Open published</a>
+          </div>
+        </div>
       </div>
       <div class="preview-stage" id="preview-stage">
         <iframe id="preview-frame" title="Live preview" sandbox="allow-scripts allow-same-origin"></iframe>
@@ -825,6 +831,7 @@ $user = Auth::user();
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
           <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>
+          <span class="settings-dirty hidden" id="settings-dirty" role="status">Unsaved changes</span>
         </div>
       </form>
     </section>
