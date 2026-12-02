@@ -30,13 +30,24 @@ final class CoreBlocks
         return [
             $t('Button', 'button', 'content', '▭',
                 [$f('label', 'Label'), $f('url', 'URL', 'url')], [],
-                [$v('style', 'Style', ['primary' => 'Primary', 'secondary' => 'Secondary', 'outline' => 'Outline'])],
-                '<a class="sz-btn {{variant_class}}" href="{{url}}">{{label}}</a>',
+                [
+                    $v('style', 'Style', ['primary' => 'Primary', 'secondary' => 'Secondary', 'outline' => 'Outline']),
+                    $v('size', 'Size', ['m' => 'Medium', 's' => 'Small', 'l' => 'Large']),
+                    $v('align', 'Align', ['left' => 'Left', 'center' => 'Centered', 'right' => 'Right']),
+                    $v('target', 'Opens in', ['same' => 'Same tab', 'new' => 'New tab']),
+                ],
+                '<div class="sz-button wrap {{variant_class}}"><a class="sz-btn {{variant_class}}" href="{{url}}"{{#if newtab}} target="_blank" rel="noopener"{{/if}}>{{label}}</a></div>',
                 <<<'CSS'
+.sz-button { padding: .5rem 0; }
+.sz-button.v-align-center { text-align: center; }
+.sz-button.v-align-right { text-align: right; }
 .sz-btn { display: inline-block; padding: .7rem 1.3rem; border-radius: var(--radius-md); border: 2px solid var(--color-brand); background: var(--color-brand); color: var(--color-white); font-weight: 600; text-decoration: none; }
 .sz-btn.v-style-secondary { background: var(--color-navy); border-color: var(--color-navy); }
 .sz-btn.v-style-outline { background: transparent; color: var(--color-brand); }
+.sz-btn.v-size-s { padding: .4rem .9rem; font-size: .9rem; }
+.sz-btn.v-size-l { padding: .95rem 1.8rem; font-size: 1.15rem; }
 .sz-btn:hover { opacity: .88; }
+.sz-buttons .sz-button, .sz-buttons .wrap { width: auto; margin: 0; padding: 0; }
 CSS),
             $t('Buttons', 'buttons', 'layout', '▭▭', [], ['buttons'],
                 [$v('align', 'Align', ['left' => 'Left', 'center' => 'Centered', 'right' => 'Right'])],
@@ -56,8 +67,9 @@ CSS),
                 ],
                 '<div class="sz-group {{variant_class}}">{{slot:content}}</div>',
                 <<<'CSS'
-.sz-group { display: flex; flex-direction: column; gap: 1.25rem; margin: 1rem auto; width: min(100% - 2rem, var(--wrap, 72rem)); }
+.sz-group { display: flex; flex-direction: column; gap: 1.25rem; margin: 1rem auto; width: min(100% - 2rem, var(--width-wrap, 72rem)); }
 .sz-group.v-width-narrow { width: min(100% - 2rem, 42rem); }
+.sz-group .wrap { width: auto; margin-inline: 0; }
 .sz-group.v-width-full { width: 100%; }
 .sz-group.v-gap-s { gap: .5rem; } .sz-group.v-gap-l { gap: 2.5rem; }
 .sz-group.v-align-start { align-items: flex-start; } .sz-group.v-align-center { align-items: center; }
@@ -85,7 +97,7 @@ CSS),
                 [$v('style', 'Style', ['line' => 'Line', 'dots' => 'Dots', 'thick' => 'Thick'])],
                 '<hr class="sz-sep {{variant_class}}">',
                 <<<'CSS'
-.sz-sep { border: 0; border-top: 1px solid var(--color-border); margin: 2rem auto; width: min(100% - 2rem, var(--wrap, 72rem)); }
+.sz-sep { border: 0; border-top: 1px solid var(--color-border); margin: 2rem auto; width: min(100% - 2rem, var(--width-wrap, 72rem)); }
 .sz-sep.v-style-thick { border-top-width: 4px; width: 6rem; }
 .sz-sep.v-style-dots { border: 0; height: 1rem; text-align: center; width: auto; }
 .sz-sep.v-style-dots::before { content: "···"; letter-spacing: .75em; color: var(--color-muted); font-size: 1.5rem; }
@@ -156,9 +168,9 @@ JS),
             $t('Cover', 'cover', 'sections', '◩',
                 [$f('image', 'Background image', 'image'), $f('min_height', 'Minimum height (px)', 'number')], ['content'],
                 [$v('overlay', 'Overlay', ['dark' => 'Dark', 'light' => 'Light', 'none' => 'None']), $v('align', 'Text', ['center' => 'Centered', 'left' => 'Left'])],
-                '<section class="sz-cover {{variant_class}}" style="min-height: {{min_height}}px">{{#if image}}<img class="sz-cover__img" src="{{image}}" alt="" decoding="async" loading="lazy">{{/if}}<div class="sz-cover__inner wrap">{{slot:content}}</div></section>',
+                '<section class="sz-cover {{variant_class}}" {{#if min_height}} style="min-height: {{min_height}}px"{{/if}}>{{#if image}}<img class="sz-cover__img" src="{{image}}" alt="" decoding="async" loading="lazy">{{/if}}<div class="sz-cover__inner wrap">{{slot:content}}</div></section>',
                 <<<'CSS'
-.sz-cover { position: relative; display: flex; align-items: center; overflow: hidden; background: var(--color-navy); color: #fff; padding: 3rem 0; }
+.sz-cover { position: relative; display: flex; min-height: 22rem; align-items: center; overflow: hidden; background: var(--color-navy); color: #fff; padding: 3rem 0; }
 .sz-cover__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .sz-cover::before { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 1; }
 .sz-cover.v-overlay-light { color: var(--color-navy); }
@@ -166,6 +178,7 @@ JS),
 .sz-cover.v-overlay-none::before { display: none; }
 .sz-cover__inner { position: relative; z-index: 2; text-align: center; width: 100%; }
 .sz-cover.v-align-left .sz-cover__inner { text-align: left; }
+.sz-cover__inner .wrap { width: auto; margin-inline: 0; }
 .sz-cover h1, .sz-cover h2, .sz-cover h3, .sz-cover p { color: inherit; }
 CSS),
             $t('Gallery', 'gallery', 'media', '▦', [], ['images'],
@@ -235,17 +248,21 @@ JS),
             $t('Tab', 'tab', 'content', '▭',
                 [$f('label', 'Tab label'), $f('body', 'Content', 'richtext')], [], [],
                 '<div class="sz-tab"><h3>{{label}}</h3>{{{body}}}</div>',
-                ''),
+                '.sz-tab .wrap { width: auto; margin-inline: 0; }'),
             $t('Media & text', 'media-text', 'sections', '◧',
                 [$f('image', 'Image', 'image'), $f('alt', 'Alt text'), $f('body', 'Text', 'richtext')], [],
-                [$v('side', 'Image side', ['left' => 'Left', 'right' => 'Right']), $v('valign', 'Align', ['center' => 'Center', 'top' => 'Top'])],
+                [$v('side', 'Image side', ['left' => 'Left', 'right' => 'Right']), $v('valign', 'Align', ['center' => 'Center', 'top' => 'Top']), $v('media', 'Image width', ['half' => 'Half', 'third' => 'One third', 'twothirds' => 'Two thirds'])],
                 '<section class="sz-mt wrap {{variant_class}}"><div class="sz-mt__media">{{#if image}}<img src="{{image}}" alt="{{alt}}" loading="lazy" decoding="async">{{/if}}</div><div class="sz-mt__text">{{{body}}}</div></section>',
                 <<<'CSS'
 .sz-mt { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center; padding: 2rem 0; }
 .sz-mt.v-valign-top { align-items: start; }
+.sz-mt.v-media-third { grid-template-columns: 1fr 2fr; }
+.sz-mt.v-media-twothirds { grid-template-columns: 2fr 1fr; }
+.sz-mt.v-side-right.v-media-third { grid-template-columns: 2fr 1fr; }
+.sz-mt.v-side-right.v-media-twothirds { grid-template-columns: 1fr 2fr; }
 .sz-mt.v-side-right .sz-mt__media { order: 2; }
 .sz-mt__media img { width: 100%; border-radius: var(--radius-md); }
-@media (max-width: 800px) { .sz-mt { grid-template-columns: 1fr; } .sz-mt.v-side-right .sz-mt__media { order: 0; } }
+@media (max-width: 800px) { .sz-mt, .sz-mt.v-media-third, .sz-mt.v-media-twothirds, .sz-mt.v-side-right.v-media-third, .sz-mt.v-side-right.v-media-twothirds { grid-template-columns: 1fr; } .sz-mt.v-side-right .sz-mt__media { order: 0; } }
 CSS),
         ];
     }
@@ -280,6 +297,8 @@ CSS),
             case 'embed':
                 $e = self::embed((string) ($data['url'] ?? ''));
                 return $e ? ['embed_src' => $e['src'], 'embed_ratio' => $e['ratio'], 'embed_provider' => $e['provider']] : ['embed_src' => ''];
+            case 'button':
+                return ['newtab' => ($data['variant_target'] ?? '') === 'new' ? '1' : ''];
             case 'accordion-item':
                 return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
         }

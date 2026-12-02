@@ -12,6 +12,14 @@ The switch in the top bar changes how much the Studio shows. The layout is the s
 
 Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
 
+## Selecting and adding blocks in the preview
+
+- **Hover** outlines only the innermost block under the cursor and labels it with its type. Hovering a row in the outline highlights that block on the canvas.
+- **Click** selects the innermost block (including blocks nested in Columns, Group, Tabs and so on). To reach the container: use **↰ parent** on the block toolbar, press **Esc**, or click a name in the breadcrumb under the canvas (shown in Simple and Pro).
+- **+ Add block** appears in every empty slot and between nested blocks (hover the gap). It opens the block picker, which also opens from the outline's **+ Add block** per slot. The picker has search, only offers what fits the slot, and adds directly when a slot takes one type (Buttons → Button, Gallery → Image, Accordion → Accordion item, Tabs → Tab). A block type can declare this itself with `schema.slot_types: { "slot": ["slug", ...] }`.
+- **Simple mode** offers Columns, Buttons, Separator and Spacer from the drawer's *Layout & primitives*, in addition to every section/content/media block. Pro also lists Group and HTML.
+- Stock blocks that were never edited are upgraded on connect (new Columns/Spacer/Button/Media & text variants, Cover and Spacer without an empty height); edited ones are left alone.
+
 ## Dashboard, Pages list and first-run tour
 
 - **Dashboard** (`/dashboard`): page counts, **Recently edited** (latest eight pages), and **Waiting for review** (all pending reviews for admins, your own requests for editors). With review turned off the second card lists unpublished drafts. Data comes from `GET /api/dashboard`.

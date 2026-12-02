@@ -1462,6 +1462,7 @@ function renderPalette() {
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
     });
+    if (!isSection && !SIMPLE_PRIMITIVES.includes(type.slug)) btn.classList.add('pro-only');
     (isSection ? sections : primitives).appendChild(btn);
   });
 }
@@ -1523,9 +1524,10 @@ async function addBlock(typeId, parent = null, slot = 'content') {
   if (!parent && state.selectedId) {
     const selected = findBlock(state.selectedId);
     const slots = selected?.block_type?.schema?.slots || [];
-    if (selected && slots.length) {
+    const fit = slots.find((name) => typesForSlot(selected, name).some((t) => t.id === type.id));
+    if (selected && fit) {
       parent = selected;
-      slot = slots[0];
+      slot = fit;
     }
   }
 
@@ -1677,6 +1679,8 @@ function outlineItem(node, parentId = null, slotName = 'content') {
   pick.className = 'pick';
   pick.textContent = `${node.block_type?.icon || '■'} ${node.block_type?.name || 'Block'}`;
   pick.addEventListener('click', () => selectBlock(node.id));
+  row.addEventListener('mouseenter', () => hoverCanvasBlock(node.id));
+  row.addEventListener('mouseleave', () => hoverCanvasBlock(null));
   const ops = document.createElement('div');
   ops.className = 'outline-item__ops';
   [
@@ -1709,15 +1713,15 @@ function outlineItem(node, parentId = null, slotName = 'content') {
     slots.forEach((slot) => {
       const lab = document.createElement('div');
       lab.className = 'slot-label';
-      lab.textContent = slot;
+      lab.textContent = slotLabel(slot);
       const add = document.createElement('button');
       add.type = 'button';
       add.className = 'btn btn--ghost btn--sm';
-      add.textContent = '+';
+      add.textContent = '+ Add block';
       add.style.marginLeft = '0.35rem';
       add.addEventListener('click', () => {
-        const first = state.blockTypes.find((t) => t.slug === 'richtext') || state.blockTypes[0];
-        if (first) addBlock(first.id, node, slot);
+        const siblings = (node.children || []).filter((c) => (c.slot || 'content') === slot).length;
+        openBlockPicker({ parentId: node.id, slot, index: siblings });
       });
       lab.appendChild(add);
       kids.appendChild(lab);
@@ -1730,27 +1734,124 @@ function outlineItem(node, parentId = null, slotName = 'content') {
   return wrap;
 }
 
-/** Floating "+ Add section" on the canvas: pick a section, insert it at that gap. */
-function openAddSection({ parentId, slot, index }) {
+/** Primitives that Simple mode offers too; Pro gets every other layout/advanced block. */
+const SIMPLE_PRIMITIVES = ['columns', 'buttons', 'separator', 'spacer'];
+
+/** Which block types a slot takes by default (a type's schema.slot_types[slot] wins). Empty means anything. */
+const SLOT_TYPES = {
+  'buttons.buttons': ['button'],
+  'gallery.images': ['image'],
+  'accordion.items': ['accordion-item'],
+  'tabs.tabs': ['tab'],
+};
+
+function slotLabel(slot) {
+  const text = String(slot || 'content').replace(/[-_]+/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function isSimpleMode() {
+  return document.body.dataset.mode === 'simple';
+}
+
+function isPrimitive(type) {
+  return !SECTION_CATEGORIES.includes(type.category);
+}
+
+function hoverCanvasBlock(id) {
+  document.getElementById('preview-frame')?.contentWindow?.postMessage({ type: 'sneeze:hover', id: id == null ? '' : String(id) }, '*');
+}
+
+/** Types that only make sense inside their own parent (offered only where a slot names them). */
+const CHILD_ONLY = ['accordion-item', 'tab'];
+
+/** Types that may go into a slot of a block. */
+function typesForSlot(parentNode, slot) {
+  const named = parentNode?.block_type?.schema?.slot_types?.[slot] || SLOT_TYPES[`${parentNode?.block_type?.slug}.${slot}`] || [];
+  return state.blockTypes.filter((t) => {
+    if (t.slug === GLOBAL_SLUG) return false;
+    if (named.length) return named.includes(t.slug);
+    if (CHILD_ONLY.includes(t.slug)) return false;
+    if (!isSimpleMode()) return true;
+    return t.category !== 'sections' && (!isPrimitive(t) ? true : SIMPLE_PRIMITIVES.includes(t.slug));
+  });
+}
+
+/** Types offered at the top level of the page. */
+function typesForPage() {
+  return state.blockTypes.filter((t) => t.slug !== GLOBAL_SLUG && !CHILD_ONLY.includes(t.slug)
+    && (!isPrimitive(t) || !isSimpleMode() || SIMPLE_PRIMITIVES.includes(t.slug)));
+}
+
+/**
+ * Block picker: "+ Add section" on the canvas and "+ Add block" in a slot (canvas or outline).
+ * A slot that only takes one type adds it straight away.
+ */
+function openBlockPicker({ parentId, slot = 'content', index = 0 }) {
+  const top = !parentId || parentId === '0' || parentId === 0;
+  const parentNode = top ? null : findBlock(parentId);
+  const types = top ? typesForPage() : typesForSlot(parentNode, slot);
+  if (!types.length) return;
+  if (!top && types.length === 1) {
+    addBlockAt(types[0].id, parentId, slot, index);
+    return;
+  }
+  const dialog = document.getElementById('modal-add-section');
+  const title = document.getElementById('add-section-title');
+  const search = document.getElementById('add-section-search');
   const grid = document.getElementById('add-section-grid');
-  grid.innerHTML = '';
-  state.blockTypes
-    .filter((t) => SECTION_CATEGORIES.includes(t.category))
-    .forEach((type) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'add-section__card';
-      btn.innerHTML = '<span class="palette__icon"></span><span></span>';
-      btn.firstChild.textContent = type.icon || '■';
-      btn.lastChild.textContent = type.name;
-      btn.prepend(sectionThumb(type));
-      btn.addEventListener('click', () => {
-        document.getElementById('modal-add-section').close();
-        addBlockAt(type.id, parentId, slot || 'content', index);
+  title.textContent = top ? 'Add a section' : `Add a block to ${parentNode?.block_type?.name || 'this block'} (${slotLabel(slot)})`;
+  search.value = '';
+  const pick = (type) => {
+    dialog.close();
+    addBlockAt(type.id, parentId || '0', slot || 'content', index);
+  };
+  const render = () => {
+    const q = search.value.trim().toLowerCase();
+    grid.innerHTML = '';
+    const groups = [
+      ['Sections and content', types.filter((t) => !isPrimitive(t)), top],
+      ['Layout and advanced', types.filter(isPrimitive), false],
+    ];
+    groups.forEach(([label, list, thumbs]) => {
+      const shown = list.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.slug || '').includes(q));
+      if (!shown.length) return;
+      if (groups[0][1].length && groups[1][1].length) {
+        const h = document.createElement('h3');
+        h.className = 'add-section__heading';
+        h.textContent = label;
+        grid.appendChild(h);
+      }
+      const row = document.createElement('div');
+      row.className = 'add-section__grid';
+      shown.forEach((type) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'add-section__card' + (thumbs ? '' : ' add-section__card--compact');
+        btn.innerHTML = '<span class="palette__icon"></span><span></span>';
+        btn.firstChild.textContent = type.icon || '■';
+        btn.lastChild.textContent = type.name;
+        if (thumbs) btn.prepend(sectionThumb(type));
+        btn.addEventListener('click', () => pick(type));
+        row.appendChild(btn);
       });
-      grid.appendChild(btn);
+      grid.appendChild(row);
     });
-  document.getElementById('modal-add-section').showModal();
+    if (!grid.children.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'No blocks match.';
+      grid.appendChild(p);
+    }
+  };
+  search.oninput = render;
+  render();
+  dialog.showModal();
+  search.focus();
+}
+
+function openAddSection(spec) {
+  openBlockPicker(spec);
 }
 
 /** Pro canvas handle: set top/bottom padding or margin for the breakpoint the preview is showing. */

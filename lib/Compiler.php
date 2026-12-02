@@ -735,7 +735,9 @@ class Compiler
             }
         }
         $toolsAttr = htmlspecialchars((string) json_encode($tools, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
+        $nameAttr = htmlspecialchars((string) ($type['name'] ?? $type['slug'] ?? ''), ENT_QUOTES, 'UTF-8');
         return '<div class="sneeze-block" draggable="true" data-sneeze-block="' . $id
+            . '" data-sneeze-name="' . $nameAttr
             . '" data-sneeze-tools="' . $toolsAttr
             . '" data-sneeze-type="' . $slug
             . '" data-sneeze-parent="' . $parentAttr
@@ -772,6 +774,7 @@ class Compiler
         $label = $section === null ? 'Global section not found' : 'Global section: ' . $section['name'];
         $tools = $e((string) json_encode(['variants' => [], 'image' => false, 'global' => $section['id'] ?? 0], JSON_UNESCAPED_UNICODE));
         return '<div class="sneeze-block sneeze-global" draggable="true" data-sneeze-block="' . $e((string) $blockId)
+            . '" data-sneeze-name="Global section'
             . '" data-sneeze-tools="' . $tools
             . '" data-sneeze-type="' . $e((string) $type['slug'])
             . '" data-sneeze-parent="' . $e((string) $parentId)
@@ -1313,9 +1316,16 @@ class Compiler
     {
         $chrome = <<<'HTML'
 <style>
-.sneeze-block { position: relative; outline: 1px solid transparent; cursor: grab; }
-.sneeze-block:hover { outline: 1px dashed #d04c4c; outline-offset: 2px; }
+.sneeze-block { position: relative; outline: 1px solid transparent; cursor: grab; min-height: 1.75rem; }
+.sneeze-block.is-hover { outline: 1px dashed #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-selected { outline: 2px solid #d04c4c; outline-offset: 2px; }
+.sneeze-block.is-hover::after, .sneeze-block.is-selected::after {
+  content: attr(data-sneeze-name); position: absolute; left: 0; top: 0; z-index: 45; transform: translateY(-100%);
+  padding: 1px 7px; border-radius: 4px 4px 0 0; background: #d04c4c; color: #fff; pointer-events: none;
+  font: 600 11px/1.5 system-ui, sans-serif; white-space: nowrap;
+}
+.sneeze-block.is-hover:not(.is-selected)::after { opacity: .8; }
+.sneeze-block.sneeze-global.is-hover::after, .sneeze-block.sneeze-global.is-selected::after { content: none; }
 .sneeze-block.is-dragging { opacity: .45; }
 .sneeze-global { min-height: 2rem; }
 .sneeze-global__tag { position: absolute; z-index: 5; top: 0; left: 0; padding: 2px 8px; font: 600 11px/1.4 system-ui, sans-serif; color: #fff; background: #5b3fd0; border-radius: 0 0 6px 0; opacity: .9; pointer-events: none; }
@@ -1365,7 +1375,7 @@ class Compiler
 .sneeze-block .sz-anim-fade, .sneeze-block .sz-anim-slide { opacity: 1 !important; transform: none !important; }
 .sneeze-bar {
   position: absolute; top: 6px; right: 6px; z-index: 50;
-  width: max-content; max-width: calc(100vw - 24px);
+  width: max-content; max-width: min(calc(100vw - 24px), calc(100% - 8rem));
   display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
   padding: 4px; border-radius: 10px; background: #2a2438; color: #fff;
   font: 600 12px system-ui, sans-serif; cursor: default; box-shadow: 0 4px 16px rgba(0,0,0,.25);
@@ -1379,8 +1389,8 @@ class Compiler
 .sneeze-bar button { white-space: nowrap; }
 .sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
 .sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
-.sneeze-dropzone--slim[data-sneeze-parent="0"] { position: relative; }
-.sneeze-dropzone--slim[data-sneeze-parent="0"]::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+.sneeze-dropzone--slim { position: relative; }
+.sneeze-dropzone--slim::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
 .sneeze-add {
   display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60;
   white-space: nowrap; border: 0; border-radius: 999px; padding: 5px 14px; cursor: pointer;
@@ -1388,6 +1398,7 @@ class Compiler
 }
 .sneeze-dropzone--slim:hover .sneeze-add, .sneeze-add:focus { display: block; }
 .sneeze-dropzone:not(.sneeze-dropzone--slim) .sneeze-add { display: inline-block; position: static; transform: none; margin-left: .5rem; }
+.sneeze-dropzone[data-sneeze-parent]:not([data-sneeze-parent="0"]):not(.sneeze-dropzone--slim) { cursor: pointer; }
 .sneeze-pad {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 55;
   width: 48px; height: 8px; border-radius: 4px; background: #d04c4c; opacity: .85; cursor: ns-resize;
@@ -1426,6 +1437,26 @@ class Compiler
   var bar = null;
   var barBlock = null;
   function post(msg) { parent.postMessage(msg, "*"); }
+  function pick(id) {
+    select(id);
+    post({ type: "sneeze:select", id: id });
+  }
+  var hovered = null;
+  function setHover(el) {
+    if (hovered === el) return;
+    if (hovered) hovered.classList.remove("is-hover");
+    hovered = el;
+    if (el) el.classList.add("is-hover");
+  }
+  document.addEventListener("mouseover", function (e) {
+    if (e.target.closest && e.target.closest(".sneeze-bar, .sneeze-pad")) return;
+    setHover(e.target.closest ? e.target.closest("[data-sneeze-block]") : null);
+  }, true);
+  document.addEventListener("mouseleave", function () { setHover(null); });
+  window.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "sneeze:hover") return;
+    setHover(e.data.id ? document.querySelector('[data-sneeze-block="' + String(e.data.id) + '"]') : null);
+  });
   function removeBar() {
     document.querySelectorAll(".sneeze-pad, .sneeze-pad-tip").forEach(function (el) {
       el.parentNode.removeChild(el);
@@ -1458,6 +1489,19 @@ class Compiler
       });
       bar.appendChild(sel);
     });
+    var outer = block.parentElement && block.parentElement.closest("[data-sneeze-block]");
+    if (outer) {
+      var up = document.createElement("button");
+      up.type = "button";
+      up.textContent = "\u21B0 " + (outer.getAttribute("data-sneeze-name") || "Parent");
+      up.title = "Select the containing block (Esc)";
+      up.setAttribute("aria-label", "Select parent block");
+      up.addEventListener("click", function (e) {
+        e.stopPropagation();
+        pick(outer.getAttribute("data-sneeze-block"));
+      });
+      bar.appendChild(up);
+    }
     [
       tools.global ? ["Edit", "edit-global", "Edit global section"] : null,
       tools.image ? ["Image", "image", "Change image"] : null,
@@ -1486,20 +1530,29 @@ class Compiler
       block.setAttribute("draggable", "true");
     }, { once: true });
     block.appendChild(bar);
+    var room = block.getBoundingClientRect().top;
+    if (room > bar.offsetHeight + 28) {
+      bar.style.top = "auto";
+      bar.style.bottom = "calc(100% + 6px)";
+    }
     if (proMode) addPadHandles(block, id);
     barBlock = block;
   }
-  document.querySelectorAll('.sneeze-dropzone[data-sneeze-parent="0"]').forEach(function (zone) {
+  document.querySelectorAll(".sneeze-dropzone").forEach(function (zone) {
+    var top = zone.getAttribute("data-sneeze-parent") === "0";
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "sneeze-add";
-    btn.textContent = "+ Add section";
+    btn.textContent = top ? "+ Add section" : "+ Add block";
+    if (!top && !zone.classList.contains("sneeze-dropzone--slim")) {
+      zone.textContent = "Empty: " + String(zone.getAttribute("data-sneeze-slot") || "content").replace(/[-_]+/g, " ");
+    }
     btn.addEventListener("click", function (e) {
       e.preventDefault();
       e.stopPropagation();
       post({
         type: "sneeze:add-menu",
-        parentId: "0",
+        parentId: zone.getAttribute("data-sneeze-parent") || "0",
         slot: zone.getAttribute("data-sneeze-slot") || "content",
         index: Number(zone.getAttribute("data-sneeze-index") || "0")
       });
@@ -1575,6 +1628,11 @@ class Compiler
   document.addEventListener("keydown", function (e) {
     var editing = !!(e.target.closest && e.target.closest('[contenteditable="true"]'));
     var k = String(e.key || "").toLowerCase();
+    if (k === "escape" && !editing && barBlock) {
+      var outer = barBlock.parentElement && barBlock.parentElement.closest("[data-sneeze-block]");
+      if (outer) { e.preventDefault(); pick(outer.getAttribute("data-sneeze-block")); }
+      return;
+    }
     var mod = e.ctrlKey || e.metaKey;
     var relevant = (mod && (k === "s" || (!editing && (k === "z" || k === "y" || k === "d")))) ||
       (!editing && (k === "delete" || (e.altKey && (k === "arrowup" || k === "arrowdown" || k === "m"))));

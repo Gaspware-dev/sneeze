@@ -1750,6 +1750,36 @@ body[data-mode="simple"] .pro-only {
   font-size: 1.5rem;
 }
 
+.add-section__card--compact {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+}
+
+.add-section__card--compact .palette__icon {
+  font-size: 1.1rem;
+}
+
+.add-section__search {
+  width: 100%;
+  margin: 0 0 0.8rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.add-section__heading {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
 .pills {
   display: flex;
   flex-wrap: wrap;
