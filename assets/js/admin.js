@@ -20,6 +20,7 @@ import { bindAppearance, cycleChoice } from './appearance.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindTrash, bindFindReplace } from './trash.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
 import { bindProfile } from './profile.js';
@@ -241,7 +242,7 @@ function syncPageActions() {
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
-  deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
+  deleteBtn.title = home ? homeTitle : 'Move this page to the trash';
 }
 
 /**
@@ -2484,7 +2485,7 @@ async function updateGlobalPages() {
 async function deleteGlobal() {
   const section = currentGlobal();
   if (!section) return;
-  if (!window.confirm(`Delete the global section ${section.name}? This cannot be undone.`)) return;
+  if (!window.confirm(`Delete the global section ${section.name}? It stays in the trash for 30 days.`)) return;
   try {
     await api(`api/globals/${section.id}`, { method: 'DELETE' });
     state.dirty = false;
@@ -4375,6 +4376,8 @@ function bindSettings() {
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindTrash(toast, { onRestored: () => { loadPages(); } });
+  bindFindReplace(toast, { onReplaced: () => { loadPages(); } });
   bindActivity();
   bindTheme(toast);
   bindSchedule(toast);

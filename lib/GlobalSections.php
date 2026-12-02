@@ -150,6 +150,7 @@ class GlobalSections
     {
         self::get($id);
         self::assertUnused($id);
+        Trash::capturePage($id);
         Database::pdo()->prepare("DELETE FROM pages WHERE id = ? AND kind = 'global'")->execute([$id]);
     }
 

@@ -446,6 +446,8 @@ $user = Auth::user();
         <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
       </div>
       <div class="ws-head__actions">
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-find>Find &amp; replace</button>
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
         <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
       </div>
     </div>
@@ -691,6 +693,7 @@ $user = Auth::user();
       <div class="panel-head">
         <h3>Media library</h3>
         <div class="media-manager__actions">
+          <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
           <button type="button" class="btn btn--ghost btn--sm" id="media-new-folder">New folder</button>
           <label class="btn btn--primary btn--sm">
             Upload files
@@ -1419,6 +1422,57 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Change password</button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-trash">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Trash</h2>
+      <p class="muted">Deleted pages and media files stay here for <span id="trash-days">30</span> days. Pages come back as drafts; publish them again. Revisions, comments and published files are not kept.</p>
+      <p class="muted" id="trash-empty-note">Nothing in the trash.</p>
+      <div id="trash-list"></div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="trash-empty">Empty trash</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-find">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Find &amp; replace</h2>
+      <form id="find-form">
+        <div class="contact-form__field">
+          <label for="find-needle">Find</label>
+          <input type="text" id="find-needle" maxlength="200" required autocomplete="off">
+        </div>
+        <div class="contact-form__field">
+          <label for="find-scope">Look in</label>
+          <select id="find-scope">
+            <option value="all">Blocks, titles and search fields</option>
+            <option value="blocks">Block text only</option>
+            <option value="fields">Page titles and search fields only</option>
+          </select>
+        </div>
+        <label><input type="checkbox" id="find-case"> Match case</label>
+        <label><input type="checkbox" id="find-whole"> Whole words only</label>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Find</button>
+        </div>
+      </form>
+      <p class="contact-form__status" id="find-status" role="status"></p>
+      <div id="find-results" class="find-results"></div>
+      <div id="find-replace-box" class="hidden">
+        <div class="contact-form__field">
+          <label for="find-with">Replace with</label>
+          <input type="text" id="find-with" maxlength="2000" autocomplete="off">
+        </div>
+        <p class="muted">Edits drafts only. Each page gets a checkpoint first, so Restore a draft undoes it. Nothing goes live until you publish.</p>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="find-replace-go" disabled>Replace</button>
+        </div>
+      </div>
     </div>
   </dialog>
 

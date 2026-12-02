@@ -6209,6 +6209,85 @@ expectContains('studio locks base-uri and form-action', $indexSource, "base-uri 
 expectContains('reset page is routed', $indexSource, "'/reset'");
 unset($_SERVER['HTTP_HOST']);
 
+// Trash and find & replace
+$trTypes = array_column(BlockTypeRepository::all(), 'id', 'slug');
+$trHome = PageRepository::get((int) PageRepository::active()[0]['id'], false);
+$trPage = PageRepository::create(['title' => 'Trash me', 'slug' => 'trash-me', 'template_id' => $trHome['template_id'], 'seo_description' => 'Keep the Colour']);
+PageRepository::update((int) $trPage['id'], ['blocks' => [
+    ['block_type_id' => $trTypes['heading'], 'data' => ['text' => 'Colour matters']],
+    ['block_type_id' => $trTypes['columns'], 'data' => [], 'children' => [
+        ['block_type_id' => $trTypes['richtext'], 'slot' => 'left', 'data' => ['body' => '<p>The colour of colourful things</p>']],
+    ]],
+]]);
+$trBefore = PageRepository::get((int) $trPage['id']);
+
+// Find and replace
+$found = FindReplace::search('colour', []);
+expect('find is case-insensitive by default and counts every match', $found['total'], 4);
+expect('find reports the page count', $found['pages'], 1);
+expect('find shows where each hit is', array_column($found['hits'], 'where')[0] ?? '', 'Search description');
+expect('find: case-sensitive', FindReplace::search('Colour', ['case' => true])['total'], 2);
+expect('find: whole words only', FindReplace::search('colour', ['whole' => true])['total'], 3);
+expect('find: scope blocks skips page fields', FindReplace::search('colour', ['scope' => 'blocks'])['total'], 3);
+expect('find: scope fields only', FindReplace::search('colour', ['scope' => 'fields'])['total'], 1);
+expect('find writes nothing', PageRepository::get((int) $trPage['id'])['blocks'] == $trBefore['blocks'], true);
+$oneKey = array_values(array_filter($found['hits'], static fn (array $h): bool => str_starts_with($h['key'], 'page:')))[0]['key'];
+$partial = FindReplace::replace('colour', 'color', [], [$oneKey], null);
+expect('replace only the chosen hit', [$partial['replaced'], FindReplace::search('colour', [])['total']], [1, 3]);
+$all = FindReplace::replace('colour', 'color', ['whole' => false], [], null);
+expect('replace everywhere when none is chosen', $all['replaced'], 3);
+$after = PageRepository::get((int) $trPage['id']);
+expect('replace edits block text', $after['blocks'][0]['data']['text'], 'color matters');
+expect('replace edits nested block text', $after['blocks'][1]['children'][0]['data']['body'] ?? ($after['blocks'][1]['children'][0]['data']['body'] ?? ''), '<p>The color of colorful things</p>');
+expect('replace edits page fields', $after['seo_description'], 'Keep the color');
+expect('replace saves a checkpoint first', (int) Database::pdo()->query("SELECT COUNT(*) FROM draft_checkpoints WHERE page_id = {$trPage['id']} AND label = 'Before find and replace'")->fetchColumn() >= 1, true);
+expectRejected('find needs something to find', $installDir, "FindReplace::search('');", 'Type what to find');
+expect('replace $ in the new text is literal', FindReplace::replace('the color', '$1 \\0', ['case' => true, 'scope' => 'fields'], [], null)['replaced'], 1);
+expect('replacement text is stored as typed', PageRepository::get((int) $trPage['id'])['seo_description'], 'Keep $1 \\0');
+
+// Trash: pages
+Trash::empty();
+$trBefore = PageRepository::get((int) $trPage['id']);
+PageRepository::delete((int) $trPage['id']);
+$trItems = Trash::items();
+expect('deleting a page puts it in the trash', [count($trItems), $trItems[0]['type'], $trItems[0]['title']], [1, 'page', 'Trash me']);
+expect('a trashed page is gone from the lists', array_column(PageRepository::all(), 'slug') === array_values(array_diff(array_column(PageRepository::all(), 'slug'), ['trash-me'])), true);
+$taker = PageRepository::create(['title' => 'Took the address', 'slug' => 'trash-me', 'template_id' => $trHome['template_id']]);
+expect('a trashed page frees its address', $taker['slug'], 'trash-me');
+$back = Trash::restore($trItems[0]['id']);
+expect('restore gives the page back as a draft', [$back['page']['title'], $back['page']['status']], ['Trash me', 'draft']);
+expect('restore avoids a taken address', $back['page']['slug'], 'trash-me-2');
+$trAfter = PageRepository::get((int) $back['page']['id']);
+expect('restore brings the blocks back, nested', [count($trAfter['blocks']), count($trAfter['blocks'][1]['children'] ?? [])], [count($trBefore['blocks']), count($trBefore['blocks'][1]['children'] ?? [])]);
+expect('restore keeps block text', $trAfter['blocks'][0]['data']['text'], $trBefore['blocks'][0]['data']['text']);
+expect('restore empties that trash item', Trash::items(), []);
+PageRepository::delete((int) $taker['id']);
+PageRepository::delete((int) $back['page']['id']);
+expect('two deletes, two trash items', count(Trash::items()), 2);
+Database::pdo()->exec("UPDATE trash_items SET deleted_at = '2000-01-01 00:00:00' WHERE id = (SELECT MIN(id) FROM trash_items)");
+expect('items older than the limit are removed', count(Trash::items()), 1);
+expect('the trash can be emptied', [Trash::empty(), Trash::items()], [1, []]);
+expectRejected('restoring something that is not there fails', $installDir, 'Trash::restore(99999);', 'Not found in the trash');
+
+// Trash: media
+file_put_contents($installDir . '/trash-dot.png', $hookPng);
+$trMedia = (new MediaStore())->ingest($installDir . '/trash-dot.png', 'trash-dot.png', 0);
+(new MediaStore())->update((int) $trMedia['id'], ['title' => 'Dot', 'tags' => ['tiny', 'test']]);
+$trDraft = MediaStore::draftAbs((string) $trMedia['path']);
+expect('media file exists before delete', is_file($trDraft), true);
+(new MediaStore())->delete((int) $trMedia['id']);
+expect('deleting media removes the file and row', [is_file($trDraft), (int) Database::pdo()->query("SELECT COUNT(*) FROM media WHERE id = {$trMedia['id']}")->fetchColumn()], [false, 0]);
+$trMediaItem = Trash::items()[0];
+expect('deleted media is in the trash with its title', [$trMediaItem['type'], $trMediaItem['title']], ['media', 'Dot']);
+$restoredMedia = Trash::restore($trMediaItem['id']);
+expect('restored media has the same id', (int) $restoredMedia['media']['id'], (int) $trMedia['id']);
+expect('restored media has its file back', is_file($trDraft), true);
+expect('restored media has its tags back', Database::pdo()->query("SELECT GROUP_CONCAT(tag) FROM (SELECT tag FROM media_tags WHERE media_id = {$trMedia['id']} ORDER BY tag)")->fetchColumn(), 'test,tiny');
+(new MediaStore())->delete((int) $trMedia['id']);
+expect('media trash keeps the file in data/trash', count(glob(Config::dataDir() . '/trash/*/file') ?: []) >= 1, true);
+Trash::empty();
+expect('emptying the trash removes kept files', count(glob(Config::dataDir() . '/trash/*/file') ?: []), 0);
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
 

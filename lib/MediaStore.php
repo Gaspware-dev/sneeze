@@ -756,6 +756,8 @@ class MediaStore
         $id = (int) $row['id'];
         $key = self::storageKey((string) $row['path']);
         $draft = self::draftAbs($key);
+        // The draft file and thumbnail go to the trash (they come back on restore); the rest is rebuilt on publish.
+        Trash::captureMedia($row, $draft, self::thumbPath($id));
         if (is_file($draft)) {
             @unlink($draft);
         }
