@@ -382,6 +382,13 @@ class Compiler
         );
 
         $inherits = static fn (string $mode): bool => PageRepository::normalizeMode($mode) === 'inherit';
+        foreach ($context['nav'] ?? [] as $navItem) {
+            if (!empty($navItem['section'])) {
+                $this->chromeCss[] = "/* section menu */\n" . ChromeLayouts::sectionCss();
+                $this->chromeJs[] = "/* section menu */\n" . ChromeLayouts::sectionJs();
+                break;
+            }
+        }
         if ($hasHeader) {
             $rendered = $header !== '' ? $this->interpolator->render($header, $context) : '';
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);

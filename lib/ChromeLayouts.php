@@ -295,6 +295,64 @@ document.querySelectorAll("[data-sz-header]").forEach(function (header) {
 JS;
     }
 
+    /** Smooth scrolling and header offset for menus with section links. */
+    public static function sectionCss(): string
+    {
+        return <<<'CSS'
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+[id] { scroll-margin-top: var(--sz-scroll-offset, 5rem); }
+CSS;
+    }
+
+    /**
+     * Highlights the menu link of the section in view (is-active, aria-current),
+     * keeps the hash in the address bar and closes the mobile menu after a tap.
+     */
+    public static function sectionJs(): string
+    {
+        return <<<'JS'
+(function () {
+  var links = [].slice.call(document.querySelectorAll('.sz-nav a[href*="#"], nav a[href*="#"]')).map(function (a) {
+    var u = new URL(a.getAttribute("href"), location.href);
+    var el = u.pathname === location.pathname && u.hash.length > 1 ? document.getElementById(decodeURIComponent(u.hash.slice(1))) : null;
+    return el ? { a: a, el: el, hash: u.hash } : null;
+  }).filter(Boolean);
+  if (!links.length) return;
+  var hdr = document.querySelector("[data-sz-header]");
+  if (hdr && hdr.offsetHeight) document.documentElement.style.setProperty("--sz-scroll-offset", hdr.offsetHeight + 16 + "px");
+  function mark(hash) {
+    links.forEach(function (l) {
+      var on = l.hash === hash;
+      l.a.classList.toggle("is-active", on);
+      if (on) l.a.setAttribute("aria-current", "location"); else l.a.removeAttribute("aria-current");
+    });
+  }
+  function update() {
+    var line = (hdr ? hdr.offsetHeight : 0) + window.innerHeight * 0.25, best = null;
+    links.forEach(function (l) { if (l.el.getBoundingClientRect().top <= line) best = l; });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) best = links[links.length - 1];
+    mark(best ? best.hash : "");
+  }
+  var tick = false;
+  window.addEventListener("scroll", function () {
+    if (tick) return; tick = true;
+    requestAnimationFrame(function () { tick = false; update(); });
+  }, { passive: true });
+  links.forEach(function (l) {
+    l.a.addEventListener("click", function () {
+      if (history.replaceState) history.replaceState(null, "", l.hash);
+      if (hdr && hdr.classList.contains("is-open")) {
+        hdr.classList.remove("is-open");
+        var t = hdr.querySelector(".sz-hd__toggle");
+        if (t) t.setAttribute("aria-expanded", "false");
+      }
+    });
+  });
+  update();
+})();
+JS;
+    }
+
     private static function logo(array $h): string
     {
         $text = $h['logo_text'] !== '' ? self::e($h['logo_text']) : '{{site.title}}';

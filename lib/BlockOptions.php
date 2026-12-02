@@ -139,10 +139,14 @@ final class BlockOptions
         if (preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/', $anchor)) {
             $out['anchor'] = $anchor;
         }
-        foreach (['hide_mobile', 'hide_desktop'] as $flag) {
+        foreach (['hide_mobile', 'hide_desktop', 'menu'] as $flag) {
             if (!empty($raw[$flag])) {
                 $out[$flag] = true;
             }
+        }
+        $menuLabel = trim(preg_replace('/\s+/', ' ', strip_tags((string) ($raw['menu_label'] ?? ''))) ?? '');
+        if ($menuLabel !== '') {
+            $out['menu_label'] = function_exists('mb_substr') ? mb_substr($menuLabel, 0, 100) : substr($menuLabel, 0, 100);
         }
         if (in_array($raw['anim'] ?? '', self::ANIMATIONS, true)) {
             $out['anim'] = $raw['anim'];
@@ -166,6 +170,43 @@ final class BlockOptions
         return $out;
     }
 
+    /** Anchor for a menu section without one: the label as a slug, or section-<id>. */
+    public static function autoAnchor(int|string $blockId, array $settings): string
+    {
+        $slug = strtolower(trim((string) preg_replace('/[^a-z0-9]+/i', '-', (string) iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', (string) ($settings['menu_label'] ?? ''))), '-'));
+        return preg_match('/^[a-z]/', $slug) ? substr($slug, 0, 60) : 'section-' . abs((int) $blockId);
+    }
+
+    /**
+     * Top-level blocks flagged "Show in menu", in order, as [anchor, label].
+     *
+     * @param array<int, array<string, mixed>> $tree
+     * @return list<array{anchor: string, label: string}>
+     */
+    public static function menuSections(array $tree): array
+    {
+        $out = [];
+        $seen = [];
+        foreach ($tree as $block) {
+            $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+            $settings = self::cleanSettings($data['_settings'] ?? null);
+            if (empty($settings['menu'])) {
+                continue;
+            }
+            $anchor = $settings['anchor'] ?? self::autoAnchor($block['id'] ?? 0, $settings);
+            $label = $settings['menu_label'] ?? '';
+            if ($label === '') {
+                $label = (string) ($block['block_type']['name'] ?? $anchor);
+            }
+            if (isset($seen[$anchor])) {
+                continue;
+            }
+            $seen[$anchor] = true;
+            $out[] = ['anchor' => $anchor, 'label' => $label];
+        }
+        return $out;
+    }
+
     /**
      * Opening tag and scoped CSS for a block, or null when it has no options.
      *
@@ -177,6 +218,10 @@ final class BlockOptions
         $design = self::cleanDesign($data['_design'] ?? null);
         $settings = self::cleanSettings($data['_settings'] ?? null);
         unset($settings['locked']); // Studio-only flag, nothing to render
+        if (!empty($settings['menu']) && !isset($settings['anchor'])) {
+            $settings['anchor'] = self::autoAnchor($blockId, $settings);
+        }
+        unset($settings['menu'], $settings['menu_label']);
         if ($design === [] && $settings === []) {
             return null;
         }
