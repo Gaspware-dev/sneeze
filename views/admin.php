@@ -188,10 +188,8 @@ $user = Auth::user();
         <div class="palette palette--sections" id="block-palette"></div>
         <div class="outline-head"><strong>Global sections</strong></div>
         <div class="global-list" id="global-list"></div>
-        <div class="pro-only">
-          <div class="outline-head"><strong>Primitives</strong></div>
-          <div class="palette" id="primitive-palette"></div>
-        </div>
+        <div class="outline-head"><strong>Layout &amp; primitives</strong></div>
+        <div class="palette" id="primitive-palette"></div>
       </div>
       <div class="drawer__body" id="drawer-outline">
         <div class="outline-head">
@@ -286,7 +284,7 @@ $user = Auth::user();
       <div class="preview-stage" id="preview-stage">
         <iframe id="preview-frame" title="Live preview" sandbox="allow-scripts allow-same-origin"></iframe>
       </div>
-      <nav class="canvas-crumbs pro-only" id="canvas-crumbs" aria-label="Selected block path"></nav>
+      <nav class="canvas-crumbs" id="canvas-crumbs" aria-label="Selected block path"></nav>
     </section>
 
     <div class="studio-scrim" id="studio-scrim"></div>
@@ -1430,8 +1428,9 @@ $user = Auth::user();
   <dialog class="contact-modal" id="modal-add-section">
     <div class="contact-modal__inner">
       <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
-      <h2 class="contact-modal__title">Add a section</h2>
-      <div class="add-section__grid" id="add-section-grid"></div>
+      <h2 class="contact-modal__title" id="add-section-title">Add a section</h2>
+      <input type="search" class="add-section__search" id="add-section-search" placeholder="Search blocks" aria-label="Search blocks">
+      <div id="add-section-grid"></div>
     </div>
   </dialog>
 

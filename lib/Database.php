@@ -306,6 +306,7 @@ SQL);
         }
         self::ensureSearchBlock($pdo);
         self::ensureHeroVariants($pdo);
+        self::ensureStockBlockUpgrades($pdo);
         self::ensureGlobalSections($pdo);
         Seed::ensureFormBlockType($pdo);
         self::ensureCoreBlocks($pdo);
@@ -690,6 +691,39 @@ CSS;
                 $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ? WHERE id = ?')
                     ->execute([Json::encode($type['schema']), $type['html'], $type['css'], $row['id']]);
             }
+        }
+    }
+
+    /**
+     * Bring untouched stock blocks up to their current definition (new variants, fixed markup).
+     * A block counts as untouched when md5(trim(html) . "\n" . trim(css)) matches a version shipped
+     * earlier; anything someone edited is left alone. Runs on every connect; no user_version step.
+     */
+    private static function ensureStockBlockUpgrades(PDO $pdo): void
+    {
+        $shipped = [
+            'columns' => '208815c9a2d1a24a5ff495938e1827ce',
+            'spacer' => 'a2b442d39a9be8046307c235404c6408',
+            'button' => 'a73b66b0438a42b34ed4ddc5d92203ae',
+            'buttons' => 'fb3a1dfc083eea197bacdeb2b9b4cb3a',
+            'group' => 'd80b2367ca26ef70b0954887763f811a',
+            'separator' => 'f80ea1c79136b13e3647e0dd817d6c57',
+            'cover' => '23e4ec8258afddc9eedd4a933905ef96',
+            'media-text' => 'd08e5cc65777054a4e30674ced4f88aa',
+        ];
+        $current = null;
+        $rows = $pdo->query("SELECT id, slug, html, css FROM block_types WHERE is_system = 1 AND slug IN ('" . implode("','", array_keys($shipped)) . "')")->fetchAll();
+        foreach ($rows as $row) {
+            if (md5(trim((string) $row['html']) . "\n" . trim((string) $row['css'])) !== $shipped[$row['slug']]) {
+                continue;
+            }
+            $current ??= array_column(array_merge(Seed::blockTypes(), CoreBlocks::types()), null, 'slug');
+            $type = $current[$row['slug']] ?? null;
+            if ($type === null) {
+                continue;
+            }
+            $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ?, updated_at = ? WHERE id = ?')
+                ->execute([Json::encode($type['schema']), $type['html'], $type['css'], date('Y-m-d H:i:s'), $row['id']]);
         }
     }
 
