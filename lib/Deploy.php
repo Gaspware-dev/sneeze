@@ -17,6 +17,9 @@ final class Deploy
         'github' => GitHubDeployTarget::class,
     ];
 
+    /** Target types that can receive scheduled backups. */
+    public const BACKUP_TYPES = ['s3', 'sftp'];
+
     /** @var array<string, array{class: class-string<DeployTarget>, plugin: string}> */
     private static array $plugin = [];
 
@@ -73,10 +76,11 @@ final class Deploy
     }
 
     /** @return list<array<string, mixed>> targets as the studio sees them: no secret values */
-    public static function all(): array
+    public static function all(string $purpose = 'site'): array
     {
-        $rows = Database::pdo()->query('SELECT * FROM deploy_targets ORDER BY id')->fetchAll();
-        return array_map([self::class, 'present'], $rows);
+        $stmt = Database::pdo()->prepare('SELECT * FROM deploy_targets WHERE purpose = ? ORDER BY id');
+        $stmt->execute([$purpose]);
+        return array_map([self::class, 'present'], $stmt->fetchAll());
     }
 
     /** @return array<string, mixed> */
@@ -126,14 +130,18 @@ final class Deploy
             }
             $plain[$key] = self::coerce($field, $value);
         }
+        $purpose = $existing !== null ? (string) $existing['purpose'] : (($body['purpose'] ?? '') === 'backup' ? 'backup' : 'site');
+        if ($purpose === 'backup' && !in_array($type, self::BACKUP_TYPES, true)) {
+            throw new InvalidArgumentException('Backups can be sent to S3 or SFTP');
+        }
         $enabled = !array_key_exists('enabled', $body) || !empty($body['enabled']) ? 1 : 0;
         $auto = !empty($body['auto']) ? 1 : 0;
         $pdo = Database::pdo();
         $sealed = DeploySecrets::seal($secret);
         $json = Json::encode($plain);
         if ($id === null) {
-            $pdo->prepare('INSERT INTO deploy_targets (type, name, enabled, auto, config_json, secrets_enc) VALUES (?, ?, ?, ?, ?, ?)')
-                ->execute([$type, $name, $enabled, $auto, $json, $sealed]);
+            $pdo->prepare('INSERT INTO deploy_targets (type, name, enabled, auto, config_json, secrets_enc, purpose) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$type, $name, $enabled, $auto, $json, $sealed, $purpose]);
             $id = (int) $pdo->lastInsertId();
         } else {
             $pdo->prepare('UPDATE deploy_targets SET name = ?, enabled = ?, auto = ?, config_json = ?, secrets_enc = ? WHERE id = ?')
@@ -152,6 +160,11 @@ final class Deploy
         $pdo = Database::pdo();
         $pdo->prepare('DELETE FROM deploy_files WHERE target_id = ?')->execute([$id]);
         $pdo->prepare('DELETE FROM deploy_targets WHERE id = ?')->execute([$id]);
+        $schedule = BackupSchedule::settings();
+        if ($schedule['target_id'] === $id) {
+            Config::set('backup_schedule', ['frequency' => $schedule['frequency'], 'keep' => $schedule['keep'], 'target_id' => null]);
+            Config::save();
+        }
     }
 
     /**
@@ -265,6 +278,7 @@ final class Deploy
             'name' => (string) $row['name'],
             'enabled' => (bool) $row['enabled'],
             'auto' => (bool) $row['auto'],
+            'purpose' => (string) $row['purpose'],
             'config' => $config,
             'secrets_set' => $secretsSet,
             'files_deployed' => (int) $files->fetchColumn(),

@@ -286,6 +286,7 @@ SQL);
         self::ensurePublishedSlugs($pdo);
         self::ensurePageFolders($pdo);
         self::ensureDeployTables($pdo);
+        self::ensureDeployPurpose($pdo);
         ActivityLog::ensureColumns($pdo);
         self::ensureAuthTables($pdo);
         Redirects::ensureTable($pdo);
@@ -984,6 +985,15 @@ CREATE TABLE IF NOT EXISTS deploy_log (
     finished_at TEXT NOT NULL
 )
 SQL);
+    }
+
+    /** deploy_targets.purpose: 'site' pushes the published site, 'backup' receives scheduled backup zips. */
+    private static function ensureDeployPurpose(PDO $pdo): void
+    {
+        $cols = array_column($pdo->query('PRAGMA table_info(deploy_targets)')->fetchAll(), 'name');
+        if (!in_array('purpose', $cols, true)) {
+            $pdo->exec("ALTER TABLE deploy_targets ADD COLUMN purpose TEXT NOT NULL DEFAULT 'site'");
+        }
     }
 
     private static function tableExists(PDO $pdo, string $table): bool
