@@ -512,6 +512,13 @@ function bindShell() {
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => btn.closest('dialog')?.close());
   });
+  // Name every dialog after its heading so screen readers announce it when it opens.
+  document.querySelectorAll('dialog.contact-modal').forEach((dialog, i) => {
+    const title = dialog.querySelector('.contact-modal__title');
+    if (!title || dialog.hasAttribute('aria-labelledby') || dialog.hasAttribute('aria-label')) return;
+    if (!title.id) title.id = `${dialog.id || `modal-${i}`}-title`;
+    dialog.setAttribute('aria-labelledby', title.id);
+  });
 }
 
 const route = { workspace: 'studio', sub: null, replace: true };
@@ -563,6 +570,8 @@ function switchWorkspace(name, sub = null, { push = true } = {}) {
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
     const subOk = !group || b.dataset.workspace !== name || !b.dataset.sub || b.dataset.sub === group;
     b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
+    if (b.classList.contains('is-active')) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
   document.querySelectorAll('.workspace').forEach((el) => {
     el.classList.toggle('is-active', el.id === `workspace-${name}`);
