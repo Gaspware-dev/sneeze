@@ -114,7 +114,7 @@ class Seed
         ]);
     }
 
-    private static function insertPage(PDO $pdo, array $page, string $now): int
+    public static function insertPage(PDO $pdo, array $page, string $now): int
     {
         $pdo->prepare(
             'INSERT INTO pages (title, slug, template_id, seo_description, status, created_at, updated_at)
@@ -131,7 +131,7 @@ class Seed
         return (int) $pdo->lastInsertId();
     }
 
-    private static function insertBlock(
+    public static function insertBlock(
         PDO $pdo,
         int $pageId,
         int $typeId,
