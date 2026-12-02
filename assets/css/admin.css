@@ -347,4 +347,37 @@
 .find-snippet {
   font-size: 0.875rem;
   overflow-wrap: anywhere;
+
+/* System health */
+.health-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.35rem 0;
+}
+.health-row__icon {
+  flex: 0 0 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  text-align: center;
+  line-height: 1.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: rgba(60, 160, 90, 0.18);
+}
+.health-row--warn .health-row__icon {
+  background: rgba(214, 150, 30, 0.25);
+}
+.health-row--fail .health-row__icon {
+  background: rgba(208, 76, 76, 0.28);
+}
+.health-summary {
+  font-weight: 600;
+}
+.system-pre {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
 }

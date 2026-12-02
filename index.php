@@ -12,6 +12,7 @@ spl_autoload_register(function (string $class) use ($installDir): void {
 });
 
 Config::init($installDir);
+ErrorLog::install();
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $uri = Plugins::normalizeUri(

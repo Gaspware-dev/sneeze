@@ -21,6 +21,7 @@ import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindTrash, bindFindReplace } from './trash.js';
+import { loadSystem } from './system.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
 import { bindProfile } from './profile.js';
@@ -4478,6 +4479,7 @@ async function loadSettings() {
   document.getElementById('settings-form').classList.remove('is-dirty');
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
+  loadSystem(toast).catch((err) => showStatus(toast, err.message, true));
   loadBackups();
   loadActivity();
   loadSchedule();

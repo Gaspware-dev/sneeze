@@ -15,6 +15,13 @@ class Api
             Response::json($pathBrowser->browse($_GET['path'] ?? null));
         }
 
+        if ($uri === '/api/setup/checks' && $method === 'GET') {
+            if (Config::isSetupComplete()) {
+                Response::error('Setup already complete', 403);
+            }
+            Response::json(SystemHealth::report(false));
+        }
+
         if ($uri === '/api/setup/validate' && $method === 'POST') {
             if (Config::isSetupComplete()) {
                 Response::error('Setup already complete', 403);
@@ -650,6 +657,19 @@ class Api
             Auth::requireAdmin();
             Trash::purge((int) $m[1]);
             Auth::audit((int) $user['id'], 'purge_trash_item', $m[1]);
+            Response::json(['ok' => true]);
+        }
+
+        if ($uri === '/api/system' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(SystemHealth::report() + ['log' => ErrorLog::recent(50)]);
+        }
+
+        if ($uri === '/api/system/log' && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            ErrorLog::clear();
+            Auth::audit((int) $user['id'], 'clear_error_log');
             Response::json(['ok' => true]);
         }
 
@@ -1541,9 +1561,12 @@ class Api
             $message = $e->getMessage();
         } else {
             $status = 500;
-            $message = 'Internal error. See the PHP error log.';
+            $message = 'Internal error.';
         }
-        error_log('Sneeze API: ' . get_class($e) . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        $ref = ErrorLog::log('API', $e);
+        if ($status >= 500 && $message === 'Internal error.') {
+            $message = 'Internal error (reference ' . $ref . '). Admins find the details in Settings → Updates & system.';
+        }
         if (headers_sent()) {
             return;
         }
