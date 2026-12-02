@@ -28,6 +28,7 @@ export function initMenus() {
       return;
     }
     const item = e.target.closest('.menu__item');
+    if (item?.dataset.click) document.querySelector(item.dataset.click)?.click();
     document.querySelectorAll('[data-menu]').forEach((m) => {
       if (item && m.contains(item)) close(m);
       else if (!m.contains(e.target)) close(m);

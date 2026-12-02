@@ -83,7 +83,7 @@ $user = Auth::user();
     <button type="button" class="btn btn--header btn--sm" id="btn-nav-toggle" aria-controls="studio-sidebar" aria-expanded="true">Menu</button>
     <div class="studio-top__brand">
       <img src="<?= htmlspecialchars($assetBase) ?>/img/favicon.png" alt="" class="brand-logo brand-logo--icon" width="32" height="32">
-      <span id="app-title"><?= htmlspecialchars($title) ?></span>
+      <span id="app-title" class="studio-top__title"><?= htmlspecialchars($title) ?></span>
     </div>
 
     <div class="studio-top__page" data-page-only>
@@ -93,8 +93,10 @@ $user = Auth::user();
       </label>
       <button type="button" class="btn btn--header btn--sm" id="btn-new-page">New page</button>
       <div class="menu" data-menu>
-        <button type="button" class="btn btn--header btn--sm" id="btn-page-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu-panel">Page &#8943;</button>
+        <button type="button" class="btn btn--header btn--sm" id="btn-page-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu-panel"><span class="menu__label">Page </span>&#8943;</button>
         <div class="menu__panel" id="page-menu-panel" role="menu" hidden>
+          <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-new-page">New page</button>
+          <button type="button" class="menu__item menu__item--mobile" data-studio-only role="menuitem" data-click="#btn-save-draft">Save draft</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
           <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-html">Import HTML</button>
@@ -149,6 +151,10 @@ $user = Auth::user();
     <div class="menu" data-menu>
       <button type="button" class="btn btn--header btn--sm" id="btn-account-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-panel" title="Account"><span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span> &#9662;</button>
       <div class="menu__panel" id="account-menu-panel" role="menu" hidden>
+        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-palette">Search</button>
+        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-appearance">Switch theme</button>
+        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#mode-switch [data-mode=simple]">Simple mode</button>
+        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#mode-switch [data-mode=pro]">Pro mode</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-profile">Profile</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-security">Security</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-change-password">Change password</button>
