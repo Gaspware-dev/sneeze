@@ -348,6 +348,10 @@ $user = Auth::user();
             </div>
           </div>
           <div class="contact-form__field">
+            <label for="page-og-image-alt">Social image description</label>
+            <input type="text" id="page-og-image-alt" maxlength="420" placeholder="What the image shows, for people who cannot see it">
+          </div>
+          <div class="contact-form__field">
             <label for="page-canonical">Canonical URL</label>
             <input type="url" id="page-canonical" placeholder="https://example.com/page.html">
           </div>
@@ -543,6 +547,25 @@ $user = Auth::user();
             <div id="design-shape"></div>
             <h4>Fonts</h4>
             <div class="brand-fonts" id="design-fonts"></div>
+            <h4>Your own fonts</h4>
+            <p class="muted">Upload <code>.woff2</code> files, give each a family name and weight, then pick the family for headings and body text. Sneeze writes the <code>@font-face</code> rules and preloads these fonts when you publish.</p>
+            <div id="fonts-files"></div>
+            <div class="contact-form__field">
+              <label for="fonts-upload">Add a font file</label>
+              <input type="file" id="fonts-upload" accept=".woff2,font/woff2" multiple>
+            </div>
+            <div class="contact-form__field">
+              <label for="fonts-display">Headings font</label>
+              <select id="fonts-display"></select>
+            </div>
+            <div class="contact-form__field">
+              <label for="fonts-body">Body font</label>
+              <select id="fonts-body"></select>
+            </div>
+            <div class="contact-form__actions">
+              <button type="button" class="btn btn--primary" id="btn-save-fonts">Save fonts</button>
+            </div>
+            <p class="contact-form__status hidden" id="fonts-status" role="status"></p>
           </div>
           <div class="brand-preview brand-preview--sticky" id="design-preview" aria-label="Preview of where each color is used"></div>
         </div>
@@ -1127,6 +1150,21 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Save languages</button>
         </div>
         <p class="contact-form__status hidden" id="languages-status" role="status"></p>
+      </form>
+    </section>
+    <section class="card card--flat" id="site-texts-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Site texts</h3>
+      <p class="muted">The words the published site says on its own: form messages, “Back to top”, “Link copied” and the menu button label. The studio itself stays in English. Pick a language, then change any text you like; an empty box uses the language's text. Publish all pages to update the site.</p>
+      <form id="site-texts-form">
+        <div class="contact-form__field">
+          <label for="site-texts-preset">Language</label>
+          <select id="site-texts-preset"></select>
+        </div>
+        <div id="site-texts-fields"></div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save site texts</button>
+        </div>
+        <p class="contact-form__status hidden" id="site-texts-status" role="status"></p>
       </form>
     </section>
     <section class="card card--flat site-files" id="site-files" data-settings-group="publishing" style="margin-top:1.5rem">

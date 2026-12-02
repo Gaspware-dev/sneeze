@@ -449,7 +449,7 @@ final class BlockOptions
         $open .= '>' . $layer;
         if ($share) {
             $open .= '<button type="button" class="sz-share" data-sz-share="' . $esc((string) $settings['anchor'])
-                . '" aria-label="Copy link to this section" title="Copy link to this section">#</button>';
+                . '" aria-label="' . SiteTexts::e('copy_link_section') . '" title="' . SiteTexts::e('copy_link_section') . '">#</button>';
         }
         return [
             'open' => $open,

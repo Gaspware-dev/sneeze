@@ -143,8 +143,8 @@ class ChromeLayouts
         $out .= '    ' . self::logo($h) . "\n";
         if ($withMenu) {
             $out .= '    <button type="button" class="sz-hd__toggle" aria-expanded="false" aria-controls="sz-menu" hidden>'
-                . '<span class="sz-hd__toggle-bars" aria-hidden="true"></span><span class="sz-hd__sr">Menu</span></button>' . "\n";
-            $out .= self::menu('    ', 'sz-menu', 'Main');
+                . '<span class="sz-hd__toggle-bars" aria-hidden="true"></span><span class="sz-hd__sr">' . SiteTexts::e('menu_toggle') . '</span></button>' . "\n";
+            $out .= self::menu('    ', 'sz-menu', SiteTexts::e('menu_label'));
         }
         $out .= self::socialList('    ', $h['social'], 'sz-hd__social');
         if ($h['show_search']) {
@@ -541,7 +541,7 @@ JS;
     {
         $link = '<a href="{{url}}" hreflang="{{code}}" lang="{{code}}" title="{{label}}"'
             . '{{#if current}} class="is-current" aria-current="true"{{/if}}>{{code}}</a>';
-        return $pad . '{{#if languages}}<nav class="sz-lang" aria-label="Language"><ul class="sz-lang__list">'
+        return $pad . '{{#if languages}}<nav class="sz-lang" aria-label="' . SiteTexts::e('language_nav') . '"><ul class="sz-lang__list">'
             . '{{#each languages}}<li>' . $link . '</li>{{/each}}</ul></nav>{{/if}}' . "\n";
     }
 

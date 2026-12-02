@@ -6662,6 +6662,93 @@ expect('revoking works', SharedPreviews::revoke($shareLink['id']), true);
 expect('revoked link is dead', SignedLinks::valid('core', SharedPreviews::path((int) $incPage['id']), $shareSig), false);
 expect('revoked link has no proof', SignedLinks::proof('core', SharedPreviews::path((int) $incPage['id']), $shareSig, 'media:7'), null);
 
+// ---- Site texts, share metadata, fonts ----
+expect('site texts default to English', SiteTexts::get('back_to_top'), 'Back to top');
+expect('site texts unknown key returns the key', SiteTexts::get('nope'), 'nope');
+SiteTexts::save(['preset' => 'nb', 'texts' => ['link_copied' => 'Kopiert!', 'back_to_top' => 'Til toppen']]);
+expect('nb preset fills texts', SiteTexts::get('menu_toggle'), 'Meny');
+expect('a text equal to the preset is not stored', array_keys(SiteTexts::stored()['texts']), ['link_copied']);
+expect('override wins over preset', SiteTexts::get('link_copied'), 'Kopiert!');
+expect('every key has English and Norwegian', count(array_filter(SiteTexts::settings()['items'], static fn (array $t): bool => $t['en'] !== '' && $t['nb'] !== '')), count(SiteTexts::keys()));
+expectRejected('unknown preset rejected', $installDir, 'SiteTexts::save(["preset" => "xx"]);', 'Unknown language preset');
+expectRejected('unknown text key rejected', $installDir, 'SiteTexts::save(["preset" => "en", "texts" => ["bogus" => "x"]]);', 'Unknown text');
+$stForm = FormBlock::context(['fields' => 'Name | text | required', 'form_id' => 'c']);
+expect('form default send label follows the preset', $stForm['f_submit'], 'Send');
+expect('form default success follows the preset', $stForm['f_success'], 'Takk, meldingen din er sendt.');
+expectContains('form carries script messages as data attributes', $stForm['f_texts'], 'data-t-network="Nettverksfeil. Prøv igjen."');
+$stJs = OnePage::js(['back_to_top' => true, 'dot_nav' => true], ['sections' => [['a' => 'a', 'l' => 'A']], 'share' => true, 'sched' => false, 'video' => false, 'titles' => false]);
+expectContains('one-page script gets the site texts', $stJs, '"top":"Til toppen"');
+expectContains('one-page script reads texts from config', $stJs, 'C.text.copied');
+expect('menu toggle label follows the preset', str_contains(ChromeLayouts::renderHeader(ChromeLayouts::normalize([])['header']), '>Meny<'), true);
+SiteTexts::save(['preset' => 'en', 'texts' => []]);
+expect('back to English', SiteTexts::get('menu_toggle'), 'Menu');
+
+expect('og locale from a bare code', [Compiler::ogLocale('nb'), Compiler::ogLocale('en'), Compiler::ogLocale('no')], ['nb_NO', 'en_US', 'nb_NO']);
+expect('og locale from a region code', [Compiler::ogLocale('en-gb'), Compiler::ogLocale('pt_br')], ['en_GB', 'pt_BR']);
+expect('og locale unknown language is left out', Compiler::ogLocale('xx'), '');
+
+$ogPage = PageRepository::create(['title' => 'Share test', 'slug' => 'share-test', 'og_image' => 'uploads/x.png', 'og_image_alt' => "  A dot\non a page  "]);
+expect('page stores the share image alt text', $ogPage['og_image_alt'], 'A dot on a page');
+$ogPage = PageRepository::update((int) $ogPage['id'], ['og_image_alt' => str_repeat('a', 500)]);
+expect('share image alt is capped', mb_strlen($ogPage['og_image_alt']), 420);
+$ogPage = PageRepository::update((int) $ogPage['id'], ['title' => 'Share test 2']);
+expect('share image alt survives an update without it', mb_strlen($ogPage['og_image_alt']), 420);
+$ogPage = PageRepository::update((int) $ogPage['id'], ['og_image' => '', 'og_image_alt' => 'Dot']);
+expect('no share image, no alt tag', str_contains((new Compiler())->compilePage((int) $ogPage['id'], false), 'og:image:alt'), false);
+$ogPage = PageRepository::update((int) $ogPage['id'], ['og_image' => $media['path'], 'og_image_alt' => 'A tiny dot']);
+Config::set('site_title', 'Dot Studio');
+$ogHtml = (new Compiler())->compilePage((int) $ogPage['id'], false);
+expectContains('og:site_name is the site title', $ogHtml, '<meta property="og:site_name" content="Dot Studio">');
+expectContains('og:image:alt is written', $ogHtml, '<meta property="og:image:alt" content="A tiny dot">');
+expectContains('twitter:image:alt is written', $ogHtml, '<meta name="twitter:image:alt" content="A tiny dot">');
+expectContains('og:image width comes from the library', $ogHtml, '<meta property="og:image:width" content="1">');
+expectContains('og:image height comes from the library', $ogHtml, '<meta property="og:image:height" content="1">');
+$ogDup = PageRepository::duplicate((int) $ogPage['id']);
+expect('duplicate keeps the share image alt', $ogDup['og_image_alt'] ?? null, 'A tiny dot');
+expect('share size is unknown outside the library', MediaStore::shareSize('https://example.com/a.png'), null);
+$pageCols = array_column(Database::pdo()->query('PRAGMA table_info(pages)')->fetchAll(), 'name');
+expect('migration added pages.og_image_alt', in_array('og_image_alt', $pageCols, true), true);
+
+$fontBytes = 'wOF2' . str_repeat("\0", 60);
+$fontPath = $installDir . '/Inter-Bold.woff2';
+file_put_contents($fontPath, $fontBytes);
+$fontMedia = (new MediaStore())->ingest($fontPath, 'Inter-Bold.woff2', 0);
+$fontMedia2 = (new MediaStore())->ingest($fontPath, 'Inter-Regular.woff2', 0);
+expect('fonts empty by default', Fonts::css(false), '');
+expectRejected('font must be woff2 from the library', $installDir, 'Fonts::save(["files" => [["media_id" => ' . (int) $media['id'] . ', "family" => "Dot"]]]);', 'Fonts must be .woff2');
+expectRejected('font needs a family', $installDir, 'Fonts::save(["files" => [["media_id" => ' . (int) $fontMedia['id'] . ', "family" => "<b>"]]]);', 'family name');
+expectRejected('role must name an uploaded family', $installDir, 'Fonts::save(["files" => [], "display" => "Nope"]);', 'must be one of the uploaded families');
+$fontSaved = Fonts::save([
+    'files' => [
+        ['media_id' => $fontMedia['id'], 'family' => 'Inter', 'weight' => 700, 'style' => 'normal'],
+        ['media_id' => $fontMedia2['id'], 'family' => 'Inter', 'weight' => 430, 'style' => 'normal'],
+    ],
+    'display' => 'Inter',
+    'body' => 'Inter',
+]);
+expect('weight rounds to a hundred', array_column($fontSaved['files'], 'weight'), [700, 400]);
+$fontCss = Fonts::css(false);
+expectContains('font-face written', $fontCss, '@font-face { font-family: "Inter"; font-style: normal; font-weight: 700; font-display: swap;');
+expectContains('font-face points at the published file', $fontCss, '.woff2") format("woff2")');
+expect('font file copied to the site', is_file(MediaStore::publishedAbs($fontMedia['storage_key'])), true);
+$fontTokens = Fonts::applyToTokens(['font' => ['display' => 'Georgia, serif', 'body' => 'system-ui']]);
+expect('font token puts the family first', $fontTokens['font']['display'], '"Inter", Georgia, serif');
+expect('applying twice does not repeat the family', Fonts::applyToTokens($fontTokens)['font']['body'], '"Inter", system-ui');
+expect('stored tokens are untouched', DesignRepository::tokens()['font']['display'] === $fontTokens['font']['display'], false);
+$fontHtml = (new Compiler())->compilePage((int) $home, false);
+expectContains('published page has the font-face', $fontHtml, '@font-face{font-family: "Inter"');
+expectContains('published page preloads the font', $fontHtml, '<link rel="preload" as="font" type="font/woff2" href="');
+expectContains('preload is cross-origin', $fontHtml, '.woff2" crossorigin>');
+expectContains('font token reaches the page', $fontHtml, '--font-display: "Inter"');
+expect('preload only for the two roles', count(Fonts::preloadTags(false)), 2);
+Fonts::save(['files' => [['media_id' => $fontMedia['id'], 'family' => 'Inter', 'weight' => 400]], 'display' => '', 'body' => '']);
+expect('no role chosen, no preload', Fonts::preloadTags(false), []);
+expect('a font with a missing library file is skipped', (function () use ($fontMedia) {
+    (new MediaStore())->delete((int) $fontMedia['id'], true);
+    return Fonts::css(false);
+})(), '');
+Fonts::save(['files' => []]);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

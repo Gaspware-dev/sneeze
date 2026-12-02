@@ -381,13 +381,13 @@ CSS),
       {{#if address}}<li>{{address}}</li>{{/if}}
     </ul>
   </div>
-  <form class="sz-contact__form" method="post" action="{{f_action}}" data-mode="{{f_mode}}" data-success="{{f_success}}" data-min-seconds="3" data-trap="{{f_trap}}">
+  <form class="sz-contact__form" method="post" action="{{f_action}}" data-mode="{{f_mode}}" data-success="{{f_success}}" data-min-seconds="3" data-trap="{{f_trap}}"{{{f_texts}}}>
     {{{f_fields_html}}}
-    <div class="sneeze-form__trap" aria-hidden="true"><label>Leave this field empty <input type="text" name="{{f_trap}}" tabindex="-1" autocomplete="off"></label></div>
+    <div class="sneeze-form__trap" aria-hidden="true"><label>{{f_trap_label}} <input type="text" name="{{f_trap}}" tabindex="-1" autocomplete="off"></label></div>
     {{{f_captcha_html}}}
     <button class="btn" type="submit">{{f_submit}}</button>
     <p class="sz-contact__status" role="status" aria-live="polite"></p>
-    <noscript><p>Please enable JavaScript to send this form.</p></noscript>
+    <noscript><p>{{f_noscript}}</p></noscript>
   </form>
 </section>{{{f_close}}}
 HTML,
@@ -415,8 +415,8 @@ CSS,
       var btn = form.querySelector('button[type=submit]');
       var set = function (msg, cls) { status.textContent = msg; status.className = 'sz-contact__status ' + cls; };
       var elapsed = Date.now() - loaded;
-      if (!form.getAttribute('action')) { set('This form has no destination yet.', 'is-error'); return; }
-      if (elapsed < Number(form.dataset.minSeconds || 3) * 1000) { set('Please take a moment to fill in the form.', 'is-error'); return; }
+      if (!form.getAttribute('action')) { set(form.dataset.tNoDestination || 'This form has no destination yet.', 'is-error'); return; }
+      if (elapsed < Number(form.dataset.minSeconds || 3) * 1000) { set(form.dataset.tWait || 'Please take a moment to fill in the form.', 'is-error'); return; }
       var data = new FormData(form);
       if (form.dataset.mode === 'sneeze') data.append('_elapsed', String(elapsed));
       btn.disabled = true;
@@ -424,9 +424,9 @@ CSS,
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && !j.error, j: j }; }); })
         .then(function (res) {
           if (res.ok) { form.reset(); set(form.dataset.success, 'is-ok'); }
-          else { set(res.j.error || res.j.message || 'Sorry, that did not send. Please try again.', 'is-error'); }
+          else { set(res.j.error || res.j.message || form.dataset.tFailed || 'Sorry, that did not send. Please try again.', 'is-error'); }
         })
-        .catch(function () { set('Network error. Please try again.', 'is-error'); })
+        .catch(function () { set(form.dataset.tNetwork || 'Network error. Please try again.', 'is-error'); })
         .then(function () { btn.disabled = false; });
     });
   });

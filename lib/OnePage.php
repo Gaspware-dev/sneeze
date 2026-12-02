@@ -193,6 +193,12 @@ CSS;
             'sched' => $use['sched'],
             'video' => $use['video'],
             'titles' => $use['titles'],
+            'text' => [
+                'top' => SiteTexts::get('back_to_top'),
+                'copied' => SiteTexts::get('link_copied'),
+                'prompt' => SiteTexts::get('copy_link_prompt'),
+                'sections' => SiteTexts::get('sections_nav'),
+            ],
         ];
         $json = json_encode($cfg, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) ?: '{}';
         return '(function(C){' . self::script($cfg) . '})(' . $json . ');';
@@ -211,7 +217,7 @@ CSS;
             $update .= 'bar.style.transform="scaleX("+(max>0?Math.min(1,y/max):0)+")";';
         }
         if ($cfg['top']) {
-            $js .= 'top=el("button","sz-top");top.type="button";top.setAttribute("aria-label","Back to top");top.textContent="\u2191";'
+            $js .= 'top=el("button","sz-top");top.type="button";top.setAttribute("aria-label",C.text.top);top.textContent="\u2191";'
                 . 'top.addEventListener("click",function(){w.scrollTo({top:0,behavior:reduce?"auto":"smooth"});var t=d.querySelector("a,button");if(t&&t.focus)t.focus({preventScroll:true})});d.body.appendChild(top);';
             $update .= 'top.classList.toggle("is-visible",y>w.innerHeight*0.6);';
         }
@@ -219,7 +225,7 @@ CSS;
             $update .= 'if(hdr){var first=d.querySelector("main > :first-child")||hdr.nextElementSibling,lim=first?first.getBoundingClientRect().bottom+y-hdr.offsetHeight:80;hdr.classList.toggle("is-shrunk",y>Math.max(80,lim))}';
         }
         if ($cfg['dots']) {
-            $js .= 'var nav=el("nav","sz-dots");nav.setAttribute("aria-label","Sections");'
+            $js .= 'var nav=el("nav","sz-dots");nav.setAttribute("aria-label",C.text.sections);'
                 . 'C.dots.forEach(function(s){var t=d.getElementById(s.a);if(!t)return;var a=el("a","");a.href="#"+s.a;a.title=s.l;a.setAttribute("aria-label",s.l);nav.appendChild(a);dots.push({a:a,t:t})});'
                 . 'if(dots.length)d.body.appendChild(nav);';
             $update .= 'if(dots.length){var cur=null;dots.forEach(function(x){if(x.t.getBoundingClientRect().top<=line)cur=x});if(max>0&&y>=max-2)cur=dots[dots.length-1];'
@@ -236,9 +242,9 @@ CSS;
         if ($cfg['share']) {
             $js .= 'd.addEventListener("click",function(ev){var b=ev.target.closest&&ev.target.closest("[data-sz-share]");if(!b)return;'
                 . 'var url=location.origin+location.pathname+location.search+"#"+b.getAttribute("data-sz-share");'
-                . 'var done=function(){var n=el("div","sz-share-note");n.setAttribute("role","status");n.textContent="Link copied";d.body.appendChild(n);setTimeout(function(){n.remove()},1800)};'
+                . 'var done=function(){var n=el("div","sz-share-note");n.setAttribute("role","status");n.textContent=C.text.copied;d.body.appendChild(n);setTimeout(function(){n.remove()},1800)};'
                 . 'if(navigator.share&&/Mobi|Android/i.test(navigator.userAgent)){navigator.share({title:d.title,url:url}).catch(function(){});return}'
-                . 'if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(url).then(done,function(){prompt("Copy this link",url)});else prompt("Copy this link",url)});';
+                . 'if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(url).then(done,function(){prompt(C.text.prompt,url)});else prompt(C.text.prompt,url)});';
         }
         if ($cfg['titles']) {
             $js .= 'titled=[].slice.call(d.querySelectorAll("[data-sz-title]"));var baseTitle=d.title,lastKey=null,'

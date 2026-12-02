@@ -741,6 +741,7 @@ CSS;
         $alters = [
             'og_title' => "ALTER TABLE pages ADD COLUMN og_title TEXT NOT NULL DEFAULT ''",
             'og_image' => "ALTER TABLE pages ADD COLUMN og_image TEXT NOT NULL DEFAULT ''",
+            'og_image_alt' => "ALTER TABLE pages ADD COLUMN og_image_alt TEXT NOT NULL DEFAULT ''",
             'canonical_url' => "ALTER TABLE pages ADD COLUMN canonical_url TEXT NOT NULL DEFAULT ''",
             'noindex' => 'ALTER TABLE pages ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
         ];
