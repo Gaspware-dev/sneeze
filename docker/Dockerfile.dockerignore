@@ -1,0 +1,17 @@
+.git
+.gitignore
+data
+**/data
+*.db
+config.json
+.DS_Store
+.cursor
+.claude
+docs
+*.md
+!README.md
+tests
+docker/Dockerfile
+docker/Dockerfile.dockerignore
+docker/docker-compose.yml
+docker/docker-compose.coolify.yml

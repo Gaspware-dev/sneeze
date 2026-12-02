@@ -3,7 +3,7 @@
 
 A self-contained PHP + SQLite folder you copy into any existing website. Sneeze is the **source of truth** for templates, blocks, CSS, and JavaScript. The public site stays a set of ordinary HTML files: nothing is compiled on visitor request.
 
-See [PLAN.md](PLAN.md) for the redesign architecture.
+See [PLAN.md](docs/PLAN.md) for the redesign architecture.
 
 ## Requirements
 
@@ -53,10 +53,10 @@ Optional: `php8.3-gd` for upload thumbnails.
 
 ## Docker (rapid testing)
 
-The included `Dockerfile` copies Sneeze into `/sneeze/` under Apache’s document root so the public site is served from `/` and the studio from `/sneeze/` — the same drop-in layout as a real install.
+The `Dockerfile` in `docker/` copies Sneeze into `/sneeze/` under Apache’s document root so the public site is served from `/` and the studio from `/sneeze/` — the same drop-in layout as a real install.
 
 ```bash
-docker compose up --build
+docker compose -f docker/docker-compose.yml up --build
 # Studio:  http://localhost:8080/sneeze/
 # Site:    http://localhost:8080/  (after Publish)
 ```
@@ -65,7 +65,7 @@ During setup, choose site folder `/var/www/html`, public URL path `/`, and asset
 
 ### Coolify
 
-`docker-compose.coolify.yml` is that same layout for a Coolify Docker Compose application. Set **Docker Compose Location** to `/docker-compose.coolify.yml`. Coolify's proxy routes the generated domain to Apache port 80 (`SERVICE_URL_SNEEZE_80`), with no published host port.
+`docker/docker-compose.coolify.yml` is that same layout for a Coolify Docker Compose application. Set **Base Directory** to `/docker` and **Docker Compose Location** to `/docker-compose.coolify.yml`. Coolify's proxy routes the generated domain to Apache port 80 (`SERVICE_URL_SNEEZE_80`), with no published host port.
 
 The public site is `https://<domain>/`. The studio is `https://<domain>/sneeze/`. A volume on `/var/www/html` keeps published HTML, uploads, and `sneeze/data` across redeploys; startup refreshes the `/sneeze` app files and leaves `sneeze/data` in place.
 
@@ -168,7 +168,7 @@ Plugins with the `studio` capability can add a sidebar workspace (`section` is `
 
 Admins can disable a plugin, remove its data, or delete it from the Plugins workspace. A plugin class can also implement `SneezePluginLifecycle` (Plugin API 2) to take part: `onEnable` runs after it is enabled, `onDisable` runs before it is disabled, and `onUninstall` runs before its data is removed or it is deleted, enabled or not, so it can drop its tables and remove files it wrote. Core then deletes the plugin's options. `POST /api/plugins/{id}/uninstall` removes the data and keeps the files; `DELETE /api/plugins/{id}` also deletes `data/plugins/{id}`. If cleanup throws, nothing is removed and the request answers 409; the studio then offers to force it. Plugins written for API 1 still load unchanged.
 
-`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is [docs/PLUGIN-API.md](docs/PLUGIN-API.md), generated from that payload with `php tools/plugin-api-docs.php > docs/PLUGIN-API.md` (the test suite fails when it is stale) and mirrored on the wiki page [Plugin-API: V2.0.0-RC1](https://github.com/Gaspware-dev/sneeze/wiki/Plugin-API:-V2.0.0-RC1).
+`GET /api/plugins/reference` (admin) returns the manifest fields, core hooks, `PluginApi` methods, and the studio `boot(sneeze)` bridge. That payload is the source for Plugin API documentation. The full write-up is [docs/PLUGIN-API.md](docs/PLUGIN-API.md), generated from that payload with `php tools/plugin-api-docs.php > docs/PLUGIN-API.md` (the test suite fails when it is stale) and published as versioned pages at <https://gaspware-dev.github.io/sneeze/latest/>.
 
 A JSON plugin route runs until PHP’s `max_execution_time` (often 30 seconds). The studio fetch has no client timeout. A route registered with `stream: true` answers as server-sent events, lifts that limit for the one request, and holds a PHP worker until it finishes. A reverse proxy can still close the connection. Studio scripts read it with `sneeze.stream`.
 
