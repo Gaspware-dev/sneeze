@@ -32,6 +32,7 @@ $user = Auth::user();
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
 </head>
 <body class="studio-app">
+  <a class="skip-link" href="#studio-main">Skip to content</a>
   <div class="studio-shell">
     <aside class="studio-sidebar" id="studio-sidebar">
       <nav class="studio-nav" id="workspace-nav" aria-label="Workspaces">
@@ -87,7 +88,7 @@ $user = Auth::user();
     </aside>
 
     <div class="studio-scrim" id="nav-scrim" aria-hidden="true"></div>
-    <div class="studio-main" id="studio-main">
+    <div class="studio-main" id="studio-main" role="main" tabindex="-1">
   <header class="studio-top">
     <button type="button" class="btn btn--header btn--sm" id="btn-nav-toggle" aria-controls="studio-sidebar" aria-expanded="true">Menu</button>
     <div class="studio-top__brand">
@@ -1361,7 +1362,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-browse">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Select publish folder</h2>
       <div class="breadcrumb" id="modal-breadcrumb"></div>
       <ul class="dir-list" id="modal-dir-list"></ul>
@@ -1373,7 +1374,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-security">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Security</h2>
 
       <h3>Two-factor login</h3>
@@ -1454,7 +1455,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-profile">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Profile of <span id="profile-username"></span></h2>
       <form id="profile-form">
         <p class="muted">Shown on the site where it lists authors. Leave a field empty to keep it private.</p>
@@ -1494,7 +1495,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-change-password">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Change password</h2>
       <form id="change-password-form">
         <div class="contact-form__field">
@@ -1519,7 +1520,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-trash">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Trash</h2>
       <p class="muted">Deleted pages and media files stay here for <span id="trash-days">30</span> days. Pages come back as drafts; publish them again. Revisions, comments and published files are not kept.</p>
       <p class="muted" id="trash-empty-note">Nothing in the trash.</p>
@@ -1532,7 +1533,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-find">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Find &amp; replace</h2>
       <form id="find-form">
         <div class="contact-form__field">
@@ -1570,7 +1571,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-reset-password">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Reset password for <span id="reset-password-username"></span></h2>
       <form id="reset-password-form">
         <div class="contact-form__field">
@@ -1591,7 +1592,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-add-section">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title" id="add-section-title">Add a section</h2>
       <input type="search" class="add-section__search" id="add-section-search" placeholder="Search blocks" aria-label="Search blocks">
       <div id="add-section-grid"></div>
@@ -1612,7 +1613,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-new-page">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">New page</h2>
       <form id="new-page-form">
         <div class="contact-form__field">
@@ -1632,7 +1633,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal contact-modal--wide" id="modal-import">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Import HTML</h2>
       <p class="contact-modal__lead">Turn an existing page into a Sneeze template (document chrome) plus a page whose main content is an HTML block. Local images are copied into the studio library.</p>
       <div class="contact-form__field">
@@ -1658,7 +1659,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-import-site">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Import site</h2>
       <p class="contact-modal__lead">Bring in a Markdown folder, a static HTML folder or a WordPress export. Everything arrives as drafts. Blog posts go to your blog plugin when it supports imports; otherwise they become ordinary pages.</p>
       <div class="contact-form__field">
@@ -1684,7 +1685,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal contact-modal--history" id="modal-history">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Publish history</h2>
       <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live and the draft behind it (the last 30, plus any you pin). Rolling back puts a snapshot back on the site and in the editor. Draft checkpoints are saved automatically as you edit, so unpublished work can be recovered.</p>
       <div class="history-tabs" role="tablist" aria-label="History views">
@@ -1738,7 +1739,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-old-slug">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">This page has a new address</h2>
       <p class="contact-modal__lead">It is live at <code id="old-slug-from"></code> and will now publish to <code id="old-slug-to"></code>. What should happen to the old address?</p>
       <p class="muted">A redirect keeps old links and bookmarks working and sends visitors to the new address. Removing it makes the old address show your server's not found page.</p>
@@ -1751,7 +1752,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-link-check">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title" id="link-check-title">Some links look broken</h2>
       <p class="contact-modal__lead" id="link-check-lead">Visitors would hit these after publishing. You can still publish and fix them later.</p>
       <div id="link-check-list"></div>
@@ -1764,7 +1765,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-share-preview">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Share a preview</h2>
       <p class="contact-modal__lead">Anyone with the link sees the current draft of this page, without signing in. The link expires and can be revoked. It is not indexed by search engines.</p>
       <div class="contact-form__field">
@@ -1795,7 +1796,7 @@ $user = Auth::user();
 
     <dialog class="contact-modal contact-modal--history" id="modal-media-detail">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title" id="media-detail-name"></h2>
       <div class="media-detail">
         <div class="media-detail__stage">
@@ -1873,7 +1874,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal contact-modal--history" id="modal-media-pick">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Choose from the library</h2>
       <div class="media-toolbar">
         <input type="search" id="media-pick-search" placeholder="Search" aria-label="Search media">

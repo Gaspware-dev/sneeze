@@ -381,3 +381,63 @@
   overflow-wrap: anywhere;
   font-size: 0.8rem;
 }
+
+/* Accessibility: keyboard focus is always visible, motion can be turned off, and there is a way past the menu. */
+.skip-link {
+  position: absolute;
+  left: .5rem;
+  top: -4rem;
+  z-index: 1000;
+  padding: .5rem .85rem;
+  background: var(--color-navy, #1a2a4a);
+  color: #fff;
+  border-radius: var(--radius);
+}
+.skip-link:focus {
+  top: .5rem;
+}
+.studio-main:focus {
+  outline: none;
+}
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[role='menuitem']:focus-visible,
+[tabindex]:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible {
+  outline: 2px solid var(--color-navy, #1a2a4a);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px #fff;
+}
+:root[data-theme='dark'] a:focus-visible,
+:root[data-theme='dark'] button:focus-visible,
+:root[data-theme='dark'] summary:focus-visible,
+:root[data-theme='dark'] [role='menuitem']:focus-visible,
+:root[data-theme='dark'] [tabindex]:focus-visible {
+  outline-color: #fff;
+  box-shadow: 0 0 0 4px #000;
+}
+.contact-form__field input:focus-visible,
+.contact-form__field select:focus-visible,
+.contact-form__field textarea:focus-visible,
+.editor-canvas:focus-visible,
+.rich-canvas:focus-visible {
+  outline: 2px solid transparent; /* shows in forced-colors mode, where box-shadow is dropped */
+  border-color: var(--color-brand-red);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@media (forced-colors: active) {
+  .studio-workspaces__btn.is-active {
+    outline: 2px solid Highlight;
+  }
+}

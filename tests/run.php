@@ -3827,6 +3827,14 @@ foreach (BackupSchedule::list() as $f) {
     @unlink(Config::dataDir() . '/scheduled-backups/' . $f['name']);
 }
 
+// Studio accessibility basics that are easy to regress in the static markup.
+$adminView = (string) preg_replace('/<\?.*?\?>/s', '', (string) file_get_contents(dirname(__DIR__) . '/views/admin.php'));
+expect('studio has a skip link to the main region', str_contains($adminView, 'class="skip-link" href="#studio-main"') && str_contains($adminView, 'id="studio-main" role="main"'), true);
+expect('every modal close button is named', preg_match('/data-close-modal>/', $adminView), 0);
+expect('every modal has a heading to name it', substr_count($adminView, '<dialog class="contact-modal"') <= substr_count($adminView, 'contact-modal__title'), true);
+expect('buttons never lack a type', preg_match('/<button(?![^>]*\btype=)[^>]*>/', $adminView), 0);
+expect('images in the studio have alt text', preg_match('/<img(?![^>]*\balt=)[^>]*>/', $adminView), 0);
+
 // FTP / SFTP URLs, authentication and deletes.
 $ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
 $deployCalls = [];
