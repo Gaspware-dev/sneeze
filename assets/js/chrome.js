@@ -222,7 +222,7 @@ function renderHeaderPreset() {
   box.appendChild(toggles);
   if (h.layout !== 'minimal') {
     box.appendChild(el('p', { class: 'muted chrome-editor__hint' },
-      'Menu items come from Settings → Navigation. On small screens the menu folds into a button.'));
+      'Menu items come from Design → Header, footer & menu → Navigation. On small screens the menu folds into a button.'));
   }
 }
 

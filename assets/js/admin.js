@@ -521,7 +521,7 @@ async function applyRoute(target, push) {
       || state.pages[0];
     if (page && page.id !== state.page?.id) await openPage(page.id, { silent: !push });
   }
-  switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
+  switchWorkspace(workspace, ['settings', 'design'].includes(workspace) ? (target?.sub || null) : null, { push });
 }
 
 initMenus();
@@ -531,26 +531,38 @@ const settingsNav = createSettingsNav({
   openGroup: (g) => switchWorkspace('settings', g),
 });
 
-const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
+const designNav = createSettingsNav({
+  root: document.getElementById('workspace-design'),
+  openGroup: (g) => switchWorkspace('design', g),
+  prefix: 'design',
+  labels: { brand: 'Colors & fonts', layout: 'Header, footer & menu', code: 'Styles & scripts', themes: 'Themes' },
+});
+
+const SUB_GROUPS = {
+  settings: ['general', 'publishing', 'backup', 'activity', 'updates'],
+  design: ['brand', 'layout', 'code', 'themes'],
+};
 
 function switchWorkspace(name, sub = null, { push = true } = {}) {
-  const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
+  const groups = SUB_GROUPS[name];
+  const group = groups ? (groups.includes(sub) ? sub : groups[0]) : null;
   route.workspace = name;
   route.sub = group;
   document.body.dataset.workspace = name;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
-    const subOk = name !== 'settings' || b.dataset.workspace !== 'settings' || (b.dataset.sub || 'general') === group;
+    const subOk = !group || b.dataset.workspace !== name || !b.dataset.sub || b.dataset.sub === group;
     b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
   });
   document.querySelectorAll('.workspace').forEach((el) => {
     el.classList.toggle('is-active', el.id === `workspace-${name}`);
   });
   if (group) {
-    document.querySelectorAll('#workspace-settings [data-settings-group]').forEach((el) => {
+    document.querySelectorAll(`#workspace-${name} [data-settings-group]`).forEach((el) => {
       el.classList.toggle('hidden', el.dataset.settingsGroup !== group);
     });
   }
   if (name === 'settings') settingsNav.refresh();
+  if (name === 'design') designNav.refresh();
   if (push || route.replace) syncRoute();
   route.replace = false;
   if (name === 'library') renderLibrary();
@@ -856,7 +868,9 @@ function paletteCommands() {
   document.querySelectorAll('#workspace-nav button[data-workspace]').forEach((btn) => {
     if (btn.closest('.hidden')) return;
     const label = btn.textContent.trim();
-    const parent = btn.classList.contains('studio-workspaces__btn--sub') ? 'Settings · ' : '';
+    const parent = btn.classList.contains('studio-workspaces__btn--sub')
+      ? (btn.dataset.workspace === 'design' ? 'Design · ' : btn.dataset.workspace === 'settings' ? 'Settings · ' : '')
+      : '';
     cmds.push({
       group: 'Go to',
       label: `${parent}${label}`,
@@ -3418,6 +3432,7 @@ async function loadDesign() {
     const tw = tool.engines?.tailwindcss ? 'Tailwind CLI' : 'built-in Tailwind';
     engines.textContent = `Compilers: ${es}, ${tw}.`;
   }
+  loadNavigation().catch((err) => showStatus(toast, err.message, true));
 }
 
 function renderAssetEditors(containerId, items, field, kind) {
@@ -4262,7 +4277,6 @@ async function loadSettings() {
   loadActivity();
   loadSchedule();
   loadSiteRollback();
-  loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadRedirects().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));

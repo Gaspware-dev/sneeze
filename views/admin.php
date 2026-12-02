@@ -49,7 +49,16 @@ $user = Auth::user();
         <div class="studio-nav-section" data-nav-section="site">
           <p class="studio-nav-section__label">Site</p>
           <div class="studio-nav-section__links">
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="design">Design</button>
+            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Design</p>
+            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="design-subnav" aria-label="Design sections">
+              <p class="studio-nav-sub__label">Look</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="brand">Colors &amp; fonts</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="layout">Header, footer &amp; menu</button>
+              <p class="studio-nav-sub__label">Code</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="code">Styles &amp; scripts</button>
+              <p class="studio-nav-sub__label">Share</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="themes">Themes</button>
+            </div>
           </div>
         </div>
         <div class="studio-nav-section" data-nav-section="system">
@@ -61,7 +70,6 @@ $user = Auth::user();
               <p class="studio-nav-sub__label">Site</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="general">General</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="themes">Themes</button>
               <p class="studio-nav-sub__label">Maintenance</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates</button>
@@ -495,8 +503,16 @@ $user = Auth::user();
 
   <!-- Design -->
   <div class="workspace workspace--scroll" id="workspace-design">
+    <div class="settings-tools" id="design-tools">
+      <div class="settings-search">
+        <label class="sr-only" for="design-search">Find a design setting</label>
+        <input type="search" id="design-search" placeholder="Find a design setting…" autocomplete="off" spellcheck="false">
+        <ul class="settings-search__results hidden" id="design-search-results" aria-label="Matching design settings"></ul>
+      </div>
+      <nav class="settings-toc" id="design-toc" aria-label="On this page"></nav>
+    </div>
     <div class="library-grid">
-      <section class="card card--flat">
+      <section class="card card--flat" data-settings-group="code">
         <h3>TypeScript &amp; Tailwind</h3>
         <p class="muted">Scripts are compiled as TypeScript. Tailwind scans published HTML and emits only used utilities. Prefer <code>esbuild</code> / <code>tailwindcss</code> on PATH; built-in compilers are used otherwise.</p>
         <label class="toolchain-check"><input type="checkbox" id="ts-enabled" checked> Compile TypeScript</label>
@@ -510,7 +526,7 @@ $user = Auth::user();
           <button type="button" class="btn btn--primary" id="btn-save-toolchain">Save toolchain</button>
         </div>
       </section>
-      <section class="card card--flat">
+      <section class="card card--flat" data-settings-group="brand">
         <h3>Design tokens</h3>
         <p class="muted">Flattened to CSS variables at publish time (<code>--color-brand</code>, <code>--font-body</code>, …). Tailwind color names match these tokens (<code>bg-brand</code>, <code>text-navy</code>).</p>
         <div id="token-fields"></div>
@@ -518,7 +534,7 @@ $user = Auth::user();
           <button type="button" class="btn btn--primary" id="btn-save-tokens">Save tokens</button>
         </div>
       </section>
-      <section class="card card--flat chrome-editor" id="chrome-editor">
+      <section class="card card--flat chrome-editor" id="chrome-editor" data-settings-group="layout">
         <h3>Header &amp; footer</h3>
         <p class="muted">Placed where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pick a layout and fill in the fields, or write your own HTML. Pages can inherit, override, or hide them.</p>
 
@@ -565,7 +581,44 @@ $user = Auth::user();
         </div>
         <p class="contact-form__status hidden" id="chrome-status" role="status"></p>
       </section>
-      <section class="card card--flat">
+      <section class="card card--flat nav-settings" id="nav-settings" data-settings-group="layout">
+        <h3>Navigation</h3>
+        <p class="muted">Choose which pages the site menu links to, add custom links, rename items, and nest items as subitems.</p>
+        <fieldset class="nav-settings__mode">
+          <legend class="sr-only">Menu contents</legend>
+          <label class="toolchain-check" for="nav-mode-auto">
+            <input type="radio" name="nav-mode" id="nav-mode-auto" value="auto" checked>
+            Show all pages automatically
+          </label>
+          <label class="toolchain-check" for="nav-mode-custom">
+            <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
+            Choose pages, custom links, labels and subitems
+          </label>
+        </fieldset>
+        <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
+        <div class="nav-editor hidden" id="nav-editor">
+          <ul class="nav-editor__list" id="nav-items"></ul>
+          <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
+          <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
+          <div class="nav-editor__add">
+            <label class="sr-only" for="nav-add-page">Page to add</label>
+            <select id="nav-add-page"></select>
+            <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
+          </div>
+          <form class="nav-editor__add" id="nav-add-link-form">
+            <label class="sr-only" for="nav-link-label">Custom link label</label>
+            <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
+            <label class="sr-only" for="nav-link-url">Custom link address</label>
+            <input type="text" id="nav-link-url" placeholder="https://… or #section" maxlength="2000" spellcheck="false">
+            <button type="submit" class="btn btn--ghost btn--sm">Add custom link</button>
+          </form>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
+        </div>
+        <p class="contact-form__status hidden" id="nav-status" role="status"></p>
+      </section>
+      <section class="card card--flat" data-settings-group="code">
         <h3>Global CSS</h3>
         <p class="muted">Inlined as one minified <code>&lt;style&gt;</code> in <code>&lt;head&gt;</code> on publish. Unused block CSS is omitted. Pages can exclude individual sheets.</p>
         <div class="contact-form__actions" style="margin-bottom:0.75rem">
@@ -573,13 +626,44 @@ $user = Auth::user();
         </div>
         <div id="stylesheet-list"></div>
       </section>
-      <section class="card card--flat">
+      <section class="card card--flat" data-settings-group="code">
         <h3>Global JS</h3>
         <p class="muted">Inlined as one minified <code>&lt;script&gt;</code> at the end of <code>&lt;body&gt;</code> so it does not block first paint. Empty scripts are not emitted. Pages can exclude individual scripts.</p>
         <div class="contact-form__actions" style="margin-bottom:0.75rem">
           <button type="button" class="btn btn--ghost btn--sm" id="btn-add-script">Add script</button>
         </div>
         <div id="script-list"></div>
+      </section>
+      <section class="card card--flat" id="theme-settings" data-settings-group="themes">
+        <h3>Theme import &amp; export</h3>
+        <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
+        <div class="contact-form__field">
+          <label for="theme-name">Theme name</label>
+          <input type="text" id="theme-name" placeholder="My theme">
+        </div>
+        <div class="contact-form__actions">
+          <a class="btn btn--primary" id="theme-export" href="#" download>Export theme</a>
+        </div>
+        <h4 style="margin-top:1.5rem">Import a theme</h4>
+        <div class="contact-form__field">
+          <label for="theme-file">Theme file (.json)</label>
+          <input type="file" id="theme-file" accept=".json,application/json">
+        </div>
+        <div class="contact-form__field">
+          <label for="theme-mode">When a template, block type, stylesheet or script already exists</label>
+          <select id="theme-mode">
+            <option value="skip">Keep mine</option>
+            <option value="overwrite">Replace mine</option>
+            <option value="rename">Import as a copy</option>
+          </select>
+        </div>
+        <fieldset class="contact-form__field" id="theme-parts" hidden></fieldset>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--ghost" id="btn-theme-preview">Preview</button>
+          <button type="button" class="btn btn--primary" id="btn-theme-import" disabled>Import theme</button>
+        </div>
+        <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
+        <ul id="theme-plan" style="padding-left:1.25rem"></ul>
       </section>
     </div>
   </div>
@@ -839,43 +923,6 @@ $user = Auth::user();
         </div>
       </form>
     </section>
-    <section class="card card--flat nav-settings" id="nav-settings" data-settings-group="general" style="margin-top:1.5rem">
-      <h3>Navigation</h3>
-      <p class="muted">Choose which pages the site menu links to, add custom links, rename items, and nest items as subitems.</p>
-      <fieldset class="nav-settings__mode">
-        <legend class="sr-only">Menu contents</legend>
-        <label class="toolchain-check" for="nav-mode-auto">
-          <input type="radio" name="nav-mode" id="nav-mode-auto" value="auto" checked>
-          Show all pages automatically
-        </label>
-        <label class="toolchain-check" for="nav-mode-custom">
-          <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
-          Choose pages, custom links, labels and subitems
-        </label>
-      </fieldset>
-      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
-      <div class="nav-editor hidden" id="nav-editor">
-        <ul class="nav-editor__list" id="nav-items"></ul>
-        <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
-        <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
-        <div class="nav-editor__add">
-          <label class="sr-only" for="nav-add-page">Page to add</label>
-          <select id="nav-add-page"></select>
-          <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
-        </div>
-        <form class="nav-editor__add" id="nav-add-link-form">
-          <label class="sr-only" for="nav-link-label">Custom link label</label>
-          <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
-          <label class="sr-only" for="nav-link-url">Custom link address</label>
-          <input type="text" id="nav-link-url" placeholder="https://… or #section" maxlength="2000" spellcheck="false">
-          <button type="submit" class="btn btn--ghost btn--sm">Add custom link</button>
-        </form>
-      </div>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
-      </div>
-      <p class="contact-form__status hidden" id="nav-status" role="status"></p>
-    </section>
     <section class="card card--flat" id="schedule-settings" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Scheduled publishing</h3>
       <p class="muted">Pages with a publish or unpublish time are handled by <code>cron.php</code>. Without a cron job they still run, but only while someone is using the studio.</p>
@@ -939,37 +986,6 @@ $user = Auth::user();
       <p class="muted" id="activity-count" role="status" aria-live="polite"></p>
       <ul class="activity__list" id="activity-list"></ul>
       <button type="button" class="btn btn--ghost hidden" id="activity-more">Show more</button>
-    </section>
-    <section class="card card--flat" id="theme-settings" data-settings-group="themes" style="margin-top:1.5rem">
-      <h3>Theme import &amp; export</h3>
-      <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
-      <div class="contact-form__field">
-        <label for="theme-name">Theme name</label>
-        <input type="text" id="theme-name" placeholder="My theme">
-      </div>
-      <div class="contact-form__actions">
-        <a class="btn btn--primary" id="theme-export" href="#" download>Export theme</a>
-      </div>
-      <h4 style="margin-top:1.5rem">Import a theme</h4>
-      <div class="contact-form__field">
-        <label for="theme-file">Theme file (.json)</label>
-        <input type="file" id="theme-file" accept=".json,application/json">
-      </div>
-      <div class="contact-form__field">
-        <label for="theme-mode">When a template, block type, stylesheet or script already exists</label>
-        <select id="theme-mode">
-          <option value="skip">Keep mine</option>
-          <option value="overwrite">Replace mine</option>
-          <option value="rename">Import as a copy</option>
-        </select>
-      </div>
-      <fieldset class="contact-form__field" id="theme-parts" hidden></fieldset>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--ghost" id="btn-theme-preview">Preview</button>
-        <button type="button" class="btn btn--primary" id="btn-theme-import" disabled>Import theme</button>
-      </div>
-      <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
-      <ul id="theme-plan" style="padding-left:1.25rem"></ul>
     </section>
     <section class="card card--flat" id="backup-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>

@@ -1,6 +1,6 @@
 import { api, apiUrl, showStatus } from './api.js';
 
-// Settings → Theme import & export.
+// Design → Themes → Theme import & export.
 // Export downloads one JSON file; import previews the plan before writing anything.
 
 const el = (id) => document.getElementById(id);

@@ -22,15 +22,18 @@ function blocks(root) {
   return out;
 }
 
-export function createSettingsNav({ root, openGroup }) {
-  const toc = root.querySelector('#settings-toc');
-  const tools = root.querySelector('#settings-tools');
-  const input = root.querySelector('#settings-search');
-  const results = root.querySelector('#settings-search-results');
-  const GROUP_LABELS = {
-    general: 'General', publishing: 'Publishing', backup: 'Backup & rollback',
-    activity: 'Activity', themes: 'Themes', updates: 'Updates',
-  };
+const SETTINGS_LABELS = {
+  general: 'General', publishing: 'Publishing', backup: 'Backup & rollback',
+  activity: 'Activity', updates: 'Updates',
+};
+
+/** prefix picks the toolbar ids ("settings" or "design"); labels names each group in search results. */
+export function createSettingsNav({ root, openGroup, prefix = 'settings', labels = SETTINGS_LABELS }) {
+  const toc = root.querySelector(`#${prefix}-toc`);
+  const tools = root.querySelector(`#${prefix}-tools`);
+  const input = root.querySelector(`#${prefix}-search`);
+  const results = root.querySelector(`#${prefix}-search-results`);
+  const GROUP_LABELS = labels;
 
   function jump(el) {
     const box = root.closest('.workspace--scroll') || root;
