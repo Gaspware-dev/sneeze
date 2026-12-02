@@ -678,9 +678,9 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     const item = detail.item;
     if (!item) return;
     const usedOn = detail.usedOn;
-    let message = `Delete ${item.filename}? This cannot be undone.`;
+    let message = `Delete ${item.filename}? It stays in the trash for 30 days.`;
     if (usedOn === null) {
-      message = `Delete ${item.filename}? Sneeze could not check which pages use it. This cannot be undone.`;
+      message = `Delete ${item.filename}? Sneeze could not check which pages use it. It stays in the trash for 30 days.`;
     } else if (usedOn.length) {
       const titles = usedOn.map((page) => page.title).join(', ');
       message = `${item.filename} is used on: ${titles}. Deleting it breaks the image or link on those pages, including the live site. Delete it anyway?`;
@@ -768,7 +768,7 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
   async function deleteSelected() {
     const ids = [...view.selected];
     if (!ids.length) return;
-    if (!window.confirm(`Delete ${ids.length} ${ids.length === 1 ? 'file' : 'files'}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${ids.length} ${ids.length === 1 ? 'file' : 'files'}? They stay in the trash for 30 days.`)) return;
     try {
       await bulk('delete', { force: false });
     } catch (e) {

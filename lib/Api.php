@@ -608,6 +608,51 @@ class Api
             Response::json(Collaboration::heartbeat((int) $m[1], (int) $user['id']));
         }
 
+        if ($uri === '/api/find' && $method === 'POST') {
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            Response::json(FindReplace::search(self::stringField($body, 'needle'), self::findOptions($body)));
+        }
+
+        if ($uri === '/api/replace' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $only = array_values(array_filter(array_map('strval', is_array($body['only'] ?? null) ? $body['only'] : []), static fn (string $k): bool => preg_match('/^(page:\d+:field:[a-z_]+|block:\d+:.+)$/', $k) === 1));
+            $result = FindReplace::replace(self::stringField($body, 'needle'), (string) ($body['replacement'] ?? ''), self::findOptions($body), $only, (int) $user['id']);
+            Auth::audit((int) $user['id'], 'find_replace', mb_substr(self::stringField($body, 'needle'), 0, 60), $result);
+            Response::json(['ok' => true] + $result);
+        }
+
+        if ($uri === '/api/trash' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['items' => Trash::items(), 'days' => Trash::days()]);
+        }
+
+        if ($uri === '/api/trash' && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $count = Trash::empty();
+            Auth::audit((int) $user['id'], 'empty_trash', null, ['count' => $count]);
+            Response::json(['ok' => true, 'removed' => $count]);
+        }
+
+        if (preg_match('#^/api/trash/(\d+)/restore$#', $uri, $m) && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $restored = Trash::restore((int) $m[1]);
+            Auth::audit((int) $user['id'], 'restore_from_trash', (string) ($restored['page']['slug'] ?? $restored['media']['path'] ?? $m[1]), ['type' => $restored['type']]);
+            Response::json(['ok' => true] + $restored);
+        }
+
+        if (preg_match('#^/api/trash/(\d+)$#', $uri, $m) && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            Trash::purge((int) $m[1]);
+            Auth::audit((int) $user['id'], 'purge_trash_item', $m[1]);
+            Response::json(['ok' => true]);
+        }
+
         if ($uri === '/api/publish-all' && $method === 'POST') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
@@ -1395,6 +1440,20 @@ class Api
         } catch (RuntimeException) {
             // The origin is only a convenience for reset emails; never fail a sign-in over it.
         }
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array{case: bool, whole: bool, scope: string}
+     */
+    private static function findOptions(array $body): array
+    {
+        $scope = (string) ($body['scope'] ?? 'all');
+        return [
+            'case' => !empty($body['case']),
+            'whole' => !empty($body['whole']),
+            'scope' => in_array($scope, ['all', 'blocks', 'fields'], true) ? $scope : 'all',
+        ];
     }
 
     /** Keep a record of a publish that blew up, so it is still there after the toast is gone. */
