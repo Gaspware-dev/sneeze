@@ -1437,26 +1437,6 @@ async function openPage(id, { silent = false } = {}) {
 
 const SECTION_CATEGORIES = ['sections', 'content', 'media'];
 
-/** Scaled, lazy-loaded rendering of a section; the icon shows until it loads (or if it fails). */
-function sectionThumb(type) {
-  const wrap = document.createElement('span');
-  wrap.className = 'thumb';
-  wrap.setAttribute('aria-hidden', 'true');
-  const frame = document.createElement('iframe');
-  frame.loading = 'lazy';
-  frame.tabIndex = -1;
-  frame.setAttribute('sandbox', '');
-  frame.src = apiUrl(`api/block-types/${type.id}/sample`);
-  frame.addEventListener('load', () => {
-    const scale = (wrap.clientWidth || 120) / 900;
-    frame.style.transform = `scale(${scale})`;
-    frame.style.height = `${Math.round(wrap.clientHeight / scale)}px`;
-    wrap.classList.add('is-loaded');
-  });
-  wrap.append(frame);
-  return wrap;
-}
-
 function renderPalette() {
   const sections = document.getElementById('block-palette');
   const primitives = document.getElementById('primitive-palette');
@@ -1472,7 +1452,6 @@ function renderPalette() {
       btn.innerHTML = '<span class="palette__icon"></span><span class="palette__name"></span>';
       btn.querySelector('.palette__icon').textContent = type.icon || '■';
       btn.querySelector('.palette__name').textContent = type.name;
-      btn.prepend(sectionThumb(type));
     } else {
       btn.textContent = `${type.icon || ''} ${type.name}`.trim();
     }
@@ -1852,7 +1831,6 @@ function openBlockPicker({ parentId, slot = 'content', index = 0 }) {
         btn.innerHTML = '<span class="palette__icon"></span><span></span>';
         btn.firstChild.textContent = type.icon || '■';
         btn.lastChild.textContent = type.name;
-        if (thumbs) btn.prepend(sectionThumb(type));
         btn.addEventListener('click', () => pick(type));
         row.appendChild(btn);
       });
