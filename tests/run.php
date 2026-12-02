@@ -180,7 +180,7 @@ expectContains('seeded header is a preset', $html, 'class="sz-hd sz-hd--classic 
 expect('only the menu script', substr_count($html, '<script'), 1);
 expectContains('menu toggle script', $html, 'sz-hd--js');
 expect('no css comments', str_contains($html, '/* Theme'), false);
-expectContains('quote figure', $html, '<figure class="quote wrap">');
+expectContains('quote figure', $html, '<figure class="quote sz-quote wrap v-align-center v-style-plain">');
 expectContains('seeded quote html', $html, 'The live site is just files.');
 $quoteType = null;
 foreach (BlockTypeRepository::all() as $type) {
@@ -4409,6 +4409,34 @@ expectContains('logo tab layout class', $logoTab, 'sz-hd--logotab');
 expectContains('logo tab layout has menu', $logoTab, '{{#each nav}}');
 expectContains('logo tab css', ChromeLayouts::headerCss(), '.sz-hd--logotab .sz-hd__logo');
 expect('logo tab layout survives normalize', ChromeLayouts::normalize(['header' => ['layout' => 'logotab']])['header']['layout'], 'logotab');
+// Block styling layer: tokens, no raw colours, style hooks, per-block variables
+expectContains('block tokens emitted', $cardsHtml, '--sz-brand:var(--color-brand');
+expectContains('block base css emitted', $cardsHtml, '.sz-group>.wrap');
+$rawColor = [];
+foreach (BlockStyle::withHooks(CoreBlocks::types()) as $bt) {
+    if (preg_match('/#[0-9a-fA-F]{3,8}\b|rgba?\(/', $bt['css'])) {
+        $rawColor[] = $bt['slug'];
+    }
+}
+expect('core blocks use tokens, not raw colours', $rawColor, []);
+expect('button exposes hooks', array_column(BlockStyle::stockHooks()['button'], 'name'), ['--sz-btn-bg', '--sz-btn-fg', '--sz-btn-radius']);
+expect('hooks rejects bad names', BlockStyle::cleanHooks([['name' => 'color', 'label' => 'x'], ['name' => '--sz-ok', 'label' => 'Ok', 'type' => 'color'], ['name' => '--sz-a', 'type' => 'script']]), [['name' => '--sz-ok', 'label' => 'Ok', 'type' => 'color']]);
+expect('vars keep colours and lengths', BlockOptions::cleanVars(['--sz-btn-bg' => '#112233', '--sz-card-pad' => '2rem', '--sz-x' => 'url(x)', 'color' => '#fff', '--sz-t' => 'token:brand']), ['--sz-btn-bg' => '#112233', '--sz-card-pad' => '2rem', '--sz-t' => 'var(--color-brand)']);
+expect('vars survive cleanDesign', BlockOptions::cleanDesign(['vars' => ['--sz-btn-bg' => '#abc']])['vars'] ?? [], ['--sz-btn-bg' => '#abc']);
+$hookPage = PageRepository::create(['title' => 'Hooks', 'slug' => 'hooks-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $hookPage['id'], ['blocks' => [
+    ['block_type_id' => $cbId('buttons'), 'data' => ['_design' => ['vars' => ['--sz-btn-bg' => '#123456']]], 'children' => [['block_type_id' => $cbId('button'), 'slot' => 'buttons', 'data' => ['label' => 'Hi', 'url' => '/']]]],
+]]);
+expectContains('hook value scoped and forced', (new Compiler())->compilePage((int) $hookPage['id'], false), '--sz-btn-bg:#123456 !important');
+expectContains('hooks reach the Studio via the block type', json_encode(BlockTypeRepository::all()), '--sz-card-pad');
+expect('minifier path keeps object literals', str_contains(TypeScriptCompiler::stripTypes('fetch(u, { method: "P", body: data, headers: { A: 1 } }); var k = { Home: 0, End: n - 1 };'), 'body: data, headers'), true);
+expect('typescript still strips parameter types', TypeScriptCompiler::stripTypes('function g(n: number, m: Map<string, T>) { return n; }'), 'function g(n, m) { return n; }');
+// An untouched pre-overhaul Quote is upgraded; the same one with edited CSS is not
+$oldQuoteHtml = "<figure class=\"quote wrap\">\n  <blockquote>\n    {{{quote}}}\n  </blockquote>\n  {{#if cite}}<figcaption>{{cite}}</figcaption>{{/if}}\n</figure>";
+$oldQuoteCss = ".quote { padding: 2rem 0; margin: 0 auto; max-width: 40rem; text-align: center; border: 0; }\n.quote blockquote { margin: 0; border: 0; padding: 0; }\n.quote p { font-family: var(--font-display); font-size: 1.5rem; color: var(--color-navy); }\n.quote figcaption { color: var(--color-muted); font-style: normal; }";
+Database::pdo()->prepare("UPDATE block_types SET html = ?, css = ?, schema_json = '{\"fields\":[],\"slots\":[]}' WHERE slug = 'quote'")->execute([$oldQuoteHtml, $oldQuoteCss]);
+remigrate();
+expectContains('pre-overhaul quote upgraded', (string) Database::pdo()->query("SELECT html FROM block_types WHERE slug = 'quote'")->fetchColumn(), 'sz-quote');
 // Stock block upgrades and block picker support
 $colType = Database::pdo()->query("SELECT * FROM block_types WHERE slug = 'columns'")->fetch();
 expectContains('columns has layout variant', (string) $colType['schema_json'], '"wide-left"');
@@ -4730,7 +4758,7 @@ foreach ($vStored['blocks'] as $vNode) {
     }
 }
 expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 4);
-expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered v-overlay-default v-eyebrow-plain"');
+expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero sz-hero v-style-light v-align-centered v-overlay-default v-eyebrow-plain"');
 $vBlocks = $vStored['blocks'];
 foreach ($vBlocks as $vi => $vNode) {
     if (($vNode['block_type']['slug'] ?? '') === 'hero') {
@@ -4745,7 +4773,7 @@ foreach (PageRepository::get((int) $home['id'])['blocks'] as $vNode) {
     }
 }
 expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered', 'overlay' => 'default', 'eyebrow' => 'plain']);
-expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered v-overlay-default v-eyebrow-plain"');
+expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero sz-hero v-style-dark v-align-centered v-overlay-default v-eyebrow-plain"');
 expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
 PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
 

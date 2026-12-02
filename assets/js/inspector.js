@@ -124,6 +124,31 @@ function renderStyle(root, node, { changed, rerender, colors }) {
   );
 }
 
+/** Per-block style hooks (schema.hooks): CSS custom properties the block exposes, stored in data._design.vars. */
+function renderHooks(root, node, { changed, rerender, colors }) {
+  const hooks = node.block_type?.schema?.hooks || [];
+  if (!hooks.length) return;
+  const vars = node.data._design?.vars || {};
+  const setVar = (name, v) => {
+    const next = { ...(node.data._design?.vars || {}) };
+    if (v) next[name] = v; else delete next[name];
+    const design = { ...(node.data._design || {}) };
+    if (Object.keys(next).length) design.vars = next; else delete design.vars;
+    node.data._design = design;
+    changed();
+    rerender();
+  };
+  root.append(el('p', { class: 'block-settings__title', text: 'Block style' }));
+  hooks.forEach((h) => {
+    if (h.type === 'length') {
+      const input = el('input', { type: 'text', value: vars[h.name] || '', placeholder: 'e.g. 12px or 1.5rem', 'aria-label': h.label, onchange: (e) => setVar(h.name, e.target.value.trim()) });
+      root.append(el('div', { class: 'contact-form__field' }, el('label', { text: h.label }), input));
+    } else {
+      root.append(colorField(h.label, vars[h.name], colors, (v) => setVar(h.name, v)));
+    }
+  });
+}
+
 /** Section background: image, looping video or gradient, with a dark overlay and light text. */
 function renderBackground(root, node, { changed, rerender, pickMedia }) {
   const bgm = node.data._design?.bgm || {};
@@ -239,6 +264,7 @@ export function renderDesign(root, node, { changed, rerender, colors = {}, pickM
     pills('Width', WIDTH, design.width, (v) => set({ width: v })),
   );
   renderStyle(root, node, { changed, rerender, colors });
+  renderHooks(root, node, { changed, rerender, colors });
   renderBackground(root, node, { changed, rerender, pickMedia });
 
   const cur = () => node.data._design?.custom || {};

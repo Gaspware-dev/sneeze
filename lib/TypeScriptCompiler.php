@@ -38,7 +38,19 @@ class TypeScriptCompiler
             '$1 $2 $3',
             $source
         ) ?? $source;
-        $source = preg_replace('/([,(]\s*(?:\.\.\.)?[A-Za-z0-9_]+)\s*:\s*[A-Za-z0-9_<>,\[\]\s|&?]+/', '$1', $source) ?? $source;
+        // Parameter types, only inside a real parameter list (every segment is `name[: type][= default]`),
+        // so object literals such as `{ a: x, b: y }` and ternaries are left alone.
+        $source = preg_replace_callback('/\(([^()]*)\)(\s*(?:=>|\{))/', static function (array $m): string {
+            $parts = preg_split('/,(?![^<]*>)/', $m[1]) ?: [$m[1]];
+            $out = [];
+            foreach ($parts as $part) {
+                if (!preg_match('/^(\s*(?:\.\.\.)?[A-Za-z0-9_$]+)\??(?:\s*:\s*[A-Za-z0-9_<>,\[\]\s|&?.]+?)?(\s*=\s*[^,]+)?\s*$/', $part, $p)) {
+                    return $m[0];
+                }
+                $out[] = $p[1] . ($p[2] ?? '');
+            }
+            return '(' . implode(',', $out) . ')' . $m[2];
+        }, $source) ?? $source;
         return trim($source);
     }
 
