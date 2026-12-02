@@ -14,7 +14,7 @@ final class Deployer
 
     /**
      * Files the site publishes, relative to the site root: pages (and the redirect pages left
-     * for renamed ones), sitemap.xml, robots.txt, llms.txt, 404.html and the media folder. The
+     * for renamed ones), sitemap.xml, robots.txt, llms.txt, the discovery files (Markdown copies, llms-full.txt, humans.txt), 404.html and the media folder. The
      * deploy.files hook lets a plugin add more. Files that are missing are left out.
      *
      * @return array<string, array{file: string, sha1: string, size: int}>
@@ -34,6 +34,7 @@ final class Deployer
             $paths[] = Compiler::outputPath((string) $slug);
         }
         array_push($paths, 'sitemap.xml', 'robots.txt', 'llms.txt', '404.html', SiteSearch::FILE);
+        array_push($paths, ...DiscoveryFiles::paths());
         $uploads = $root . '/' . Config::uploadDir();
         if (is_dir($uploads)) {
             $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploads, FilesystemIterator::SKIP_DOTS));

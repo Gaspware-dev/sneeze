@@ -84,7 +84,7 @@ class Compiler
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
                 'header_mode', 'footer_mode', 'header_html', 'footer_html',
                 'disabled_stylesheet_ids', 'disabled_script_ids',
-                'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex', 'lang',
+                'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex', 'lang', 'schema_json',
             ] as $key) {
                 if (array_key_exists($key, $draft)) {
                     $page[$key] = $draft[$key];
@@ -107,7 +107,7 @@ class Compiler
         $blocks = $this->filterBlocks($this->expandGlobals($page['blocks'] ?? [], $preview), $page, $preview);
         $this->planSections($blocks, $preview);
 
-        $context = $this->filterContext($this->siteContext($page), $page, $preview);
+        $context = $this->withFaq($this->filterContext($this->siteContext($page), $page, $preview), $blocks);
         $slotHtml = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
         ];
@@ -132,7 +132,7 @@ class Compiler
         $page = $this->normalizePageAssetFields($page);
         $blocks = $this->filterBlocks($this->expandGlobals($blocks, $preview), $page, $preview);
         $this->planSections($blocks, $preview);
-        $context = $this->filterContext($this->siteContext($page), $page, $preview);
+        $context = $this->withFaq($this->filterContext($this->siteContext($page), $page, $preview), $blocks);
         $context['_slots'] = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
         ];
@@ -545,6 +545,22 @@ class Compiler
         return $walk($tree);
     }
 
+    /**
+     * Question and answer pairs from the page's Accordion items, as {{#each page.faq}} with question and
+     * answer. They become the FAQPage structured data (see StructuredData).
+     *
+     * @param array<string, mixed> $context
+     * @param array<int, mixed> $blocks
+     * @return array<string, mixed>
+     */
+    private function withFaq(array $context, array $blocks): array
+    {
+        if (isset($context['page']) && is_array($context['page'])) {
+            $context['page']['faq'] = StructuredData::faqFromTree($blocks);
+        }
+        return $context;
+    }
+
     private function siteContext(array $page): array
     {
         $webBase = Config::siteWebBase();
@@ -584,7 +600,7 @@ class Compiler
                 'home_url' => $home,
                 'web_base' => $webBase,
                 'year' => date('Y'),
-            ],
+            ] + SiteDetails::tokens(),
             'page' => [
                 'id' => $page['id'] ?? null,
                 'title' => $title,
@@ -597,6 +613,7 @@ class Compiler
                 'og_image_alt' => trim((string) ($page['og_image_alt'] ?? '')),
                 'site_name' => $siteTitle,
                 'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
+                'schema_json' => (string) ($page['schema_json'] ?? ''),
                 'noindex' => $noindex,
                 'robots' => $noindex ? 'noindex' : '',
                 'meta' => is_array($page['meta'] ?? null) ? $page['meta'] : [],
@@ -914,6 +931,19 @@ class Compiler
 
     private function prepareData(array $type, array $data, bool $preview = false): array
     {
+        // Site details as text: {{site.email}} typed into a field is replaced when the page is published, and a
+        // block's own HTML can use {{site.email}}, {{site.phone}} and so on. The studio preview keeps the tokens
+        // as typed so inline editing never saves a replaced value.
+        if (!$preview) {
+            $data = $this->expandSiteTokens($type, $data);
+        }
+        if (str_contains((string) ($type['html'] ?? ''), 'site.')) {
+            $data['site'] = [
+                'title' => (string) Config::get('site_title', 'Sneeze'),
+                'web_base' => Config::siteWebBase(),
+                'year' => date('Y'),
+            ] + SiteDetails::tokens();
+        }
         if (($type['slug'] ?? '') === 'heading') {
             $level = strtolower((string) ($data['level'] ?? 'h2'));
             if (!in_array($level, ['h1', 'h2', 'h3', 'h4'], true)) {
@@ -933,6 +963,15 @@ class Compiler
             $data = array_merge($data, FormBlock::context($data, $preview));
         }
         $data = array_merge($data, CoreBlocks::context((string) ($type['slug'] ?? ''), $data));
+        if (($type['slug'] ?? '') === 'contact' && !$preview) {
+            // A Contact section with no details of its own shows the ones set once in Site details.
+            $details = SiteDetails::tokens();
+            foreach (['email', 'phone', 'address'] as $key) {
+                if (trim((string) ($data[$key] ?? '')) === '') {
+                    $data[$key] = (string) $details[$key];
+                }
+            }
+        }
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
             $data['height'] = 48;
         }
@@ -941,6 +980,25 @@ class Compiler
             $data = $this->wrapEditableFields($type, $data);
         }
         return $this->applyFieldColors($type, $data, $plainText, $preview);
+    }
+
+    /**
+     * Replace {{site.*}} tokens in a block's text fields. Rich text and HTML fields get the value escaped.
+     *
+     * @param array<string, mixed> $type
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function expandSiteTokens(array $type, array $data): array
+    {
+        foreach ($type['schema']['fields'] ?? [] as $field) {
+            $name = is_array($field) ? (string) ($field['name'] ?? '') : '';
+            if ($name === '' || !is_string($data[$name] ?? null) || !str_contains($data[$name], '{{site.')) {
+                continue;
+            }
+            $data[$name] = SiteDetails::expand($data[$name], in_array($field['type'] ?? 'text', ['richtext', 'html'], true));
+        }
+        return $data;
     }
 
     /** Wraps fields that have a color (data._design.fields) so each can be colored on its own. */
@@ -1295,7 +1353,9 @@ class Compiler
         $size = $image !== '' ? MediaStore::shareSize((string) ($meta['og_image'] ?? '')) : null;
         $imageAlt = $image !== '' ? trim((string) ($meta['og_image_alt'] ?? '')) : '';
         $siteName = trim((string) ($meta['site_name'] ?? ''));
-        $locale = preg_match('/<html\b[^>]*\blang\s*=\s*["\']?([A-Za-z0-9-]+)/i', $html, $lm) ? self::ogLocale($lm[1]) : '';
+        $htmlLang = preg_match('/<html\b[^>]*\blang\s*=\s*["\']?([A-Za-z0-9-]+)/i', $html, $lm) ? $lm[1] : '';
+        $locale = $htmlLang !== '' ? self::ogLocale($htmlLang) : '';
+        $lang = $htmlLang;
 
         $tags = [];
         if (!$core) {
@@ -1357,7 +1417,10 @@ class Compiler
             }
         }
         if ($core) {
-            $tags = array_merge($tags, Fonts::preloadTags($preview));
+            $tags = array_merge($tags, Fonts::preloadTags($preview), DiscoveryFiles::headTags($meta, $preview));
+            if (!$preview) {
+                $tags = array_merge($tags, StructuredData::tags(StructuredData::nodes($meta, $lang, $image, $html)));
+            }
         }
         $filteredTags = PluginHooks::filter(PluginHooks::HEAD_TAGS, $tags, ['preview' => $preview, 'meta' => $meta]);
         if (is_array($filteredTags)) {

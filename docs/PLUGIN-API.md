@@ -1558,6 +1558,12 @@ Register with `filter()` or `on()`. Lower priority runs first. Plugins may also 
 - Links listed in llms.txt before it is written. The default value is one entry per published page that is not marked noindex, in section "Pages". Append entries for content a plugin publishes itself. Each entry is {title, url, description?, section?, lang?, noindex?}. title and url are required; url is a full address or a path as it is served (use PluginApi::publicPath()), and a path is made absolute with the site address; section defaults to "Pages" and each new section becomes its own "##" heading; an entry with noindex: true is dropped. lang is the language code on a multilingual site (llms.txt is one file for all languages, so core lists every language). Only runs while llms.txt is switched on, on every publish and when a plugin calls refreshSiteFiles().
 - Arguments: `value: list<{title: string, url: string, description?: string, section?: string, lang?: string, noindex?: bool}>; context: {}`
 
+### `structured.data`
+
+- Kind: `filter`
+- The schema.org JSON-LD objects Sneeze writes into the head of a published page, before they become <script type="application/ld+json"> tags. The default value is the WebSite and Organization objects on the home page (from the site title and Site details), a FAQPage when the page has Accordion items, and the objects typed into the page's Structured data setting. Each object is an array with an "@type". Add objects for content a plugin publishes itself (an Article for a post, a Product, a BreadcrumbList) or change the ones core made; an empty or non-array entry is dropped. A type the document already carries in its own ld+json script is not added twice. Does not run in the studio preview. Runs while compiling, so keep it fast. Added in API 6.
+- Arguments: `value: list<array<string, mixed>>; context: {page: {slug: string, url: string, title: string, lang: string}}`
+
 ### `scheduler.run`
 
 - Kind: `action`
