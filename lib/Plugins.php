@@ -80,6 +80,7 @@ class Plugins
         self::$licenseVerifiers = [];
         PageRepository::forgetPrefixes();
         PageKinds::reset();
+        NavDestinations::reset();
         self::boot();
     }
 
@@ -95,6 +96,7 @@ class Plugins
         PluginJobs::reset();
         PageRepository::forgetPrefixes();
         PageKinds::reset();
+        NavDestinations::reset();
     }
 
     /**
@@ -804,6 +806,7 @@ class Plugins
             unset(self::$licenseVerifiers[$id]);
             PageRepository::forgetPrefixes($id);
             PageKinds::forget($id);
+            NavDestinations::forget($id);
             Deploy::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;

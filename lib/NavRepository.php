@@ -12,7 +12,9 @@ declare(strict_types=1);
  *     {"type": "group", "label": "About us", "children": [...]}
  *   ]}
  *
- * In auto mode the menu lists every page that is not archived, as before.
+ * In auto mode the menu lists every page that is not archived, as before, plus plugin destinations declared with auto.
+ * {"type":"destination","dest":"cms.blog"} points at a destination a plugin registered (NavDestinations).
+ * "sections_items" holds the one-page menu's own list (sections placeholder, links, pages, destinations); empty means sections only.
  * In sections mode the menu is the home page's blocks flagged "Show in menu"
  * (one-page sites); a custom menu can include them with a {"type":"sections"}
  * item, which expands in place.
@@ -54,7 +56,10 @@ class NavRepository
         $mode = in_array($body['mode'] ?? 'auto', ['custom', 'sections'], true) ? $body['mode'] : 'auto';
         $count = 0;
         $items = self::normalizeItems(is_array($body['items'] ?? null) ? $body['items'] : [], 1, $count);
-        return ['mode' => $mode, 'items' => $items];
+        // The one-page menu keeps its own list so switching modes never loses either menu.
+        $count = 0;
+        $sectionItems = self::normalizeItems(is_array($body['sections_items'] ?? null) ? $body['sections_items'] : [], 1, $count);
+        return ['mode' => $mode, 'items' => $items, 'sections_items' => $sectionItems];
     }
 
     private static function normalizeItems(array $items, int $depth, int &$count): array
@@ -80,6 +85,13 @@ class NavRepository
                     continue;
                 }
                 $entry = ['type' => 'group', 'label' => $label];
+            } elseif (($item['type'] ?? 'page') === 'destination') {
+                // A plugin's menu destination (see NavDestinations); it need not be registered right now.
+                $dest = strtolower(trim((string) ($item['dest'] ?? '')));
+                if (!preg_match('/^[a-z0-9_-]{1,40}\.[a-z][a-z0-9_-]{0,30}$/', $dest)) {
+                    continue;
+                }
+                $entry = ['type' => 'destination', 'dest' => $dest, 'label' => $label];
             } elseif (($item['type'] ?? 'page') === 'link') {
                 $url = self::cleanUrl($item['url'] ?? '');
                 if ($url === '' || $label === '') {
@@ -157,7 +169,11 @@ class NavRepository
         $lang = Languages::enabled() ? Languages::pageLang($currentPage) : null;
 
         if ($settings['mode'] === 'sections') {
-            return self::sectionItems($active, $currentPage, $webBase, $lang);
+            // Without extra items the menu is just the home page's sections, as before.
+            if (($settings['sections_items'] ?? []) === []) {
+                return self::sectionItems($active, $currentPage, $webBase, $lang);
+            }
+            return self::buildItems($settings['sections_items'], $active, $currentPage, $webBase, $lang);
         }
 
         if ($settings['mode'] !== 'custom') {
@@ -168,6 +184,11 @@ class NavRepository
                     continue;
                 }
                 $out[] = self::item($page, '', [], $currentPage, $webBase);
+            }
+            foreach (NavDestinations::all() as $dest) {
+                if ($dest['auto'] && self::destinationInLang($dest, $lang)) {
+                    $out[] = self::destinationItem($dest, '', [], $currentPage, $webBase);
+                }
             }
             return $out;
         }
@@ -194,6 +215,18 @@ class NavRepository
             }
             if (($item['type'] ?? 'page') === 'link') {
                 $out[] = self::linkItem($item, $children);
+                continue;
+            }
+            if (($item['type'] ?? 'page') === 'destination') {
+                $dest = NavDestinations::get((string) $item['dest']);
+                if ($dest === null || !self::destinationInLang($dest, $lang)) {
+                    // Plugin off or destination gone: keep subitems visible one level up.
+                    foreach ($children as $child) {
+                        $out[] = $child;
+                    }
+                    continue;
+                }
+                $out[] = self::destinationItem($dest, (string) ($item['label'] ?? ''), $children, $currentPage, $webBase);
                 continue;
             }
             $page = $active[(int) $item['page_id']] ?? null;
@@ -238,6 +271,46 @@ class NavRepository
             'group' => true,
             'anchor' => '',
             'has_children' => true,
+            'children' => $children,
+        ];
+    }
+
+    private static function destinationInLang(array $dest, ?string $lang): bool
+    {
+        return $lang === null || $dest['lang'] === '' || $dest['lang'] === $lang;
+    }
+
+    /** A plugin destination: a link to a path under the site root (or any address a custom link accepts). */
+    private static function destinationItem(array $dest, string $label, array $children, array $currentPage, string $webBase): array
+    {
+        $childActive = false;
+        foreach ($children as $child) {
+            if ($child['active']) {
+                $childActive = true;
+            }
+        }
+        $raw = (string) $dest['url'];
+        $relative = !preg_match('#^([a-z][a-z0-9+.\-]*:|/|\#)#i', $raw);
+        $url = $relative ? ($webBase === '/' ? $raw : $webBase . ltrim($raw, '/')) : $raw;
+        $file = ltrim(strtok($raw, '#?') ?: '', '/');
+        $current = $relative && $file !== '' && $file === ($currentPage['slug'] ?? null) . '.html';
+        $title = $label !== '' ? $label : (string) $dest['label'];
+        return [
+            'id' => null,
+            'type' => 'destination',
+            'page_id' => null,
+            'title' => $title,
+            'label' => $title,
+            'page_title' => '',
+            'slug' => '',
+            'url' => $url,
+            'external' => preg_match('#^https?://#i', $url) === 1,
+            'current' => $current,
+            'active' => $current || $childActive,
+            'section' => false,
+            'group' => false,
+            'anchor' => '',
+            'has_children' => $children !== [],
             'children' => $children,
         ];
     }

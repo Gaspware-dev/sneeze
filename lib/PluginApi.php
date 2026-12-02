@@ -76,6 +76,8 @@ class PluginApi
 
     /** @var list<array<string, mixed>> */
     private array $pageKinds = [];
+    /** @var list<array<string, mixed>> */
+    private array $navDestinations = [];
 
     /** @var list<array<string, mixed>> */
     private array $fieldActions = [];
@@ -133,7 +135,7 @@ class PluginApi
             self::method('studio', 'mediaPanel', 'Mount HTML at the end of the Media workspace in #media-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'settingsPanel', 'Mount HTML at the end of the Settings workspace in #settings-plugin-slots. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'toolbarItem', 'Mount HTML in the top bar, in #toolbar-plugin-slots, before the user menu. Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
-            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, dashboard panels, settings panels, toolbar items, page fields, field actions, page settings panels and page kinds registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list, page_kinds: list, dashboard_panels: list}', null),
+            self::method('studio', 'contributions', 'Workspaces, side tabs, write panels, media panels, dashboard panels, settings panels, toolbar items, page fields, field actions, page settings panels and page kinds registered during boot(). The loader reads this.', '', '{workspaces: list, side_tabs: list, write_panels: list, media_panels: list, settings_panels: list, toolbar_items: list, page_fields: list, field_actions: list, page_settings_panels: list, page_kinds: list, nav_destinations: list, dashboard_panels: list}', null),
             self::method('draft', 'insertBlock', 'Return a new block tree with one block inserted. Does not write the database. index counts blocks in the same slot. A missing index appends. The new block uses a negative id, which saveBlocks stores as an insert.', 'tree: list, spec: {type_id?: int, slug?: string, parent_id?: int|string|null, slot?: string, index?: int, data?: array}', 'list', null),
             self::method('draft', 'updateBlockData', 'Return a new tree with one block data object replaced. Siblings stay. Does not write the database.', 'tree: list, id: int|string, data: array', 'list', null),
             self::method('draft', 'patchBlockData', 'Return a new tree with keys merged into one block data object. Other keys and siblings stay. Does not write the database.', 'tree: list, id: int|string, partial: array', 'list', null),
@@ -244,6 +246,7 @@ class PluginApi
             self::method('site.read', 'langPath', 'The page address (slug) a page has in a language: unchanged for the default language, "nb/posts/hello" for Norwegian. The page URL is pagePath() of the result.', 'slug: string, lang: string', 'string', 'site.read'),
             self::method('site.read', 'checkLinks', 'Check the links, images and media in an HTML fragment the way the studio\'s link check does: missing or archived pages, missing media and files. slug is the address of the page the fragment belongs to, for relative links. Returns a list of issues {type, url, tag, message}. Reads only; external addresses are not fetched.', 'html: string, slug: string', 'list', 'site.read'),
             self::method('site.read', 'checkAccessibility', 'Check an HTML fragment or document with the studio\'s accessibility checks (missing alt text, heading order, link names, contrast and more). The missing-language check applies only to a full document. Returns a list of issues {type, target, message}.', 'html: string', 'list', 'site.read'),
+            self::method('site.write', 'navDestination', 'Offer a menu destination that is not a row in pages, such as a blog index the plugin generates (posts.html) or a collection page. Settings → Navigation lists it in the custom menu and the one-page menu ("Add plugin link"); with auto: true it also joins the automatic menu. The menu stores the destination id, so a later change of url or label follows. A destination of a plugin that is off is left out of the menu. spec: id (stored as "<plugin id>.<id>"), label (the default menu label), url (a site path such as "posts.html", relative to the site root, or any address a custom menu link accepts), auto (bool, default false) and lang (language code; the destination only shows in that language\'s menu). Call it from boot(). Plain custom links to a path such as posts.html work without it.', 'spec: {id: string, label: string, url: string, auto?: bool, lang?: string}', 'array', 'site.write'),
             self::method('site.write', 'pageKind', 'Own a kind of page, such as posts. Pages of the kind are ordinary Sneeze pages (published, in the sitemap and search, with history, comments, languages and redirects) that the studio hides from the Pages list, page tree, bulk actions, GET /api/pages and the menu picker. spec: id (the kind is stored as "<plugin id>.<id>"), label, plural, prefix (reserves the address folder like reserveSlugPrefix(); the studio cannot move a page of the kind out of it), editor ({simple, pro}: "canvas" or "workspace:<workspace id>[#fragment]", where {id} in the fragment is the page id; Simple opens the plugin\'s writing editor, Pro the studio canvas), listed ({pages, tree, dashboard, link_picker, nav_picker} booleans; defaults pages false, tree false, dashboard true, link_picker true, nav_picker false), body ({simple_block, simple_field}: the one block Simple mode edits, default "richtext" and "body") and template_id (default template for new pages of the kind). Only this plugin can set a page\'s kind, from createPage() and updatePage(). Hooks carry page_kind. Call it from boot().', 'spec: {id: string, label: string, plural?: string, prefix?: string, editor?: {simple?: string, pro?: string}, listed?: array, body?: {simple_block?: string, simple_field?: string}, template_id?: int}', 'array', 'site.write'),
             self::method('site.read', 'pageBody', 'The HTML of the main rich text block of a page (the one Simple mode edits), or an empty string.', 'pageId: int', 'string', 'site.read'),
             self::method('site.write', 'setPageBody', 'Set the HTML of the main rich text block of a page. The block is created at the top of the tree when there is none; other blocks are left alone. The HTML is cleaned like any rich text field. Returns the page.', 'pageId: int, html: string', 'array', 'site.write'),
@@ -639,6 +642,7 @@ class PluginApi
             'toolbar_items' => $this->toolbarItems,
             'page_fields' => $this->pageFields,
             'page_kinds' => $this->pageKinds,
+            'nav_destinations' => $this->navDestinations,
             'field_actions' => $this->fieldActions,
             'page_settings_panels' => $this->pageSettingsPanels,
         ];
@@ -786,6 +790,20 @@ class PluginApi
         $kind = PageKinds::register($this->pluginId, $spec);
         $this->pageKinds[] = $kind;
         return $kind;
+    }
+
+    /**
+     * Offer a menu destination (see the method list for the spec). Stored as "<plugin id>.<id>".
+     *
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed> the declared destination
+     */
+    public function navDestination(array $spec): array
+    {
+        $this->requireCapability('site.write');
+        $dest = NavDestinations::register($this->pluginId, $spec);
+        $this->navDestinations[] = $dest;
+        return $dest;
     }
 
     /**
