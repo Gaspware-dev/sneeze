@@ -98,4 +98,21 @@ SQL);
     {
         Database::pdo()->prepare('DELETE FROM signed_links WHERE plugin_id = ?')->execute([$pluginId]);
     }
+
+    /**
+     * A keyed hash of $subject that only someone holding this live link could ask for, or null when the sig is
+     * not a live link for the route. A page served through a link uses it to vouch for the files it embeds, so
+     * the link opens exactly those files and not the rest of the library.
+     */
+    public static function proof(string $pluginId, string $path, string $sig, string $subject): ?string
+    {
+        if (!self::valid($pluginId, $path, $sig)) {
+            return null;
+        }
+        [$id] = explode('.', $sig, 2);
+        $stmt = Database::pdo()->prepare('SELECT token_hash FROM signed_links WHERE id = ?');
+        $stmt->execute([(int) $id]);
+        $hash = $stmt->fetchColumn();
+        return is_string($hash) ? substr(hash_hmac('sha256', $subject, $hash), 0, 24) : null;
+    }
 }

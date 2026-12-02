@@ -15,6 +15,9 @@ final class BlockOptions
     public const SPACES = ['compact', 'spacious'];
     public const ALIGNS = ['left', 'center'];
     public const ANIMATIONS = ['fade', 'slide'];
+    public const BORDER_STYLES = ['solid', 'dashed', 'dotted'];
+    public const SHADOWS = ['soft' => '0 4px 24px rgba(0,0,0,.08)', 'strong' => '0 12px 40px rgba(0,0,0,.22)'];
+    public const TEXT_SIZES = ['small' => '.9em', 'large' => '1.15em', 'xlarge' => '1.3em'];
     public const BREAKPOINTS = ['desktop' => null, 'tablet' => 1023, 'mobile' => 639];
 
     /** @return array<string, mixed> */
@@ -27,6 +30,18 @@ final class BlockOptions
         foreach (['bg' => self::BACKGROUNDS, 'space' => self::SPACES, 'align' => self::ALIGNS] as $key => $allowed) {
             if (in_array($raw[$key] ?? '', $allowed, true)) {
                 $out[$key] = $raw[$key];
+            }
+        }
+        $style = self::cleanStyle($raw['style'] ?? null);
+        if ($style !== []) {
+            $out['style'] = $style;
+        }
+        if (is_array($raw['fields'] ?? null)) {
+            foreach ($raw['fields'] as $name => $value) {
+                $c = self::cleanColor($value);
+                if ($c !== null && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,39}$/', (string) $name)) {
+                    $out['fields'][(string) $name] = $c;
+                }
             }
         }
         $custom = is_array($raw['custom'] ?? null) ? $raw['custom'] : [];
@@ -49,6 +64,68 @@ final class BlockOptions
             $out['custom'] = $clean;
         }
         return $out;
+    }
+
+    /**
+     * Simple styling: text color, border, corners, shadow, text size. Colors are #hex, rgb()/rgba()
+     * or `token:name`, a brand token that follows the site's colors when they change.
+     *
+     * @return array<string, mixed>
+     */
+    public static function cleanStyle(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        $color = static fn(mixed $v): ?string => self::cleanColor($v);
+        if (($c = $color($raw['text'] ?? null)) !== null) {
+            $out['text'] = $c;
+        }
+        $border = is_array($raw['border'] ?? null) ? $raw['border'] : [];
+        $width = (int) ($border['width'] ?? 0);
+        if ($width >= 1 && $width <= 12) {
+            $out['border']['width'] = $width;
+            $out['border']['style'] = in_array($border['style'] ?? '', self::BORDER_STYLES, true) ? $border['style'] : 'solid';
+            if (($c = $color($border['color'] ?? null)) !== null) {
+                $out['border']['color'] = $c;
+            }
+        }
+        $radius = $raw['radius'] ?? null;
+        if (is_numeric($radius) && (int) $radius >= 1 && (int) $radius <= 64) {
+            $out['radius'] = (int) $radius;
+        }
+        if (isset(self::SHADOWS[$raw['shadow'] ?? ''])) {
+            $out['shadow'] = $raw['shadow'];
+        }
+        if (isset(self::TEXT_SIZES[$raw['size'] ?? ''])) {
+            $out['size'] = $raw['size'];
+        }
+        return $out;
+    }
+
+    public static function cleanColor(mixed $v): ?string
+    {
+        $v = trim((string) $v);
+        if (preg_match('/^#[0-9a-f]{3,8}$/i', $v) || preg_match('/^rgba?\(\s*[\d.\s,%]+\)$/i', $v) || preg_match('/^token:[a-z0-9_-]{1,40}$/i', $v)) {
+            return $v;
+        }
+        return null;
+    }
+
+    /** Per-field text colors (data._design.fields), as CSS colors keyed by field name. @return array<string, string> */
+    public static function fieldColors(array $data): array
+    {
+        $out = [];
+        foreach (self::cleanDesign($data['_design'] ?? null)['fields'] ?? [] as $name => $c) {
+            $out[$name] = self::cssColor($c);
+        }
+        return $out;
+    }
+
+    private static function cssColor(string $v): string
+    {
+        return str_starts_with($v, 'token:') ? 'var(--color-' . substr($v, 6) . ')' : $v;
     }
 
     /** @return array<string, mixed> */
@@ -110,9 +187,35 @@ final class BlockOptions
             }
         }
         $css = '';
-        if (isset($design['custom'])) {
+        if (isset($design['custom']) || isset($design['style'])) {
             $scope = 'szb-' . abs((int) $blockId);
             $classes[] = $scope;
+            if (isset($design['style'])) {
+                $st = $design['style'];
+                $decl = '';
+                if (isset($st['border'])) {
+                    $decl .= 'border:' . $st['border']['width'] . 'px ' . $st['border']['style'] . ' '
+                        . (isset($st['border']['color']) ? self::cssColor($st['border']['color']) : 'var(--color-border,#e8ddd9)') . ';';
+                }
+                if (isset($st['radius'])) {
+                    $decl .= 'border-radius:' . $st['radius'] . 'px;overflow:hidden;';
+                }
+                if (isset($st['shadow'])) {
+                    $decl .= 'box-shadow:' . self::SHADOWS[$st['shadow']] . ';';
+                }
+                if (isset($st['size'])) {
+                    $decl .= 'font-size:' . self::TEXT_SIZES[$st['size']] . ';';
+                }
+                if ($decl !== '') {
+                    $css .= '.' . $scope . '{' . $decl . '}';
+                }
+                if (isset($st['text'])) {
+                    $c = self::cssColor($st['text']);
+                    $css .= '.' . $scope . ',.' . $scope . ' :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,th,td){color:' . $c . '}';
+                }
+            }
+        }
+        if (isset($design['custom'])) {
             foreach (self::BREAKPOINTS as $bp => $max) {
                 $decl = '';
                 if ($bp === 'desktop' && isset($design['custom']['bg'])) {
@@ -170,6 +273,7 @@ final class BlockOptions
 .sz-space-spacious{padding-top:4rem;padding-bottom:4rem}
 .sz-align-left{text-align:left}
 .sz-align-center{text-align:center}
+.sz-fc :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption){color:inherit}
 @media (max-width:767px){.sz-hide-mobile{display:none!important}}
 @media (min-width:768px){.sz-hide-desktop{display:none!important}}
 .sz-js .sz-anim-fade,.sz-js .sz-anim-slide{opacity:0;transition:opacity .6s ease,transform .6s ease}

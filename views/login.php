@@ -35,6 +35,7 @@
           <button type="submit" class="btn btn--primary">Sign in</button>
         </div>
       </form>
+      <p class="muted" style="margin-top:.75rem"><a href="<?= htmlspecialchars(Config::routeUrl('reset')) ?>">Forgot your password?</a></p>
       <form id="code-form" class="hidden">
         <div class="contact-form__field">
           <label for="code">Authenticator code or recovery code</label>

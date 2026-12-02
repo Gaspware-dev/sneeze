@@ -36,6 +36,54 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     return row;
   }
 
+  /** A short checklist for an admin's first days. Hides itself when done or dismissed. */
+  function gettingStarted(root, data) {
+    const user = getUser();
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem('sneeze-getting-started') === 'done';
+    } catch {
+      // Private mode: show it every time.
+    }
+    if (!user || user.role !== 'admin' || dismissed) return;
+    const steps = [
+      { done: data.counts.published > 0, label: 'Publish your first page', hint: 'Edit a page, then press Publish. It becomes a plain HTML file on your site.', action: ['Create a page', newPage] },
+      { done: !!user.email, label: 'Add your email address', hint: 'It lets you ask for a password reset link if you are ever locked out.', action: ['Open profile', () => document.getElementById('btn-profile')?.click()] },
+      { done: !!user.two_factor, label: 'Turn on two-factor sign-in', hint: 'An authenticator app code on top of your password.', action: ['Open security', () => document.getElementById('btn-security')?.click()] },
+    ];
+    if (steps.every((step) => step.done)) return;
+    const card = el('section', 'card card--flat dash-card');
+    card.appendChild(el('h3', '', 'Getting started'));
+    const list = el('ul', 'dash-list');
+    steps.forEach((step) => {
+      const row = el('li', 'dash-item');
+      row.appendChild(el('span', `badge ${step.done ? 'badge--published' : 'badge--draft'}`, step.done ? 'Done' : 'To do'));
+      const text = el('span', '', step.label);
+      text.title = step.hint;
+      row.appendChild(text);
+      if (!step.done) {
+        const go = el('button', 'btn btn--ghost btn--sm', step.action[0]);
+        go.type = 'button';
+        go.addEventListener('click', step.action[1]);
+        row.appendChild(go);
+      }
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+    const hide = el('button', 'btn btn--ghost btn--sm', 'Hide this');
+    hide.type = 'button';
+    hide.addEventListener('click', () => {
+      try {
+        localStorage.setItem('sneeze-getting-started', 'done');
+      } catch {
+        // ignore
+      }
+      card.remove();
+    });
+    card.appendChild(hide);
+    root.appendChild(card);
+  }
+
   function render(data) {
     const root = document.getElementById('dashboard-body');
     root.innerHTML = '';
@@ -54,6 +102,7 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
       stats.appendChild(tile);
     });
     root.appendChild(stats);
+    gettingStarted(root, data);
 
     const recent = el('section', 'card card--flat dash-card');
     recent.appendChild(el('h3', '', 'Recently edited'));

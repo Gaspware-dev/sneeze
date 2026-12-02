@@ -1253,7 +1253,7 @@ Render an Atom or RSS feed as XML. spec: title, link, url (the feed's own addres
 
 #### `deployTarget`
 
-Add a deploy target type next to the built-in FTP, SFTP, S3 and Netlify ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.
+Add a deploy target type next to the built-in FTP, SFTP, S3, Netlify and GitHub ones. class is a class that implements DeployTarget (see docs/PLUGIN-API.md, Deploy targets). Its describe() gives the type id, label and settings fields; the studio draws the form from them and keeps secret fields encrypted. The type id must be unused. API 4.
 
 - Params: `class: string`
 - Returns: `void`
@@ -1587,6 +1587,12 @@ Register with `filter()` or `on()`. Lower priority runs first. Plugins may also 
 - Kind: `action`
 - Runs after an admin approves a page draft or sends it back with a note.
 - Arguments: `context: {review_id: int, page_id: int, slug: string, page_kind: string, approved: bool, user_id: int, requested_by: int|null, note: string}`
+
+### `import.post`
+
+- Kind: `filter`
+- A blog post found by the site importer (WordPress export or Markdown under posts/ or blog/). Return an array (optionally with id and slug) once your plugin has stored the post; core then counts it as handed off and creates no page. Return the value unchanged (null) to leave it to core, which imports it as an ordinary draft page.
+- Arguments: `value: null|array; context: {title: string, slug: string, html: string (sanitized), excerpt: string, date: string, status: string (publish|draft|pending|future|private), categories: list<string>, tags: list<string>, author: string, source: string (wordpress|markdown), source_url: string, user_id: int}`
 
 ## Deploy targets
 

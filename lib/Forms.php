@@ -33,13 +33,23 @@ CREATE TABLE IF NOT EXISTS form_submissions (
 )
 SQL);
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_form_submissions_created ON form_submissions (created_at)');
+        $have = array_column($pdo->query('PRAGMA table_info(form_submissions)')->fetchAll(), 'name');
+        // Email delivery status: '' (no address set), 'sent' or 'failed'.
+        if (!in_array('notify_status', $have, true)) {
+            $pdo->exec("ALTER TABLE form_submissions ADD COLUMN notify_status TEXT NOT NULL DEFAULT ''");
+        }
     }
+
+    /** Replaced by tests: fn(to, subject, body, headers): bool */
+    public static $mailTransport = null;
 
     public static function settings(bool $withSecret = false): array
     {
         $s = [
             'notify_email' => (string) Config::get('forms_notify_email', ''),
             'min_seconds' => max(0, min(60, (int) Config::get('forms_min_seconds', 3))),
+            'honeypot' => (bool) Config::get('forms_honeypot', true),
+            'rate_limit' => (bool) Config::get('forms_rate_limit', true),
             'captcha_provider' => (string) Config::get('forms_captcha_provider', 'none'),
             'captcha_configured' => (string) Config::get('forms_captcha_secret', '') !== '',
         ];
@@ -60,6 +70,8 @@ SQL);
             Response::error('Unknown captcha provider');
         }
         Config::set('forms_notify_email', $email);
+        Config::set('forms_honeypot', !array_key_exists('honeypot', $body) || !empty($body['honeypot']));
+        Config::set('forms_rate_limit', !array_key_exists('rate_limit', $body) || !empty($body['rate_limit']));
         Config::set('forms_min_seconds', max(0, min(60, (int) ($body['min_seconds'] ?? 3))));
         Config::set('forms_captcha_provider', $provider);
         $secret = (string) ($body['captcha_secret'] ?? '');
@@ -97,7 +109,7 @@ SQL);
         $settings = self::settings(true);
 
         // Honeypot: look successful so bots do not retry.
-        if (trim((string) ($post[FormBlock::TRAP_SNEEZE] ?? '')) !== '') {
+        if ($settings['honeypot'] && trim((string) ($post[FormBlock::TRAP_SNEEZE] ?? '')) !== '') {
             return ['status' => 200, 'body' => ['ok' => true]];
         }
 
@@ -107,15 +119,17 @@ SQL);
         }
 
         $ipHash = hash('sha256', $ip . '|' . (string) Config::get('site_title', ''));
-        $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM form_submissions WHERE ip_hash = ? AND created_at > datetime('now', '-60 seconds')");
-        $stmt->execute([$ipHash]);
-        if ((int) $stmt->fetchColumn() >= self::RATE_LIMIT) {
-            return ['status' => 429, 'body' => ['error' => 'Too many submissions. Try again in a minute.']];
-        }
+        if ($settings['rate_limit']) {
+            $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM form_submissions WHERE ip_hash = ? AND created_at > datetime('now', '-60 seconds')");
+            $stmt->execute([$ipHash]);
+            if ((int) $stmt->fetchColumn() >= self::RATE_LIMIT) {
+                return ['status' => 429, 'body' => ['error' => 'Too many submissions. Try again in a minute.']];
+            }
 
-        $all = Database::pdo()->query("SELECT COUNT(*) FROM form_submissions WHERE created_at > datetime('now', '-60 seconds')");
-        if ((int) $all->fetchColumn() >= self::GLOBAL_RATE_LIMIT) {
-            return ['status' => 429, 'body' => ['error' => 'The form is busy. Try again in a minute.']];
+            $all = Database::pdo()->query("SELECT COUNT(*) FROM form_submissions WHERE created_at > datetime('now', '-60 seconds')");
+            if ((int) $all->fetchColumn() >= self::GLOBAL_RATE_LIMIT) {
+                return ['status' => 429, 'body' => ['error' => 'The form is busy. Try again in a minute.']];
+            }
         }
 
         $provider = $settings['captcha_provider'];
@@ -165,7 +179,10 @@ SQL);
             'ip_hash' => $ipHash,
             'created_at' => gmdate('Y-m-d H:i:s'),
         ]);
-        self::notify($settings['notify_email'], $formId, $page, $fields);
+        $mailed = self::notify($settings['notify_email'], $formId, $page, $fields);
+        if ($mailed !== '') {
+            Database::pdo()->prepare('UPDATE form_submissions SET notify_status = ? WHERE id = ?')->execute([$mailed, $submissionId]);
+        }
         return ['status' => 200, 'body' => ['ok' => true]];
     }
 
@@ -186,10 +203,11 @@ SQL);
         return is_array($data) && ($data['success'] ?? false) === true;
     }
 
-    private static function notify(string $to, string $formId, string $page, array $fields): void
+    /** @return string 'sent', 'failed', or '' when no notification address is set */
+    private static function notify(string $to, string $formId, string $page, array $fields): string
     {
         if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
-            return;
+            return '';
         }
         $title = preg_replace('/[\r\n]+/', ' ', (string) Config::get('site_title', 'Sneeze'));
         $body = "New submission from the \"{$formId}\" form\n" . ($page !== '' ? "Page: {$page}\n" : '') . "\n";
@@ -197,7 +215,14 @@ SQL);
             $body .= $k . ': ' . $v . "\n";
         }
         $host = preg_replace('/[^a-z0-9.-]/i', '', (string) ($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
-        @mail($to, "[{$title}] New {$formId} submission", $body, "From: noreply@{$host}\r\nContent-Type: text/plain; charset=utf-8");
+        $subject = "[{$title}] New {$formId} submission";
+        $headers = "From: noreply@{$host}\r\nContent-Type: text/plain; charset=utf-8";
+        try {
+            $ok = self::$mailTransport !== null ? (bool) (self::$mailTransport)($to, $subject, $body, $headers) : @mail($to, $subject, $body, $headers);
+        } catch (Throwable) {
+            $ok = false;
+        }
+        return $ok ? 'sent' : 'failed';
     }
 
     public static function list(?string $formId = null): array
@@ -213,6 +238,7 @@ SQL);
                 'data' => Json::object($r['data_json']),
                 'created_at' => $r['created_at'],
                 'read' => $r['read_at'] !== null,
+                'email_status' => (string) $r['notify_status'],
             ];
         }, $stmt->fetchAll());
         $forms = Database::pdo()->query('SELECT form_id, COUNT(*) AS n FROM form_submissions GROUP BY form_id ORDER BY form_id')->fetchAll();
@@ -265,5 +291,64 @@ SQL);
     public static function delete(int $id): void
     {
         Database::pdo()->prepare('DELETE FROM form_submissions WHERE id = ?')->execute([$id]);
+    }
+
+    /**
+     * Every stored submission of one form (or all) as CSV: id, time, form, page, read, email status, then one
+     * column per field name. Cells that start with = + - @ or a tab get a leading apostrophe so a spreadsheet
+     * never runs a visitor's text as a formula.
+     */
+    public static function csv(?string $formId = null): string
+    {
+        $stmt = Database::pdo()->prepare('SELECT * FROM form_submissions' . ($formId ? ' WHERE form_id = ?' : '') . ' ORDER BY id');
+        $stmt->execute($formId ? [$formId] : []);
+        $rows = $stmt->fetchAll();
+        $keys = [];
+        foreach ($rows as $r) {
+            foreach (array_keys(Json::object($r['data_json'])) as $k) {
+                $keys[(string) $k] = true;
+            }
+        }
+        $keys = array_keys($keys);
+        $cell = static function (mixed $v): string {
+            $v = (string) $v;
+            return $v !== '' && strpos("=+-@\t\r", $v[0]) !== false ? "'" . $v : $v;
+        };
+        $out = fopen('php://temp', 'w+');
+        fwrite($out, "\xEF\xBB\xBF");
+        fputcsv($out, array_merge(['id', 'created_at', 'form', 'page', 'read', 'email_status'], $keys), ',', '"', '');
+        foreach ($rows as $r) {
+            $data = Json::object($r['data_json']);
+            $line = [$r['id'], $r['created_at'], $cell($r['form_id']), $cell($r['page_url']), $r['read_at'] !== null ? 'yes' : 'no', $r['notify_status']];
+            foreach ($keys as $k) {
+                $line[] = $cell($data[$k] ?? '');
+            }
+            fputcsv($out, $line, ',', '"', '');
+        }
+        rewind($out);
+        return (string) stream_get_contents($out);
+    }
+
+    /**
+     * Submissions where any field equals $subject (case-insensitive, e.g. an email address).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function findBySubject(string $subject): array
+    {
+        $subject = mb_strtolower(trim($subject));
+        if ($subject === '') {
+            return [];
+        }
+        $out = [];
+        foreach (Database::pdo()->query('SELECT * FROM form_submissions ORDER BY id')->fetchAll() as $r) {
+            foreach (Json::object($r['data_json']) as $v) {
+                if (mb_strtolower(trim((string) $v)) === $subject) {
+                    $out[] = ['id' => (int) $r['id'], 'form_id' => $r['form_id'], 'page_url' => $r['page_url'], 'data' => Json::object($r['data_json']), 'created_at' => $r['created_at']];
+                    break;
+                }
+            }
+        }
+        return $out;
     }
 }

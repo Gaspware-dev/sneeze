@@ -12,6 +12,14 @@ The switch in the top bar changes how much the Studio shows. The layout is the s
 
 Admins start in Pro and editors in Simple. Each person's last choice is remembered. Settings has "Allow editors to use Pro mode"; turned off, editors never see the switch. Plugins can read `document.body.dataset.mode` and listen with `sneeze.studio.on("mode", fn)`.
 
+## Selecting and adding blocks in the preview
+
+- **Hover** outlines only the innermost block under the cursor and labels it with its type. Hovering a row in the outline highlights that block on the canvas.
+- **Click** selects the innermost block (including blocks nested in Columns, Group, Tabs and so on). To reach the container: use **↰ parent** on the block toolbar, press **Esc**, or click a name in the breadcrumb under the canvas (shown in Simple and Pro).
+- **+ Add block** appears in every empty slot and between nested blocks (hover the gap). It opens the block picker, which also opens from the outline's **+ Add block** per slot. The picker has search, only offers what fits the slot, and adds directly when a slot takes one type (Buttons → Button, Gallery → Image, Accordion → Accordion item, Tabs → Tab). A block type can declare this itself with `schema.slot_types: { "slot": ["slug", ...] }`.
+- **Simple mode** offers Columns, Buttons, Separator and Spacer from the drawer's *Layout & primitives*, in addition to every section/content/media block. Pro also lists Group and HTML.
+- Stock blocks that were never edited are upgraded on connect (new Columns/Spacer/Button/Media & text variants, Cover and Spacer without an empty height); edited ones are left alone.
+
 ## Dashboard, Pages list and first-run tour
 
 - **Dashboard** (`/dashboard`): page counts, **Recently edited** (latest eight pages), and **Waiting for review** (all pending reviews for admins, your own requests for editors). With review turned off the second card lists unpublished drafts. Data comes from `GET /api/dashboard`.
@@ -67,6 +75,10 @@ The choice is stored in `data._variants`. The first option is the default. Templ
 
 `data._design` holds presets (`bg`: surface, brand, dark; `space`: compact, spacious; `align`: left, center) and an optional `custom` object (background color, top and bottom padding for desktop, tablet and mobile). `data._settings` holds `anchor`, `hide_mobile`, `hide_desktop`, `anim` (fade, slide), `class`, `attrs` and `locked`. Both are cleaned by `lib/BlockOptions.php`. A block with any of them (other than `locked`) is wrapped in one `div` on publish, and the page gets a small preset stylesheet.
 
+`data._design.style` is simple styling open to everyone (Simple and Pro): `text` color, `border` (`width` 1 to 12 px, `style` solid/dashed/dotted, `color`), `radius` (px), `shadow` (soft, strong) and `size` (small, large, xlarge). Colors are `#hex`, `rgb()`/`rgba()` or `token:name`, which resolves to `var(--color-name)` so the block follows the brand when it changes. `data._design.fields` colors single text fields of a block (for example Title and Subtitle) with the same color values; the field's output is wrapped in an element with an inline `color`, and only for fields a template prints as content, not inside an attribute. Pro mode still has custom CSS, JS, classes and attributes.
+
+The Brand drawer and Design, Colors & fonts show each color token with a plain name, a note on where it is used, and a live preview; hovering a color highlights the parts of the preview it drives. Names live in `assets/js/brand-info.js`.
+
 ## Locked sections
 
 Adding or moving a block into a locked section asks "Unlock section layout to customize?". Stock sections that have slots start locked; any block can be locked or unlocked under Settings → Layout lock. In Pro the prompt has "Don't ask again".
@@ -84,8 +96,14 @@ Undo and Redo cover structure, text, presets and page fields for the open page (
 | Alt+Up / Alt+Down | Move the selected block |
 | Delete | Remove the selected block (undoable) |
 | Alt+M | Switch Simple and Pro |
+| `[` / `]` | Show or hide the sections panel / the inspector |
+| `\` | Hide or show both panels (focus on the canvas) |
 
 Shortcuts leave text fields alone, except Ctrl/Cmd+S.
+
+## Panels
+
+The canvas toolbar has **Sections** and **Inspector** buttons that close and open the two side panels, so the preview can use the full width. Each choice is remembered per browser. On screens up to 1100px wide the panels start closed and slide over the canvas; Esc or a click outside closes them. The command palette has the same actions plus "Focus on the canvas".
 
 ## Section previews
 
@@ -126,3 +144,11 @@ Tokens never reach account endpoints: password, two-factor, token management and
 - **Save indicator** (top bar): "Unsaved changes", "Saving…", "Saved just now" and "Save failed. Click to retry". Drafts save a moment after you stop typing, when the tab is hidden, and when the connection comes back. Closing the tab with unsaved or in-flight edits asks first.
 - **Undo toasts**: archiving a page shows an Undo that restores it as a draft. Deleting a page hides it at once and removes it on the server when the toast closes (about 10 seconds, or when you close the tab or start another delete). Undo within that time brings it back untouched.
 - **Notifications** (bell in the top bar): comments and replies, review requests and decisions, failed publishes (including scheduled ones), failed deploys, failed background jobs and notices from plugins (`PluginApi::notify()`). Each person has their own read and dismissed state. Notices are kept for 90 days.
+
+## Forms, webhooks and personal data
+
+- **Forms → Form settings** (admins): the hidden trap field (honeypot), the rate limit and the minimum fill time are on by default and each can be switched off. Cloudflare Turnstile (or hCaptcha, reCAPTCHA) is optional; paste the secret key there and the site key in the Form block.
+- **Submissions** list the email status (sent or failed) when a notification address is set. **Download CSV** exports every submission of the chosen form; cells that start with `=`, `+`, `-` or `@` get a leading apostrophe so spreadsheets don't run them.
+- **Settings → Webhooks** (admins): up to 10 https addresses, each subscribed to `publish`, `form.submitted`, `page.saved` and `page.deleted`. Every request carries `X-Sneeze-Event` and `X-Sneeze-Signature: t=<unix time>,v1=<hex>`, where `v1` is HMAC-SHA256 of `<t>.<raw body>` with the webhook's secret (shown once when created; "New secret" replaces it). Reject a `t` older than a few minutes. Private addresses are refused. A webhook that fails 10 times in a row switches itself off; turning it on again resets the count.
+- **Settings → Personal data**: look up a person by email or username, export their form submissions and user accounts as JSON, or erase them. Your own account and the last admin are kept. The activity log keeps its security records.
+- **Cookie consent block**: a banner with equal Accept and Reject buttons; the choice is kept in `localStorage` (`sneeze-consent`). Put analytics or embeds in `<script type="text/plain" data-sneeze-consent src="…">`: they only run after Accept. A link to `#cookie-settings` reopens the banner. The page fires `sneeze:consent` and sets `data-consent` on `<html>`. Published pages need no `/sneeze/` folder.

@@ -1,4 +1,5 @@
 import { api, apiUrl, showStatus } from './api.js';
+import { bindBackupSchedule, loadBackupSchedule } from './backup-schedule.js';
 
 // Settings → Backup & restore.
 // Download streams a zip of the database, studio uploads and thumbnails.
@@ -47,6 +48,7 @@ export async function loadBackups() {
   try {
     const data = await api('api/backup');
     renderSafety(data.safety_backups || []);
+    loadBackupSchedule();
     const limit = el('backup-upload-limit');
     if (limit) {
       limit.textContent = data.max_upload_bytes
@@ -67,6 +69,7 @@ export function bindBackups(toast) {
   const download = el('backup-download');
   if (!download) return;
   download.href = apiUrl('api/backup/download');
+  bindBackupSchedule(toast);
 
   el('btn-backup-restore')?.addEventListener('click', async () => {
     const file = el('backup-restore-zip')?.files?.[0];

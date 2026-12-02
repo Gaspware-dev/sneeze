@@ -319,3 +319,132 @@
 .users-table tbody tr:hover {
   background: var(--color-brand-red-soft);
 }
+
+/* Trash and Find & replace */
+.trash-row,
+.find-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+}
+.trash-row > div:last-child {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+.find-results {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0.75rem 0;
+}
+.find-row {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.find-snippet {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+
+/* System health */
+.health-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.35rem 0;
+}
+.health-row__icon {
+  flex: 0 0 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  text-align: center;
+  line-height: 1.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: rgba(60, 160, 90, 0.18);
+}
+.health-row--warn .health-row__icon {
+  background: rgba(214, 150, 30, 0.25);
+}
+.health-row--fail .health-row__icon {
+  background: rgba(208, 76, 76, 0.28);
+}
+.health-summary {
+  font-weight: 600;
+}
+.system-pre {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+
+/* Accessibility: keyboard focus is always visible, motion can be turned off, and there is a way past the menu. */
+.skip-link {
+  position: absolute;
+  left: .5rem;
+  top: -4rem;
+  z-index: 1000;
+  padding: .5rem .85rem;
+  background: var(--color-navy, #1a2a4a);
+  color: #fff;
+  border-radius: var(--radius);
+}
+.skip-link:focus {
+  top: .5rem;
+}
+.studio-main:focus {
+  outline: none;
+}
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[role='menuitem']:focus-visible,
+[tabindex]:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible {
+  outline: 2px solid var(--color-navy, #1a2a4a);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px #fff;
+}
+:root[data-theme='dark'] a:focus-visible,
+:root[data-theme='dark'] button:focus-visible,
+:root[data-theme='dark'] summary:focus-visible,
+:root[data-theme='dark'] [role='menuitem']:focus-visible,
+:root[data-theme='dark'] [tabindex]:focus-visible {
+  outline-color: #fff;
+  box-shadow: 0 0 0 4px #000;
+}
+.contact-form__field input:focus-visible,
+.contact-form__field select:focus-visible,
+.contact-form__field textarea:focus-visible,
+.editor-canvas:focus-visible,
+.rich-canvas:focus-visible {
+  outline: 2px solid transparent; /* shows in forced-colors mode, where box-shadow is dropped */
+  border-color: var(--color-brand-red);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@media (forced-colors: active) {
+  .studio-workspaces__btn.is-active {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* Starter themes */
+.starter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.starter-card { border: 1px solid var(--color-border); border-radius: var(--radius); padding: 1rem; background: var(--surface); }
+.starter-card h4 { margin: .5rem 0 .25rem; }
+.starter-card__swatch { display: flex; height: 2.25rem; border-radius: 6px; overflow: hidden; border: 1px solid var(--color-border); }
+.starter-card__swatch span { flex: 1; }

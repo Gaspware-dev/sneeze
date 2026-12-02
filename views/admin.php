@@ -32,6 +32,7 @@ $user = Auth::user();
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
 </head>
 <body class="studio-app">
+  <a class="skip-link" href="#studio-main">Skip to content</a>
   <div class="studio-shell">
     <aside class="studio-sidebar" id="studio-sidebar">
       <nav class="studio-nav" id="workspace-nav" aria-label="Workspaces">
@@ -49,7 +50,16 @@ $user = Auth::user();
         <div class="studio-nav-section" data-nav-section="site">
           <p class="studio-nav-section__label">Site</p>
           <div class="studio-nav-section__links">
-            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="design">Design</button>
+            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Design</p>
+            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="design-subnav" aria-label="Design sections">
+              <p class="studio-nav-sub__label">Look</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="brand">Colors &amp; fonts</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="layout">Header, footer &amp; menu</button>
+              <p class="studio-nav-sub__label">Code</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="code">Styles &amp; scripts</button>
+              <p class="studio-nav-sub__label">Share</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="themes">Themes</button>
+            </div>
           </div>
         </div>
         <div class="studio-nav-section" data-nav-section="system">
@@ -61,10 +71,9 @@ $user = Auth::user();
               <p class="studio-nav-sub__label">Site</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="general">General</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="themes">Themes</button>
               <p class="studio-nav-sub__label">Maintenance</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates &amp; system</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
               <p class="studio-nav-sub__label">Extend</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
@@ -79,7 +88,7 @@ $user = Auth::user();
     </aside>
 
     <div class="studio-scrim" id="nav-scrim" aria-hidden="true"></div>
-    <div class="studio-main" id="studio-main">
+    <div class="studio-main" id="studio-main" role="main" tabindex="-1">
   <header class="studio-top">
     <button type="button" class="btn btn--header btn--sm" id="btn-nav-toggle" aria-controls="studio-sidebar" aria-expanded="true">Menu</button>
     <div class="studio-top__brand">
@@ -100,7 +109,9 @@ $user = Auth::user();
           <button type="button" class="menu__item menu__item--mobile" data-studio-only role="menuitem" data-click="#btn-save-draft">Save draft</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
+          <button type="button" class="menu__item" role="menuitem" id="btn-share-preview" disabled title="Make an expiring link that shows this draft to anyone, without signing in">Share preview</button>
           <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-html">Import HTML</button>
+          <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-site" title="Import a Markdown folder, an HTML folder or a WordPress export">Import site</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-archive-page" disabled>Archive</button>
           <button type="button" class="menu__item menu__item--danger admin-only hidden" role="menuitem" id="btn-delete-page" disabled>Delete</button>
         </div>
@@ -180,10 +191,8 @@ $user = Auth::user();
         <div class="palette palette--sections" id="block-palette"></div>
         <div class="outline-head"><strong>Global sections</strong></div>
         <div class="global-list" id="global-list"></div>
-        <div class="pro-only">
-          <div class="outline-head"><strong>Primitives</strong></div>
-          <div class="palette" id="primitive-palette"></div>
-        </div>
+        <div class="outline-head"><strong>Layout &amp; primitives</strong></div>
+        <div class="palette" id="primitive-palette"></div>
       </div>
       <div class="drawer__body" id="drawer-outline">
         <div class="outline-head">
@@ -195,8 +204,12 @@ $user = Auth::user();
       </div>
       <div class="drawer__body" id="drawer-brand">
         <div id="brand-simple">
+          <p class="muted brand-intro">Hover a color to see where it is used. Changes preview live; Save brand applies them to every page.</p>
+          <div class="brand-preview" id="brand-preview" aria-label="Preview of where each color is used"></div>
           <div class="outline-head"><strong>Colors</strong></div>
-          <div class="brand-swatches" id="brand-colors"></div>
+          <div id="brand-colors"></div>
+          <div class="outline-head"><strong>Shape &amp; size</strong></div>
+          <div id="brand-shape"></div>
           <div class="outline-head"><strong>Font pairing</strong></div>
           <div class="brand-fonts" id="brand-fonts"></div>
         </div>
@@ -249,6 +262,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--ghost btn--sm admin-only hidden" id="global-delete" title="Delete this section (only when no page uses it)">Delete</button>
       </div>
       <div class="preview-toolbar">
+        <button type="button" class="preview-tool panel-toggle" id="btn-panel-left" aria-pressed="true" aria-controls="studio-drawer" title="Hide sections panel ([)"><span aria-hidden="true">&#9776;</span> Sections</button>
         <div class="history-controls">
           <button type="button" id="btn-undo" disabled title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" id="btn-redo" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -268,14 +282,17 @@ $user = Auth::user();
             <a href="#" class="menu__item preview-live hidden" id="btn-live" role="menuitem" target="_blank" rel="noopener">Open published</a>
           </div>
         </div>
+        <button type="button" class="preview-tool panel-toggle" id="btn-panel-right" aria-pressed="true" aria-controls="studio-inspector" title="Hide inspector (])">Inspector <span aria-hidden="true">&#9703;</span></button>
       </div>
       <div class="preview-stage" id="preview-stage">
         <iframe id="preview-frame" title="Live preview" sandbox="allow-scripts allow-same-origin"></iframe>
       </div>
-      <nav class="canvas-crumbs pro-only" id="canvas-crumbs" aria-label="Selected block path"></nav>
+      <nav class="canvas-crumbs" id="canvas-crumbs" aria-label="Selected block path"></nav>
     </section>
 
-    <aside class="side-pane">
+    <div class="studio-scrim" id="studio-scrim"></div>
+
+    <aside class="side-pane" id="studio-inspector" aria-label="Inspector">
       <div class="side-tabs" id="side-tabs">
         <button type="button" class="is-active" data-tab="write">Content</button>
         <button type="button" data-tab="design">Design</button>
@@ -431,6 +448,8 @@ $user = Auth::user();
         <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
       </div>
       <div class="ws-head__actions">
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-find>Find &amp; replace</button>
+        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
         <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
       </div>
     </div>
@@ -491,8 +510,16 @@ $user = Auth::user();
 
   <!-- Design -->
   <div class="workspace workspace--scroll" id="workspace-design">
+    <div class="settings-tools" id="design-tools">
+      <div class="settings-search">
+        <label class="sr-only" for="design-search">Find a design setting</label>
+        <input type="search" id="design-search" placeholder="Find a design setting…" autocomplete="off" spellcheck="false">
+        <ul class="settings-search__results hidden" id="design-search-results" aria-label="Matching design settings"></ul>
+      </div>
+      <nav class="settings-toc" id="design-toc" aria-label="On this page"></nav>
+    </div>
     <div class="library-grid">
-      <section class="card card--flat">
+      <section class="card card--flat" data-settings-group="code">
         <h3>TypeScript &amp; Tailwind</h3>
         <p class="muted">Scripts are compiled as TypeScript. Tailwind scans published HTML and emits only used utilities. Prefer <code>esbuild</code> / <code>tailwindcss</code> on PATH; built-in compilers are used otherwise.</p>
         <label class="toolchain-check"><input type="checkbox" id="ts-enabled" checked> Compile TypeScript</label>
@@ -506,15 +533,29 @@ $user = Auth::user();
           <button type="button" class="btn btn--primary" id="btn-save-toolchain">Save toolchain</button>
         </div>
       </section>
-      <section class="card card--flat">
-        <h3>Design tokens</h3>
-        <p class="muted">Flattened to CSS variables at publish time (<code>--color-brand</code>, <code>--font-body</code>, …). Tailwind color names match these tokens (<code>bg-brand</code>, <code>text-navy</code>).</p>
-        <div id="token-fields"></div>
+      <section class="card card--flat" data-settings-group="brand">
+        <h3>Brand colors</h3>
+        <p class="muted">Pick what each color is for. Hover a row to see where it appears on the site; the preview updates as you edit.</p>
+        <div class="brand-layout">
+          <div>
+            <div id="design-colors"></div>
+            <h4>Shape &amp; size</h4>
+            <div id="design-shape"></div>
+            <h4>Fonts</h4>
+            <div class="brand-fonts" id="design-fonts"></div>
+          </div>
+          <div class="brand-preview brand-preview--sticky" id="design-preview" aria-label="Preview of where each color is used"></div>
+        </div>
+        <details class="acc pro-only">
+          <summary>All design tokens (advanced)</summary>
+          <p class="muted">Flattened to CSS variables at publish time (<code>--color-brand</code>, <code>--font-body</code>, …). Tailwind color names match these tokens (<code>bg-brand</code>, <code>text-navy</code>).</p>
+          <div id="token-fields"></div>
+        </details>
         <div class="contact-form__actions">
-          <button type="button" class="btn btn--primary" id="btn-save-tokens">Save tokens</button>
+          <button type="button" class="btn btn--primary" id="btn-save-tokens">Save brand</button>
         </div>
       </section>
-      <section class="card card--flat chrome-editor" id="chrome-editor">
+      <section class="card card--flat chrome-editor" id="chrome-editor" data-settings-group="layout">
         <h3>Header &amp; footer</h3>
         <p class="muted">Placed where templates include <code>&lt;!-- sneeze:header --&gt;</code> / <code>&lt;!-- sneeze:footer --&gt;</code>. Pick a layout and fill in the fields, or write your own HTML. Pages can inherit, override, or hide them.</p>
 
@@ -561,7 +602,44 @@ $user = Auth::user();
         </div>
         <p class="contact-form__status hidden" id="chrome-status" role="status"></p>
       </section>
-      <section class="card card--flat">
+      <section class="card card--flat nav-settings" id="nav-settings" data-settings-group="layout">
+        <h3>Navigation</h3>
+        <p class="muted">Choose which pages the site menu links to, add custom links, rename items, and nest items as subitems.</p>
+        <fieldset class="nav-settings__mode">
+          <legend class="sr-only">Menu contents</legend>
+          <label class="toolchain-check" for="nav-mode-auto">
+            <input type="radio" name="nav-mode" id="nav-mode-auto" value="auto" checked>
+            Show all pages automatically
+          </label>
+          <label class="toolchain-check" for="nav-mode-custom">
+            <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
+            Choose pages, custom links, labels and subitems
+          </label>
+        </fieldset>
+        <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
+        <div class="nav-editor hidden" id="nav-editor">
+          <ul class="nav-editor__list" id="nav-items"></ul>
+          <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
+          <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
+          <div class="nav-editor__add">
+            <label class="sr-only" for="nav-add-page">Page to add</label>
+            <select id="nav-add-page"></select>
+            <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
+          </div>
+          <form class="nav-editor__add" id="nav-add-link-form">
+            <label class="sr-only" for="nav-link-label">Custom link label</label>
+            <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
+            <label class="sr-only" for="nav-link-url">Custom link address</label>
+            <input type="text" id="nav-link-url" placeholder="https://… or #section" maxlength="2000" spellcheck="false">
+            <button type="submit" class="btn btn--ghost btn--sm">Add custom link</button>
+          </form>
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
+        </div>
+        <p class="contact-form__status hidden" id="nav-status" role="status"></p>
+      </section>
+      <section class="card card--flat" data-settings-group="code">
         <h3>Global CSS</h3>
         <p class="muted">Inlined as one minified <code>&lt;style&gt;</code> in <code>&lt;head&gt;</code> on publish. Unused block CSS is omitted. Pages can exclude individual sheets.</p>
         <div class="contact-form__actions" style="margin-bottom:0.75rem">
@@ -569,13 +647,53 @@ $user = Auth::user();
         </div>
         <div id="stylesheet-list"></div>
       </section>
-      <section class="card card--flat">
+      <section class="card card--flat" data-settings-group="code">
         <h3>Global JS</h3>
         <p class="muted">Inlined as one minified <code>&lt;script&gt;</code> at the end of <code>&lt;body&gt;</code> so it does not block first paint. Empty scripts are not emitted. Pages can exclude individual scripts.</p>
         <div class="contact-form__actions" style="margin-bottom:0.75rem">
           <button type="button" class="btn btn--ghost btn--sm" id="btn-add-script">Add script</button>
         </div>
         <div id="script-list"></div>
+      </section>
+      <section class="card card--flat" id="starter-themes" data-settings-group="themes">
+        <h3>Starter themes</h3>
+        <p class="muted">Three ready-made looks to start from. Applying one replaces your brand colours and fonts and the "Starter theme" stylesheet. Your pages, templates and content stay as they are. Publish again to see it on the live site.</p>
+        <div class="starter-grid" id="starter-list"></div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="starter-sample"> Also add sample pages (Services, Contact, Journal) as drafts</label>
+        </div>
+        <p class="contact-form__status hidden" id="starter-status" role="status" aria-live="polite"></p>
+      </section>
+      <section class="card card--flat" id="theme-settings" data-settings-group="themes">
+        <h3>Theme import &amp; export</h3>
+        <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
+        <div class="contact-form__field">
+          <label for="theme-name">Theme name</label>
+          <input type="text" id="theme-name" placeholder="My theme">
+        </div>
+        <div class="contact-form__actions">
+          <a class="btn btn--primary" id="theme-export" href="#" download>Export theme</a>
+        </div>
+        <h4 style="margin-top:1.5rem">Import a theme</h4>
+        <div class="contact-form__field">
+          <label for="theme-file">Theme file (.json)</label>
+          <input type="file" id="theme-file" accept=".json,application/json">
+        </div>
+        <div class="contact-form__field">
+          <label for="theme-mode">When a template, block type, stylesheet or script already exists</label>
+          <select id="theme-mode">
+            <option value="skip">Keep mine</option>
+            <option value="overwrite">Replace mine</option>
+            <option value="rename">Import as a copy</option>
+          </select>
+        </div>
+        <fieldset class="contact-form__field" id="theme-parts" hidden></fieldset>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--ghost" id="btn-theme-preview">Preview</button>
+          <button type="button" class="btn btn--primary" id="btn-theme-import" disabled>Import theme</button>
+        </div>
+        <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
+        <ul id="theme-plan" style="padding-left:1.25rem"></ul>
       </section>
     </div>
   </div>
@@ -586,6 +704,7 @@ $user = Auth::user();
       <div class="panel-head">
         <h3>Media library</h3>
         <div class="media-manager__actions">
+          <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
           <button type="button" class="btn btn--ghost btn--sm" id="media-new-folder">New folder</button>
           <label class="btn btn--primary btn--sm">
             Upload files
@@ -655,6 +774,7 @@ $user = Auth::user();
         <select id="forms-filter"><option value="">All forms</option></select>
       </div>
       <p class="muted hidden" id="forms-empty">No submissions yet. Add a Form block to a page and publish it: messages sent from it land here.</p>
+      <div class="contact-form__actions"><a class="btn btn--ghost btn--sm" id="forms-export" href="#" download>Download CSV</a></div>
       <div id="forms-list"></div>
     </section>
     <section class="card card--flat admin-only hidden" style="margin-top:1.5rem">
@@ -666,6 +786,12 @@ $user = Auth::user();
           <p class="muted">Uses the server's PHP mail(). Leave empty to only store submissions.</p>
         </div>
         <div class="contact-form__field">
+          <label><input type="checkbox" id="forms-honeypot"> Hidden trap field (honeypot) catches simple bots</label>
+        </div>
+        <div class="contact-form__field">
+          <label><input type="checkbox" id="forms-rate-limit"> Limit how often one visitor, and the site as a whole, can send</label>
+        </div>
+        <div class="contact-form__field">
           <label for="forms-min-seconds">Minimum seconds before a form can be sent</label>
           <input type="number" id="forms-min-seconds" min="0" max="60">
         </div>
@@ -673,7 +799,7 @@ $user = Auth::user();
           <label for="forms-captcha">Captcha provider (verifies the token the block sends)</label>
           <select id="forms-captcha">
             <option value="none">None</option>
-            <option value="turnstile">Cloudflare Turnstile</option>
+            <option value="turnstile">Cloudflare Turnstile (recommended)</option>
             <option value="hcaptcha">hCaptcha</option>
             <option value="recaptcha">reCAPTCHA</option>
           </select>
@@ -693,7 +819,7 @@ $user = Auth::user();
     <section class="card card--flat">
       <h3>Users</h3>
       <table class="users-table">
-        <thead><tr><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Username</th><th>Role</th><th>Email</th><th>Created</th><th></th></tr></thead>
         <tbody id="users-tbody"></tbody>
       </table>
       <h3 style="margin-top:2rem">Add user</h3>
@@ -705,6 +831,10 @@ $user = Auth::user();
         <div class="contact-form__field">
           <label for="new-password">Password</label>
           <input type="password" id="new-password" required minlength="8">
+        </div>
+        <div class="contact-form__field">
+          <label for="new-email">Email (optional, for password reset)</label>
+          <input type="email" id="new-email" autocomplete="off">
         </div>
         <div class="contact-form__field">
           <label for="new-role">Role</label>
@@ -802,13 +932,21 @@ $user = Auth::user();
           </label>
           <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
         </div>
-        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp srcset inline kb size width resize backup retention advanced">
+        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp avif lazy loading srcset inline kb size width resize backup retention advanced">
           <h4 class="settings-section__title">Images</h4>
           <label class="toolchain-check" for="settings-image-optimize">
             <input type="checkbox" id="settings-image-optimize" checked>
             Optimize images on publish
           </label>
           <p class="muted">Makes published images smaller so pages load faster. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
+          <label class="toolchain-check" for="settings-image-avif">
+            <input type="checkbox" id="settings-image-avif" checked>
+            Also write AVIF copies when the server supports it
+          </label>
+          <label class="toolchain-check" for="settings-image-lazy">
+            <input type="checkbox" id="settings-image-lazy" checked>
+            Load images lazily (the first image on each page loads at once)
+          </label>
           <details class="settings-advanced">
             <summary>Advanced image and backup options</summary>
             <div class="contact-form__field">
@@ -831,46 +969,12 @@ $user = Auth::user();
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
           <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>
+          <label class="muted" style="display:inline-flex;gap:.35rem;align-items:center" title="Normally pages that have not changed since their last publish are skipped"><input type="checkbox" id="publish-all-full"> Rebuild every page</label>
+          <progress id="publish-all-progress" class="hidden" max="1" value="0" aria-label="Publishing progress" style="width:10rem"></progress>
+          <span class="muted hidden" id="publish-all-status" role="status"></span>
           <span class="settings-dirty hidden" id="settings-dirty" role="status">Unsaved changes</span>
         </div>
       </form>
-    </section>
-    <section class="card card--flat nav-settings" id="nav-settings" data-settings-group="general" style="margin-top:1.5rem">
-      <h3>Navigation</h3>
-      <p class="muted">Choose which pages the site menu links to, add custom links, rename items, and nest items as subitems.</p>
-      <fieldset class="nav-settings__mode">
-        <legend class="sr-only">Menu contents</legend>
-        <label class="toolchain-check" for="nav-mode-auto">
-          <input type="radio" name="nav-mode" id="nav-mode-auto" value="auto" checked>
-          Show all pages automatically
-        </label>
-        <label class="toolchain-check" for="nav-mode-custom">
-          <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
-          Choose pages, custom links, labels and subitems
-        </label>
-      </fieldset>
-      <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
-      <div class="nav-editor hidden" id="nav-editor">
-        <ul class="nav-editor__list" id="nav-items"></ul>
-        <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
-        <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
-        <div class="nav-editor__add">
-          <label class="sr-only" for="nav-add-page">Page to add</label>
-          <select id="nav-add-page"></select>
-          <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
-        </div>
-        <form class="nav-editor__add" id="nav-add-link-form">
-          <label class="sr-only" for="nav-link-label">Custom link label</label>
-          <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
-          <label class="sr-only" for="nav-link-url">Custom link address</label>
-          <input type="text" id="nav-link-url" placeholder="https://… or #section" maxlength="2000" spellcheck="false">
-          <button type="submit" class="btn btn--ghost btn--sm">Add custom link</button>
-        </form>
-      </div>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--primary" id="nav-save">Save navigation</button>
-      </div>
-      <p class="contact-form__status hidden" id="nav-status" role="status"></p>
     </section>
     <section class="card card--flat" id="schedule-settings" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Scheduled publishing</h3>
@@ -936,43 +1040,51 @@ $user = Auth::user();
       <ul class="activity__list" id="activity-list"></ul>
       <button type="button" class="btn btn--ghost hidden" id="activity-more">Show more</button>
     </section>
-    <section class="card card--flat" id="theme-settings" data-settings-group="themes" style="margin-top:1.5rem">
-      <h3>Theme import &amp; export</h3>
-      <p class="muted">A theme file carries brand tokens, header &amp; footer, shared CSS and JS, templates and custom block types, so another site can reuse them. Pages, media and users are not included.</p>
-      <div class="contact-form__field">
-        <label for="theme-name">Theme name</label>
-        <input type="text" id="theme-name" placeholder="My theme">
-      </div>
-      <div class="contact-form__actions">
-        <a class="btn btn--primary" id="theme-export" href="#" download>Export theme</a>
-      </div>
-      <h4 style="margin-top:1.5rem">Import a theme</h4>
-      <div class="contact-form__field">
-        <label for="theme-file">Theme file (.json)</label>
-        <input type="file" id="theme-file" accept=".json,application/json">
-      </div>
-      <div class="contact-form__field">
-        <label for="theme-mode">When a template, block type, stylesheet or script already exists</label>
-        <select id="theme-mode">
-          <option value="skip">Keep mine</option>
-          <option value="overwrite">Replace mine</option>
-          <option value="rename">Import as a copy</option>
-        </select>
-      </div>
-      <fieldset class="contact-form__field" id="theme-parts" hidden></fieldset>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--ghost" id="btn-theme-preview">Preview</button>
-        <button type="button" class="btn btn--primary" id="btn-theme-import" disabled>Import theme</button>
-      </div>
-      <p class="contact-form__status hidden" id="theme-status" role="status" aria-live="polite"></p>
-      <ul id="theme-plan" style="padding-left:1.25rem"></ul>
-    </section>
     <section class="card card--flat" id="backup-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Backup &amp; restore</h3>
       <p class="muted">A backup is one zip with the database (pages, templates, blocks, design, media records, users, plugin settings) and the studio uploads. Published HTML is not included: after a restore, use Publish all pages. Plugin code and server settings are not included either.</p>
       <div class="contact-form__actions">
         <a class="btn btn--primary" id="backup-download" href="#" download>Download backup</a>
       </div>
+      <h4 style="margin-top:1.5rem">Scheduled backups</h4>
+      <p class="muted">Sneeze makes a backup on its own schedule (it needs the cron job from Settings, or someone using the studio), keeps the newest ones here and can copy each to S3 or an SFTP server. Older copies are deleted in both places.</p>
+      <div class="contact-form__field">
+        <label for="backup-frequency">How often</label>
+        <select id="backup-frequency"><option value="off">Off</option><option value="daily">Every day</option><option value="weekly">Every week</option></select>
+      </div>
+      <div class="contact-form__field">
+        <label for="backup-keep">Backups to keep</label>
+        <input type="number" id="backup-keep" min="1" max="100" value="7">
+      </div>
+      <div class="contact-form__field">
+        <label for="backup-target">Off-site copy</label>
+        <select id="backup-target"></select>
+      </div>
+      <div class="server-rules__row">
+        <label class="sr-only" for="backup-add-type">Off-site type</label>
+        <select id="backup-add-type"></select>
+        <button type="button" class="btn btn--ghost" id="btn-backup-target-add">Add off-site target</button>
+        <button type="button" class="btn btn--ghost" id="btn-backup-target-edit">Edit selected</button>
+      </div>
+      <form class="deploy__form hidden" id="backup-target-form" autocomplete="off">
+        <h4 id="backup-target-title"></h4>
+        <p class="muted">Use a private bucket or folder. A backup holds your database and uploads, so it must not be publicly readable. Keep it apart from the bucket that serves your website.</p>
+        <div class="contact-form__field"><label for="backup-target-name">Name</label><input type="text" id="backup-target-name" maxlength="80"></div>
+        <div id="backup-target-fields"></div>
+        <p class="contact-form__status hidden" id="backup-target-status" role="status"></p>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save target</button>
+          <button type="button" class="btn btn--ghost" id="btn-backup-target-test">Test connection</button>
+          <button type="button" class="btn btn--ghost" id="btn-backup-target-delete">Delete</button>
+          <button type="button" class="btn btn--ghost" id="btn-backup-target-close">Close</button>
+        </div>
+      </form>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-backup-schedule-save">Save schedule</button>
+        <button type="button" class="btn btn--ghost" id="btn-backup-run">Back up now</button>
+      </div>
+      <p class="muted" id="backup-schedule-info" aria-live="polite"></p>
+      <ul class="backup-safety-list" id="backup-scheduled-list" style="padding-left:1.25rem"></ul>
       <h4 style="margin-top:1.5rem">Restore from a backup</h4>
       <p class="muted">This replaces everything in the studio with the backup. A safety backup of the current site is saved first and listed below. <span id="backup-upload-limit"></span></p>
       <div class="contact-form__field">
@@ -1070,6 +1182,30 @@ $user = Auth::user();
         </div>
         <p class="contact-form__status hidden" id="site-files-status" role="status"></p>
       </form>
+    </section>
+    <section class="card card--flat admin-only hidden" id="webhooks-settings" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Webhooks</h3>
+      <p class="muted">Sneeze sends a signed JSON message to an https address when the site is published, a form is sent or a page changes. Each request carries <code>X-Sneeze-Signature: t=…,v1=…</code>, an HMAC-SHA256 of <code>t.body</code> made with the webhook's secret.</p>
+      <form class="server-rules__row" id="webhook-form" autocomplete="off">
+        <label class="sr-only" for="webhook-url">Address</label>
+        <input type="url" id="webhook-url" placeholder="https://example.com/hooks/sneeze" required spellcheck="false">
+        <fieldset class="webhook-events" id="webhook-events"></fieldset>
+        <button type="submit" class="btn btn--primary btn--sm">Add webhook</button>
+      </form>
+      <p class="contact-form__status hidden" id="webhooks-status" role="status"></p>
+      <p class="muted" id="webhooks-empty">No webhooks yet.</p>
+      <div id="webhooks-list"></div>
+    </section>
+    <section class="card card--flat admin-only hidden" id="privacy-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Personal data (GDPR)</h3>
+      <p class="muted">Find everything Sneeze stores about one person by email address or username: form submissions and user accounts. Export gives you a JSON file; erase deletes it for good. The activity log keeps its security records.</p>
+      <form class="server-rules__row" id="privacy-form" autocomplete="off">
+        <label class="sr-only" for="privacy-subject">Email or username</label>
+        <input type="text" id="privacy-subject" placeholder="person@example.com" required spellcheck="false">
+        <button type="submit" class="btn btn--ghost btn--sm" id="privacy-export">Export</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="privacy-erase">Erase</button>
+      </form>
+      <p class="contact-form__status hidden" id="privacy-status" role="status"></p>
     </section>
     <section class="card card--flat redirects" id="redirects" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Redirects</h3>
@@ -1212,12 +1348,30 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
       </div>
     </section>
+    <section class="card card--flat" id="system-settings" data-settings-group="updates" style="margin-top:1.5rem">
+      <h3>System</h3>
+      <p class="health-summary" id="system-summary" role="status" aria-live="polite"></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm" id="system-refresh">Check again</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="system-probe">Check the web server</button>
+      </div>
+      <p class="muted" id="system-probe-result" role="status" aria-live="polite"></p>
+      <div id="system-checks"></div>
+      <h4>About this install</h4>
+      <pre class="system-pre" id="system-info"></pre>
+      <h4>Error log</h4>
+      <p class="muted">Newest first. Errors the studio shows with a reference are listed here with the same reference. Kept in <code>data/logs/error.log</code>.</p>
+      <pre class="system-pre" id="system-log"></pre>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="system-clear-log">Clear log</button>
+      </div>
+    </section>
     <div id="settings-plugin-slots" data-settings-group="general" class="plugin-slots"></div>
   </div>
 
   <dialog class="contact-modal" id="modal-browse">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Select publish folder</h2>
       <div class="breadcrumb" id="modal-breadcrumb"></div>
       <ul class="dir-list" id="modal-dir-list"></ul>
@@ -1229,7 +1383,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-security">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Security</h2>
 
       <h3>Two-factor login</h3>
@@ -1310,7 +1464,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-profile">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Profile of <span id="profile-username"></span></h2>
       <form id="profile-form">
         <p class="muted">Shown on the site where it lists authors. Leave a field empty to keep it private.</p>
@@ -1325,6 +1479,11 @@ $user = Auth::user();
             <button type="button" class="btn btn--ghost btn--sm" id="profile-avatar-pick">Choose from media</button>
             <button type="button" class="btn btn--ghost btn--sm hidden" id="profile-avatar-clear">Remove</button>
           </div>
+        </div>
+        <div class="contact-form__field">
+          <label for="profile-email">Email</label>
+          <input type="email" id="profile-email" autocomplete="email">
+          <p class="muted">Private. Used only to email you a password reset link.</p>
         </div>
         <div class="contact-form__field">
           <label for="profile-bio">Bio</label>
@@ -1345,7 +1504,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-change-password">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Change password</h2>
       <form id="change-password-form">
         <div class="contact-form__field">
@@ -1368,9 +1527,60 @@ $user = Auth::user();
     </div>
   </dialog>
 
+  <dialog class="contact-modal" id="modal-trash">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
+      <h2 class="contact-modal__title">Trash</h2>
+      <p class="muted">Deleted pages and media files stay here for <span id="trash-days">30</span> days. Pages come back as drafts; publish them again. Revisions, comments and published files are not kept.</p>
+      <p class="muted" id="trash-empty-note">Nothing in the trash.</p>
+      <div id="trash-list"></div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="trash-empty">Empty trash</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-find">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
+      <h2 class="contact-modal__title">Find &amp; replace</h2>
+      <form id="find-form">
+        <div class="contact-form__field">
+          <label for="find-needle">Find</label>
+          <input type="text" id="find-needle" maxlength="200" required autocomplete="off">
+        </div>
+        <div class="contact-form__field">
+          <label for="find-scope">Look in</label>
+          <select id="find-scope">
+            <option value="all">Blocks, titles and search fields</option>
+            <option value="blocks">Block text only</option>
+            <option value="fields">Page titles and search fields only</option>
+          </select>
+        </div>
+        <label><input type="checkbox" id="find-case"> Match case</label>
+        <label><input type="checkbox" id="find-whole"> Whole words only</label>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Find</button>
+        </div>
+      </form>
+      <p class="contact-form__status" id="find-status" role="status"></p>
+      <div id="find-results" class="find-results"></div>
+      <div id="find-replace-box" class="hidden">
+        <div class="contact-form__field">
+          <label for="find-with">Replace with</label>
+          <input type="text" id="find-with" maxlength="2000" autocomplete="off">
+        </div>
+        <p class="muted">Edits drafts only. Each page gets a checkpoint first, so Restore a draft undoes it. Nothing goes live until you publish.</p>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary" id="find-replace-go" disabled>Replace</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <dialog class="contact-modal" id="modal-reset-password">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Reset password for <span id="reset-password-username"></span></h2>
       <form id="reset-password-form">
         <div class="contact-form__field">
@@ -1391,9 +1601,10 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-add-section">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
-      <h2 class="contact-modal__title">Add a section</h2>
-      <div class="add-section__grid" id="add-section-grid"></div>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
+      <h2 class="contact-modal__title" id="add-section-title">Add a section</h2>
+      <input type="search" class="add-section__search" id="add-section-search" placeholder="Search blocks" aria-label="Search blocks">
+      <div id="add-section-grid"></div>
     </div>
   </dialog>
 
@@ -1411,7 +1622,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-new-page">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">New page</h2>
       <form id="new-page-form">
         <div class="contact-form__field">
@@ -1431,7 +1642,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal contact-modal--wide" id="modal-import">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Import HTML</h2>
       <p class="contact-modal__lead">Turn an existing page into a Sneeze template (document chrome) plus a page whose main content is an HTML block. Local images are copied into the studio library.</p>
       <div class="contact-form__field">
@@ -1455,9 +1666,35 @@ $user = Auth::user();
     </div>
   </dialog>
 
+  <dialog class="contact-modal" id="modal-import-site">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
+      <h2 class="contact-modal__title">Import site</h2>
+      <p class="contact-modal__lead">Bring in a Markdown folder, a static HTML folder or a WordPress export. Everything arrives as drafts. Blog posts go to your blog plugin when it supports imports; otherwise they become ordinary pages.</p>
+      <div class="contact-form__field">
+        <label for="import-site-file">Zip, Markdown, HTML or WordPress .xml</label>
+        <input type="file" id="import-site-file" accept=".zip,.md,.markdown,.html,.htm,.xml">
+      </div>
+      <div class="contact-form__field">
+        <label for="import-site-type">Kind</label>
+        <select id="import-site-type">
+          <option value="auto">Detect automatically</option>
+          <option value="markdown">Markdown folder</option>
+          <option value="html">HTML folder</option>
+          <option value="wordpress">WordPress export</option>
+        </select>
+      </div>
+      <label class="toolchain-check"><input type="checkbox" id="import-site-assets" checked> Copy images from the upload into the library</label>
+      <p class="muted" id="import-site-result" hidden></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-import-site-run">Import</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog class="contact-modal contact-modal--history" id="modal-history">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Publish history</h2>
       <p class="contact-modal__lead">Each publish keeps a snapshot of the HTML that went live and the draft behind it (the last 30, plus any you pin). Rolling back puts a snapshot back on the site and in the editor. Draft checkpoints are saved automatically as you edit, so unpublished work can be recovered.</p>
       <div class="history-tabs" role="tablist" aria-label="History views">
@@ -1511,7 +1748,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-old-slug">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">This page has a new address</h2>
       <p class="contact-modal__lead">It is live at <code id="old-slug-from"></code> and will now publish to <code id="old-slug-to"></code>. What should happen to the old address?</p>
       <p class="muted">A redirect keeps old links and bookmarks working and sends visitors to the new address. Removing it makes the old address show your server's not found page.</p>
@@ -1524,7 +1761,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal" id="modal-link-check">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title" id="link-check-title">Some links look broken</h2>
       <p class="contact-modal__lead" id="link-check-lead">Visitors would hit these after publishing. You can still publish and fix them later.</p>
       <div id="link-check-list"></div>
@@ -1535,9 +1772,40 @@ $user = Auth::user();
     </div>
   </dialog>
 
+  <dialog class="contact-modal" id="modal-share-preview">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
+      <h2 class="contact-modal__title">Share a preview</h2>
+      <p class="contact-modal__lead">Anyone with the link sees the current draft of this page, without signing in. The link expires and can be revoked. It is not indexed by search engines.</p>
+      <div class="contact-form__field">
+        <label for="share-preview-ttl">Expires after</label>
+        <select id="share-preview-ttl">
+          <option value="86400">1 day</option>
+          <option value="259200">3 days</option>
+          <option value="604800" selected>7 days</option>
+          <option value="2592000">30 days</option>
+        </select>
+      </div>
+      <div class="contact-form__field">
+        <label for="share-preview-label">Note (only you see it)</label>
+        <input type="text" id="share-preview-label" maxlength="120" placeholder="For the client">
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-share-preview-create">Create link</button>
+      </div>
+      <div class="contact-form__field hidden" id="share-preview-new">
+        <label for="share-preview-url">New link (shown once)</label>
+        <input type="text" id="share-preview-url" readonly>
+        <button type="button" class="btn btn--ghost btn--sm" id="btn-share-preview-copy">Copy</button>
+      </div>
+      <h3 class="media-detail__heading">Links to this page</h3>
+      <ul class="media-detail__usage" id="share-preview-list"></ul>
+    </div>
+  </dialog>
+
     <dialog class="contact-modal contact-modal--history" id="modal-media-detail">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title" id="media-detail-name"></h2>
       <div class="media-detail">
         <div class="media-detail__stage">
@@ -1615,7 +1883,7 @@ $user = Auth::user();
 
   <dialog class="contact-modal contact-modal--history" id="modal-media-pick">
     <div class="contact-modal__inner">
-      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <button type="button" class="contact-modal__close" data-close-modal aria-label="Close">&times;</button>
       <h2 class="contact-modal__title">Choose from the library</h2>
       <div class="media-toolbar">
         <input type="search" id="media-pick-search" placeholder="Search" aria-label="Search media">

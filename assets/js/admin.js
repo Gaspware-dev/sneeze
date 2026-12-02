@@ -6,6 +6,8 @@ import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldActio
 import { renderPageFields } from './page-fields.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { renderDesign, renderBlockSettings } from './inspector.js';
+import { renderColorRows, renderFonts, renderPreview, renderShape } from './brand-info.js';
+import { bindPanels, togglePanel, toggleFocus } from './panels.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
 import {
   GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
@@ -18,10 +20,12 @@ import { bindAppearance, cycleChoice } from './appearance.js';
 import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
+import { bindTrash, bindFindReplace } from './trash.js';
+import { loadSystem } from './system.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
 import { bindProfile } from './profile.js';
-import { bindTheme } from './theme.js';
+import { bindTheme, loadStarters } from './theme.js';
 import { bindSchedule, loadSchedule, scheduleToInput, inputToSchedule } from './schedule.js';
 import { parseRoute, writeRoute } from './routes.js';
 import { bindSiteRollback, loadSiteRollback, renderCheckpointChanges, renderCompare, formatUtc } from './history.js';
@@ -35,6 +39,7 @@ import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
+import { loadWebhooks } from './webhooks.js';
 import { loadDeploy } from './deploy.js';
 import { createSettingsNav } from './settings-nav.js';
 import { initMenus } from './menus.js';
@@ -111,6 +116,10 @@ const dashboard = createDashboard({
 });
 
 const tour = createTour({ getUserId: () => state.user?.id });
+
+function canPublish() {
+  return state.user?.role === 'admin' || state.user?.permissions?.['core.publish'] !== false;
+}
 
 function isAdmin() {
   return state.user?.role === 'admin';
@@ -221,7 +230,7 @@ function syncPageActions() {
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
-  publishBtn.disabled = archived || collab.publishBlocked();
+  publishBtn.disabled = archived || collab.publishBlocked() || !canPublish();
   const isGlobal = page?.kind === 'global';
   publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
   publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : collab.publishHint();
@@ -232,10 +241,11 @@ function syncPageActions() {
   }
   const historyBtn = document.getElementById('btn-history');
   historyBtn.disabled = !page || archived || isGlobal;
+  document.getElementById('btn-share-preview').disabled = !page || archived || isGlobal || !page.id;
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
-  deleteBtn.title = home ? homeTitle : 'Delete this page permanently';
+  deleteBtn.title = home ? homeTitle : 'Move this page to the trash';
 }
 
 /**
@@ -467,6 +477,7 @@ function bindShell() {
   document.getElementById('btn-duplicate-page').addEventListener('click', () => duplicateCurrentPage());
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
   document.getElementById('btn-history').addEventListener('click', () => openHistory());
+  bindSharePreview();
   document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
   bindHistoryExtras();
   document.getElementById('history-list').addEventListener('click', (e) => {
@@ -475,6 +486,7 @@ function bindShell() {
   });
   document.getElementById('btn-delete-page').addEventListener('click', () => deleteCurrentPage());
   document.getElementById('btn-import-html')?.addEventListener('click', () => openImportModal());
+  document.getElementById('btn-import-site')?.addEventListener('click', () => openImportSiteModal());
 
   document.getElementById('new-page-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -500,6 +512,13 @@ function bindShell() {
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => btn.closest('dialog')?.close());
   });
+  // Name every dialog after its heading so screen readers announce it when it opens.
+  document.querySelectorAll('dialog.contact-modal').forEach((dialog, i) => {
+    const title = dialog.querySelector('.contact-modal__title');
+    if (!title || dialog.hasAttribute('aria-labelledby') || dialog.hasAttribute('aria-label')) return;
+    if (!title.id) title.id = `${dialog.id || `modal-${i}`}-title`;
+    dialog.setAttribute('aria-labelledby', title.id);
+  });
 }
 
 const route = { workspace: 'studio', sub: null, replace: true };
@@ -520,7 +539,7 @@ async function applyRoute(target, push) {
       || state.pages[0];
     if (page && page.id !== state.page?.id) await openPage(page.id, { silent: !push });
   }
-  switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
+  switchWorkspace(workspace, ['settings', 'design'].includes(workspace) ? (target?.sub || null) : null, { push });
 }
 
 initMenus();
@@ -530,26 +549,40 @@ const settingsNav = createSettingsNav({
   openGroup: (g) => switchWorkspace('settings', g),
 });
 
-const SETTINGS_GROUPS = ['general', 'publishing', 'backup', 'activity', 'themes', 'updates'];
+const designNav = createSettingsNav({
+  root: document.getElementById('workspace-design'),
+  openGroup: (g) => switchWorkspace('design', g),
+  prefix: 'design',
+  labels: { brand: 'Colors & fonts', layout: 'Header, footer & menu', code: 'Styles & scripts', themes: 'Themes' },
+});
+
+const SUB_GROUPS = {
+  settings: ['general', 'publishing', 'backup', 'activity', 'updates'],
+  design: ['brand', 'layout', 'code', 'themes'],
+};
 
 function switchWorkspace(name, sub = null, { push = true } = {}) {
-  const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
+  const groups = SUB_GROUPS[name];
+  const group = groups ? (groups.includes(sub) ? sub : groups[0]) : null;
   route.workspace = name;
   route.sub = group;
   document.body.dataset.workspace = name;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
-    const subOk = name !== 'settings' || b.dataset.workspace !== 'settings' || (b.dataset.sub || 'general') === group;
+    const subOk = !group || b.dataset.workspace !== name || !b.dataset.sub || b.dataset.sub === group;
     b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
+    if (b.classList.contains('is-active')) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
   document.querySelectorAll('.workspace').forEach((el) => {
     el.classList.toggle('is-active', el.id === `workspace-${name}`);
   });
   if (group) {
-    document.querySelectorAll('#workspace-settings [data-settings-group]').forEach((el) => {
+    document.querySelectorAll(`#workspace-${name} [data-settings-group]`).forEach((el) => {
       el.classList.toggle('hidden', el.dataset.settingsGroup !== group);
     });
   }
   if (name === 'settings') settingsNav.refresh();
+  if (name === 'design') designNav.refresh();
   if (push || route.replace) syncRoute();
   route.replace = false;
   if (name === 'library') renderLibrary();
@@ -805,6 +838,18 @@ function handleShortcut(e, editing) {
     removeBlock(state.selectedId);
     return true;
   }
+  if (!mod && !e.altKey && key === '[') {
+    togglePanel('left');
+    return true;
+  }
+  if (!mod && !e.altKey && key === ']') {
+    togglePanel('right');
+    return true;
+  }
+  if (!mod && !e.altKey && key === '\\') {
+    toggleFocus();
+    return true;
+  }
   if (e.altKey && key === 'm') {
     const next = state.mode === 'pro' ? 'simple' : 'pro';
     if (!document.getElementById('mode-switch').classList.contains('hidden')) setMode(next, true);
@@ -843,7 +888,9 @@ function paletteCommands() {
   document.querySelectorAll('#workspace-nav button[data-workspace]').forEach((btn) => {
     if (btn.closest('.hidden')) return;
     const label = btn.textContent.trim();
-    const parent = btn.classList.contains('studio-workspaces__btn--sub') ? 'Settings · ' : '';
+    const parent = btn.classList.contains('studio-workspaces__btn--sub')
+      ? (btn.dataset.workspace === 'design' ? 'Design · ' : btn.dataset.workspace === 'settings' ? 'Settings · ' : '')
+      : '';
     cmds.push({
       group: 'Go to',
       label: `${parent}${label}`,
@@ -857,8 +904,10 @@ function paletteCommands() {
     ['Publish', 'btn-publish', 'live deploy'],
     ['Duplicate page', 'btn-duplicate-page', 'copy'],
     ['Page history', 'btn-history', 'versions rollback revisions'],
+    ['Share preview link', 'btn-share-preview', 'draft review client expiring'],
     ['Archive page', 'btn-archive-page', ''],
     ['Import HTML', 'btn-import-html', ''],
+    ['Import site', 'btn-import-site', 'wordpress markdown html folder zip'],
     ['Profile', 'btn-profile', 'display name bio avatar author links'],
     ['Security', 'btn-security', 'two-factor 2fa password tokens'],
     ['Change password', 'btn-change-password', ''],
@@ -880,6 +929,9 @@ function paletteCommands() {
       run: () => setMode(state.mode === 'pro' ? 'simple' : 'pro', true),
     });
   }
+  cmds.push({ group: 'Actions', label: 'Toggle sections panel', hint: '[', keywords: 'drawer sidebar left', run: inStudio(() => togglePanel('left')) });
+  cmds.push({ group: 'Actions', label: 'Toggle inspector', hint: ']', keywords: 'drawer sidebar right panel', run: inStudio(() => togglePanel('right')) });
+  cmds.push({ group: 'Actions', label: 'Focus on the canvas (hide both panels)', hint: '\\', keywords: 'zen fullscreen preview bigger', run: inStudio(toggleFocus) });
   cmds.push({ group: 'Actions', label: 'Change studio theme (auto, light, dark)', keywords: 'dark mode light appearance', run: cycleChoice });
   cmds.push({ group: 'Actions', label: 'Keyboard shortcuts', hint: '?', keywords: 'help keys cheat sheet', run: openShortcuts });
   cmds.push({ group: 'Actions', label: 'Log out', keywords: 'sign out', run: click('btn-logout') });
@@ -1097,6 +1149,7 @@ function bindStudio() {
   });
 
   bindDevicePreview();
+  bindPanels();
   bindBlockClipboard();
   bindFileDrops();
 
@@ -1430,6 +1483,7 @@ function renderPalette() {
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
     });
+    if (!isSection && !SIMPLE_PRIMITIVES.includes(type.slug)) btn.classList.add('pro-only');
     (isSection ? sections : primitives).appendChild(btn);
   });
 }
@@ -1491,9 +1545,10 @@ async function addBlock(typeId, parent = null, slot = 'content') {
   if (!parent && state.selectedId) {
     const selected = findBlock(state.selectedId);
     const slots = selected?.block_type?.schema?.slots || [];
-    if (selected && slots.length) {
+    const fit = slots.find((name) => typesForSlot(selected, name).some((t) => t.id === type.id));
+    if (selected && fit) {
       parent = selected;
-      slot = slots[0];
+      slot = fit;
     }
   }
 
@@ -1645,6 +1700,8 @@ function outlineItem(node, parentId = null, slotName = 'content') {
   pick.className = 'pick';
   pick.textContent = `${node.block_type?.icon || '■'} ${node.block_type?.name || 'Block'}`;
   pick.addEventListener('click', () => selectBlock(node.id));
+  row.addEventListener('mouseenter', () => hoverCanvasBlock(node.id));
+  row.addEventListener('mouseleave', () => hoverCanvasBlock(null));
   const ops = document.createElement('div');
   ops.className = 'outline-item__ops';
   [
@@ -1677,15 +1734,15 @@ function outlineItem(node, parentId = null, slotName = 'content') {
     slots.forEach((slot) => {
       const lab = document.createElement('div');
       lab.className = 'slot-label';
-      lab.textContent = slot;
+      lab.textContent = slotLabel(slot);
       const add = document.createElement('button');
       add.type = 'button';
       add.className = 'btn btn--ghost btn--sm';
-      add.textContent = '+';
+      add.textContent = '+ Add block';
       add.style.marginLeft = '0.35rem';
       add.addEventListener('click', () => {
-        const first = state.blockTypes.find((t) => t.slug === 'richtext') || state.blockTypes[0];
-        if (first) addBlock(first.id, node, slot);
+        const siblings = (node.children || []).filter((c) => (c.slot || 'content') === slot).length;
+        openBlockPicker({ parentId: node.id, slot, index: siblings });
       });
       lab.appendChild(add);
       kids.appendChild(lab);
@@ -1698,27 +1755,124 @@ function outlineItem(node, parentId = null, slotName = 'content') {
   return wrap;
 }
 
-/** Floating "+ Add section" on the canvas: pick a section, insert it at that gap. */
-function openAddSection({ parentId, slot, index }) {
+/** Primitives that Simple mode offers too; Pro gets every other layout/advanced block. */
+const SIMPLE_PRIMITIVES = ['columns', 'buttons', 'separator', 'spacer'];
+
+/** Which block types a slot takes by default (a type's schema.slot_types[slot] wins). Empty means anything. */
+const SLOT_TYPES = {
+  'buttons.buttons': ['button'],
+  'gallery.images': ['image'],
+  'accordion.items': ['accordion-item'],
+  'tabs.tabs': ['tab'],
+};
+
+function slotLabel(slot) {
+  const text = String(slot || 'content').replace(/[-_]+/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function isSimpleMode() {
+  return document.body.dataset.mode === 'simple';
+}
+
+function isPrimitive(type) {
+  return !SECTION_CATEGORIES.includes(type.category);
+}
+
+function hoverCanvasBlock(id) {
+  document.getElementById('preview-frame')?.contentWindow?.postMessage({ type: 'sneeze:hover', id: id == null ? '' : String(id) }, '*');
+}
+
+/** Types that only make sense inside their own parent (offered only where a slot names them). */
+const CHILD_ONLY = ['accordion-item', 'tab'];
+
+/** Types that may go into a slot of a block. */
+function typesForSlot(parentNode, slot) {
+  const named = parentNode?.block_type?.schema?.slot_types?.[slot] || SLOT_TYPES[`${parentNode?.block_type?.slug}.${slot}`] || [];
+  return state.blockTypes.filter((t) => {
+    if (t.slug === GLOBAL_SLUG) return false;
+    if (named.length) return named.includes(t.slug);
+    if (CHILD_ONLY.includes(t.slug)) return false;
+    if (!isSimpleMode()) return true;
+    return t.category !== 'sections' && (!isPrimitive(t) ? true : SIMPLE_PRIMITIVES.includes(t.slug));
+  });
+}
+
+/** Types offered at the top level of the page. */
+function typesForPage() {
+  return state.blockTypes.filter((t) => t.slug !== GLOBAL_SLUG && !CHILD_ONLY.includes(t.slug)
+    && (!isPrimitive(t) || !isSimpleMode() || SIMPLE_PRIMITIVES.includes(t.slug)));
+}
+
+/**
+ * Block picker: "+ Add section" on the canvas and "+ Add block" in a slot (canvas or outline).
+ * A slot that only takes one type adds it straight away.
+ */
+function openBlockPicker({ parentId, slot = 'content', index = 0 }) {
+  const top = !parentId || parentId === '0' || parentId === 0;
+  const parentNode = top ? null : findBlock(parentId);
+  const types = top ? typesForPage() : typesForSlot(parentNode, slot);
+  if (!types.length) return;
+  if (!top && types.length === 1) {
+    addBlockAt(types[0].id, parentId, slot, index);
+    return;
+  }
+  const dialog = document.getElementById('modal-add-section');
+  const title = document.getElementById('add-section-title');
+  const search = document.getElementById('add-section-search');
   const grid = document.getElementById('add-section-grid');
-  grid.innerHTML = '';
-  state.blockTypes
-    .filter((t) => SECTION_CATEGORIES.includes(t.category))
-    .forEach((type) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'add-section__card';
-      btn.innerHTML = '<span class="palette__icon"></span><span></span>';
-      btn.firstChild.textContent = type.icon || '■';
-      btn.lastChild.textContent = type.name;
-      btn.prepend(sectionThumb(type));
-      btn.addEventListener('click', () => {
-        document.getElementById('modal-add-section').close();
-        addBlockAt(type.id, parentId, slot || 'content', index);
+  title.textContent = top ? 'Add a section' : `Add a block to ${parentNode?.block_type?.name || 'this block'} (${slotLabel(slot)})`;
+  search.value = '';
+  const pick = (type) => {
+    dialog.close();
+    addBlockAt(type.id, parentId || '0', slot || 'content', index);
+  };
+  const render = () => {
+    const q = search.value.trim().toLowerCase();
+    grid.innerHTML = '';
+    const groups = [
+      ['Sections and content', types.filter((t) => !isPrimitive(t)), top],
+      ['Layout and advanced', types.filter(isPrimitive), false],
+    ];
+    groups.forEach(([label, list, thumbs]) => {
+      const shown = list.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.slug || '').includes(q));
+      if (!shown.length) return;
+      if (groups[0][1].length && groups[1][1].length) {
+        const h = document.createElement('h3');
+        h.className = 'add-section__heading';
+        h.textContent = label;
+        grid.appendChild(h);
+      }
+      const row = document.createElement('div');
+      row.className = 'add-section__grid';
+      shown.forEach((type) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'add-section__card' + (thumbs ? '' : ' add-section__card--compact');
+        btn.innerHTML = '<span class="palette__icon"></span><span></span>';
+        btn.firstChild.textContent = type.icon || '■';
+        btn.lastChild.textContent = type.name;
+        if (thumbs) btn.prepend(sectionThumb(type));
+        btn.addEventListener('click', () => pick(type));
+        row.appendChild(btn);
       });
-      grid.appendChild(btn);
+      grid.appendChild(row);
     });
-  document.getElementById('modal-add-section').showModal();
+    if (!grid.children.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'No blocks match.';
+      grid.appendChild(p);
+    }
+  };
+  search.oninput = render;
+  render();
+  dialog.showModal();
+  search.focus();
+}
+
+function openAddSection(spec) {
+  openBlockPicker(spec);
 }
 
 /** Pro canvas handle: set top/bottom padding or margin for the breakpoint the preview is showing. */
@@ -2179,7 +2333,7 @@ function removeBlock(id) {
 
 function renderInspector() {
   const node = findBlock(state.selectedId);
-  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector });
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector, colors: brand.colors() });
   renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
 }
 
@@ -2345,7 +2499,7 @@ async function updateGlobalPages() {
 async function deleteGlobal() {
   const section = currentGlobal();
   if (!section) return;
-  if (!window.confirm(`Delete the global section ${section.name}? This cannot be undone.`)) return;
+  if (!window.confirm(`Delete the global section ${section.name}? It stays in the trash for 30 days.`)) return;
   try {
     await api(`api/globals/${section.id}`, { method: 'DELETE' });
     state.dirty = false;
@@ -2770,6 +2924,157 @@ async function confirmLinks(url, kind = 'links') {
       resolve(go);
     }, { once: true });
     dialog.showModal();
+  });
+}
+
+const PUBLISH_BATCH_SIZE = 10;
+
+/** Publish all one batch at a time, so the settings page can show how far it is. */
+async function publishAllWithProgress(full) {
+  const bar = document.getElementById('publish-all-progress');
+  const label = document.getElementById('publish-all-status');
+  const show = (text, value, max) => {
+    bar.classList.remove('hidden');
+    label.classList.remove('hidden');
+    bar.max = max || 1;
+    bar.value = value;
+    label.textContent = text;
+  };
+  try {
+    show('Starting…', 0, 1);
+    const plan = await api('api/publish-all/start', { method: 'POST', body: JSON.stringify({ full }) });
+    const ids = plan.pages.map((p) => p.id);
+    let built = 0;
+    let skipped = 0;
+    for (let i = 0; i < ids.length; i += PUBLISH_BATCH_SIZE) {
+      const slice = ids.slice(i, i + PUBLISH_BATCH_SIZE);
+      show(`Publishing ${Math.min(i + 1, ids.length)}–${Math.min(i + slice.length, ids.length)} of ${ids.length}…`, i, ids.length);
+      const data = await api('api/publish-all/batch', { method: 'POST', body: JSON.stringify({ ids: slice, full }) });
+      data.results.forEach((r) => { if (r.skipped) skipped += 1; else built += 1; });
+    }
+    show('Writing sitemap and deploying…', ids.length, ids.length);
+    await api('api/publish-all/finish', { method: 'POST', body: JSON.stringify({ ids }) });
+    const note = skipped ? ` (${built} rebuilt, ${skipped} unchanged)` : '';
+    showStatus(toast, `Published ${ids.length} pages${note}`);
+  } finally {
+    bar.classList.add('hidden');
+    label.classList.add('hidden');
+  }
+}
+
+/** The pre-publish screen for Publish all. Resolves true when there is nothing to show or the person goes ahead. */
+async function confirmPreflight() {
+  const label = document.getElementById('publish-all-status');
+  label.classList.remove('hidden');
+  label.textContent = 'Checking the site…';
+  let report;
+  try {
+    report = await api('api/publish-preflight');
+  } catch {
+    return true;
+  } finally {
+    label.classList.add('hidden');
+  }
+  if (report.clean) return true;
+  const hints = {
+    links: 'Visitors would hit these after publishing.',
+    alt: 'Screen readers cannot describe these images.',
+    a11y: 'These can make a page hard to use for some visitors.',
+    seo: 'Search results and shared links will fall back to defaults.',
+    new_pages: 'Publish all also publishes pages that are still drafts.',
+  };
+  document.getElementById('link-check-title').textContent = 'Before you publish';
+  document.getElementById('link-check-lead').textContent = `Checked ${report.pages} pages. You can still publish and fix these later.`;
+  document.getElementById('link-check-list').innerHTML = Object.entries(report.groups).map(([key, group]) => `
+    <h3 class="media-detail__heading">${escapeHtml(group.label)} (${group.items.length})</h3>
+    <p class="muted">${escapeHtml(hints[key] || '')}</p>
+    <ul class="media-detail__usage">${group.items.map((i) =>
+      `<li><strong>${escapeHtml(i.title)}</strong> <span class="muted">${escapeHtml(i.detail)}</span></li>`
+    ).join('')}</ul>`).join('');
+  const dialog = document.getElementById('modal-link-check');
+  return new Promise((resolve) => {
+    let go = false;
+    const publish = document.getElementById('btn-link-check-publish');
+    const cancel = document.getElementById('btn-link-check-cancel');
+    const onPublish = () => { go = true; dialog.close(); };
+    const onCancel = () => dialog.close();
+    publish.addEventListener('click', onPublish);
+    cancel.addEventListener('click', onCancel);
+    dialog.addEventListener('close', () => {
+      publish.removeEventListener('click', onPublish);
+      cancel.removeEventListener('click', onCancel);
+      resolve(go);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
+/** Expiring preview links for the open page. */
+async function openSharePreview() {
+  const page = state.page;
+  if (!page || isArchivedPage(page)) return;
+  document.getElementById('share-preview-new').classList.add('hidden');
+  document.getElementById('share-preview-label').value = '';
+  document.getElementById('modal-share-preview').dataset.pageId = String(page.id);
+  document.getElementById('modal-share-preview').showModal();
+  await loadShareLinks(page.id);
+}
+
+async function loadShareLinks(pageId) {
+  const list = document.getElementById('share-preview-list');
+  try {
+    const data = await api(`api/pages/${pageId}/shares`);
+    const live = data.links.filter((l) => !l.expired && !l.revoked);
+    list.innerHTML = live.length ? live.map((l) => `
+      <li>${escapeHtml(l.label || 'Preview link')} <span class="muted">expires ${escapeHtml(l.expires_at)} UTC</span>
+        <button type="button" class="btn btn--ghost btn--sm" data-revoke-share="${l.id}">Revoke</button></li>`).join('')
+      : '<li class="muted">No active links.</li>';
+  } catch (err) {
+    list.innerHTML = `<li class="muted">${escapeHtml(err.message)}</li>`;
+  }
+}
+
+function bindSharePreview() {
+  document.getElementById('btn-share-preview').addEventListener('click', openSharePreview);
+  const dialog = document.getElementById('modal-share-preview');
+  document.getElementById('btn-share-preview-create').addEventListener('click', async () => {
+    const pageId = Number(dialog.dataset.pageId);
+    try {
+      const link = await api(`api/pages/${pageId}/shares`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ttl: Number(document.getElementById('share-preview-ttl').value),
+          label: document.getElementById('share-preview-label').value,
+        }),
+      });
+      const input = document.getElementById('share-preview-url');
+      input.value = link.url;
+      document.getElementById('share-preview-new').classList.remove('hidden');
+      input.select();
+      await loadShareLinks(pageId);
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+  document.getElementById('btn-share-preview-copy').addEventListener('click', async () => {
+    const input = document.getElementById('share-preview-url');
+    try {
+      await navigator.clipboard.writeText(input.value);
+      showStatus(toast, 'Link copied');
+    } catch {
+      input.select();
+    }
+  });
+  document.getElementById('share-preview-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-revoke-share]');
+    if (!btn) return;
+    const pageId = Number(dialog.dataset.pageId);
+    try {
+      await api(`api/pages/${pageId}/shares/${btn.dataset.revokeShare}`, { method: 'DELETE' });
+      await loadShareLinks(pageId);
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
   });
 }
 
@@ -3347,22 +3652,37 @@ async function loadDesign() {
   state.design = await api('api/design');
   const box = document.getElementById('token-fields');
   if (box) {
-    box.innerHTML = '';
     const flat = flattenTokens(state.design.tokens || {});
+    const colorsEl = document.getElementById('design-colors');
+    const shapeEl = document.getElementById('design-shape');
+    const previewEl = document.getElementById('design-preview');
+    const canEdit = () => state.user?.role === 'admin';
+    const syncRaw = (path) => {
+      const input = box.querySelector(`[data-token="${CSS.escape(path)}"]`);
+      if (input) input.value = String(flat[path]);
+    };
+    const drawRich = () => {
+      renderColorRows(colorsEl, flat, { canEdit, onChange: syncRaw, preview: previewEl });
+      renderShape(shapeEl, flat, { canEdit, onChange: syncRaw, preview: previewEl });
+      renderFonts(document.getElementById('design-fonts'), flat, { canEdit, onChange: (p) => { syncRaw(p); drawRich(); }, preview: previewEl });
+      renderPreview(previewEl, flat);
+    };
+    box.innerHTML = '';
     Object.entries(flat).forEach(([path, value]) => {
       const field = document.createElement('div');
       field.className = 'contact-form__field';
       field.innerHTML = `<label>${escapeHtml(path)}</label><input data-token="${escapeAttr(path)}" value="${escapeAttr(String(value))}">`;
+      field.querySelector('input').addEventListener('change', (e) => {
+        flat[path] = e.target.value;
+        drawRich();
+      });
       box.appendChild(field);
     });
+    drawRich();
     document.getElementById('btn-save-tokens').onclick = async () => {
-      const next = {};
-      box.querySelectorAll('[data-token]').forEach((input) => {
-        next[input.dataset.token] = input.value;
-      });
       try {
-        await api('api/design/tokens', { method: 'PUT', body: JSON.stringify({ tokens: unflattenTokens(next) }) });
-        showStatus(toast, 'Tokens saved');
+        await api('api/design/tokens', { method: 'PUT', body: JSON.stringify({ tokens: unflattenTokens(flat) }) });
+        showStatus(toast, 'Brand saved');
         schedulePreview();
       } catch (e) {
         showStatus(toast, e.message, true);
@@ -3401,6 +3721,7 @@ async function loadDesign() {
     const tw = tool.engines?.tailwindcss ? 'Tailwind CLI' : 'built-in Tailwind';
     engines.textContent = `Compilers: ${es}, ${tw}.`;
   }
+  loadNavigation().catch((err) => showStatus(toast, err.message, true));
 }
 
 function renderAssetEditors(containerId, items, field, kind) {
@@ -3605,6 +3926,7 @@ function bindUsers() {
           username: document.getElementById('new-username').value,
           password: document.getElementById('new-password').value,
           role: document.getElementById('new-role').value,
+          email: document.getElementById('new-email').value,
         }),
       });
       e.target.reset();
@@ -3628,6 +3950,7 @@ async function loadForms() {
       filter.appendChild(opt);
     });
   }
+  document.getElementById('forms-export').href = apiUrl(`api/forms/export${wanted ? `?form=${encodeURIComponent(wanted)}` : ''}`);
   const list = document.getElementById('forms-list');
   list.innerHTML = '';
   document.getElementById('forms-empty').classList.toggle('hidden', data.submissions.length > 0);
@@ -3636,7 +3959,8 @@ async function loadForms() {
     card.className = 'site-files__preview';
     const rows = Object.entries(sub.data).map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v).replace(/\n/g, '<br>')}</td></tr>`).join('');
     const first = Object.values(sub.data)[0] || '';
-    card.innerHTML = `<summary>${sub.read ? '' : '● '}${escapeHtml(sub.created_at)} · ${escapeHtml(sub.form_id)} · ${escapeHtml(String(first).slice(0, 60))}</summary><table class="users-table"><tbody>${rows}</tbody></table>${sub.page_url ? `<p class="muted">From ${escapeHtml(sub.page_url)}</p>` : ''}`;
+    const mail = { sent: ' · email sent', failed: ' · email failed' }[sub.email_status] || '';
+    card.innerHTML = `<summary>${sub.read ? '' : '● '}${escapeHtml(sub.created_at)} · ${escapeHtml(sub.form_id)} · ${escapeHtml(String(first).slice(0, 60))}${mail}</summary><table class="users-table"><tbody>${rows}</tbody></table>${sub.page_url ? `<p class="muted">From ${escapeHtml(sub.page_url)}</p>` : ''}`;
     card.addEventListener('toggle', () => {
       if (card.open && !sub.read) {
         sub.read = true;
@@ -3658,6 +3982,8 @@ async function loadForms() {
     const { settings } = await api('api/forms/settings');
     document.getElementById('forms-notify').value = settings.notify_email;
     document.getElementById('forms-min-seconds').value = settings.min_seconds;
+    document.getElementById('forms-honeypot').checked = settings.honeypot;
+    document.getElementById('forms-rate-limit').checked = settings.rate_limit;
     document.getElementById('forms-captcha').value = settings.captcha_provider;
     document.getElementById('forms-captcha-secret').placeholder = settings.captcha_configured ? 'Saved. Leave empty to keep it' : '';
   }
@@ -3672,6 +3998,8 @@ async function saveFormsSettings(e) {
       body: JSON.stringify({
         notify_email: document.getElementById('forms-notify').value,
         min_seconds: Number(document.getElementById('forms-min-seconds').value || 0),
+        honeypot: document.getElementById('forms-honeypot').checked,
+        rate_limit: document.getElementById('forms-rate-limit').checked,
         captcha_provider: document.getElementById('forms-captcha').value,
         captcha_secret: document.getElementById('forms-captcha-secret').value,
       }),
@@ -3689,7 +4017,7 @@ async function loadUsers() {
   tbody.innerHTML = '';
   data.users.forEach((u) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
+    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}${u.role === 'editor' && !u.can_publish ? ' · cannot publish' : ''}</td><td>${escapeHtml(u.email || '')}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -3697,6 +4025,36 @@ async function loadUsers() {
       reset.textContent = 'Reset password';
       reset.addEventListener('click', () => openResetPassword(u));
       tr.lastChild.appendChild(reset);
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn btn--ghost btn--sm';
+      link.textContent = 'Reset link';
+      link.title = 'Make a one-hour link this person can use to choose a new password';
+      link.addEventListener('click', async () => {
+        try {
+          const made = await api(`api/users/${u.id}/reset-link`, { method: 'POST' });
+          window.prompt(`Give this link to ${u.username}. It works once, for one hour:`, made.url);
+        } catch (err) {
+          showStatus(toast, err.message, true);
+        }
+      });
+      tr.lastChild.appendChild(link);
+      if (u.role === 'editor') {
+        const perm = document.createElement('button');
+        perm.type = 'button';
+        perm.className = 'btn btn--ghost btn--sm';
+        perm.textContent = u.can_publish ? 'Remove publish' : 'Allow publish';
+        perm.title = 'Editors without this can save drafts and request review, but an admin or publisher publishes';
+        perm.addEventListener('click', async () => {
+          try {
+            await api(`api/users/${u.id}/permissions`, { method: 'PUT', body: JSON.stringify({ permission: 'core.publish', allowed: !u.can_publish }) });
+            await loadUsers();
+          } catch (err) {
+            showStatus(toast, err.message, true);
+          }
+        });
+        tr.lastChild.appendChild(perm);
+      }
       if (u.two_factor) {
         const off = document.createElement('button');
         off.type = 'button';
@@ -3784,7 +4142,49 @@ async function loadImportBrowse(path) {
   });
 }
 
+function openImportSiteModal() {
+  const input = document.getElementById('import-site-file');
+  if (input) input.value = '';
+  const out = document.getElementById('import-site-result');
+  if (out) out.hidden = true;
+  document.getElementById('modal-import-site').showModal();
+}
+
+function bindImportSite() {
+  document.getElementById('btn-import-site-run')?.addEventListener('click', async () => {
+    const file = document.getElementById('import-site-file').files?.[0];
+    if (!file) {
+      showStatus(toast, 'Choose a file to import', true);
+      return;
+    }
+    const body = new FormData();
+    body.append('file', file);
+    body.append('type', document.getElementById('import-site-type').value);
+    body.append('copy_assets', document.getElementById('import-site-assets').checked ? '1' : '0');
+    if (state.templates[0]?.id) body.append('template_id', String(state.templates[0].id));
+    try {
+      const data = await api('api/import/site', { method: 'POST', body });
+      await Promise.all([loadTypes(), loadTemplates(), loadPages()]);
+      const c = data.counts;
+      const parts = [`${c.pages} pages`];
+      if (c.posts_handed_off) parts.push(`${c.posts_handed_off} posts sent to your blog plugin`);
+      if (c.posts_as_pages) parts.push(`${c.posts_as_pages} posts as pages`);
+      if (c.media) parts.push(`${c.media} media files`);
+      let text = `Imported ${parts.join(', ')}.`;
+      if (c.skipped) text += ` Skipped ${c.skipped}.`;
+      if (data.warnings?.length) text += ` ${data.warnings.join(' ')}`;
+      const out = document.getElementById('import-site-result');
+      out.textContent = text;
+      out.hidden = false;
+      showStatus(toast, 'Import finished');
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+}
+
 function bindImport() {
+  bindImportSite();
   document.getElementById('import-file')?.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -4118,6 +4518,8 @@ function bindSettings() {
           review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Math.round(Number(document.getElementById('settings-inline-kb').value) * 1024),
           image_optimize: document.getElementById('settings-image-optimize').checked,
+          image_avif: document.getElementById('settings-image-avif').checked,
+          image_lazy: document.getElementById('settings-image-lazy').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
         }),
       });
@@ -4134,19 +4536,24 @@ function bindSettings() {
     }
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
-    if (!(await confirmLinks('api/link-check'))) return;
-    if (!(await confirmLinks('api/a11y-check', 'a11y'))) return;
+    const button = document.getElementById('btn-publish-all');
+    button.disabled = true;
     try {
-      const data = await api('api/publish-all', { method: 'POST' });
-      showStatus(toast, `Published ${data.pages.length} pages`);
+      if (!(await confirmPreflight())) return;
+      await publishAllWithProgress(document.getElementById('publish-all-full').checked);
     } catch (err) {
       showStatus(toast, err.message, true);
+    } finally {
+      button.disabled = false;
     }
   });
   bindGitHubUpdates(toast);
   bindBackups(toast);
+  bindTrash(toast, { onRestored: () => { loadPages(); } });
+  bindFindReplace(toast, { onReplaced: () => { loadPages(); } });
   bindActivity();
   bindTheme(toast);
+  loadStarters();
   bindSchedule(toast);
   bindSiteRollback(toast, () => loadPages());
   document.getElementById('btn-update-sneeze')?.addEventListener('click', async () => {
@@ -4217,6 +4624,8 @@ function renderImageSupport(support) {
     el.textContent = 'This server has no GD extension, so images are published unchanged.';
   } else if (!support.webp) {
     el.textContent = 'This server\'s GD has no WebP support, so only resizing and srcset are used.';
+  } else if (!support.avif) {
+    el.textContent = 'This server\'s GD cannot write AVIF, so WebP is used instead.';
   } else {
     el.textContent = '';
   }
@@ -4235,19 +4644,22 @@ async function loadSettings() {
   document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-kb').value = Math.round((s.inline_image_max_bytes ?? 8192) / 1024);
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
+  document.getElementById('settings-image-avif').checked = s.image_avif !== false;
+  document.getElementById('settings-image-lazy').checked = s.image_lazy !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
   renderImageSupport(s.image_support);
   document.getElementById('settings-dirty')?.classList.add('hidden');
   document.getElementById('settings-form').classList.remove('is-dirty');
   document.getElementById('settings-version').textContent = `Sneeze v${s.version || '0.0.0'}`;
   loadGitHubUpdates();
+  loadSystem(toast).catch((err) => showStatus(toast, err.message, true));
   loadBackups();
   loadActivity();
   loadSchedule();
   loadSiteRollback();
-  loadNavigation().catch((err) => showStatus(toast, err.message, true));
   loadSiteFiles().catch((err) => showStatus(toast, err.message, true));
   loadRedirects().catch((err) => showStatus(toast, err.message, true));
+  loadWebhooks().catch((err) => showStatus(toast, err.message, true));
   loadServerRules().catch((err) => showStatus(toast, err.message, true));
   loadDeploy().catch((err) => showStatus(toast, err.message, true));
 }

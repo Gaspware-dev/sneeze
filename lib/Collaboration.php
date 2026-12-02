@@ -336,7 +336,7 @@ SQL);
             'required' => $required,
             'review' => $review,
             'approved' => $approved,
-            'can_publish' => !$required || $isAdmin || $approved,
+            'can_publish' => UserPermissions::can((int) $user['id'], UserPermissions::CORE_PUBLISH) && (!$required || $isAdmin || $approved),
             'can_request' => $required && !$isAdmin,
             'can_decide' => $required && $isAdmin,
         ];
@@ -531,6 +531,9 @@ SQL);
      */
     public static function assertCanPublish(int $pageId, ?int $userId): void
     {
+        if ($userId !== null && !UserPermissions::can($userId, UserPermissions::CORE_PUBLISH)) {
+            throw new InvalidArgumentException('You are not allowed to publish. Ask an admin to publish this page or to give you the publish permission.');
+        }
         if (!self::reviewRequired() || $userId === null) {
             return;
         }

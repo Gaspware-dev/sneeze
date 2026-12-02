@@ -44,6 +44,9 @@ export const SHORTCUT_GROUPS = [
       ['alt+Down', 'Move the selected section down'],
       ['Delete', 'Remove the selected section'],
       ['alt+M', 'Switch between Simple and Pro'],
+      ['[', 'Show or hide the sections panel'],
+      [']', 'Show or hide the inspector'],
+      ['\\', 'Hide or show both panels (focus on the canvas)'],
     ],
   },
   {

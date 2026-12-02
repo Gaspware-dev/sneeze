@@ -102,7 +102,7 @@ final class Deployer
     public static function auto(string $trigger, ?int $userId = null): array
     {
         try {
-            $count = (int) Database::pdo()->query('SELECT COUNT(*) FROM deploy_targets WHERE enabled = 1 AND auto = 1')->fetchColumn();
+            $count = (int) Database::pdo()->query('SELECT COUNT(*) FROM deploy_targets WHERE enabled = 1 AND auto = 1 AND purpose = \'site\'')->fetchColumn();
             if ($count === 0) {
                 return [];
             }
@@ -120,7 +120,7 @@ final class Deployer
      */
     public static function run(?int $targetId, string $trigger, ?int $userId = null, bool $full = false, bool $onlyAuto = false): array
     {
-        $sql = 'SELECT * FROM deploy_targets WHERE enabled = 1' . ($onlyAuto ? ' AND auto = 1' : '') . ($targetId !== null ? ' AND id = ?' : '') . ' ORDER BY id';
+        $sql = 'SELECT * FROM deploy_targets WHERE enabled = 1 AND purpose = \'site\'' . ($onlyAuto ? ' AND auto = 1' : '') . ($targetId !== null ? ' AND id = ?' : '') . ' ORDER BY id';
         $stmt = Database::pdo()->prepare($sql);
         $stmt->execute($targetId !== null ? [$targetId] : []);
         $rows = $stmt->fetchAll();
@@ -144,6 +144,34 @@ final class Deployer
                 $out[] = self::runOne($row, $files, $trigger, $userId, $full);
             }
             return $out;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * Send a fixed set of files to one backup target. Files the target holds from earlier runs that are
+     * not in $files are deleted there, which is how the retention limit reaches the remote copy.
+     *
+     * @param array<string, array{file: string, sha1: string, size: int}> $files keyed by remote file name
+     * @return array<string, mixed>
+     */
+    public static function runBackupFiles(int $targetId, array $files, string $trigger, ?int $userId = null): array
+    {
+        $stmt = Database::pdo()->prepare("SELECT * FROM deploy_targets WHERE id = ? AND enabled = 1 AND purpose = 'backup'");
+        $stmt->execute([$targetId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new DeployException('The off-site backup target is missing or switched off');
+        }
+        $lock = self::lock();
+        if ($lock === null) {
+            throw new DeployException('A deploy is already running. Try again when it has finished.');
+        }
+        @set_time_limit(0);
+        try {
+            return self::runOne($row, $files, $trigger, $userId, false);
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);

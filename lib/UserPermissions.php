@@ -13,6 +13,22 @@ final class UserPermissions
     /** @var array<string, array<string, mixed>> permission => {key, plugin_id, label, roles} */
     private static array $declared = [];
 
+    /** Permissions Sneeze itself defines. They survive reset() and forget(). */
+    public const CORE_PUBLISH = 'core.publish';
+
+    /** @return array<string, array<string, mixed>> */
+    private static function core(): array
+    {
+        return [
+            self::CORE_PUBLISH => [
+                'key' => self::CORE_PUBLISH,
+                'plugin_id' => 'core',
+                'label' => 'Publish pages',
+                'roles' => ['admin', 'editor'],
+            ],
+        ];
+    }
+
     public static function ensureTable(PDO $pdo): void
     {
         $pdo->exec(<<<'SQL'
@@ -52,6 +68,12 @@ SQL);
         return self::$declared;
     }
 
+    /** Sneeze's own permissions and the plugins'. @return array<string, array<string, mixed>> */
+    public static function all(): array
+    {
+        return self::core() + self::$declared;
+    }
+
     public static function forget(string $pluginId): void
     {
         self::$declared = array_filter(self::$declared, static fn (array $p): bool => $p['plugin_id'] !== $pluginId);
@@ -74,7 +96,7 @@ SQL);
         if ($role === 'admin') {
             return true;
         }
-        $declared = self::$declared[$permission] ?? null;
+        $declared = self::all()[$permission] ?? null;
         if ($declared === null) {
             return false;
         }
@@ -116,7 +138,7 @@ SQL);
     /** Grant (true), refuse (false) or return to the role default (null). Only for declared permissions. */
     public static function set(int $userId, string $permission, ?bool $allowed): void
     {
-        if (!isset(self::$declared[$permission])) {
+        if (!isset(self::all()[$permission])) {
             throw new PluginException('Unknown permission ' . $permission);
         }
         $stmt = Database::pdo()->prepare('SELECT 1 FROM users WHERE id = ?');

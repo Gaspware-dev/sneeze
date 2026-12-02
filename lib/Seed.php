@@ -114,7 +114,7 @@ class Seed
         ]);
     }
 
-    private static function insertPage(PDO $pdo, array $page, string $now): int
+    public static function insertPage(PDO $pdo, array $page, string $now): int
     {
         $pdo->prepare(
             'INSERT INTO pages (title, slug, template_id, seo_description, status, created_at, updated_at)
@@ -131,7 +131,7 @@ class Seed
         return (int) $pdo->lastInsertId();
     }
 
-    private static function insertBlock(
+    public static function insertBlock(
         PDO $pdo,
         int $pageId,
         int $typeId,
@@ -617,27 +617,9 @@ CSS,
                 'slug' => 'columns',
                 'category' => 'layout',
                 'icon' => '▥',
-                'schema' => [
-                    'fields' => [
-                        ['name' => 'heading', 'label' => 'Optional heading', 'type' => 'text'],
-                    ],
-                    'slots' => ['left', 'right'],
-                ],
-                'html' => <<<'HTML'
-<section class="columns wrap">
-  {{#if heading}}<h2>{{heading}}</h2>{{/if}}
-  <div class="columns__grid">
-    <div class="columns__col">{{slot:left}}</div>
-    <div class="columns__col">{{slot:right}}</div>
-  </div>
-</section>
-HTML,
-                'css' => <<<'CSS'
-.columns { padding: 2rem 0; }
-.columns__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
-@media (max-width: 800px) { .columns__grid { grid-template-columns: 1fr; } }
-.columns__col { background: var(--color-white); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 1.25rem 1.4rem; }
-CSS,
+                'schema' => self::columnsSchema(),
+                'html' => self::columnsHtml(),
+                'css' => self::columnsCss(),
             ],
             [
                 'name' => 'Quote',
@@ -702,14 +684,9 @@ CSS,
                 'slug' => 'spacer',
                 'category' => 'layout',
                 'icon' => '↕',
-                'schema' => [
-                    'fields' => [
-                        ['name' => 'height', 'label' => 'Height (px)', 'type' => 'number'],
-                    ],
-                    'slots' => [],
-                ],
-                'html' => '<div class="spacer" style="height: {{height}}px" aria-hidden="true"></div>',
-                'css' => '.spacer { display: block; }',
+                'schema' => self::spacerSchema(),
+                'html' => self::spacerHtml(),
+                'css' => self::spacerCss(),
             ],
             [
                 'name' => 'HTML',
@@ -726,6 +703,92 @@ CSS,
                 'css' => '',
             ],
             self::formBlockType(),
+            ...CoreBlocks::types(),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    public static function columnsSchema(): array
+    {
+        $opts = static fn(array $pairs): array => array_map(
+            static fn($v, $l): array => ['value' => $v, 'label' => $l],
+            array_keys($pairs),
+            array_values($pairs)
+        );
+        return [
+            'fields' => [
+                ['name' => 'heading', 'label' => 'Optional heading', 'type' => 'text'],
+            ],
+            'slots' => ['left', 'right'],
+            'variants' => [
+                ['name' => 'layout', 'label' => 'Layout', 'options' => $opts(['equal' => 'Equal', 'wide-left' => 'Wide left', 'wide-right' => 'Wide right'])],
+                ['name' => 'style', 'label' => 'Look', 'options' => $opts(['boxed' => 'Boxed', 'plain' => 'Plain'])],
+                ['name' => 'gap', 'label' => 'Gap', 'options' => $opts(['m' => 'Medium', 's' => 'Small', 'l' => 'Large'])],
+                ['name' => 'valign', 'label' => 'Align', 'options' => $opts(['stretch' => 'Stretch', 'start' => 'Top', 'center' => 'Center'])],
+            ],
+        ];
+    }
+
+    public static function columnsHtml(): string
+    {
+        return <<<'HTML'
+<section class="columns wrap {{variant_class}}">
+  {{#if heading}}<h2>{{heading}}</h2>{{/if}}
+  <div class="columns__grid">
+    <div class="columns__col">{{slot:left}}</div>
+    <div class="columns__col">{{slot:right}}</div>
+  </div>
+</section>
+HTML;
+    }
+
+    public static function columnsCss(): string
+    {
+        return <<<'CSS'
+.columns { padding: 2rem 0; }
+.columns__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: stretch; }
+.columns.v-layout-wide-left .columns__grid { grid-template-columns: 2fr 1fr; }
+.columns.v-layout-wide-right .columns__grid { grid-template-columns: 1fr 2fr; }
+.columns.v-gap-s .columns__grid { gap: .75rem; }
+.columns.v-gap-l .columns__grid { gap: 3.5rem; }
+.columns.v-valign-start .columns__grid { align-items: start; }
+.columns.v-valign-center .columns__grid { align-items: center; }
+@media (max-width: 800px) { .columns__grid, .columns.v-layout-wide-left .columns__grid, .columns.v-layout-wide-right .columns__grid { grid-template-columns: 1fr; } }
+.columns__col { background: var(--color-white); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 1.25rem 1.4rem; }
+.columns.v-style-plain .columns__col { background: transparent; border: 0; padding: 0; }
+.columns__col .wrap { width: auto; margin-inline: 0; }
+CSS;
+    }
+
+    /** @return array<string, mixed> */
+    public static function spacerSchema(): array
+    {
+        return [
+            'fields' => [
+                ['name' => 'height', 'label' => 'Exact height in px (optional)', 'type' => 'number'],
+            ],
+            'slots' => [],
+            'variants' => [
+                ['name' => 'size', 'label' => 'Size', 'options' => [
+                    ['value' => 'm', 'label' => 'Medium'],
+                    ['value' => 's', 'label' => 'Small'],
+                    ['value' => 'l', 'label' => 'Large'],
+                    ['value' => 'xl', 'label' => 'Extra large'],
+                ]],
+            ],
+        ];
+    }
+
+    public static function spacerHtml(): string
+    {
+        return '<div class="spacer {{variant_class}}"{{#if height}} style="height: {{height}}px"{{/if}} aria-hidden="true"></div>';
+    }
+
+    public static function spacerCss(): string
+    {
+        return ".spacer { display: block; height: 3rem; }
+.spacer.v-size-s { height: 1.5rem; }
+.spacer.v-size-l { height: 6rem; }
+.spacer.v-size-xl { height: 10rem; }";
     }
 }

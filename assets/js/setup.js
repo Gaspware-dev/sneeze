@@ -1,4 +1,5 @@
 import { api, showStatus, hideStatus } from './api.js';
+import { renderChecks, probeDataExposed } from './system.js';
 
 function pageUrl(path = '') {
   const script = document.querySelector('script[type="module"]');
@@ -124,3 +125,26 @@ document.getElementById('btn-finish').addEventListener('click', async () => {
 });
 
 loadDir().catch((e) => showStatus(statusEl, e.message, true));
+
+// Problems with this host, shown above the folder picker. Nothing here blocks setup.
+(async () => {
+  try {
+    const host = document.getElementById('setup-checks');
+    const { checks } = await api('api/setup/checks');
+    const problems = [...checks];
+    const exposed = await probeDataExposed(pageUrl('data/sneeze.db'));
+    if (exposed === true) {
+      problems.push({
+        id: 'data-exposed', group: 'Security', label: 'Studio data is public', status: 'fail',
+        detail: 'The database can be downloaded from the web.',
+        fix: 'Block the sneeze/data folder in your web server. Apache does this with the .htaccess file Sneeze writes (AllowOverride All); nginx needs the snippet in the README.',
+      });
+    }
+    if (problems.some((c) => c.status !== 'ok')) {
+      renderChecks(host, problems, { onlyProblems: true });
+      host.classList.remove('hidden');
+    }
+  } catch {
+    // The checks are advice; setup works without them.
+  }
+})();
