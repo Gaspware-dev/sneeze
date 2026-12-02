@@ -5415,6 +5415,46 @@ try {
     expectContains('page kind editor validated', $e->getMessage(), 'canvas');
 }
 
+
+// Plugin menu destinations
+$dest = $tApi->navDestination(['id' => 'blog', 'label' => 'Blog', 'url' => 'posts.html']);
+expect('nav destination id is namespaced', $dest['id'], 'tissue2.blog');
+expect('contributions list nav destinations', array_column($tApi->contributions()['nav_destinations'], 'id'), ['tissue2.blog']);
+try {
+    $tApi->navDestination(['id' => 'x', 'label' => 'X', 'url' => 'javascript:alert(1)']);
+    expect('nav destination url validated', false, true);
+} catch (PluginException $e) {
+    expect('nav destination url validated', true, true);
+}
+$navHome = PageRepository::get((int) $home['id'], false);
+$navSaved = NavRepository::save([
+    'mode' => 'sections',
+    'items' => [],
+    'sections_items' => [
+        ['type' => 'sections'],
+        ['type' => 'destination', 'dest' => 'tissue2.blog', 'label' => ''],
+        ['type' => 'destination', 'dest' => 'gone.nothing', 'label' => 'Gone'],
+        ['type' => 'destination', 'dest' => 'Bad Id'],
+        ['type' => 'link', 'url' => '/posts.html', 'label' => 'Posts'],
+    ],
+]);
+expect('one-page menu keeps extra items', array_column($navSaved['sections_items'], 'type'), ['sections', 'destination', 'destination', 'link']);
+$navBuilt = NavRepository::build($navHome);
+expect('one-page menu shows destination and link', array_column($navBuilt, 'label'), array_merge(array_column(BlockOptions::menuSections(PageRepository::tree((int) $navHome['id'])), 'label'), ['Blog', 'Posts']));
+$blogItem = $navBuilt[count($navBuilt) - 2];
+expect('destination url is under the site root', $blogItem['url'], 'posts.html');
+NavRepository::save(['mode' => 'sections', 'items' => [], 'sections_items' => []]);
+expect('one-page menu without extras is sections only', array_column(NavRepository::build($navHome), 'type') === [] || array_unique(array_column(NavRepository::build($navHome), 'type')) === ['section'], true);
+NavRepository::save(['mode' => 'custom', 'items' => [['type' => 'destination', 'dest' => 'tissue2.blog', 'label' => 'Journal']]]);
+expect('custom menu shows destination with label', array_column(NavRepository::build($navHome), 'label'), ['Journal']);
+NavDestinations::forget('tissue2');
+expect('destination of a removed plugin is hidden', NavRepository::build($navHome), []);
+NavRepository::save(['mode' => 'auto']);
+$tApi->navDestination(['id' => 'blog', 'label' => 'Blog', 'url' => 'posts.html', 'auto' => true]);
+expect('auto menu includes auto destinations', in_array('Blog', array_column(NavRepository::build($navHome), 'label'), true), true);
+NavRepository::save(['mode' => 'auto']);
+NavDestinations::forget('tissue2');
+
 $tApi->pageField(['key' => 'series', 'label' => 'Series']);
 $post = $tApi->createPage([
     'title' => 'First post', 'slug' => 'posts/first-post-2026-12-01-0900', 'kind' => 'tissue2.post',

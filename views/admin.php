@@ -652,7 +652,7 @@ $user = Auth::user();
           </label>
           <label class="toolchain-check" for="nav-mode-sections">
             <input type="radio" name="nav-mode" id="nav-mode-sections" value="sections">
-            One-page site: menu of the home page's sections (blocks set to “Show in menu”)
+            One-page site: menu of the home page's sections (blocks set to “Show in menu”), plus any pages and links you add
           </label>
         </fieldset>
         <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
@@ -662,6 +662,11 @@ $user = Auth::user();
           <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. A group is a heading with no link that opens a dropdown of its subitems. Use → to make an item a subitem of the one above it, including a group.</p>
           <div class="nav-editor__add">
             <button type="button" class="btn btn--ghost btn--sm" id="nav-add-sections">Add home page sections</button>
+          </div>
+          <div class="nav-editor__add hidden" id="nav-add-dest-row">
+            <label class="sr-only" for="nav-add-dest">Plugin link to add</label>
+            <select id="nav-add-dest"></select>
+            <button type="button" class="btn btn--ghost btn--sm" id="nav-add-dest-btn">Add plugin link</button>
           </div>
           <div class="nav-editor__add">
             <label class="sr-only" for="nav-add-page">Page to add</label>

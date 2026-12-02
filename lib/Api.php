@@ -2453,6 +2453,11 @@ class Api
         $header = DesignRepository::effectiveChrome()['header_html'];
         return [
             'navigation' => NavRepository::settings(),
+            // Menu destinations plugins offer (blog index, collections), for the "Add plugin link" picker.
+            'destinations' => array_values(array_map(
+                static fn (array $d): array => ['id' => $d['id'], 'label' => $d['label'], 'url' => $d['url'], 'plugin_id' => $d['plugin_id']],
+                NavDestinations::all()
+            )),
             // The header must loop over {{#each nav}} for these settings to show on the site.
             'header_uses_nav' => preg_match('/\{\{\s*#each\s+nav\s*\}\}/', $header) === 1,
         ];
