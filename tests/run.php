@@ -2393,6 +2393,21 @@ expect('user copy removed', is_dir($installDir . '/data/plugins/example'), false
 
 $enabled = Plugins::enable('example');
 expect('example enabled', $enabled['enabled'], true);
+$navPlugDir = $installDir . '/plugins/navdest';
+mkdir($navPlugDir, 0755, true);
+file_put_contents($navPlugDir . '/Plugin.php', "<?php\nclass NavDestPlugin implements SneezePlugin { public function boot(PluginApi \$api): void { \$api->navDestination(['id' => 'blog', 'label' => 'Blog', 'url' => 'posts.html']); } }\n");
+file_put_contents($navPlugDir . '/plugin.json', json_encode([
+    'id' => 'navdest', 'name' => 'NavDest', 'version' => '1.0.0', 'description' => 'Nav destination fixture',
+    'api' => 6, 'entry' => 'Plugin.php', 'class' => 'NavDestPlugin', 'capabilities' => ['site.write'],
+]));
+Plugins::reboot();
+$navDestEnabled = Plugins::enable('navdest');
+expect('nav destination plugin enabled', $navDestEnabled['enabled'], true);
+expect('nav destination registered by a real plugin boot', array_keys(NavDestinations::all()), ['navdest.blog']);
+$navPayload = (new ReflectionMethod(Api::class, 'navigationPayload'))->invoke(null);
+expect('navigation payload lists plugin destinations', array_column($navPayload['destinations'], 'id'), ['navdest.blog']);
+Plugins::disable('navdest');
+expect('disabled plugin destination is gone', NavDestinations::all(), []);
 expect('example booted tab', count($enabled['contributions']['side_tabs'] ?? []) === 1, true);
 expect('example write panel', count($enabled['contributions']['write_panels'] ?? []) === 1, true);
 expect('example toolbar item', count($enabled['contributions']['toolbar_items'] ?? []) === 1, true);

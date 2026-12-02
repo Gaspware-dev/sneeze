@@ -42,7 +42,19 @@ if (str_starts_with($uri, '/assets/')) {
         && str_starts_with($assetPath, $assetsRoot . DIRECTORY_SEPARATOR) && isset($types[$ext])) {
         header('Content-Type: ' . $types[$ext]);
         header('X-Content-Type-Options: nosniff');
-        header('Cache-Control: public, max-age=3600');
+        if (in_array($ext, ['js', 'css'], true)) {
+            // Studio scripts and styles change with every update and import each other by plain path, so a
+            // cached copy would pair old scripts with new pages. Revalidate on each load instead.
+            $etag = '"' . dechex((int) filemtime($assetPath)) . '-' . dechex((int) filesize($assetPath)) . '"';
+            header('Cache-Control: no-cache');
+            header('ETag: ' . $etag);
+            if (($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) {
+                http_response_code(304);
+                exit;
+            }
+        } else {
+            header('Cache-Control: public, max-age=3600');
+        }
         header('Content-Length: ' . filesize($assetPath));
         readfile($assetPath);
         exit;
