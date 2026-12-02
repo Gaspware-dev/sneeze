@@ -142,7 +142,34 @@ body.nav-collapsed .studio-sidebar {
 }
 
 #workspace-studio.is-active {
-  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(320px, 30vw);
+  --panel-left: minmax(220px, 280px);
+  --panel-right: minmax(320px, 30vw);
+  grid-template-columns: var(--panel-left) minmax(0, 1fr) var(--panel-right);
+  transition: grid-template-columns 0.18s ease;
+}
+
+/* Closed panels give their column to the canvas. */
+#workspace-studio.is-left-closed { --panel-left: 0px; }
+#workspace-studio.is-right-closed { --panel-right: 0px; }
+
+#workspace-studio.is-left-closed .drawer,
+#workspace-studio.is-right-closed .side-pane {
+  overflow: hidden;
+  visibility: hidden;
+  border-width: 0;
+}
+
+.studio-scrim {
+  display: none;
+}
+
+.panel-toggle[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #workspace-studio.is-active { transition: none; }
 }
 
 /* Left drawer: sections and page outline */
@@ -758,15 +785,34 @@ body[data-mode="simple"] .pro-only {
     box-shadow: none;
   }
 
+  /* Narrow: the canvas gets the full width and the panels slide over it. */
   #workspace-studio.is-active {
-    grid-template-columns: 1fr;
-    grid-template-rows: 30vh 45vh 1fr;
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    transition: none;
   }
 
-  .drawer {
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border);
+  #workspace-studio .drawer,
+  #workspace-studio .side-pane {
+    position: absolute;
+    z-index: 25;
+    top: 0;
+    bottom: 0;
+    width: min(340px, 88vw);
+    box-shadow: var(--shadow-lg);
+    transition: transform 0.18s ease, visibility 0.18s;
   }
+
+  #workspace-studio .drawer { left: 0; }
+  #workspace-studio .side-pane { right: 0; }
+
+  #workspace-studio.is-left-closed .drawer { transform: translateX(-102%); box-shadow: none; }
+  #workspace-studio.is-right-closed .side-pane { transform: translateX(102%); box-shadow: none; }
+  #workspace-studio.is-left-closed .drawer,
+  #workspace-studio.is-right-closed .side-pane { border-width: 1px; }
+
+  .studio-scrim { position: absolute; inset: 0; z-index: 20; background: rgba(20, 16, 28, 0.4); }
+  #workspace-studio.has-scrim .studio-scrim { display: block; }
 }
 
 .panel-head {

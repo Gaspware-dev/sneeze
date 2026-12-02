@@ -84,8 +84,14 @@ Undo and Redo cover structure, text, presets and page fields for the open page (
 | Alt+Up / Alt+Down | Move the selected block |
 | Delete | Remove the selected block (undoable) |
 | Alt+M | Switch Simple and Pro |
+| `[` / `]` | Show or hide the sections panel / the inspector |
+| `\` | Hide or show both panels (focus on the canvas) |
 
 Shortcuts leave text fields alone, except Ctrl/Cmd+S.
+
+## Panels
+
+The canvas toolbar has **Sections** and **Inspector** buttons that close and open the two side panels, so the preview can use the full width. Each choice is remembered per browser. On screens up to 1100px wide the panels start closed and slide over the canvas; Esc or a click outside closes them. The command palette has the same actions plus "Focus on the canvas".
 
 ## Section previews
 
