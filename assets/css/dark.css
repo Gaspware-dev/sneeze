@@ -64,3 +64,5 @@
 }
 :root[data-theme="dark"] .btn--primary { background: var(--color-brand-red-fill); border-color: var(--color-brand-red-fill); color: #fff; }
 :root[data-theme="dark"] .btn--primary:hover { background: var(--color-brand-red-fill-hover); border-color: var(--color-brand-red-fill-hover); color: #fff; }
+:root[data-theme="dark"] .studio-top .btn--primary { background: #f3eef8; color: #5c2020; border-color: #f3eef8; }
+:root[data-theme="dark"] .studio-top .btn--primary:hover { background: #fff; color: #5c2020; }

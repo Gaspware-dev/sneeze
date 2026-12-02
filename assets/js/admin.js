@@ -37,6 +37,7 @@ import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
 import { loadDeploy } from './deploy.js';
 import { createSettingsNav } from './settings-nav.js';
+import { initMenus } from './menus.js';
 import {
   bindCodeTextarea,
   refreshCodeEditor,
@@ -521,6 +522,8 @@ async function applyRoute(target, push) {
   switchWorkspace(workspace, workspace === 'settings' ? (target?.sub || 'general') : null, { push });
 }
 
+initMenus();
+
 const settingsNav = createSettingsNav({
   root: document.getElementById('workspace-settings'),
   openGroup: (g) => switchWorkspace('settings', g),
@@ -532,6 +535,7 @@ function switchWorkspace(name, sub = null, { push = true } = {}) {
   const group = name === 'settings' ? (SETTINGS_GROUPS.includes(sub) ? sub : 'general') : null;
   route.workspace = name;
   route.sub = group;
+  document.body.dataset.workspace = name;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
     const subOk = name !== 'settings' || b.dataset.workspace !== 'settings' || (b.dataset.sub || 'general') === group;
     b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
