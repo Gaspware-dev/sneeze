@@ -52,6 +52,7 @@ class ChromeLayouts
                 'layout' => 'classic',
                 'theme' => 'dark',
                 'logo_text' => '',
+                'logo_suffix' => '',
                 'logo_image' => '',
                 'logo_height' => 40,
                 'show_menu' => true,
@@ -93,6 +94,7 @@ class ChromeLayouts
             'layout' => self::pick($h['layout'] ?? '', array_keys(self::HEADER_LAYOUTS), 'classic'),
             'theme' => self::pick($h['theme'] ?? '', self::HEADER_THEMES, 'dark'),
             'logo_text' => self::text($h['logo_text'] ?? '', 120),
+            'logo_suffix' => self::text($h['logo_suffix'] ?? '', 60),
             'logo_image' => self::text($h['logo_image'] ?? '', 500),
             'logo_height' => max(16, min(160, (int) ($h['logo_height'] ?? 40))),
             'show_menu' => self::flag($h['show_menu'] ?? true),
@@ -139,6 +141,7 @@ class ChromeLayouts
 
         $classes = 'sz-hd sz-hd--' . $layout . ' sz-hd--' . $h['theme'] . ($h['sticky'] ? ' sz-hd--sticky' : '');
         $out = '<header class="' . $classes . '" data-sz-header>' . "\n";
+        $out .= '  <a class="sz-skip" href="#main">' . SiteTexts::e('skip_link') . '</a>' . "\n";
         $out .= '  <div class="sz-hd__bar">' . "\n";
         $out .= '    ' . self::logo($h) . "\n";
         if ($withMenu) {
@@ -226,6 +229,10 @@ class ChromeLayouts
 .sz-hd__bar { width: min(var(--width-wrap, 1100px), 92%); margin-inline: auto; min-height: 72px; display: flex; align-items: center; gap: 1rem 1.5rem; flex-wrap: wrap; }
 .sz-hd__logo { display: inline-flex; align-items: center; gap: .6rem; color: var(--sz-hd-fg); font-family: var(--font-display, inherit); font-size: 1.35rem; font-weight: 700; text-decoration: none; margin-right: auto; }
 .sz-hd__logo img { display: block; width: auto; }
+.sz-hd__logo-suffix { color: var(--sz-hd-muted); font-weight: 500; }
+.sz-hd--logotab .sz-hd__logo-suffix { opacity: .65; color: inherit; }
+.sz-skip { position: absolute; left: .75rem; top: .5rem; z-index: 100; padding: .55rem 1rem; border-radius: var(--radius-md, 8px); background: var(--color-white, #fff); color: var(--color-navy, #2a2438) !important; font-weight: 600; text-decoration: none; transform: translateY(-300%); }
+.sz-skip:focus { transform: none; outline: 3px solid var(--color-brand, #d04c4c); outline-offset: 2px; }
 .sz-hd a { color: inherit; }
 .sz-nav__list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
 .sz-nav__item { position: relative; }
@@ -449,6 +456,9 @@ JS;
     private static function logo(array $h): string
     {
         $text = $h['logo_text'] !== '' ? self::e($h['logo_text']) : '{{site.title}}';
+        // Two-tone text logo: the main text plus a muted suffix (for example "Acme" + ".dev").
+        $suffix = $h['logo_suffix'] !== '' ? '<span class="sz-hd__logo-suffix">' . self::e($h['logo_suffix']) . '</span>' : '';
+        $text = $suffix !== '' ? '<span class="sz-hd__logo-main">' . $text . '</span>' . $suffix : $text;
         $inner = $text;
         if ($h['logo_image'] !== '') {
             $alt = $h['logo_text'] !== '' ? self::e($h['logo_text']) : '{{site.title}}';

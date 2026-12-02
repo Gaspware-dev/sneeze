@@ -707,14 +707,16 @@ CSS;
             'separator' => 'f80ea1c79136b13e3647e0dd817d6c57',
             'cover' => '23e4ec8258afddc9eedd4a933905ef96',
             'media-text' => 'd08e5cc65777054a4e30674ced4f88aa',
-            'hero' => '4e7e71b52b37774650eb84d80d587c30',
+            'hero' => ['4e7e71b52b37774650eb84d80d587c30', 'bc4173ba1512781b2a772e9e1df3ac94'],
+            'table' => '9efb2f53894890486d274ccac0827dc1',
+            'richtext' => '6fb87d196db0c347e9b15923f8b5aa9d',
             'form' => 'eef93c8f38cf7383c3256c9891aa7e5e',
             'contact' => 'e88ba87b8403692cc527913cef386258',
         ];
         $current = null;
         $rows = $pdo->query("SELECT id, slug, html, css FROM block_types WHERE is_system = 1 AND slug IN ('" . implode("','", array_keys($shipped)) . "')")->fetchAll();
         foreach ($rows as $row) {
-            if (md5(trim((string) $row['html']) . "\n" . trim((string) $row['css'])) !== $shipped[$row['slug']]) {
+            if (!in_array(md5(trim((string) $row['html']) . "\n" . trim((string) $row['css'])), (array) $shipped[$row['slug']], true)) {
                 continue;
             }
             $current ??= array_column(array_merge(Seed::blockTypes(), CoreBlocks::types(), [Seed::formBlockType()]), null, 'slug');

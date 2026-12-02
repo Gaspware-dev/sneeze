@@ -170,6 +170,7 @@ final class OnePage
 .sz-bgm__layer{position:absolute;inset:0;z-index:-1}
 .sz-bgm__media{display:block;width:100%;height:100%;object-fit:cover}
 .sz-bgm--light,.sz-bgm--light :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption){color:#fff}
+.sz-bgm :is(.hero,.hero.v-style-dark){background:transparent}
 .sz-share-host{position:relative}
 .sz-share{position:absolute;top:.75rem;right:.75rem;z-index:2;width:2rem;height:2rem;border:1px solid currentColor;border-radius:50%;background:rgba(255,255,255,.85);color:#222;font:inherit;font-size:.95rem;line-height:1;cursor:pointer;opacity:.7}
 .sz-share:hover,.sz-share:focus-visible{opacity:1}

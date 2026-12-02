@@ -102,19 +102,102 @@ CSS),
 .sz-sep.v-style-dots { border: 0; height: 1rem; text-align: center; width: auto; }
 .sz-sep.v-style-dots::before { content: "···"; letter-spacing: .75em; color: var(--color-muted); font-size: 1.5rem; }
 CSS),
+            $t('Section heading', 'section-heading', 'content', 'H¶',
+                [$f('eyebrow', 'Eyebrow (small line above)'), $f('heading', 'Heading'), $f('intro', 'Intro', 'richtext')], [],
+                [
+                    $v('level', 'Heading level', ['h2' => 'H2', 'h1' => 'H1', 'h3' => 'H3', 'h4' => 'H4']),
+                    $v('align', 'Align', ['left' => 'Left', 'center' => 'Centered']),
+                    $v('eyebrow', 'Eyebrow style', ['plain' => 'Plain', 'badge' => 'Badge', 'pill' => 'Pill']),
+                    $v('width', 'Text width', ['normal' => 'Normal', 'narrow' => 'Narrow']),
+                    $v('size', 'Heading size', ['m' => 'Medium', 's' => 'Small', 'l' => 'Large']),
+                ],
+                '<div class="sz-sh wrap {{variant_class}}">{{#if eyebrow}}<p class="sz-eyebrow">{{eyebrow}}</p>{{/if}}{{#if heading}}<{{sh_tag}} class="sz-sh__title">{{heading}}</{{sh_tag}}>{{/if}}{{#if intro}}<div class="sz-sh__intro">{{{intro}}}</div>{{/if}}</div>',
+                self::eyebrowCss('.sz-sh') . <<<'CSS'
+
+.sz-sh { padding: 2.5rem 0 1rem; }
+.sz-sh__title { margin: 0 0 .5rem; font-family: var(--font-display, inherit); }
+.sz-sh.v-size-s .sz-sh__title { font-size: 1.4rem; }
+.sz-sh.v-size-l .sz-sh__title { font-size: clamp(2rem, 4.5vw, 3rem); line-height: 1.1; }
+.sz-sh__intro { color: var(--color-muted); font-size: 1.1rem; max-width: 42rem; }
+.sz-sh__intro > :first-child { margin-top: 0; } .sz-sh__intro > :last-child { margin-bottom: 0; }
+.sz-sh.v-width-narrow { max-width: 40rem; }
+.sz-sh.v-align-center { text-align: center; }
+.sz-sh.v-align-center .sz-sh__intro { margin-inline: auto; }
+.sz-sh.v-align-center.v-width-narrow { margin-inline: auto; }
+CSS),
+            $t('Code', 'code', 'content', '</>',
+                [$f('code', 'Code', 'code', ['mode' => 'text']), $f('language', 'Language label (shown above the code)'), $f('caption', 'Caption')], [],
+                [
+                    $v('copy', 'Copy button', ['on' => 'Show', 'off' => 'Hide']),
+                    $v('theme', 'Theme', ['dark' => 'Dark', 'light' => 'Light']),
+                    $v('wrap', 'Long lines', ['scroll' => 'Scroll', 'wrap' => 'Wrap']),
+                    $v('numbers', 'Line numbers', ['off' => 'Off', 'on' => 'On']),
+                ],
+                '<figure class="sz-code wrap {{variant_class}}">{{#if language}}<figcaption class="sz-code__lang">{{language}}</figcaption>{{/if}}{{#if copy}}<button type="button" class="sz-code__copy" data-sz-copy data-done="{{code_copied}}">{{code_copy}}</button>{{/if}}<pre tabindex="0"><code{{#if language_class}} class="{{language_class}}"{{/if}}>{{code}}</code></pre>{{#if caption}}<figcaption class="sz-code__cap">{{caption}}</figcaption>{{/if}}</figure>',
+                <<<'CSS'
+.sz-code { position: relative; margin: 1rem auto 1.5rem; --sz-code-bg: var(--color-navy, #2a2438); --sz-code-fg: var(--color-white, #fff); --sz-code-muted: rgba(255,255,255,.65); }
+.sz-code.v-theme-light { --sz-code-bg: var(--color-cream, #faf7f5); --sz-code-fg: var(--color-navy, #2a2438); --sz-code-muted: var(--color-muted, #5c5468); }
+.sz-code pre { margin: 0; padding: 1rem 1.1rem; background: var(--sz-code-bg); color: var(--sz-code-fg); border: 1px solid var(--color-border, transparent); border-radius: var(--radius-md, 8px); overflow-x: auto; font-size: .92rem; line-height: 1.6; tab-size: 2; }
+.sz-code.v-copy-on pre { padding-right: 5rem; }
+.sz-code pre code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: none; padding: 0; color: inherit; }
+.sz-code.v-wrap-wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sz-code.v-numbers-on pre code { display: block; counter-reset: ln; }
+.sz-code .sz-code__ln { display: inline-block; width: 2.2em; margin-right: 1em; text-align: right; color: var(--sz-code-muted); user-select: none; }
+.sz-code__lang { position: absolute; top: .55rem; left: 1.1rem; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--sz-code-muted); pointer-events: none; }
+.sz-code__lang + pre, .sz-code__lang + .sz-code__copy + pre { padding-top: 1.9rem; }
+.sz-code__copy { position: absolute; top: .45rem; right: .6rem; padding: .25rem .65rem; border: 1px solid var(--sz-code-muted); border-radius: 999px; background: transparent; color: var(--sz-code-fg); font: inherit; font-size: .75rem; cursor: pointer; }
+.sz-code__copy:hover { background: rgba(127,127,127,.2); }
+.sz-code__cap { margin-top: .5rem; color: var(--color-muted); font-size: .9rem; }
+CSS,
+                <<<'JS'
+(function () {
+  var wraps = document.querySelectorAll('.sz-code');
+  wraps.forEach(function (w) {
+    var btn = w.querySelector('[data-sz-copy]');
+    var code = w.querySelector('pre code');
+    if (!code) return;
+    var raw = code.textContent;
+    if (w.classList.contains('v-numbers-on')) {
+      code.innerHTML = code.innerHTML.split('\n').map(function (l, i) { return '<span class="sz-code__ln" aria-hidden="true">' + (i + 1) + '</span>' + l; }).join('\n');
+    }
+    if (!btn) return;
+    var label = btn.textContent;
+    btn.addEventListener('click', function () {
+      var text = raw;
+      var done = function () { btn.textContent = btn.dataset.done || 'Copied'; setTimeout(function () { btn.textContent = label; }, 1800); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () {});
+    });
+  });
+})();
+JS),
             $t('Table', 'table', 'content', '▤',
-                [$f('caption', 'Caption'), $f('rows_text', 'Rows (one per line, cells split by |)', 'code', ['mode' => 'text'])], [],
-                [$v('header', 'First row', ['header' => 'Header row', 'none' => 'No header']), $v('stripes', 'Rows', ['plain' => 'Plain', 'striped' => 'Striped'])],
+                [
+                    $f('caption', 'Caption'),
+                    $f('rows_text', 'Rows (one per line, cells split by |)', 'code', ['mode' => 'text']),
+                    $f('highlight', 'Highlighted column (number, 1 = first; empty = none)', 'number'),
+                ], [],
+                [
+                    $v('header', 'First row', ['header' => 'Header row', 'none' => 'No header']),
+                    $v('stripes', 'Rows', ['plain' => 'Plain', 'striped' => 'Striped']),
+                    $v('rowhead', 'First column', ['cell' => 'Normal cells', 'head' => 'Row headings']),
+                    $v('density', 'Spacing', ['normal' => 'Normal', 'compact' => 'Compact', 'roomy' => 'Roomy']),
+                ],
                 <<<'HTML'
-<div class="sz-table wrap {{variant_class}}"><table>{{#if caption}}<caption>{{caption}}</caption>{{/if}}{{#if head}}<thead><tr>{{#each head}}<th scope="col">{{text}}</th>{{/each}}</tr></thead>{{/if}}<tbody>{{#each rows}}<tr>{{#each cells}}<td>{{text}}</td>{{/each}}</tr>{{/each}}</tbody></table></div>
+<div class="sz-table wrap {{variant_class}}" role="region" aria-label="{{table_label}}" tabindex="0"><table>{{#if caption}}<caption>{{caption}}</caption>{{/if}}{{#if head}}<thead><tr>{{#each head}}<th scope="col" class="{{cls}}">{{text}}</th>{{/each}}</tr></thead>{{/if}}<tbody>{{#each rows}}<tr>{{#each cells}}{{#if th}}<th scope="row" class="{{cls}}">{{text}}</th>{{/if}}{{#unless th}}<td class="{{cls}}">{{text}}</td>{{/unless}}{{/each}}</tr>{{/each}}</tbody></table></div>
 HTML,
                 <<<'CSS'
 .sz-table { overflow-x: auto; padding: 1rem 0 2rem; }
+.sz-table:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
 .sz-table table { width: 100%; border-collapse: collapse; }
 .sz-table caption { text-align: left; color: var(--color-muted); padding-bottom: .5rem; }
 .sz-table th, .sz-table td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--color-border); }
-.sz-table th { border-bottom-width: 2px; }
+.sz-table thead th { border-bottom-width: 2px; }
+.sz-table tbody th { font-weight: 600; }
 .sz-table.v-stripes-striped tbody tr:nth-child(even) { background: rgba(127,127,127,.08); }
+.sz-table.v-density-compact :is(th, td) { padding: .35rem .6rem; font-size: .92em; }
+.sz-table.v-density-roomy :is(th, td) { padding: .9rem 1.1rem; }
+.sz-table :is(th, td).is-hl { background: color-mix(in srgb, var(--color-brand) 12%, transparent); box-shadow: inset 0 0 0 0 transparent; }
+.sz-table thead th.is-hl { background: var(--color-brand); color: var(--color-white); border-bottom-color: var(--color-brand); }
 CSS),
             $t('Video', 'video', 'media', '▶',
                 [$f('src', 'Video file', 'image'), $f('poster', 'Poster image', 'image'), $f('caption', 'Caption'), $f('captions', 'Captions file (.vtt)', 'url')], [],
@@ -450,17 +533,36 @@ JS),
                     'ordered' => ($data['variant_style'] ?? '') === 'number' ? '1' : '',
                 ];
             case 'table':
+                $hl = (int) ($data['highlight'] ?? 0);
+                $rowHead = ($data['variant_rowhead'] ?? '') === 'head';
                 $rows = [];
                 foreach (self::lines((string) ($data['rows_text'] ?? '')) as $line) {
-                    $rows[] = array_map(static fn(string $c): array => ['text' => trim($c)], explode('|', $line));
+                    $cells = [];
+                    foreach (explode('|', $line) as $i => $c) {
+                        $cells[] = ['text' => trim($c), 'th' => $rowHead && $i === 0 ? '1' : '', 'cls' => $hl === $i + 1 ? 'is-hl' : ''];
+                    }
+                    $rows[] = $cells;
                 }
                 $head = [];
                 if (($data['variant_header'] ?? 'header') !== 'none' && $rows) {
-                    $head = array_shift($rows);
+                    $head = array_map(static fn(array $c): array => ['text' => $c['text'], 'th' => '', 'cls' => $c['cls']], array_shift($rows));
                 }
+                $caption = trim((string) ($data['caption'] ?? ''));
                 return [
                     'head' => $head,
                     'rows' => array_map(static fn(array $cells): array => ['cells' => $cells], $rows),
+                    'table_label' => $caption !== '' ? $caption : SiteTexts::get('table_region'),
+                ];
+            case 'section-heading':
+                $level = (string) ($data['variant_level'] ?? 'h2');
+                return ['sh_tag' => in_array($level, ['h1', 'h2', 'h3', 'h4'], true) ? $level : 'h2'];
+            case 'code':
+                $lang = strtolower(trim((string) ($data['language'] ?? '')));
+                return [
+                    'copy' => ($data['variant_copy'] ?? 'on') === 'off' ? '' : '1',
+                    'code_copy' => SiteTexts::get('code_copy'),
+                    'code_copied' => SiteTexts::get('code_copied'),
+                    'language_class' => preg_match('/^[a-z0-9+#-]{1,20}$/', $lang) ? 'language-' . $lang : '',
                 ];
             case 'embed':
                 $e = self::embed((string) ($data['url'] ?? ''));
@@ -488,6 +590,19 @@ JS),
                 return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
         }
         return [];
+    }
+
+    /**
+     * Eyebrow (small line above a heading) rules, with plain, badge and pill styles. Shared by the
+     * section heading and hero blocks, so both follow the same tokens.
+     */
+    public static function eyebrowCss(string $root): string
+    {
+        return <<<CSS
+.sz-eyebrow { margin: 0 0 .75rem; font-size: .85rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--color-brand); }
+{$root}.v-eyebrow-badge .sz-eyebrow { display: inline-block; padding: .25rem .6rem; border-radius: var(--radius-sm, 4px); background: color-mix(in srgb, var(--color-brand) 14%, transparent); }
+{$root}.v-eyebrow-pill .sz-eyebrow { display: inline-block; padding: .3rem .9rem; border-radius: 999px; border: 1px solid currentColor; letter-spacing: .06em; }
+CSS;
     }
 
     /** Inline SVG for a button icon (facebook, mail, phone, arrow); empty for anything else. */

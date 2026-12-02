@@ -551,13 +551,25 @@ JS,
                             ['value' => 'centered', 'label' => 'Centered'],
                             ['value' => 'left', 'label' => 'Left aligned'],
                         ]],
+                        ['name' => 'overlay', 'label' => 'Image overlay', 'options' => [
+                            ['value' => 'default', 'label' => 'Faded image'],
+                            ['value' => 'none', 'label' => 'None'],
+                            ['value' => 'light', 'label' => 'Light'],
+                            ['value' => 'medium', 'label' => 'Medium'],
+                            ['value' => 'strong', 'label' => 'Strong'],
+                        ]],
+                        ['name' => 'eyebrow', 'label' => 'Eyebrow style', 'options' => [
+                            ['value' => 'plain', 'label' => 'Plain'],
+                            ['value' => 'badge', 'label' => 'Badge'],
+                            ['value' => 'pill', 'label' => 'Pill'],
+                        ]],
                     ],
                 ],
                 'html' => <<<'HTML'
 <section class="hero {{variant_class}}">
   {{#if image}}<div class="hero__media"><img src="{{image}}" alt="" decoding="async"></div>{{/if}}
   <div class="hero__inner wrap">
-    {{#if eyebrow}}<p class="hero__eyebrow">{{eyebrow}}</p>{{/if}}
+    {{#if eyebrow}}<p class="hero__eyebrow sz-eyebrow">{{eyebrow}}</p>{{/if}}
     <h1>{{title}}</h1>
     {{#if subtitle}}<div class="lede">{{{subtitle}}}</div>{{/if}}
     {{#if button_label}}<a class="btn" href="{{button_url}}">{{{h_icon1}}}{{button_label}}</a>{{/if}}
@@ -574,7 +586,16 @@ HTML,
 .hero__inner { position: relative; max-width: 40rem; margin-left: auto; margin-right: auto; text-align: center; }
 .hero .btn { margin-top: .5rem; }
 .hero .btn + .btn { margin-left: .5rem; }
-.hero__eyebrow { margin: 0 0 .75rem; font-size: .85rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+CSS . "\n" . CoreBlocks::eyebrowCss('.hero') . <<<'CSS'
+
+.hero .hero__eyebrow { color: inherit; opacity: .85; }
+.hero.v-eyebrow-badge .hero__eyebrow { background: rgba(127,127,127,.2); }
+.hero__media::after { content: ""; position: absolute; inset: 0; background: var(--hero-scrim-color, var(--color-navy, #000)); opacity: var(--hero-scrim, 0); }
+.hero:is(.v-overlay-none, .v-overlay-light, .v-overlay-medium, .v-overlay-strong) .hero__media img { opacity: 1; }
+.hero.v-overlay-light { --hero-scrim: .25; }
+.hero.v-overlay-medium { --hero-scrim: .5; color: var(--color-white); }
+.hero.v-overlay-strong { --hero-scrim: .75; color: var(--color-white); }
+.hero:is(.v-overlay-medium, .v-overlay-strong) .lede { color: inherit; opacity: .9; }
 .hero__note { margin: 1rem 0 0; font-size: .9rem; opacity: .8; }
 .hero .btn svg { width: 1.1em; height: 1.1em; margin-right: .45em; vertical-align: -.15em; fill: currentColor; }
 .hero .hero__btn-alt { background: transparent; color: inherit; border: 2px solid currentColor; }
@@ -610,7 +631,10 @@ CSS,
                     'slots' => [],
                 ],
                 'html' => '<div class="prose wrap richtext-block">{{{body}}}</div>',
-                'css' => '.richtext-block { padding: 1.25rem 0 2rem; }',
+                'css' => <<<'CSS'
+.richtext-block { padding: 1.25rem 0 2rem; }
+.richtext-block :not(pre) > code { padding: .1em .35em; border-radius: var(--radius-sm, 4px); background: rgba(127,127,127,.15); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+CSS,
             ],
             [
                 'name' => 'Image',

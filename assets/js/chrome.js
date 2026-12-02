@@ -204,6 +204,8 @@ function renderHeaderPreset() {
   const grid = el('div', { class: 'chrome-editor__grid' });
   grid.appendChild(field('Logo text', textInput(h.logo_text, (v) => { h.logo_text = v; }, { placeholder: 'Site title' }),
     'Leave empty to use the site title.'));
+  grid.appendChild(field('Logo suffix', textInput(h.logo_suffix, (v) => { h.logo_suffix = v; }, { placeholder: '.dev' }),
+    'Optional second part of a text logo, shown in a muted tone.'));
 
   const imgRow = el('div', { class: 'image-field' });
   const img = el('input', { type: 'text', placeholder: 'uploads/…', id: nextId('chrome-logo') });
