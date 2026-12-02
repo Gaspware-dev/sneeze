@@ -141,7 +141,7 @@ expect('fragment not document', $frag['is_document'], false);
 expectContains('fragment body', $frag['content'], 'Fragment');
 
 Config::init(dirname(__DIR__));
-expect('version current tree', Version::current(), '2.0.0-rc.1');
+expect('version current tree', Version::current(), '2.0.0');
 
 file_put_contents($installDir . '/VERSION', "2.0.0-alpha1\n");
 file_put_contents($installDir . '/index.php', "<?php\n// sneeze stub\n");
