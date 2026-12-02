@@ -36,6 +36,14 @@ final class BlockOptions
         if ($style !== []) {
             $out['style'] = $style;
         }
+        if (is_array($raw['fields'] ?? null)) {
+            foreach ($raw['fields'] as $name => $value) {
+                $c = self::cleanColor($value);
+                if ($c !== null && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,39}$/', (string) $name)) {
+                    $out['fields'][(string) $name] = $c;
+                }
+            }
+        }
         $custom = is_array($raw['custom'] ?? null) ? $raw['custom'] : [];
         if (!empty($custom['on'])) {
             $clean = ['on' => true];
@@ -70,13 +78,7 @@ final class BlockOptions
             return [];
         }
         $out = [];
-        $color = static function (mixed $v): ?string {
-            $v = trim((string) $v);
-            if (preg_match('/^#[0-9a-f]{3,8}$/i', $v) || preg_match('/^rgba?\(\s*[\d.\s,%]+\)$/i', $v) || preg_match('/^token:[a-z0-9_-]{1,40}$/i', $v)) {
-                return $v;
-            }
-            return null;
-        };
+        $color = static fn(mixed $v): ?string => self::cleanColor($v);
         if (($c = $color($raw['text'] ?? null)) !== null) {
             $out['text'] = $c;
         }
@@ -98,6 +100,25 @@ final class BlockOptions
         }
         if (isset(self::TEXT_SIZES[$raw['size'] ?? ''])) {
             $out['size'] = $raw['size'];
+        }
+        return $out;
+    }
+
+    public static function cleanColor(mixed $v): ?string
+    {
+        $v = trim((string) $v);
+        if (preg_match('/^#[0-9a-f]{3,8}$/i', $v) || preg_match('/^rgba?\(\s*[\d.\s,%]+\)$/i', $v) || preg_match('/^token:[a-z0-9_-]{1,40}$/i', $v)) {
+            return $v;
+        }
+        return null;
+    }
+
+    /** Per-field text colors (data._design.fields), as CSS colors keyed by field name. @return array<string, string> */
+    public static function fieldColors(array $data): array
+    {
+        $out = [];
+        foreach (self::cleanDesign($data['_design'] ?? null)['fields'] ?? [] as $name => $c) {
+            $out[$name] = self::cssColor($c);
         }
         return $out;
     }
@@ -252,6 +273,7 @@ final class BlockOptions
 .sz-space-spacious{padding-top:4rem;padding-bottom:4rem}
 .sz-align-left{text-align:left}
 .sz-align-center{text-align:center}
+.sz-fc :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption){color:inherit}
 @media (max-width:767px){.sz-hide-mobile{display:none!important}}
 @media (min-width:768px){.sz-hide-desktop{display:none!important}}
 .sz-js .sz-anim-fade,.sz-js .sz-anim-slide{opacity:0;transition:opacity .6s ease,transform .6s ease}

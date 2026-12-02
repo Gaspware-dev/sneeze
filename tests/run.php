@@ -4073,6 +4073,20 @@ expectContains('hero dark variant class', (new Compiler())->compilePage((int) $h
 expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
 PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
 
+// Per-field colors
+$fcBlocks = $vStored['blocks'];
+foreach ($fcBlocks as $fi => $fNode) {
+    if (($fNode['block_type']['slug'] ?? '') === 'hero') {
+        $fcBlocks[$fi]['data']['_design'] = ['fields' => ['title' => 'token:brand', 'subtitle' => '#336699']];
+    }
+}
+PageRepository::update((int) $home['id'], ['blocks' => $fcBlocks]);
+$fcHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('title field colored', $fcHtml, 'class="sz-fc" style="color:var(--color-brand)"');
+expectContains('richtext field colored', $fcHtml, 'style="color:#336699"');
+expectContains('preview keeps editable inside color', (new Compiler())->compilePage((int) $home['id'], true), 'class="sz-fc" style="color:var(--color-brand)"><span class="sneeze-editable"');
+PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
+
 // Block Design presets and Settings (data._design / data._settings)
 expect('no options, no wrapper', BlockOptions::wrapper(5, ['title' => 'x']), null);
 expect('lock flag alone renders nothing', BlockOptions::wrapper(5, ['_settings' => ['locked' => true]]), null);
@@ -4080,6 +4094,8 @@ expect('lock flag kept', BlockOptions::cleanSettings(['locked' => false, 'junk' 
 expect('design cleaned', BlockOptions::cleanDesign(['bg' => 'dark', 'space' => 'huge', 'custom' => ['on' => true, 'bg' => 'red;x', 'padding' => ['mobile' => ['top' => '2rem', 'bottom' => 'url(x)']]]]), ['bg' => 'dark', 'custom' => ['on' => true, 'padding' => ['mobile' => ['top' => '2rem']]]]);
 expect('style cleaned', BlockOptions::cleanDesign(['style' => ['text' => 'token:brand', 'border' => ['width' => 2, 'style' => 'dotted', 'color' => 'red;x'], 'radius' => 12, 'shadow' => 'huge', 'size' => 'large']]), ['style' => ['text' => 'token:brand', 'border' => ['width' => 2, 'style' => 'dotted'], 'radius' => 12, 'size' => 'large']]);
 expect('style css', BlockOptions::wrapper(9, ['_design' => ['style' => ['text' => 'token:navy', 'border' => ['width' => 1, 'style' => 'solid', 'color' => '#ccc'], 'radius' => 8]]])['css'], '.szb-9{border:1px solid #ccc;border-radius:8px;overflow:hidden;}.szb-9,.szb-9 :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,th,td){color:var(--color-navy)}');
+expect('field colors cleaned', BlockOptions::cleanDesign(['fields' => ['title' => 'token:brand', 'body' => '#333333', 'bad name' => '#fff', 'x' => 'red;']]), ['fields' => ['title' => 'token:brand', 'body' => '#333333']]);
+expect('field colors css', BlockOptions::fieldColors(['_design' => ['fields' => ['title' => 'token:navy']]]), ['title' => 'var(--color-navy)']);
 expect('margin cleaned', BlockOptions::cleanDesign(['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px', 'bottom' => 'x']]]]), ['custom' => ['on' => true, 'margin' => ['desktop' => ['top' => '24px']]]]);
 $sampleType = BlockTypeRepository::all()[0];
 $sample = (new Compiler())->compileBlockSample($sampleType);

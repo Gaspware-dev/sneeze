@@ -101,6 +101,21 @@ function renderStyle(root, node, { changed, rerender, colors }) {
       colorField('Border color', border.color, colors, (v) => setBorder({ color: v })),
     );
   }
+  const fields = (node.block_type?.schema?.fields || []).filter((f) => ['text', 'textarea', 'richtext'].includes(f.type || 'text') && f.name);
+  if (fields.length) {
+    const fc = node.data._design?.fields || {};
+    const setField = (name, v) => {
+      const next = { ...(node.data._design?.fields || {}) };
+      if (v) next[name] = v; else delete next[name];
+      const design = { ...(node.data._design || {}) };
+      if (Object.keys(next).length) design.fields = next; else delete design.fields;
+      node.data._design = design;
+      changed();
+      rerender();
+    };
+    root.append(el('p', { class: 'block-settings__title', text: 'Color by field' }));
+    fields.forEach((f) => root.append(colorField(f.label || f.name, fc[f.name], colors, (v) => setField(f.name, v))));
+  }
   root.append(
     pills('Corners', RADIUS, style.radius ? String(style.radius) : '', (v) => set({ radius: v ? Number(v) : '' })),
     pills('Shadow', SHADOW, style.shadow, (v) => set({ shadow: v })),

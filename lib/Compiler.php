@@ -702,7 +702,7 @@ class Compiler
         $data = $this->filterBlockData($data, $type, $blockId, $slot, $preview);
         $data['_slots'] = $slots;
 
-        $templateHtml = $this->promoteHtmlFields((string) ($type['html'] ?? ''), $type, $preview);
+        $templateHtml = $this->promoteHtmlFields((string) ($type['html'] ?? ''), $type, $preview, array_keys(BlockOptions::fieldColors($data)));
         $inner = $this->interpolator->render($templateHtml, $data);
         $filteredInner = PluginHooks::filter(PluginHooks::BLOCK_HTML, $inner, [
             'preview' => $preview,
@@ -829,6 +829,10 @@ class Compiler
             if ($preview) {
                 $text = '<span class="sneeze-editable" contenteditable="true" data-sneeze-field="text">' . $text . '</span>';
             }
+            $hc = BlockOptions::fieldColors($data)['text'] ?? null;
+            if ($hc !== null) {
+                $text = '<span class="sz-fc" style="color:' . htmlspecialchars($hc, ENT_QUOTES, 'UTF-8') . '">' . $text . '</span>';
+            }
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
         }
         if (($type['slug'] ?? '') === 'form') {
@@ -838,10 +842,52 @@ class Compiler
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
             $data['height'] = 48;
         }
+        $plainText = $data;
         if ($preview) {
             $data = $this->wrapEditableFields($type, $data);
         }
+        return $this->applyFieldColors($type, $data, $plainText, $preview);
+    }
+
+    /** Wraps fields that have a color (data._design.fields) so each can be colored on its own. */
+    private function applyFieldColors(array $type, array $data, array $plain, bool $preview): array
+    {
+        $colors = BlockOptions::fieldColors($data);
+        if ($colors === []) {
+            return $data;
+        }
+        $esc = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        foreach ($type['schema']['fields'] ?? [] as $field) {
+            $name = is_array($field) ? (string) ($field['name'] ?? '') : '';
+            $kind = (string) ($field['type'] ?? 'text');
+            if (!isset($colors[$name]) || !in_array($kind, ['text', 'textarea', 'richtext'], true)) {
+                continue;
+            }
+            if (($type['slug'] ?? '') === 'heading' && $name === 'text') {
+                continue;
+            }
+            if (!self::fieldInContent((string) ($type['html'] ?? ''), $name)) {
+                continue;
+            }
+            $style = ' class="sz-fc" style="color:' . $esc($colors[$name]) . '"';
+            if ($kind === 'text') {
+                $inner = $preview ? (string) $data[$name] : $esc((string) ($plain[$name] ?? ''));
+                $data[$name] = '<span' . $style . '>' . $inner . '</span>';
+            } else {
+                $data[$name] = '<div' . $style . '>' . (string) ($data[$name] ?? '') . '</div>';
+            }
+        }
         return $data;
+    }
+
+    /** True when a template prints the field as content, not inside an attribute. */
+    private static function fieldInContent(string $html, string $name): bool
+    {
+        $tag = '\{\{\{?\s*' . preg_quote($name, '/') . '\s*\}?\}\}';
+        if (preg_match('/=\s*["\'][^"\'<>]*' . $tag . '/', $html)) {
+            return false;
+        }
+        return (bool) preg_match('/' . $tag . '/', $html);
     }
 
     private function wrapEditableFields(array $type, array $data): array
@@ -876,7 +922,7 @@ class Compiler
      * Preview also prints plain text fields raw so the editable wrapper is not escaped.
      * An existing triple-brace tag is left unchanged.
      */
-    private function promoteHtmlFields(string $html, array $type, bool $preview): string
+    private function promoteHtmlFields(string $html, array $type, bool $preview, array $colored = []): string
     {
         foreach ($type['schema']['fields'] ?? [] as $field) {
             if (!is_array($field)) {
@@ -890,7 +936,7 @@ class Compiler
             if (($type['slug'] ?? '') === 'heading' && $name === 'text') {
                 continue;
             }
-            if ($kind !== 'textarea' && !($preview && $kind === 'text')) {
+            if ($kind !== 'textarea' && !($preview && $kind === 'text') && !in_array($name, $colored, true)) {
                 continue;
             }
             $pattern = '/(?<!\{)\{\{\s*' . preg_quote($name, '/') . '\s*\}\}(?!\})/';
