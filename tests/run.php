@@ -6448,6 +6448,47 @@ expect('media trash keeps the file in data/trash', count(glob(Config::dataDir() 
 Trash::empty();
 expect('emptying the trash removes kept files', count(glob(Config::dataDir() . '/trash/*/file') ?: []), 0);
 
+// System health and error log
+$health = SystemHealth::report();
+expect('health has a status', in_array($health['status'], ['ok', 'warn', 'fail'], true), true);
+$healthIds = array_column($health['checks'], 'id');
+foreach (['php', 'ext-pdo_sqlite', 'data-writable', 'site-writable', 'disk', 'database', 'https', 'two-factor', 'cron', 'errors'] as $id) {
+    expect("health checks {$id}", in_array($id, $healthIds, true), true);
+}
+$byId = array_column($health['checks'], null, 'id');
+expect('health: data folder is writable in tests', $byId['data-writable']['status'], 'ok');
+expect('health: current PHP passes', $byId['php']['status'], 'ok');
+expect('health: setup-time report skips site checks', in_array('site-writable', array_column(SystemHealth::report(false)['checks'], 'id'), true), false);
+foreach ($health['checks'] as $hc) {
+    if ($hc['status'] !== 'ok' && $hc['fix'] === '') {
+        expect("health: {$hc['id']} tells you what to do", false, true);
+    }
+}
+expect('health info names the version', $health['info']['sneeze'], Version::current());
+
+ErrorLog::clear();
+expect('error log starts empty', ErrorLog::recent(), []);
+$ref = ErrorLog::log('Test failure', new RuntimeException("boom\nsecond line"));
+expect('error log reference is 6 hex characters', preg_match('/^[a-f0-9]{6}$/', $ref), 1);
+$lines = ErrorLog::recent();
+expect('error log keeps one line per entry', count($lines), 1);
+expectContains('error log has the reference', $lines[0], $ref);
+expectContains('error log has the message', $lines[0], 'RuntimeException: boom second line');
+$_SERVER['REQUEST_URI'] = '/api/x?token=secret';
+ErrorLog::log('with uri');
+expect('error log leaves query strings out', str_contains(ErrorLog::recent(1)[0], 'secret'), false);
+unset($_SERVER['REQUEST_URI']);
+file_put_contents(ErrorLog::path(), str_repeat(str_repeat('x', 99) . "\n", 6000), FILE_APPEND);
+ErrorLog::log('after the big one');
+clearstatcache();
+expect('error log is trimmed when it grows', filesize(ErrorLog::path()) < 400000, true);
+expectContains('trimming keeps the newest entry', ErrorLog::recent(1)[0], 'after the big one');
+expectContains('error page shows the reference', ErrorLog::page('abc123'), 'abc123');
+expectContains('error page escapes it', ErrorLog::page('<b>'), '&lt;b&gt;');
+ErrorLog::clear();
+expect('error log can be cleared', ErrorLog::recent(), []);
+expectContains('API errors carry a reference', file_get_contents(dirname(__DIR__) . '/lib/Api.php'), "'Internal error (reference ' . \$ref . ')");
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
 

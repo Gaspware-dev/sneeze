@@ -24,7 +24,7 @@ function blocks(root) {
 
 const SETTINGS_LABELS = {
   general: 'General', publishing: 'Publishing', backup: 'Backup & rollback',
-  activity: 'Activity', updates: 'Updates',
+  activity: 'Activity', updates: 'Updates & system',
 };
 
 /** prefix picks the toolbar ids ("settings" or "design"); labels names each group in search results. */

@@ -72,7 +72,7 @@ $user = Auth::user();
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
               <p class="studio-nav-sub__label">Maintenance</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates &amp; system</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
               <p class="studio-nav-sub__label">Extend</p>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
@@ -1297,6 +1297,24 @@ $user = Auth::user();
       </div>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
+      </div>
+    </section>
+    <section class="card card--flat" id="system-settings" data-settings-group="updates" style="margin-top:1.5rem">
+      <h3>System</h3>
+      <p class="health-summary" id="system-summary" role="status" aria-live="polite"></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm" id="system-refresh">Check again</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="system-probe">Check the web server</button>
+      </div>
+      <p class="muted" id="system-probe-result" role="status" aria-live="polite"></p>
+      <div id="system-checks"></div>
+      <h4>About this install</h4>
+      <pre class="system-pre" id="system-info"></pre>
+      <h4>Error log</h4>
+      <p class="muted">Newest first. Errors the studio shows with a reference are listed here with the same reference. Kept in <code>data/logs/error.log</code>.</p>
+      <pre class="system-pre" id="system-log"></pre>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--ghost btn--sm hidden" id="system-clear-log">Clear log</button>
       </div>
     </section>
     <div id="settings-plugin-slots" data-settings-group="general" class="plugin-slots"></div>
