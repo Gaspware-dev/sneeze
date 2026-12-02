@@ -12,6 +12,9 @@ declare(strict_types=1);
  *   ]}
  *
  * In auto mode the menu lists every page that is not archived, as before.
+ * In sections mode the menu is the home page's blocks flagged "Show in menu"
+ * (one-page sites); a custom menu can include them with a {"type":"sections"}
+ * item, which expands in place.
  * In custom mode only the listed items appear, in the stored order, with one
  * level of subitems. Page items take an optional label override; link items
  * point at any URL (external, mailto:, tel:, an anchor or a site path) and
@@ -44,7 +47,7 @@ class NavRepository
 
     public static function normalize(array $body): array
     {
-        $mode = ($body['mode'] ?? 'auto') === 'custom' ? 'custom' : 'auto';
+        $mode = in_array($body['mode'] ?? 'auto', ['custom', 'sections'], true) ? $body['mode'] : 'auto';
         $count = 0;
         $items = self::normalizeItems(is_array($body['items'] ?? null) ? $body['items'] : [], 1, $count);
         return ['mode' => $mode, 'items' => $items];
@@ -53,11 +56,21 @@ class NavRepository
     private static function normalizeItems(array $items, int $depth, int &$count): array
     {
         $out = [];
+        $hasSections = false;
         foreach ($items as $item) {
             if (!is_array($item) || $count >= self::MAX_ITEMS) {
                 continue;
             }
             $label = self::cleanLabel($item['label'] ?? '');
+            if (($item['type'] ?? 'page') === 'sections') {
+                // Placeholder: expands to the home page's "Show in menu" sections at build time.
+                if (!$hasSections) {
+                    $hasSections = true;
+                    $count++;
+                    $out[] = ['type' => 'sections', 'label' => '', 'children' => []];
+                }
+                continue;
+            }
             if (($item['type'] ?? 'page') === 'link') {
                 $url = self::cleanUrl($item['url'] ?? '');
                 if ($url === '' || $label === '') {
@@ -131,6 +144,10 @@ class NavRepository
         // Multilingual sites show each reader the menu in their own language.
         $lang = Languages::enabled() ? Languages::pageLang($currentPage) : null;
 
+        if ($settings['mode'] === 'sections') {
+            return self::sectionItems($active, $currentPage, $webBase, $lang);
+        }
+
         if ($settings['mode'] !== 'custom') {
             $out = [];
             $notFound = SiteFiles::notFoundPageId();
@@ -150,6 +167,12 @@ class NavRepository
     {
         $out = [];
         foreach ($items as $item) {
+            if (($item['type'] ?? 'page') === 'sections') {
+                foreach (self::sectionItems($active, $currentPage, $webBase, $lang) as $section) {
+                    $out[] = $section;
+                }
+                continue;
+            }
             $children = self::buildItems($item['children'] ?? [], $active, $currentPage, $webBase, $lang);
             if (($item['type'] ?? 'page') === 'link') {
                 $out[] = self::linkItem($item, $children);
@@ -193,9 +216,53 @@ class NavRepository
             'external' => preg_match('#^https?://#i', $url) === 1,
             'current' => false,
             'active' => $childActive,
+            'section' => false,
+            'anchor' => '',
             'has_children' => $children !== [],
             'children' => $children,
         ];
+    }
+
+    /**
+     * Menu items for the home page's blocks flagged "Show in menu".
+     * On the home page they are plain #anchor links; elsewhere they point at the home page.
+     */
+    private static function sectionItems(array $active, array $currentPage, string $webBase, ?string $lang): array
+    {
+        $homeSlug = ($lang !== null && $lang !== '') ? Languages::slugFor('index', $lang) : 'index';
+        $home = null;
+        foreach ($active as $page) {
+            if ($page['slug'] === $homeSlug) {
+                $home = $page;
+                break;
+            }
+        }
+        if ($home === null) {
+            return [];
+        }
+        $onHome = (string) $home['id'] === (string) ($currentPage['id'] ?? '') || $homeSlug === ($currentPage['slug'] ?? null);
+        $base = $onHome ? '' : Compiler::pageUrl($homeSlug, $webBase);
+        $out = [];
+        foreach (BlockOptions::menuSections(PageRepository::tree((int) $home['id'])) as $section) {
+            $out[] = [
+                'id' => null,
+                'type' => 'section',
+                'page_id' => null,
+                'title' => $section['label'],
+                'label' => $section['label'],
+                'page_title' => '',
+                'slug' => '',
+                'url' => $base . '#' . $section['anchor'],
+                'external' => false,
+                'current' => false,
+                'active' => false,
+                'section' => true,
+                'anchor' => $section['anchor'],
+                'has_children' => false,
+                'children' => [],
+            ];
+        }
+        return $out;
     }
 
     private static function item(array $page, string $label, array $children, array $currentPage, string $webBase): array
@@ -221,6 +288,8 @@ class NavRepository
             'external' => false,
             'current' => $current,
             'active' => $current || $childActive,
+            'section' => false,
+            'anchor' => '',
             'has_children' => $children !== [],
             'children' => $children,
         ];

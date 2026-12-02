@@ -251,6 +251,43 @@ expectContains('nav lifts children of archived parent', $liftedNav, '>Our &lt;te
 expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="sz-nav__sub">'), false);
 PageRepository::restore($navAboutId);
 
+// Section menu (one-page sites)
+$secHeading = 0;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'heading') {
+        $secHeading = (int) $bt['id'];
+    }
+}
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'A', '_settings' => ['menu' => true, 'menu_label' => 'Our  Story!', 'anchor' => 'story']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'B', '_settings' => ['menu' => true, 'menu_label' => 'Pricing']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'C', '_settings' => ['menu' => true]]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'D', '_settings' => ['menu_label' => 'Hidden']]]);
+$secs = BlockOptions::menuSections(PageRepository::tree((int) $home['id']));
+expect('menu sections anchors', array_column($secs, 'anchor'), ['story', 'pricing', 'section-' . ($secs[2]['anchor'] === '' ? 0 : (int) substr($secs[2]['anchor'], 8))]);
+expect('menu sections labels', array_slice(array_column($secs, 'label'), 0, 2), ['Our Story!', 'Pricing']);
+expect('menu flag needs menu setting', count($secs), 3);
+NavRepository::save(['mode' => 'sections', 'items' => []]);
+expect('nav sections mode kept', NavRepository::settings()['mode'], 'sections');
+$secHome = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('section link on home', $secHome, 'href="#story"');
+expectContains('section target id', $secHome, 'id="pricing"');
+expectContains('section script added', $secHome, 'aria-current');
+expect('section mode hides pages', str_contains($secHome, '>Secret</a>'), false);
+$secAbout = (new Compiler())->compilePage($navAboutId, false);
+expectContains('section link from other page', $secAbout, 'href="index.html#story"');
+NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => $navAboutId],
+    ['type' => 'sections'],
+    ['type' => 'sections'],
+]]);
+expect('nav sections item kept once', array_column(NavRepository::settings()['items'], 'type'), ['page', 'sections']);
+$secMixed = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('custom menu expands sections', $secMixed, 'href="#pricing"');
+expectContains('custom menu keeps pages', $secMixed, '>About</a>');
+Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['id'] . " AND data_json LIKE '%_settings%'");
+$noSecHome = (new Compiler())->compilePage((int) $home['id'], false);
+expect('no section script without sections', str_contains($noSecHome, 'aria-current="location"'), false);
+
 // Custom link items
 expect('nav url keeps https', NavRepository::cleanUrl(' https://example.com/shop?a=1 '), 'https://example.com/shop?a=1');
 expect('nav url keeps anchor', NavRepository::cleanUrl('#contact'), '#contact');

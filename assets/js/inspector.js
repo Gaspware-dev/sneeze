@@ -214,6 +214,13 @@ export function renderBlockSettings(root, node, { changed }) {
         oninput: (e) => patch({ anchor: e.target.value.trim() }),
       })),
       el('p', { class: 'muted', text: 'Link to this section with #anchor. Letters, digits, - and _.' })),
+    accordion('Site menu',
+      check('Show in menu', 'menu'),
+      field('Menu label', el('input', {
+        type: 'text', value: settings.menu_label || '', placeholder: node.block_type?.name || 'Section', maxlength: '100',
+        oninput: (e) => patch({ menu_label: e.target.value }),
+      })),
+      el('p', { class: 'muted', text: 'Top-level blocks on the home page. Needs Settings → Navigation set to the one-page menu, or an “Add home page sections” item. Without an anchor ID, one is made from the label.' })),
     accordion('Layout lock',
       el('label', { class: 'toolchain-check' },
         el('input', {

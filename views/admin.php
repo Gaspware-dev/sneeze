@@ -615,12 +615,19 @@ $user = Auth::user();
             <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
             Choose pages, custom links, labels and subitems
           </label>
+          <label class="toolchain-check" for="nav-mode-sections">
+            <input type="radio" name="nav-mode" id="nav-mode-sections" value="sections">
+            One-page site: menu of the home page's sections (blocks set to “Show in menu”)
+          </label>
         </fieldset>
         <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
         <div class="nav-editor hidden" id="nav-editor">
           <ul class="nav-editor__list" id="nav-items"></ul>
           <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
           <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
+          <div class="nav-editor__add">
+            <button type="button" class="btn btn--ghost btn--sm" id="nav-add-sections">Add home page sections</button>
+          </div>
           <div class="nav-editor__add">
             <label class="sr-only" for="nav-add-page">Page to add</label>
             <select id="nav-add-page"></select>

@@ -103,6 +103,24 @@ function remove(parentIndex, index) {
 }
 
 function itemRow(item, parentIndex, index, siblings) {
+  if (item.type === 'sections') {
+    const row = el('li', { class: 'nav-editor__item' });
+    const main = el('div', { class: 'nav-editor__row' });
+    main.appendChild(el('span', { class: 'nav-editor__label' }, 'Home page sections (blocks set to “Show in menu”)'));
+    const ops = el('span', { class: 'nav-editor__ops' });
+    const mk = (text, title, fn, disabled) => {
+      const b = el('button', { type: 'button', class: 'btn btn--ghost btn--sm', title, 'aria-label': title }, text);
+      b.disabled = !!disabled;
+      b.addEventListener('click', fn);
+      ops.appendChild(b);
+    };
+    mk('↑', 'Move up', () => move(parentIndex, index, -1), index === 0);
+    mk('↓', 'Move down', () => move(parentIndex, index, 1), index === siblings.length - 1);
+    mk('✕', 'Remove', () => { siblings.splice(index, 1); render(); });
+    main.appendChild(ops);
+    row.appendChild(main);
+    return row;
+  }
   const isLink = item.type === 'link';
   const page = isLink ? null : pageById(item.page_id);
   const isChild = parentIndex !== null;
@@ -178,8 +196,11 @@ function render() {
   const box = root();
   if (!box) return;
   const custom = nav.mode === 'custom';
-  box.querySelector('#nav-mode-auto').checked = !custom;
+  box.querySelector('#nav-mode-auto').checked = nav.mode === 'auto';
   box.querySelector('#nav-mode-custom').checked = custom;
+  box.querySelector('#nav-mode-sections').checked = nav.mode === 'sections';
+  const addSections = box.querySelector('#nav-add-sections');
+  addSections.disabled = nav.items.some((i) => i.type === 'sections');
   box.querySelector('#nav-editor').classList.toggle('hidden', !custom);
   box.querySelector('#nav-header-warning').classList.toggle('hidden', nav.headerUsesNav);
 
@@ -206,13 +227,18 @@ function bind() {
 
   box.querySelectorAll('input[name="nav-mode"]').forEach((radio) => {
     radio.addEventListener('change', () => {
-      nav.mode = radio.value === 'custom' ? 'custom' : 'auto';
+      nav.mode = ['custom', 'sections'].includes(radio.value) ? radio.value : 'auto';
       if (nav.mode === 'custom' && !nav.items.length) {
         // Start from what the site shows today.
         nav.items = activePages().map((p) => ({ type: 'page', page_id: Number(p.id), label: '', children: [] }));
       }
       render();
     });
+  });
+
+  box.querySelector('#nav-add-sections').addEventListener('click', () => {
+    nav.items.push({ type: 'sections', label: '', children: [] });
+    render();
   });
 
   box.querySelector('#nav-add-btn').addEventListener('click', () => {
@@ -262,7 +288,7 @@ function bind() {
 }
 
 function apply(data) {
-  nav.mode = data.navigation?.mode === 'custom' ? 'custom' : 'auto';
+  nav.mode = ['custom', 'sections'].includes(data.navigation?.mode) ? data.navigation.mode : 'auto';
   nav.items = clone(data.navigation?.items || []);
   nav.headerUsesNav = data.header_uses_nav !== false;
   render();
