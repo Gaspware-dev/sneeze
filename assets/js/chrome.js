@@ -21,6 +21,8 @@ const FOOTER_LAYOUTS = [
 const HEADER_THEMES = [['dark', 'Dark'], ['light', 'Light'], ['brand', 'Brand color']];
 const FOOTER_THEMES = [['light', 'Light'], ['dark', 'Dark']];
 const MAX_COLUMNS = 4;
+const MAX_SOCIAL = 8;
+const SOCIAL_NETWORKS = [['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['linkedin', 'LinkedIn'], ['x', 'X'], ['tiktok', 'TikTok']];
 
 const ed = {
   layout: null,
@@ -164,6 +166,31 @@ function layoutPicker(name, layouts, current, onPick) {
   return group;
 }
 
+/** Social profile icons: a network and an https address each. */
+function socialEditor(list) {
+  const wrap = el('div', { class: 'chrome-links' });
+  const draw = () => {
+    wrap.replaceChildren();
+    list.forEach((item, i) => {
+      const row = el('div', { class: 'chrome-links__row' });
+      const net = selectInput(SOCIAL_NETWORKS, item.network, (v) => { item.network = v; });
+      net.setAttribute('aria-label', `Network for profile ${i + 1}`);
+      const url = textInput(item.url, (v) => { item.url = v; }, { placeholder: 'https://…', 'aria-label': `Address for profile ${i + 1}` });
+      const del = el('button', { type: 'button', class: 'btn btn--ghost btn--sm', 'aria-label': 'Remove profile' }, '✕');
+      del.addEventListener('click', () => { list.splice(i, 1); draw(); });
+      row.append(net, url, del);
+      wrap.appendChild(row);
+    });
+    if (list.length < MAX_SOCIAL) {
+      const add = el('button', { type: 'button', class: 'btn btn--ghost btn--sm' }, 'Add social profile');
+      add.addEventListener('click', () => { list.push({ network: 'facebook', url: '' }); draw(); });
+      wrap.appendChild(add);
+    }
+  };
+  draw();
+  return wrap;
+}
+
 function renderHeaderPreset() {
   const box = document.getElementById('chrome-header-preset');
   if (!box) return;
@@ -212,6 +239,12 @@ function renderHeaderPreset() {
     ctaRow.appendChild(target);
     box.appendChild(ctaRow);
   }
+
+  h.social = h.social || [];
+  const social = el('div', { class: 'contact-form__field' });
+  social.append(el('span', { class: 'field-label' }, 'Social icons'), socialEditor(h.social),
+    el('p', { class: 'muted chrome-editor__hint' }, 'Shown to the right of the menu. Use the full https:// address of each profile.'));
+  box.appendChild(social);
 
   const toggles = el('div', { class: 'chrome-editor__toggles' });
   if (h.layout !== 'minimal') {
@@ -284,6 +317,10 @@ function renderFooterPreset() {
     linksEditor(f.links, 'Add link'),
     el('p', { class: 'muted chrome-editor__hint' }, 'For example Privacy, Contact, or your social profiles.'));
   box.appendChild(extra);
+  f.social = f.social || [];
+  const fsocial = el('div', { class: 'contact-form__field' });
+  fsocial.append(el('span', { class: 'field-label' }, 'Social icons'), socialEditor(f.social));
+  box.appendChild(fsocial);
   box.appendChild(checkbox('Repeat the site menu in the footer', f.show_menu, (v) => { f.show_menu = v; }));
 }
 

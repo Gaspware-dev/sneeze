@@ -8,13 +8,17 @@ declare(strict_types=1);
  * Stored as JSON in site_chrome.nav_json:
  *   {"mode": "auto"|"custom", "items": [
  *     {"type": "page", "page_id": 1, "label": "", "children": [...]},
- *     {"type": "link", "url": "https://example.com", "label": "Shop", "children": [...]}
+ *     {"type": "link", "url": "https://example.com", "label": "Shop", "children": [...]},
+ *     {"type": "group", "label": "About us", "children": [...]}
  *   ]}
  *
  * In auto mode the menu lists every page that is not archived, as before.
  * In sections mode the menu is the home page's blocks flagged "Show in menu"
  * (one-page sites); a custom menu can include them with a {"type":"sections"}
  * item, which expands in place.
+ * A group is a label with no link: a heading that opens a dropdown of its
+ * children (pages, links, #section links or the sections placeholder). Its
+ * url is empty, and a group without any visible child is left out.
  * In custom mode only the listed items appear, in the stored order, with one
  * level of subitems. Page items take an optional label override; link items
  * point at any URL (external, mailto:, tel:, an anchor or a site path) and
@@ -71,7 +75,12 @@ class NavRepository
                 }
                 continue;
             }
-            if (($item['type'] ?? 'page') === 'link') {
+            if (($item['type'] ?? 'page') === 'group') {
+                if ($label === '') {
+                    continue;
+                }
+                $entry = ['type' => 'group', 'label' => $label];
+            } elseif (($item['type'] ?? 'page') === 'link') {
                 $url = self::cleanUrl($item['url'] ?? '');
                 if ($url === '' || $label === '') {
                     continue;
@@ -177,6 +186,12 @@ class NavRepository
                 continue;
             }
             $children = self::buildItems($item['children'] ?? [], $active, $currentPage, $webBase, $lang);
+            if (($item['type'] ?? 'page') === 'group') {
+                if ($children !== []) {
+                    $out[] = self::groupItem($item, $children);
+                }
+                continue;
+            }
             if (($item['type'] ?? 'page') === 'link') {
                 $out[] = self::linkItem($item, $children);
                 continue;
@@ -196,6 +211,35 @@ class NavRepository
             $out[] = self::item($page, (string) ($item['label'] ?? ''), $children, $currentPage, $webBase);
         }
         return $out;
+    }
+
+    /** A heading with no address; `active` when a child is the current page or the section in view. */
+    private static function groupItem(array $item, array $children): array
+    {
+        $childActive = false;
+        foreach ($children as $child) {
+            if ($child['active'] || $child['current']) {
+                $childActive = true;
+            }
+        }
+        return [
+            'id' => null,
+            'type' => 'group',
+            'page_id' => null,
+            'title' => (string) $item['label'],
+            'label' => (string) $item['label'],
+            'page_title' => '',
+            'slug' => '',
+            'url' => '',
+            'external' => false,
+            'current' => false,
+            'active' => $childActive,
+            'section' => false,
+            'group' => true,
+            'anchor' => '',
+            'has_children' => true,
+            'children' => $children,
+        ];
     }
 
     private static function linkItem(array $item, array $children): array
@@ -220,6 +264,7 @@ class NavRepository
             'current' => false,
             'active' => $childActive,
             'section' => false,
+            'group' => false,
             'anchor' => '',
             'has_children' => $children !== [],
             'children' => $children,
@@ -260,6 +305,7 @@ class NavRepository
                 'current' => false,
                 'active' => false,
                 'section' => true,
+                'group' => false,
                 'anchor' => $section['anchor'],
                 'has_children' => false,
                 'children' => [],
@@ -292,6 +338,7 @@ class NavRepository
             'current' => $current,
             'active' => $current || $childActive,
             'section' => false,
+            'group' => false,
             'anchor' => '',
             'has_children' => $children !== [],
             'children' => $children,

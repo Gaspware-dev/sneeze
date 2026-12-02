@@ -406,7 +406,7 @@ class Compiler
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);
             if ($rendered !== '' && $chrome['header_preset'] && $inherits((string) ($page['header_mode'] ?? 'inherit'))) {
                 $this->chromeCss[] = "/* header preset */\n" . ChromeLayouts::headerCss();
-                if (str_contains($rendered, 'sz-hd__toggle')) {
+                if (str_contains($rendered, 'sz-hd__toggle') || str_contains($rendered, 'sz-nav__group')) {
                     $this->chromeJs[] = "/* header preset */\n" . ChromeLayouts::headerJs();
                 }
             }

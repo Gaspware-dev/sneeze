@@ -288,6 +288,63 @@ Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['
 $noSecHome = (new Compiler())->compilePage((int) $home['id'], false);
 expect('no section script without sections', str_contains($noSecHome, 'aria-current="location"'), false);
 
+// Menu groups and social icons
+$grpChromeBefore = DesignRepository::chrome()['layout'];
+$grpSaved = NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => (int) $home['id'], 'label' => 'Start'],
+    ['type' => 'group', 'label' => ' About us ', 'url' => 'https://ignored.test', 'page_id' => 5, 'children' => [
+        ['page_id' => $navAboutId],
+        ['type' => 'link', 'label' => 'Shop', 'url' => 'https://shop.example'],
+        ['type' => 'group', 'label' => 'Too nested', 'children' => [['page_id' => (int) $navTeam['id']]]],
+    ]],
+    ['type' => 'group', 'label' => '', 'children' => [['page_id' => $navAboutId]]],
+    ['type' => 'group', 'label' => 'Empty group'],
+]]);
+expect('group types saved', array_column($grpSaved['items'], 'type'), ['page', 'group', 'group']);
+expect('group has no url or page', array_diff_key($grpSaved['items'][1], array_flip(['type', 'label', 'children'])), []);
+expect('group label trimmed', $grpSaved['items'][1]['label'], 'About us');
+expect('group nesting lifts one level', array_column($grpSaved['items'][1]['children'], 'type'), ['page', 'link', 'group', 'page']);
+$grpNav = NavRepository::build(PageRepository::get((int) $home['id'], false));
+expect('empty group left out of the menu', array_column($grpNav, 'title'), ['Start', 'About us']);
+expect('group item flags', [$grpNav[1]['group'], $grpNav[1]['url'], $grpNav[1]['has_children'], $grpNav[0]['group']], [true, '', true, false]);
+expect('group item keeps every key', array_keys($grpNav[1]), array_keys($grpNav[0]));
+expect('link item has group key', $grpNav[1]['children'][1]['group'], false);
+
+$grpLayout = $grpChromeBefore;
+$grpLayout['header']['layout'] = 'classic';
+$grpLayout['header']['show_menu'] = true;
+$grpLayout['header']['social'] = [
+    ['network' => 'facebook', 'url' => 'https://facebook.com/example'],
+    ['network' => 'myspace', 'url' => 'https://myspace.com/x'],
+    ['network' => 'x', 'url' => 'javascript:alert(1)'],
+    ['network' => 'tiktok', 'url' => 'https://www.tiktok.com/@example?a=1&b=2'],
+];
+$grpLayout['footer']['social'] = [['network' => 'youtube', 'url' => 'https://youtube.com/@example'], 'junk'];
+DesignRepository::saveChrome(['layout' => $grpLayout]);
+$grpSavedLayout = DesignRepository::chrome()['layout'];
+expect('social keeps known https profiles', array_column($grpSavedLayout['header']['social'], 'network'), ['facebook', 'tiktok']);
+expect('footer social cleaned', array_column($grpSavedLayout['footer']['social'], 'network'), ['youtube']);
+expect('social off by default', ChromeLayouts::defaults()['header']['social'], []);
+$grpHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('group is a button', $grpHtml, '<button type="button" class="sz-nav__group" aria-expanded="false" aria-haspopup="true">About us');
+expect('group has no empty link', str_contains($grpHtml, 'href=""'), false);
+expectContains('group children listed', $grpHtml, '>Shop</a>');
+expectContains('group script added', $grpHtml, 'sz-nav__item--group');
+expectContains('header social icon', $grpHtml, 'aria-label="Facebook"');
+expectContains('header social link escaped', $grpHtml, 'href="https://www.tiktok.com/@example?a=1&amp;b=2"');
+expectContains('footer social icon', $grpHtml, 'aria-label="YouTube"');
+expect('social icons hide from screen readers', str_contains($grpHtml, '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"'), true);
+expect('header social sits after the menu', strpos($grpHtml, 'sz-hd__social') > strpos($grpHtml, 'id="sz-menu"'), true);
+$grpFooterMenu = $grpLayout;
+$grpFooterMenu['footer']['show_menu'] = true;
+expectContains('footer menu shows group heading', ChromeLayouts::renderFooter($grpFooterMenu['footer']), '<span class="sz-nav__label">{{title}}</span>');
+$grpNoSocial = $grpLayout;
+$grpNoSocial['header']['social'] = [];
+$grpNoSocial['footer']['social'] = [];
+expect('no social list when empty', str_contains(ChromeLayouts::renderHeader($grpNoSocial['header']) . ChromeLayouts::renderFooter($grpNoSocial['footer']), 'sz-social'), false);
+DesignRepository::saveChrome(['layout' => $grpChromeBefore]);
+NavRepository::save(['mode' => 'auto', 'items' => []]);
+
 // One-page extras
 $navBefore = NavRepository::settings();
 NavRepository::save(['mode' => 'sections', 'items' => []]);
