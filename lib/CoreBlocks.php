@@ -354,6 +354,18 @@ CSS),
                 [$v('open', 'Initially', ['closed' => 'Closed', 'open' => 'Open'])],
                 '<details class="{{variant_class}}"{{#if open_attr}} open{{/if}}><summary>{{title}}</summary><div>{{{body}}}</div></details>',
                 ''),
+            $t('Privacy notice', 'privacy', 'sections', '§',
+                [$f('heading', 'Heading (empty = "Privacy policy" in the chosen language)'), $f('retention', 'How long messages are kept (e.g. "12 months"; empty = as long as needed)'),
+                    $f('extra', 'Extra text (cookies, analytics, embedded services, anything else)', 'richtext')],
+                [],
+                [$v('language', 'Language', ['auto' => 'Same as site texts', 'en' => 'English', 'nb' => 'Norwegian Bokmål'])],
+                '<section class="sz-privacy wrap {{variant_class}}"><h2>{{p_heading}}</h2><div class="sz-privacy__body">{{{p_html}}}</div>{{#if extra}}<div class="sz-privacy__extra">{{{extra}}}</div>{{/if}}</section>',
+                <<<'CSS'
+.sz-privacy { padding: 2.5rem 0; max-width: 46rem; }
+.sz-privacy h3 { margin: 1.6rem 0 .4rem; font-size: 1.1rem; }
+.sz-privacy p { margin: .4rem 0; }
+.sz-privacy__extra { margin-top: 1.6rem; }
+CSS),
             $t('Tabs', 'tabs', 'content', '▭▭', [], ['tabs'], [],
                 '<div class="sz-tabs wrap"><div class="sz-tabs__list" role="tablist" hidden></div>{{slot:tabs}}</div>',
                 <<<'CSS'
@@ -586,6 +598,8 @@ JS),
             case 'card':
                 $label = trim((string) ($data['link_label'] ?? ''));
                 return ['card_link' => $label !== '' ? $label : 'Read more'];
+            case 'privacy':
+                return PrivacyNotice::context($data);
             case 'accordion-item':
                 return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
         }

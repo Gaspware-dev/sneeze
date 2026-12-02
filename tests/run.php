@@ -6749,6 +6749,159 @@ expect('a font with a missing library file is skipped', (function () use ($fontM
 })(), '');
 Fonts::save(['files' => []]);
 
+// ---- Site details, structured data, discovery files ----
+$sdTypes = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $sdTypes[$bt['slug']] = (int) $bt['id'];
+}
+expect('site details start empty', SiteDetails::any(), false);
+expect('site detail token is empty when unset', SiteDetails::expand('a {{site.email}} b'), 'a  b');
+$sdSaved = SiteDetails::save([
+    'legal_name' => 'Acme AS', 'email' => 'hello@acme.test', 'phone' => '+47 22 33 44 55', 'org_number' => '999 888 777',
+    'address_street' => 'Storgata 1', 'address_postal_code' => '0155', 'address_city' => 'Oslo', 'address_country' => 'Norway',
+    'social' => "https://www.facebook.com/acme\nMastodon | https://mastodon.social/@acme\nhttps://www.facebook.com/acme",
+]);
+expect('site details save drops duplicate social links and guesses labels', array_column($sdSaved['social'], 'label'), ['Facebook', 'Mastodon']);
+$sdTokens = SiteDetails::tokens();
+expect('address token is one line', $sdTokens['address'], 'Storgata 1, 0155 Oslo, Norway');
+expect('phone link token keeps digits and the plus', $sdTokens['phone_link'], '+4722334455');
+expect('expand replaces known tokens', SiteDetails::expand('Mail {{ site.email }} / {{site.org_number}} / {{site.nope}}'), 'Mail hello@acme.test / 999 888 777 / {{site.nope}}');
+expect('expand escapes for html fields', SiteDetails::expand('{{site.legal_name}}', true), 'Acme AS');
+expectRejected('site details refuse a bad email', $installDir, 'SiteDetails::save(["email" => "not-an-email"]);', 'valid email');
+expectRejected('site details refuse a bad social link', $installDir, 'SiteDetails::save(["social" => "ftp://x.test"]);', 'Social links');
+
+$sdHomeId = (int) $home;
+$sdTpl = (int) PageRepository::get($sdHomeId, false)['template_id'];
+$sdPage = PageRepository::create(['title' => 'Details page', 'slug' => 'details-page', 'template_id' => $sdTpl, 'seo_description' => 'About Acme']);
+PageRepository::addBlock((int) $sdPage['id'], ['block_type_id' => $sdTypes['richtext'], 'data' => ['body' => '<p>Write to {{site.email}} or call {{site.phone}}</p>']]);
+PageRepository::addBlock((int) $sdPage['id'], ['block_type_id' => $sdTypes['heading'], 'data' => ['text' => 'Org {{site.org_number}}']]);
+PageRepository::addBlock((int) $sdPage['id'], ['block_type_id' => $sdTypes['contact'], 'data' => ['heading' => 'Reach us']]);
+$sdHtml = (new Compiler())->compilePage((int) $sdPage['id'], false);
+expectContains('tokens in a rich text field are replaced', $sdHtml, 'Write to hello@acme.test or call +47 22 33 44 55');
+expectContains('tokens in a heading are replaced', $sdHtml, 'Org 999 888 777');
+expectContains('contact section falls back to site details', $sdHtml, '<a href="mailto:hello@acme.test">hello@acme.test</a>');
+expectContains('contact section shows the address', $sdHtml, 'Storgata 1, 0155 Oslo, Norway');
+$sdPreview = (new Compiler())->compilePage((int) $sdPage['id'], true);
+expectContains('the studio preview keeps tokens as typed', $sdPreview, '{{site.email}}');
+expect('site tokens work in a template', (new Interpolator())->render('{{site.email}} {{#each site.social}}[{{label}}={{url}}]{{/each}}', ['site' => SiteDetails::tokens()]),
+    'hello@acme.test [Facebook=https://www.facebook.com/acme][Mastodon=https://mastodon.social/@acme]');
+
+// Privacy notice block
+expect('privacy block exists', isset($sdTypes['privacy']), true);
+$sdForm = PageRepository::create(['title' => 'Form page', 'slug' => 'form-page', 'template_id' => $sdTpl]);
+PageRepository::addBlock((int) $sdForm['id'], ['block_type_id' => $sdTypes['contact'], 'data' => ['fields' => "Name | text | required\nPhone | tel\nMessage | textarea"]]);
+$sdPrivacy = PageRepository::create(['title' => 'Privacy', 'slug' => 'privacy-test', 'template_id' => $sdTpl]);
+PageRepository::addBlock((int) $sdPrivacy['id'], ['block_type_id' => $sdTypes['privacy'], 'data' => ['retention' => '12 months']]);
+$sdEn = (new Compiler())->compilePage((int) $sdPrivacy['id'], false);
+expectContains('privacy notice has the default heading', $sdEn, '<h2>Privacy policy</h2>');
+expectContains('privacy notice names the controller', $sdEn, '<strong>Acme AS</strong><br>Organization number: 999 888 777');
+expectContains('privacy notice lists the form fields', $sdEn, 'Name, Email, Message, Phone');
+expectContains('privacy notice uses the retention', $sdEn, 'We keep messages for 12 months');
+expectContains('privacy notice links the email', $sdEn, 'Contact us at hello@acme.test');
+SiteTexts::save(['preset' => 'nb', 'texts' => []]);
+$sdNb = (new Compiler())->compilePage((int) $sdPrivacy['id'], false);
+expectContains('privacy notice follows the site language', $sdNb, '<h2>Personvernerklæring</h2>');
+expectContains('privacy notice in Norwegian names Datatilsynet', $sdNb, 'Datatilsynet');
+expectContains('privacy notice in Norwegian lists the fields', $sdNb, 'Name, Email, Message, Phone');
+SiteTexts::save(['preset' => 'en', 'texts' => []]);
+PageRepository::addBlock((int) $sdPrivacy['id'], ['block_type_id' => $sdTypes['privacy'], 'data' => ['_variants' => ['language' => 'nb'], 'heading' => 'Personvern']]);
+expectContains('privacy block language can be fixed', (new Compiler())->compilePage((int) $sdPrivacy['id'], false), '<h2>Personvern</h2>');
+
+// Structured data
+SiteFiles::save(['site_url' => 'https://example.test'], $sfPublisher);
+$sdHome = (new Compiler())->compilePage($sdHomeId, false);
+expectContains('home page has WebSite data', $sdHome, '"@type":"WebSite"');
+expectContains('home page has Organization data', $sdHome, '"@type":"Organization"');
+expectContains('organization carries the legal name', $sdHome, '"name":"Acme AS"');
+expectContains('organization carries the org number', $sdHome, '"identifier":"999 888 777"');
+expectContains('organization carries the address', $sdHome, '"streetAddress":"Storgata 1"');
+expectContains('organization lists social profiles', $sdHome, '"sameAs":["https://www.facebook.com/acme","https://mastodon.social/@acme"]');
+expect('other pages have no organization data', str_contains($sdHtml, '"@type":"Organization"'), false);
+SiteFiles::save(['jsonld_organization' => false], $sfPublisher);
+expect('organization data can be switched off', str_contains((new Compiler())->compilePage($sdHomeId, false), '"@type":"Organization"'), false);
+SiteFiles::save(['jsonld_organization' => true, 'jsonld_website' => false], $sfPublisher);
+expect('website data can be switched off', str_contains((new Compiler())->compilePage($sdHomeId, false), '"@type":"WebSite"'), false);
+SiteFiles::save(['jsonld_website' => true], $sfPublisher);
+expect('no structured data in the studio preview', str_contains((new Compiler())->compilePage($sdHomeId, true), 'ld+json'), false);
+
+$sdFaq = PageRepository::create(['title' => 'FAQ page', 'slug' => 'faq-page', 'template_id' => $sdTpl]);
+PageRepository::addBlock((int) $sdFaq['id'], ['block_type_id' => $sdTypes['accordion'], 'data' => []]);
+$sdAcc = ['id' => (int) Database::pdo()->query('SELECT MAX(id) FROM page_blocks')->fetchColumn()];
+PageRepository::addBlock((int) $sdFaq['id'], ['block_type_id' => $sdTypes['accordion-item'], 'parent_id' => (int) $sdAcc['id'], 'slot' => 'items', 'data' => ['title' => 'Is it free?', 'body' => '<p>Yes, <strong>free</strong> &amp; open.</p>']]);
+PageRepository::addBlock((int) $sdFaq['id'], ['block_type_id' => $sdTypes['accordion-item'], 'parent_id' => (int) $sdAcc['id'], 'slot' => 'items', 'data' => ['title' => 'Empty answer', 'body' => '']]);
+$sdFaqHtml = (new Compiler())->compilePage((int) $sdFaq['id'], false);
+expectContains('accordion items become FAQPage data', $sdFaqHtml, '"@type":"FAQPage"');
+expectContains('FAQ question and plain-text answer', $sdFaqHtml, '"name":"Is it free?","acceptedAnswer":{"@type":"Answer","text":"Yes, free & open."}');
+expect('an item without an answer is left out', str_contains($sdFaqHtml, 'Empty answer</'), true);
+expect('an item without an answer is not a question', str_contains($sdFaqHtml, '"name":"Empty answer"'), false);
+SiteFiles::save(['jsonld_faq' => false], $sfPublisher);
+expect('FAQ data can be switched off', str_contains((new Compiler())->compilePage((int) $sdFaq['id'], false), 'FAQPage'), false);
+SiteFiles::save(['jsonld_faq' => true], $sfPublisher);
+
+PageRepository::update((int) $sdFaq['id'], ['schema_json' => '{"@type":"SoftwareApplication","applicationCategory":"BusinessApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}', 'seo_description' => 'A tool']);
+$sdApp = (new Compiler())->compilePage((int) $sdFaq['id'], false);
+expectContains('page structured data gets a context', $sdApp, '"@context":"https://schema.org","@type":"SoftwareApplication"');
+expectContains('page structured data keeps its own properties', $sdApp, '"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}');
+expectContains('page structured data gets the page description', $sdApp, '"description":"A tool"');
+expectContains('page structured data gets the page address', $sdApp, '"url":"https://example.test/faq-page.html"');
+expectRejected('page structured data must be valid JSON', $installDir, 'PageRepository::update(' . (int) $sdFaq['id'] . ', ["schema_json" => "{nope"]);', 'valid JSON');
+expectRejected('page structured data needs a type', $installDir, 'PageRepository::update(' . (int) $sdFaq['id'] . ', ["schema_json" => "{\"name\":\"x\"}"]);', '@type');
+PluginHooks::listen(PluginHooks::STRUCTURED_DATA, static function (array $nodes, array $ctx): array {
+    $nodes[] = ['@context' => 'https://schema.org', '@type' => 'BreadcrumbList', 'name' => $ctx['page']['slug']];
+    return $nodes;
+}, 10, 'sd-test', 'filter');
+expectContains('structured.data hook can add objects', (new Compiler())->compilePage((int) $sdFaq['id'], false), '"@type":"BreadcrumbList","name":"faq-page"');
+PluginHooks::forget('sd-test');
+$sdTemplate = StructuredData::nodes(['slug' => 'index', 'site_name' => 'T', 'url' => 'index.html', 'faq' => [['question' => 'Q', 'answer' => 'A']]], '', '', '<script type="application/ld+json">{"@type": "FAQPage"}</script>');
+expect('a type the document already has is not added twice', array_column($sdTemplate, '@type'), ['WebSite', 'Organization']);
+
+// Discovery files
+$sdMd = HtmlToMarkdown::convert('<html><body><header>Menu</header><main><h1>Hello <em>world</em></h1><p>Read <a href="about.html">about</a> &amp; <strong>more</strong>.</p><ul><li>One<ul><li>Sub</li></ul></li><li>Two</li></ul><details><summary>Q?</summary><p>A.</p></details><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><form><input name="x"></form><script>x()</script></main><footer>Foot</footer></body></html>', 'https://example.test/docs/page.html');
+expect('markdown keeps headings, links, lists, details and tables, and leaves out furniture', $sdMd,
+    "# Hello *world*\n\nRead [about](https://example.test/docs/about.html) & **more**.\n\n- One\n  - Sub\n- Two\n\n**Q?**\n\nA.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |");
+expect('markdown path swaps the extension', [DiscoveryFiles::markdownPath('index'), DiscoveryFiles::markdownPath('docs/a')], ['index.md', 'docs/a.md']);
+$sdDefaults = SiteFiles::settings();
+expect('discovery files are off by default', [$sdDefaults['markdown_pages'], $sdDefaults['llms_full_enabled'], $sdDefaults['humans_enabled'], $sdDefaults['describedby_link']], [false, false, false, false]);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('no markdown copy while it is off', is_file($siteRoot . '/faq-page.md'), false);
+expect('no markdown link while it is off', str_contains((string) file_get_contents($siteRoot . '/faq-page.html'), 'text/markdown'), false);
+$sdReport = SiteFiles::save(['markdown_pages' => true, 'llms_full_enabled' => true, 'humans_enabled' => true, 'describedby_link' => true, 'llms_enabled' => true, 'llms_summary' => 'Acme makes things.'], $sfPublisher);
+expect('markdown copies written', is_file($siteRoot . '/faq-page.md'), true);
+$sdMdFile = (string) file_get_contents($siteRoot . '/faq-page.md');
+expect('markdown copy starts with the title', str_starts_with($sdMdFile, "# FAQ page\n\n> A tool\n\n"), true);
+expectContains('markdown copy has the page text', $sdMdFile, '**Is it free?**');
+expect('save reports the markdown copies', str_contains($sdReport['Markdown pages'], 'written'), true);
+$sdFull = (string) file_get_contents($siteRoot . '/llms-full.txt');
+expect('llms-full starts like llms.txt', str_starts_with($sdFull, '# ' . Config::get('site_title') . "\n\n> Acme makes things.\n"), true);
+expectContains('llms-full has contact details', $sdFull, "## Contact\n\n- Email: hello@acme.test\n- Phone: +47 22 33 44 55\n- Address: Storgata 1, 0155 Oslo, Norway\n- Organization number: 999 888 777\n- Facebook: https://www.facebook.com/acme");
+expectContains('llms-full has page text with its source', $sdFull, "Source: https://example.test/faq-page.html\n\n# FAQ page");
+$sdHumans = (string) file_get_contents($siteRoot . '/humans.txt');
+expectContains('humans.txt has the team', $sdHumans, "/* TEAM */\n    Name: Acme AS\n    Site: https://example.test\n    Contact: hello@acme.test");
+expectContains('humans.txt names the software', $sdHumans, '    Software: Sneeze ' . Version::current());
+(new Publisher())->publishPage((int) $sdFaq['id']);
+$sdLinked = (string) file_get_contents($siteRoot . '/faq-page.html');
+expectContains('page links its markdown copy', $sdLinked, '<link rel="alternate" type="text/markdown" href="https://example.test/faq-page.md">');
+expectContains('page has a describedby link', $sdLinked, '<link rel="describedby" type="text/plain" href="https://example.test/llms.txt" title="llms.txt">');
+expectContains('page links humans.txt', $sdLinked, '<link rel="author" type="text/plain" href="https://example.test/humans.txt">');
+expect('discovery files are deployed', in_array('faq-page.md', array_keys(Deployer::fileSet()), true) && isset(Deployer::fileSet()['humans.txt']) && isset(Deployer::fileSet()['llms-full.txt']), true);
+file_put_contents($siteRoot . '/own.md', 'mine');
+PageRepository::update((int) $sdFaq['id'], ['noindex' => true]);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('a noindex page loses its markdown copy', is_file($siteRoot . '/faq-page.md'), false);
+expect('a file Sneeze did not write is left alone', is_file($siteRoot . '/own.md'), true);
+PageRepository::update((int) $sdFaq['id'], ['noindex' => false]);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('markdown copy returns with the page', is_file($siteRoot . '/faq-page.md'), true);
+SiteFiles::save(['markdown_pages' => false, 'llms_full_enabled' => false, 'humans_enabled' => false, 'describedby_link' => false, 'llms_enabled' => false], $sfPublisher);
+expect('switching off removes the markdown copies', is_file($siteRoot . '/faq-page.md'), false);
+expect('switching off removes llms-full.txt', is_file($siteRoot . '/llms-full.txt'), false);
+expect('switching off removes humans.txt', is_file($siteRoot . '/humans.txt'), false);
+expect('switching off keeps files that are not Sneeze\'s', is_file($siteRoot . '/own.md'), true);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('links are gone once switched off', str_contains((string) file_get_contents($siteRoot . '/faq-page.html'), 'text/markdown'), false);
+unlink($siteRoot . '/own.md');
+SiteDetails::save(['social' => []]);
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];

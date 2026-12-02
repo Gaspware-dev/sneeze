@@ -355,6 +355,16 @@ $user = Auth::user();
             <label for="page-canonical">Canonical URL</label>
             <input type="url" id="page-canonical" placeholder="https://example.com/page.html">
           </div>
+          <div class="contact-form__field">
+            <label for="page-schema">Structured data (JSON-LD)</label>
+            <select id="page-schema-example" aria-label="Insert a structured data example">
+              <option value="">Insert an example…</option>
+              <option>Article</option><option>Product</option><option>SoftwareApplication</option>
+              <option>Service</option><option>Event</option><option>LocalBusiness</option>
+            </select>
+            <textarea id="page-schema" class="code-textarea" rows="6" spellcheck="false" placeholder='{"@type": "Product", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}'></textarea>
+            <p class="muted" style="margin-top:0.5rem">Optional schema.org data for search engines, as a JSON object or a list of them. The page's name, description, address and image are added when you leave them out. Questions in Accordion blocks and the site's organization are added automatically (Settings → Search engines &amp; AI).</p>
+          </div>
           <label class="toolchain-check" for="page-noindex">
             <input type="checkbox" id="page-noindex">
             Hide from search engines and site search
@@ -1167,6 +1177,22 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="site-texts-status" role="status"></p>
       </form>
     </section>
+    <section class="card card--flat" id="site-details-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Site details</h3>
+      <p class="muted">Who runs the site, entered once. Use them anywhere as <code>{{site.email}}</code>, <code>{{site.phone}}</code>, <code>{{site.org_number}}</code>, <code>{{site.address}}</code> and <code>{{site.legal_name}}</code>: in templates, the header and footer, and in the text of any block. The Contact section uses them when its own fields are empty, the Privacy notice block is written from them, and search engines get them as the site's organization. Publish all pages to update the site.</p>
+      <form id="site-details-form">
+        <div id="site-details-fields"></div>
+        <div class="contact-form__field">
+          <label for="site-details-social">Social profiles (one per line: Label | https://…)</label>
+          <textarea id="site-details-social" rows="4" spellcheck="false" placeholder="Facebook | https://facebook.com/yourpage&#10;https://www.linkedin.com/company/yourcompany"></textarea>
+          <p class="muted" style="margin-top:0.5rem">Loop over them in a template with <code>{{#each site.social}}&lt;a href="{{url}}"&gt;{{label}}&lt;/a&gt;{{/each}}</code>.</p>
+        </div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save site details</button>
+        </div>
+        <p class="contact-form__status hidden" id="site-details-status" role="status"></p>
+      </form>
+    </section>
     <section class="card card--flat site-files" id="site-files" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Search engines &amp; AI</h3>
       <p class="muted">Sneeze writes <code>robots.txt</code>, an optional <code>llms.txt</code> and your 404 page to the publish folder when you save here and every time you publish.</p>
@@ -1221,6 +1247,38 @@ $user = Auth::user();
           <label for="llms-summary">Short site summary</label>
           <textarea id="llms-summary" rows="3" maxlength="2000"></textarea>
         </div>
+        <h4>More for AI assistants and people</h4>
+        <label class="toolchain-check" for="markdown-pages">
+          <input type="checkbox" id="markdown-pages">
+          Publish a Markdown copy of every page (<code>about.html</code> also as <code>about.md</code>) and link it from the page
+        </label>
+        <label class="toolchain-check" for="llms-full-enabled">
+          <input type="checkbox" id="llms-full-enabled">
+          Publish <code>llms-full.txt</code>: the summary, contact details and the full text of every page in one file
+        </label>
+        <label class="toolchain-check" for="humans-enabled">
+          <input type="checkbox" id="humans-enabled">
+          Publish <code>humans.txt</code> from Site details and link it from every page
+        </label>
+        <label class="toolchain-check" for="describedby-link">
+          <input type="checkbox" id="describedby-link">
+          Add a <code>describedby</code> link to llms.txt (or llms-full.txt) in the head of every page
+        </label>
+        <p class="muted">Pages marked noindex and the 404 page are left out. Publish all pages to add the links to existing pages.</p>
+        <h4>Structured data</h4>
+        <p class="muted">Search engines and AI assistants read this from the head of each page. Add more per page in the page's SEO settings.</p>
+        <label class="toolchain-check" for="jsonld-website">
+          <input type="checkbox" id="jsonld-website">
+          WebSite on the home page (name and address)
+        </label>
+        <label class="toolchain-check" for="jsonld-organization">
+          <input type="checkbox" id="jsonld-organization">
+          Organization on the home page, from Site details (contact, address, organization number, social profiles)
+        </label>
+        <label class="toolchain-check" for="jsonld-faq">
+          <input type="checkbox" id="jsonld-faq">
+          FAQ on every page with Accordion items (each item becomes a question and answer)
+        </label>
         <details class="site-files__preview">
           <summary>Preview robots.txt</summary>
           <pre id="robots-preview"></pre>
@@ -1228,6 +1286,10 @@ $user = Auth::user();
         <details class="site-files__preview">
           <summary>Preview llms.txt</summary>
           <pre id="llms-preview"></pre>
+        </details>
+        <details class="site-files__preview">
+          <summary>Preview humans.txt</summary>
+          <pre id="humans-preview"></pre>
         </details>
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save and write files</button>

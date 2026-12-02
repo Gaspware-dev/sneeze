@@ -37,6 +37,7 @@ import { createTour } from './tour.js';
 import { emptyState } from './empty.js';
 import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
 import { bindSiteTexts, loadSiteTexts } from './site-texts.js';
+import { bindSiteDetails, loadSiteDetails } from './site-details.js';
 import { bindFonts, loadFonts } from './fonts.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
@@ -321,6 +322,7 @@ async function init() {
     bindPlugins();
     bindImport();
     bindSiteTexts();
+    bindSiteDetails();
     bindFonts(() => schedulePreview());
     bindLanguagesSettings(async () => {
       await loadPages();
@@ -332,6 +334,7 @@ async function init() {
       loadTemplates(),
       loadLanguages().catch(() => {}),
       isAdmin() ? loadSiteTexts().catch(() => {}) : Promise.resolve(),
+      isAdmin() ? loadSiteDetails().catch(() => {}) : Promise.resolve(),
       isAdmin() ? loadFonts().catch(() => {}) : Promise.resolve(),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),
@@ -739,6 +742,7 @@ function syncSocialForm() {
   document.getElementById('page-og-image').value = state.page.og_image || '';
   document.getElementById('page-og-image-alt').value = state.page.og_image_alt || '';
   document.getElementById('page-canonical').value = state.page.canonical_url || '';
+  document.getElementById('page-schema').value = state.page.schema_json || '';
   document.getElementById('page-noindex').checked = !!state.page.noindex;
   document.getElementById('page-publish-at').value = scheduleToInput(state.page.publish_at);
   document.getElementById('page-unpublish-at').value = scheduleToInput(state.page.unpublish_at);
@@ -1055,7 +1059,7 @@ function applyPluginPage(partial, options = {}) {
   const keys = [
     'title', 'slug', 'seo_title', 'seo_description', 'template_id', 'custom_css', 'custom_js',
     'header_mode', 'footer_mode', 'header_html', 'footer_html',
-    'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex',
+    'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'schema_json', 'noindex',
     'disabled_stylesheet_ids', 'disabled_script_ids', 'blocks',
   ];
   const present = keys.filter((key) => Object.prototype.hasOwnProperty.call(partial, key));
@@ -1226,13 +1230,31 @@ function bindStudio() {
     state.page.og_image = document.getElementById('page-og-image').value;
     state.page.og_image_alt = document.getElementById('page-og-image-alt').value;
     state.page.canonical_url = document.getElementById('page-canonical').value;
+    state.page.schema_json = document.getElementById('page-schema').value;
     state.page.noindex = document.getElementById('page-noindex').checked;
     state.page.publish_at = inputToSchedule(document.getElementById('page-publish-at').value);
     state.page.unpublish_at = inputToSchedule(document.getElementById('page-unpublish-at').value);
     markDirty();
   };
-  ['page-og-title', 'page-og-image', 'page-og-image-alt', 'page-canonical'].forEach((id) => {
+  ['page-og-title', 'page-og-image', 'page-og-image-alt', 'page-canonical', 'page-schema'].forEach((id) => {
     document.getElementById(id)?.addEventListener('input', readSocialForm);
+  });
+  // Structured data examples: the page's name, description, url and image are added when the object leaves them out.
+  const schemaExamples = {
+    Article: { '@type': 'Article', author: { '@type': 'Person', name: '' }, datePublished: '' },
+    Product: { '@type': 'Product', brand: { '@type': 'Brand', name: '' }, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', availability: 'https://schema.org/InStock' } },
+    SoftwareApplication: { '@type': 'SoftwareApplication', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' } },
+    Service: { '@type': 'Service', serviceType: '', areaServed: '' },
+    Event: { '@type': 'Event', startDate: '', location: { '@type': 'Place', name: '' } },
+    LocalBusiness: { '@type': 'LocalBusiness', openingHours: 'Mo-Fr 09:00-17:00' },
+  };
+  document.getElementById('page-schema-example')?.addEventListener('change', (e) => {
+    const example = schemaExamples[e.target.value];
+    e.target.value = '';
+    if (!example) return;
+    const box = document.getElementById('page-schema');
+    box.value = JSON.stringify(example, null, 2);
+    readSocialForm();
   });
   document.getElementById('page-noindex')?.addEventListener('change', readSocialForm);
   ['page-publish-at', 'page-unpublish-at'].forEach((id) => {
@@ -2625,6 +2647,7 @@ async function refreshPreview() {
         og_image: state.page.og_image || '',
         og_image_alt: state.page.og_image_alt || '',
         canonical_url: state.page.canonical_url || '',
+        schema_json: state.page.schema_json || '',
         noindex: !!state.page.noindex,
         disabled_stylesheet_ids: state.page.disabled_stylesheet_ids || [],
         disabled_script_ids: state.page.disabled_script_ids || [],
@@ -2673,6 +2696,7 @@ async function saveDraft(silent) {
         og_image: state.page.og_image || '',
         og_image_alt: state.page.og_image_alt || '',
         canonical_url: state.page.canonical_url || '',
+        schema_json: state.page.schema_json || '',
         noindex: !!state.page.noindex,
         publish_at: state.page.publish_at || '',
         unpublish_at: state.page.unpublish_at || '',

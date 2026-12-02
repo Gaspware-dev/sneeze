@@ -746,6 +746,7 @@ CSS;
             'og_image_alt' => "ALTER TABLE pages ADD COLUMN og_image_alt TEXT NOT NULL DEFAULT ''",
             'canonical_url' => "ALTER TABLE pages ADD COLUMN canonical_url TEXT NOT NULL DEFAULT ''",
             'noindex' => 'ALTER TABLE pages ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
+            'schema_json' => "ALTER TABLE pages ADD COLUMN schema_json TEXT NOT NULL DEFAULT ''",
         ];
         foreach ($alters as $name => $sql) {
             if (!isset($cols[$name])) {

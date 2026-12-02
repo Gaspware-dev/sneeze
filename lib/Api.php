@@ -486,7 +486,7 @@ class Api
                 $page = PageRepository::update($id, $body);
                 Auth::audit((int) $user['id'], 'save_page', $page['slug'], self::changes($before, $page, [
                     'title', 'slug', 'template_id', 'lang', 'seo_title', 'seo_description', 'status', 'noindex',
-                    'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'publish_at', 'unpublish_at',
+                    'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'schema_json', 'publish_at', 'unpublish_at',
                 ]) + ['page_id' => $id]);
                 Response::json(['page' => $page]);
             }
@@ -992,6 +992,19 @@ class Api
                 $texts = SiteTexts::save(self::jsonBody());
                 Auth::audit((int) $user['id'], 'save_site_texts', $texts['preset']);
                 Response::json(['site_texts' => $texts]);
+            }
+        }
+
+        if ($uri === '/api/site-details') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(['site_details' => SiteDetails::settings()]);
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                $details = SiteDetails::save(self::jsonBody());
+                Auth::audit((int) $user['id'], 'save_site_details', '');
+                Response::json(['site_details' => $details]);
             }
         }
 
