@@ -157,6 +157,66 @@ class Api
             }
         }
 
+        if ($uri === '/api/forms/export' && $method === 'GET') {
+            $csv = Forms::csv(isset($_GET['form']) && $_GET['form'] !== '' ? (string) $_GET['form'] : null);
+            Auth::audit((int) $user['id'], 'export_form_submissions');
+            http_response_code(200);
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="form-submissions.csv"');
+            header('X-Content-Type-Options: nosniff');
+            echo $csv;
+            exit;
+        }
+
+        if ($uri === '/api/webhooks' || preg_match('#^/api/webhooks/(\d+)(/test|/secret)?$#', $uri, $m)) {
+            Auth::requireAdmin();
+            $id = isset($m[1]) ? (int) $m[1] : null;
+            $sub = $m[2] ?? '';
+            if ($id === null && $method === 'GET') {
+                Response::json(Webhooks::list());
+            }
+            Auth::verifyCsrf();
+            if ($id === null && $method === 'POST') {
+                $hook = Webhooks::save(null, self::jsonBody());
+                Auth::audit((int) $user['id'], 'create_webhook', (string) $hook['id']);
+                Response::json($hook);
+            }
+            if ($id !== null && $sub === '' && $method === 'PUT') {
+                Response::json(Webhooks::save($id, self::jsonBody()));
+            }
+            if ($id !== null && $sub === '' && $method === 'DELETE') {
+                Webhooks::delete($id);
+                Auth::audit((int) $user['id'], 'delete_webhook', (string) $id);
+                Response::json(['ok' => true]);
+            }
+            if ($id !== null && $sub === '/test' && $method === 'POST') {
+                Response::json(Webhooks::ping($id));
+            }
+            if ($id !== null && $sub === '/secret' && $method === 'POST') {
+                Auth::audit((int) $user['id'], 'rotate_webhook_secret', (string) $id);
+                Response::json(['secret' => Webhooks::rotateSecret($id)]);
+            }
+        }
+
+        if ($uri === '/api/privacy/export' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $subject = (string) (self::jsonBody()['subject'] ?? '');
+            Auth::audit((int) $user['id'], 'privacy_export');
+            Response::json(Privacy::export($subject));
+        }
+
+        if ($uri === '/api/privacy/erase' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $subject = trim((string) (self::jsonBody()['subject'] ?? ''));
+            if ($subject === '') {
+                Response::error('Enter an email address or username');
+            }
+            Auth::audit((int) $user['id'], 'privacy_erase');
+            Response::json(Privacy::erase($subject, (int) $user['id']));
+        }
+
         if ($uri === '/api/forms/settings') {
             Auth::requireAdmin();
             if ($method === 'GET') {
