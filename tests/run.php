@@ -1591,11 +1591,25 @@ if ($imgSupport['gd']) {
     expectContains('img gets srcset', $optHtml, '-480w.jpg 480w, ');
     expectContains('srcset ends with full size', $optHtml, '.jpg 2000w"');
     expectContains('img gets sizes', $optHtml, 'sizes="(max-width: 2000px) 100vw, 2000px"');
-    expectContains('own srcset left alone', $optHtml, 'srcset="custom.jpg 1x" alt="own srcset">');
+    expectContains('own srcset left alone', $optHtml, 'srcset="custom.jpg 1x" alt="own srcset"');
+    expectContains('later images load lazily', $optHtml, 'alt="own srcset" loading="lazy" decoding="async">');
+    expect('first image stays eager', preg_match('/<img\b[^>]*alt="wide"[^>]*loading=/', $optHtml), 0);
+    expect('avif support flag', is_bool($imgSupport['avif']), true);
+    if ($imgSupport['avif']) {
+        expect('avif copy written', is_file(MediaStore::publishedAbs($bigStem . '.avif')), true);
+        expect('avif variant written', is_file(MediaStore::publishedAbs($bigStem . '-480w.avif')), true);
+        expectContains('avif source comes before webp', $optHtml, 'type="image/avif" srcset="');
+    } else {
+        expect('no avif sources without encoder', str_contains($optHtml, 'image/avif'), false);
+    }
+    expect('addLazyLoading respects own loading', ImageOptimizer::addLazyLoading('<html><body><img src="a"><img src="b" loading="eager"><img src="c" fetchpriority="high"></body></html>'), '<html><body><img src="a"><img src="b" loading="eager" decoding="async"><img src="c" fetchpriority="high" decoding="async"></body></html>');
+    Config::set('image_lazy', false);
+    expect('lazy loading can be turned off', str_contains((new Compiler())->compilePage((int) $home['id'], false, ['template' => $optTpl]), 'loading="lazy" decoding="async">'), false);
+    Config::set('image_lazy', true);
     if ($imgSupport['webp']) {
         expect('webp copy written', is_file(MediaStore::publishedAbs($bigStem . '.webp')), true);
         expect('webp variant written', is_file(MediaStore::publishedAbs($bigStem . '-480w.webp')), true);
-        expectContains('img wrapped in picture', $optHtml, '<picture><source type="image/webp" srcset="');
+        expectContains('img wrapped in picture', $optHtml, '<picture><source type="image/' . ($imgSupport['avif'] ? 'avif' : 'webp') . '" srcset="');
         expect('existing picture not double wrapped', substr_count($optHtml, '<picture>'), 2);
     }
     $before = filemtime(MediaStore::publishedAbs($bigStem . '-480w.jpg'));

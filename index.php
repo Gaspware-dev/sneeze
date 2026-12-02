@@ -32,6 +32,7 @@ if (str_starts_with($uri, '/assets/')) {
         'jpeg' => 'image/jpeg',
         'gif' => 'image/gif',
         'webp' => 'image/webp',
+        'avif' => 'image/avif',
         'ico' => 'image/x-icon',
         'svg' => 'image/svg+xml',
     ];
