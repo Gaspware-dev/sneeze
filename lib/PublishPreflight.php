@@ -7,7 +7,7 @@ declare(strict_types=1);
  * its own line), missing SEO fields and pages that would go live for the first time. Each page is compiled
  * once and the link and accessibility checks share that HTML. It only reads.
  *
- * Result: {pages: int, counts: {links, a11y, alt, seo, new_pages}, groups: {key: {label, items: [...]}}}.
+ * Result: {pages: int, counts: {links, a11y, alt, anchors, seo, new_pages}, groups: {key: {label, items: [...]}}}.
  * An item is {page_id, title, slug, detail}. SEO checks skip the pages a plugin hides from the pages list.
  */
 final class PublishPreflight
@@ -21,6 +21,7 @@ final class PublishPreflight
             'links' => ['label' => 'Broken links', 'items' => []],
             'alt' => ['label' => 'Images without alt text', 'items' => []],
             'a11y' => ['label' => 'Other accessibility problems', 'items' => []],
+            'anchors' => ['label' => 'Duplicate section anchors', 'items' => []],
             'seo' => ['label' => 'Missing search and sharing details', 'items' => []],
             'new_pages' => ['label' => 'Pages that will go live for the first time', 'items' => []],
         ];
@@ -43,6 +44,9 @@ final class PublishPreflight
             }
             foreach ($a11y->checkHtml($html) as $issue) {
                 $add($issue['type'] === AccessibilityChecker::MISSING_ALT ? 'alt' : 'a11y', trim($issue['message'] . ' ' . ($issue['target'] ?? '')));
+            }
+            foreach (OnePage::duplicateAnchors(PageRepository::tree($id)) as $anchor) {
+                $add('anchors', '#' . $anchor . ' is used by more than one section; links jump to the first');
             }
             foreach (self::seoGaps($page) as $gap) {
                 $add('seo', $gap);

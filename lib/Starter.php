@@ -102,6 +102,161 @@ final class Starter
         return $created;
     }
 
+    /** @return list<array{id: string, name: string, description: string}> */
+    public static function onePageTemplates(): array
+    {
+        $out = [];
+        foreach (self::onePageDefinitions() as $id => $d) {
+            $out[] = ['id' => $id, 'name' => $d['name'], 'description' => $d['description']];
+        }
+        return $out;
+    }
+
+    /**
+     * Turn the home page into a one-page site: its blocks are replaced with the template's sections (each
+     * "Show in menu"), the menu becomes the section menu, and the one-page extras the template suits are
+     * switched on. Meant for a fresh install: setup calls it before anything is published.
+     */
+    public static function applyOnePage(string $id): void
+    {
+        $d = self::onePageDefinitions()[$id] ?? null;
+        if ($d === null) {
+            throw new InvalidArgumentException('Unknown one-page template');
+        }
+        $pdo = Database::pdo();
+        $home = $pdo->query("SELECT id FROM pages WHERE slug = 'index' ORDER BY id LIMIT 1")->fetchColumn();
+        if ($home === false) {
+            throw new RuntimeException('There is no home page to fill');
+        }
+        $types = [];
+        foreach ($pdo->query('SELECT id, slug FROM block_types')->fetchAll() as $row) {
+            $types[$row['slug']] = (int) $row['id'];
+        }
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('DELETE FROM page_blocks WHERE page_id = ?')->execute([(int) $home]);
+            $pdo->prepare('UPDATE pages SET seo_description = ?, updated_at = ? WHERE id = ?')
+                ->execute([$d['description'], date('Y-m-d H:i:s'), (int) $home]);
+            foreach ($d['sections'] as $order => $block) {
+                if (!isset($types[$block['type']])) {
+                    continue;
+                }
+                $parent = Seed::insertBlock($pdo, (int) $home, $types[$block['type']], null, 'content', $order, $block['data']);
+                foreach ($block['children'] ?? [] as $slot => $kids) {
+                    foreach ($kids as $i => $kid) {
+                        if (isset($types[$kid['type']])) {
+                            Seed::insertBlock($pdo, (int) $home, $types[$kid['type']], $parent, (string) $slot, $i, $kid['data']);
+                        }
+                    }
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+        NavRepository::save(['mode' => 'sections', 'items' => []]);
+        $layout = DesignRepository::chrome()['layout'];
+        $layout['header']['source'] = 'preset';
+        $layout['header']['show_menu'] = true;
+        $layout['onepage'] = OnePage::normalize($d['onepage']);
+        DesignRepository::saveChrome(['layout' => $layout]);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $design
+     * @return array<string, mixed>
+     */
+    private static function section(string $type, string $label, string $anchor, array $data, array $settings = [], array $design = [], array $children = []): array
+    {
+        $data['_settings'] = ['menu' => true, 'menu_label' => $label, 'anchor' => $anchor] + $settings;
+        if ($design !== []) {
+            $data['_design'] = $design;
+        }
+        return ['type' => $type, 'data' => $data, 'children' => $children];
+    }
+
+    /** @return array<string, array{name: string, description: string, onepage: array<string, mixed>, sections: list<array<string, mixed>>}> */
+    private static function onePageDefinitions(): array
+    {
+        $rich = static fn (string $html): array => ['type' => 'richtext', 'data' => ['body' => $html]];
+        $contact = static fn (string $heading, string $intro, string $label = 'Contact', string $anchor = 'contact'): array => self::section('contact', $label, $anchor, [
+            'heading' => $heading, 'intro' => $intro, 'email' => '', 'phone' => '', 'address' => '',
+            'fields' => "Name | text | required\nEmail | email | required\nMessage | textarea | required",
+            'submit_label' => 'Send', 'success_message' => 'Thank you. We will be in touch.', 'destination' => 'Sneeze',
+            'form_id' => 'contact', 'endpoint' => '', 'captcha' => 'none', 'captcha_site_key' => '',
+        ]);
+        $gradient = static fn (string $from, string $to): array => ['bgm' => ['type' => 'gradient', 'from' => $from, 'to' => $to, 'angle' => 135, 'light' => true]];
+
+        return [
+            'landing' => [
+                'name' => 'Landing page',
+                'description' => 'One product or service: hero, benefits, proof, call to action and a contact form.',
+                'onepage' => ['shrink_header' => true, 'back_to_top' => true, 'reveal' => 'fade', 'alternate' => true],
+                'sections' => [
+                    self::section('hero', 'Home', 'home', ['title' => 'One clear promise, in one line', 'subtitle' => '<p>Say what you offer and who it is for. Replace this text with your own.</p>', 'button_label' => 'Get in touch', 'button_url' => '#contact', 'image' => '']),
+                    self::section('columns', 'Benefits', 'benefits', ['heading' => 'Why it works'], [], [], [
+                        'left' => [$rich('<h3>Simple</h3><p>Explain the first benefit in a sentence or two.</p>')],
+                        'right' => [$rich('<h3>Fast</h3><p>Explain the second benefit in a sentence or two.</p>')],
+                    ]),
+                    self::section('quote', 'Reviews', 'reviews', ['quote' => '<p>A short quote from a happy customer.</p>', 'cite' => 'Customer name']),
+                    self::section('cta', 'Get started', 'start', ['heading' => 'Ready when you are', 'text' => '<p>Tell people what happens next.</p>', 'button_label' => 'Contact us', 'button_url' => '#contact']),
+                    $contact('Say hello', '<p>We usually reply within two working days.</p>'),
+                ],
+            ],
+            'portfolio' => [
+                'name' => 'Portfolio',
+                'description' => 'A person or studio: intro, selected work, services and a way to get in touch.',
+                'onepage' => ['shrink_header' => true, 'dot_nav' => true, 'reveal' => 'slide'],
+                'sections' => [
+                    self::section('hero', 'Intro', 'intro', ['title' => 'Hi, I am your name', 'subtitle' => '<p>A designer, maker or photographer. One sentence about what you do.</p>', 'button_label' => 'See my work', 'button_url' => '#work', 'image' => '']),
+                    self::section('columns', 'Work', 'work', ['heading' => 'Selected work'], [], [], [
+                        'left' => [$rich('<h3>Project one</h3><p>What it was and what you did. Add an image block under it.</p>')],
+                        'right' => [$rich('<h3>Project two</h3><p>What it was and what you did.</p>')],
+                    ]),
+                    self::section('richtext', 'About', 'about', ['body' => '<h2>About</h2><p>A short story about you: where you work, what you care about.</p>']),
+                    self::section('columns', 'Services', 'services', ['heading' => 'What I can do for you'], [], [], [
+                        'left' => [$rich('<h3>Service one</h3><p>One line.</p>')],
+                        'right' => [$rich('<h3>Service two</h3><p>One line.</p>')],
+                    ]),
+                    $contact('Let us work together', '<p>Tell me about your project.</p>'),
+                ],
+            ],
+            'event' => [
+                'name' => 'Event',
+                'description' => 'A single event: date and place, program, speakers and an RSVP form.',
+                'onepage' => ['shrink_header' => true, 'progress_bar' => true, 'reveal' => 'fade'],
+                'sections' => [
+                    self::section('hero', 'Event', 'event', ['title' => 'Event name', 'subtitle' => '<p>Saturday 12 June, 18:00. Venue name, City.</p>', 'button_label' => 'RSVP', 'button_url' => '#rsvp', 'image' => ''], [], $gradient('#2a2438', '#d04c4c')),
+                    self::section('richtext', 'Program', 'program', ['body' => '<h2>Program</h2><p><strong>18:00</strong> Doors open<br><strong>19:00</strong> First talk<br><strong>21:00</strong> Music</p>']),
+                    self::section('columns', 'Speakers', 'speakers', ['heading' => 'Who is on stage'], [], [], [
+                        'left' => [$rich('<h3>Speaker one</h3><p>Role and a line about them.</p>')],
+                        'right' => [$rich('<h3>Speaker two</h3><p>Role and a line about them.</p>')],
+                    ]),
+                    self::section('richtext', 'Venue', 'venue', ['body' => '<h2>Venue</h2><p>Address, how to get there and where to park.</p>']),
+                    $contact('RSVP', '<p>Tell us you are coming and how many you are.</p>', 'RSVP', 'rsvp'),
+                ],
+            ],
+            'restaurant' => [
+                'name' => 'Restaurant',
+                'description' => 'A restaurant or café: welcome, menu, story, opening hours and a booking form.',
+                'onepage' => ['shrink_header' => true, 'back_to_top' => true, 'alternate' => true],
+                'sections' => [
+                    self::section('hero', 'Welcome', 'welcome', ['title' => 'Restaurant name', 'subtitle' => '<p>Seasonal food, made from scratch.</p>', 'button_label' => 'Book a table', 'button_url' => '#book', 'image' => ''], [], $gradient('#3b2a1e', '#a4572e')),
+                    self::section('columns', 'Menu', 'menu', ['heading' => 'Menu'], [], [], [
+                        'left' => [$rich('<h3>Starters</h3><p>Dish one, 120<br>Dish two, 140</p>')],
+                        'right' => [$rich('<h3>Mains</h3><p>Dish one, 240<br>Dish two, 260</p>')],
+                    ]),
+                    self::section('richtext', 'Our story', 'story', ['body' => '<h2>Our story</h2><p>Who cooks, where the food comes from, and why.</p>']),
+                    self::section('richtext', 'Hours', 'hours', ['body' => '<h2>Opening hours</h2><p>Tue–Sat 16:00–23:00<br>Sun–Mon closed</p><p>Address, City</p>']),
+                    $contact('Book a table', '<p>Tell us the day, the time and how many you are.</p>', 'Book', 'book'),
+                ],
+            ],
+        ];
+    }
+
     /** @return list<array{title: string, slug: string, description: string, blocks: list<array<string, mixed>>}> */
     private static function sample(): array
     {

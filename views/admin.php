@@ -597,6 +597,8 @@ $user = Auth::user();
           </div>
         </div>
 
+        <div class="chrome-editor__part" id="chrome-onepage"></div>
+
         <div class="contact-form__actions">
           <button type="button" class="btn btn--primary" id="btn-save-chrome">Save header &amp; footer</button>
         </div>

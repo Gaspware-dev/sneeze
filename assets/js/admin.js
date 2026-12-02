@@ -2311,7 +2311,7 @@ function removeBlock(id) {
 
 function renderInspector() {
   const node = findBlock(state.selectedId);
-  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector, colors: brand.colors() });
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector, colors: brand.colors(), pickMedia });
   renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
 }
 
