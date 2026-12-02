@@ -3,3 +3,24 @@ data/
 config.json
 .DS_Store
 _site/
+
+# Claude Code (local only; shared settings in .claude/settings.json stay tracked)
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+
+# Cursor (rules in .cursor/rules stay tracked)
+.cursor/*
+!.cursor/rules/
+!.cursor/rules/**
+
+# Editors, OS, logs, env
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+*.log
+.env
+.env.*
+!.env.example
+.phpunit.result.cache

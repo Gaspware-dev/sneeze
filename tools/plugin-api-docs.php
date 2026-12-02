@@ -10,7 +10,7 @@ declare(strict_types=1);
  * The text comes from the same catalogs GET /api/plugins/reference serves
  * (PluginApi, PluginManifest, PluginHooks, PluginClient), so it cannot drift from
  * the code. tests/run.php fails when docs/PLUGIN-API.md is out of date.
- * The GitHub wiki page "Plugin API" is a copy of that file.
+ * The versioned Pages site is built from it by tools/build-api-docs-site.php.
  */
 
 spl_autoload_register(static function (string $class): void {
