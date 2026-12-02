@@ -60,6 +60,10 @@ class Config
             // srcset variants (plus WebP copies when GD supports it). Needs GD.
             'image_optimize' => true,
             'image_max_width' => 2000,
+            // Also write AVIF copies when GD can encode AVIF and they are smaller.
+            'image_avif' => true,
+            // Add loading="lazy" to published images except the first one on each page.
+            'image_lazy' => true,
         ];
     }
 
@@ -263,6 +267,16 @@ class Config
     public static function imageOptimize(): bool
     {
         return (bool) self::get('image_optimize', true);
+    }
+
+    public static function imageAvif(): bool
+    {
+        return (bool) self::get('image_avif', true);
+    }
+
+    public static function imageLazy(): bool
+    {
+        return (bool) self::get('image_lazy', true);
     }
 
     public static function imageMaxWidth(): int

@@ -1240,6 +1240,10 @@ class MediaStore
             }
         }
 
+        if (!$preview && Config::imageLazy()) {
+            $html = ImageOptimizer::addLazyLoading($html);
+        }
+
         return $html;
     }
 

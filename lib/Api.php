@@ -925,6 +925,25 @@ class Api
             Response::json($result);
         }
 
+        if ($uri === '/api/import/site' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $file = $_FILES['file'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                Response::error('Choose a .zip, .md, .html or WordPress .xml file to import');
+            }
+            $type = (string) ($_POST['type'] ?? 'auto');
+            $result = (new SiteImporter())->import((string) $file['tmp_name'], [
+                'type' => in_array($type, ['markdown', 'html', 'wordpress'], true) ? $type : 'auto',
+                'original_name' => (string) ($file['name'] ?? ''),
+                'template_id' => (int) ($_POST['template_id'] ?? 0),
+                'copy_assets' => ($_POST['copy_assets'] ?? '1') !== '0',
+                'user_id' => (int) $user['id'],
+            ]);
+            Auth::audit((int) $user['id'], 'import_site', $result['type'] . ': ' . $result['counts']['pages'] . ' pages, ' . count($result['posts']) . ' posts');
+            Response::json($result);
+        }
+
         if ($uri === '/api/users' && $method === 'GET') {
             Auth::requireAdmin();
             $stmt = Database::pdo()->query(
@@ -1333,6 +1352,11 @@ class Api
             }
             if (array_key_exists('image_optimize', $body)) {
                 Config::set('image_optimize', (bool) $body['image_optimize']);
+            }
+            foreach (['image_avif', 'image_lazy'] as $flag) {
+                if (array_key_exists($flag, $body)) {
+                    Config::set($flag, (bool) $body[$flag]);
+                }
             }
             if (isset($body['image_max_width'])) {
                 Config::set('image_max_width', Config::normalizeImageMaxWidth($body['image_max_width']));

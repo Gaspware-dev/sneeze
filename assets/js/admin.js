@@ -482,6 +482,7 @@ function bindShell() {
   });
   document.getElementById('btn-delete-page').addEventListener('click', () => deleteCurrentPage());
   document.getElementById('btn-import-html')?.addEventListener('click', () => openImportModal());
+  document.getElementById('btn-import-site')?.addEventListener('click', () => openImportSiteModal());
 
   document.getElementById('new-page-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -892,6 +893,7 @@ function paletteCommands() {
     ['Page history', 'btn-history', 'versions rollback revisions'],
     ['Archive page', 'btn-archive-page', ''],
     ['Import HTML', 'btn-import-html', ''],
+    ['Import site', 'btn-import-site', 'wordpress markdown html folder zip'],
     ['Profile', 'btn-profile', 'display name bio avatar author links'],
     ['Security', 'btn-security', 'two-factor 2fa password tokens'],
     ['Change password', 'btn-change-password', ''],
@@ -3969,7 +3971,49 @@ async function loadImportBrowse(path) {
   });
 }
 
+function openImportSiteModal() {
+  const input = document.getElementById('import-site-file');
+  if (input) input.value = '';
+  const out = document.getElementById('import-site-result');
+  if (out) out.hidden = true;
+  document.getElementById('modal-import-site').showModal();
+}
+
+function bindImportSite() {
+  document.getElementById('btn-import-site-run')?.addEventListener('click', async () => {
+    const file = document.getElementById('import-site-file').files?.[0];
+    if (!file) {
+      showStatus(toast, 'Choose a file to import', true);
+      return;
+    }
+    const body = new FormData();
+    body.append('file', file);
+    body.append('type', document.getElementById('import-site-type').value);
+    body.append('copy_assets', document.getElementById('import-site-assets').checked ? '1' : '0');
+    if (state.templates[0]?.id) body.append('template_id', String(state.templates[0].id));
+    try {
+      const data = await api('api/import/site', { method: 'POST', body });
+      await Promise.all([loadTypes(), loadTemplates(), loadPages()]);
+      const c = data.counts;
+      const parts = [`${c.pages} pages`];
+      if (c.posts_handed_off) parts.push(`${c.posts_handed_off} posts sent to your blog plugin`);
+      if (c.posts_as_pages) parts.push(`${c.posts_as_pages} posts as pages`);
+      if (c.media) parts.push(`${c.media} media files`);
+      let text = `Imported ${parts.join(', ')}.`;
+      if (c.skipped) text += ` Skipped ${c.skipped}.`;
+      if (data.warnings?.length) text += ` ${data.warnings.join(' ')}`;
+      const out = document.getElementById('import-site-result');
+      out.textContent = text;
+      out.hidden = false;
+      showStatus(toast, 'Import finished');
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+}
+
 function bindImport() {
+  bindImportSite();
   document.getElementById('import-file')?.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -4303,6 +4347,8 @@ function bindSettings() {
           review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Math.round(Number(document.getElementById('settings-inline-kb').value) * 1024),
           image_optimize: document.getElementById('settings-image-optimize').checked,
+          image_avif: document.getElementById('settings-image-avif').checked,
+          image_lazy: document.getElementById('settings-image-lazy').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
         }),
       });
@@ -4404,6 +4450,8 @@ function renderImageSupport(support) {
     el.textContent = 'This server has no GD extension, so images are published unchanged.';
   } else if (!support.webp) {
     el.textContent = 'This server\'s GD has no WebP support, so only resizing and srcset are used.';
+  } else if (!support.avif) {
+    el.textContent = 'This server\'s GD cannot write AVIF, so WebP is used instead.';
   } else {
     el.textContent = '';
   }
@@ -4422,6 +4470,8 @@ async function loadSettings() {
   document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-kb').value = Math.round((s.inline_image_max_bytes ?? 8192) / 1024);
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
+  document.getElementById('settings-image-avif').checked = s.image_avif !== false;
+  document.getElementById('settings-image-lazy').checked = s.image_lazy !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
   renderImageSupport(s.image_support);
   document.getElementById('settings-dirty')?.classList.add('hidden');

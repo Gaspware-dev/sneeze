@@ -109,6 +109,7 @@ $user = Auth::user();
           <button type="button" class="menu__item" role="menuitem" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
           <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-html">Import HTML</button>
+          <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-site" title="Import a Markdown folder, an HTML folder or a WordPress export">Import site</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-archive-page" disabled>Archive</button>
           <button type="button" class="menu__item menu__item--danger admin-only hidden" role="menuitem" id="btn-delete-page" disabled>Delete</button>
         </div>
@@ -913,13 +914,21 @@ $user = Auth::user();
           </label>
           <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
         </div>
-        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp srcset inline kb size width resize backup retention advanced">
+        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp avif lazy loading srcset inline kb size width resize backup retention advanced">
           <h4 class="settings-section__title">Images</h4>
           <label class="toolchain-check" for="settings-image-optimize">
             <input type="checkbox" id="settings-image-optimize" checked>
             Optimize images on publish
           </label>
           <p class="muted">Makes published images smaller so pages load faster. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
+          <label class="toolchain-check" for="settings-image-avif">
+            <input type="checkbox" id="settings-image-avif" checked>
+            Also write AVIF copies when the server supports it
+          </label>
+          <label class="toolchain-check" for="settings-image-lazy">
+            <input type="checkbox" id="settings-image-lazy" checked>
+            Load images lazily (the first image on each page loads at once)
+          </label>
           <details class="settings-advanced">
             <summary>Advanced image and backup options</summary>
             <div class="contact-form__field">
@@ -1551,6 +1560,32 @@ $user = Auth::user();
       <label class="toolchain-check"><input type="checkbox" id="import-copy-assets" checked> Copy local images and other assets into the studio library</label>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary" id="btn-import-run">Import</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-import-site">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Import site</h2>
+      <p class="contact-modal__lead">Bring in a Markdown folder, a static HTML folder or a WordPress export. Everything arrives as drafts. Blog posts go to your blog plugin when it supports imports; otherwise they become ordinary pages.</p>
+      <div class="contact-form__field">
+        <label for="import-site-file">Zip, Markdown, HTML or WordPress .xml</label>
+        <input type="file" id="import-site-file" accept=".zip,.md,.markdown,.html,.htm,.xml">
+      </div>
+      <div class="contact-form__field">
+        <label for="import-site-type">Kind</label>
+        <select id="import-site-type">
+          <option value="auto">Detect automatically</option>
+          <option value="markdown">Markdown folder</option>
+          <option value="html">HTML folder</option>
+          <option value="wordpress">WordPress export</option>
+        </select>
+      </div>
+      <label class="toolchain-check"><input type="checkbox" id="import-site-assets" checked> Copy images from the upload into the library</label>
+      <p class="muted" id="import-site-result" hidden></p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-import-site-run">Import</button>
       </div>
     </div>
   </dialog>

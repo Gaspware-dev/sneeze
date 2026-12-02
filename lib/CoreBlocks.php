@@ -168,7 +168,7 @@ JS),
             $t('Cover', 'cover', 'sections', '◩',
                 [$f('image', 'Background image', 'image'), $f('min_height', 'Minimum height (px)', 'number')], ['content'],
                 [$v('overlay', 'Overlay', ['dark' => 'Dark', 'light' => 'Light', 'none' => 'None']), $v('align', 'Text', ['center' => 'Centered', 'left' => 'Left'])],
-                '<section class="sz-cover {{variant_class}}" {{#if min_height}} style="min-height: {{min_height}}px"{{/if}}>{{#if image}}<img class="sz-cover__img" src="{{image}}" alt="" decoding="async" loading="lazy">{{/if}}<div class="sz-cover__inner wrap">{{slot:content}}</div></section>',
+                '<section class="sz-cover {{variant_class}}" {{#if min_height}} style="min-height: {{min_height}}px"{{/if}}>{{#if image}}<img class="sz-cover__img" src="{{image}}" alt="" sizes="100vw" decoding="async" loading="lazy">{{/if}}<div class="sz-cover__inner wrap">{{slot:content}}</div></section>',
                 <<<'CSS'
 .sz-cover { position: relative; display: flex; min-height: 22rem; align-items: center; overflow: hidden; background: var(--color-navy); color: #fff; padding: 3rem 0; }
 .sz-cover__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -252,7 +252,7 @@ JS),
             $t('Media & text', 'media-text', 'sections', '◧',
                 [$f('image', 'Image', 'image'), $f('alt', 'Alt text'), $f('body', 'Text', 'richtext')], [],
                 [$v('side', 'Image side', ['left' => 'Left', 'right' => 'Right']), $v('valign', 'Align', ['center' => 'Center', 'top' => 'Top']), $v('media', 'Image width', ['half' => 'Half', 'third' => 'One third', 'twothirds' => 'Two thirds'])],
-                '<section class="sz-mt wrap {{variant_class}}"><div class="sz-mt__media">{{#if image}}<img src="{{image}}" alt="{{alt}}" loading="lazy" decoding="async">{{/if}}</div><div class="sz-mt__text">{{{body}}}</div></section>',
+                '<section class="sz-mt wrap {{variant_class}}"><div class="sz-mt__media">{{#if image}}<img src="{{image}}" alt="{{alt}}" sizes="(max-width: 800px) 100vw, 50vw" loading="lazy" decoding="async">{{/if}}</div><div class="sz-mt__text">{{{body}}}</div></section>',
                 <<<'CSS'
 .sz-mt { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center; padding: 2rem 0; }
 .sz-mt.v-valign-top { align-items: start; }
