@@ -6,7 +6,7 @@ const WIDTH = [['', 'Normal'], ['narrow', 'Narrow'], ['wide', 'Wide']];
 const ALIGN = [['', 'Default'], ['left', 'Left'], ['center', 'Center']];
 const BREAKPOINTS = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']];
 const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']];
-const BG_TYPES = [['', 'None'], ['image', 'Image'], ['video', 'Video'], ['gradient', 'Gradient']];
+const BG_TYPES = [['', 'None'], ['image', 'Image'], ['video', 'Video'], ['gradient', 'Gradient'], ['glow', 'Glow'], ['pattern', 'Pattern']];
 
 let breakpoint = 'desktop';
 
@@ -137,7 +137,7 @@ function renderBackground(root, node, { changed, rerender, pickMedia }) {
     if (redraw) rerender();
   };
   root.append(el('p', { class: 'block-settings__title', text: 'Section background' }));
-  root.append(pills('Background media', BG_TYPES, bgm.type, (v) => set({ type: v }, true)));
+  root.append(pills('Background media', BG_TYPES, bgm.type, (v) => set({ type: v, ...(v === 'glow' && !bgm.glows ? { glows: [{ c: '#d04c4c', x: 50, y: 0, s: 60 }] } : {}), ...(v === 'gradient' && !bgm.stops && !bgm.from ? { from: '#2a2438', to: '#d04c4c' } : {}) }, true)));
   if (!bgm.type) return;
   const media = (key, label) => {
     const input = el('input', { type: 'text', value: bgm[key] || '', placeholder: 'uploads/photo.jpg or https://…', oninput: (e) => set({ [key]: e.target.value.trim() }) });
@@ -147,17 +147,70 @@ function renderBackground(root, node, { changed, rerender, pickMedia }) {
     }
     return field(label, row);
   };
+  const hex = (v, fallback) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : fallback);
+  const colorIn = (value, fallback, onInput) => el('input', { type: 'color', value: hex(value, fallback), oninput: (e) => onInput(e.target.value) });
+  const num = (value, min, max, onInput) => el('input', { type: 'number', min: String(min), max: String(max), value: String(value), oninput: (e) => onInput(Number(e.target.value) || 0) });
+  // A list of rows (color stops or glows) with add and remove, kept in bgm[key].
+  const rows = (key, label, max, blank, cells, shown) => {
+    const list = shown || (Array.isArray(bgm[key]) ? bgm[key] : []);
+    const box = el('div', { class: 'contact-form__field' }, el('label', { text: label }));
+    list.forEach((item, i) => {
+      const upd = (patch) => { const next = list.map((x, j) => (j === i ? { ...x, ...patch } : x)); set({ [key]: next, ...(key === 'stops' ? { from: '', to: '' } : {}) }); };
+      const row = el('div', { class: 'image-field' }, ...cells(item, upd));
+      row.append(el('button', { type: 'button', class: 'btn btn--ghost btn--sm', 'aria-label': 'Remove', text: '×', onclick: () => set({ [key]: list.filter((_, j) => j !== i) }, true) }));
+      box.append(row);
+    });
+    if (list.length < max) box.append(el('button', { type: 'button', class: 'btn btn--ghost btn--sm', text: 'Add', onclick: () => set({ [key]: [...list, blank(list.length)] }, true) }));
+    return box;
+  };
   if (bgm.type === 'gradient') {
-    const color = (key, label, fallback) => field(label, el('input', {
-      type: 'color', value: /^#[0-9a-f]{6}$/i.test(bgm[key] || '') ? bgm[key] : fallback, oninput: (e) => set({ [key]: e.target.value }),
-    }));
-    root.append(color('from', 'From', '#2a2438'), color('to', 'To', '#d04c4c'),
-      field('Angle (degrees)', el('input', { type: 'number', min: '0', max: '360', value: String(bgm.angle ?? 135), oninput: (e) => set({ angle: Number(e.target.value) || 0 }) })));
+    const stops = bgm.stops || [{ c: hex(bgm.from, '#2a2438'), p: 0 }, { c: hex(bgm.to, '#d04c4c'), p: 100 }];
+    const radial = bgm.shape === 'radial';
+    root.append(
+      pills('Shape', [['', 'Linear'], ['radial', 'Radial']], bgm.shape, (v) => set({ shape: v }, true)),
+      rows('stops', 'Color stops (2–6)', 6, (n) => ({ c: '#ffffff', p: Math.min(100, n * 25) }), (item, upd) => [
+        colorIn(item.c, '#ffffff', (c) => upd({ c })), num(item.p ?? 0, 0, 100, (p) => upd({ p })),
+      ], stops),
+    );
+    if (radial) {
+      root.append(field('Center across (%)', num(bgm.x ?? 50, 0, 100, (x) => set({ x }))), field('Center down (%)', num(bgm.y ?? 50, 0, 100, (y) => set({ y }))));
+    } else {
+      root.append(field('Angle (degrees)', num(bgm.angle ?? 135, 0, 360, (angle) => set({ angle }))));
+    }
+  } else if (bgm.type === 'glow') {
+    root.append(
+      field('Base color', colorIn(bgm.base, '#2a2438', (base) => set({ base }))),
+      rows('glows', 'Glows (up to 4)', 4, (n) => ({ c: '#d04c4c', x: 20 + n * 30, y: 0, s: 60 }), (item, upd) => [
+        colorIn(item.c, '#d04c4c', (c) => upd({ c })),
+        el('span', { class: 'muted', text: 'x' }), num(item.x ?? 50, 0, 100, (x) => upd({ x })),
+        el('span', { class: 'muted', text: 'y' }), num(item.y ?? 0, 0, 100, (y) => upd({ y })),
+        el('span', { class: 'muted', text: 'size' }), num(item.s ?? 60, 10, 100, (s) => upd({ s })),
+      ]),
+    );
+  } else if (bgm.type === 'pattern') {
+    root.append(field('Base color', colorIn(bgm.base, '#2a2438', (base) => set({ base }))));
   } else {
     root.append(media('src', bgm.type === 'video' ? 'Video file (mp4 or webm)' : 'Image'));
     if (bgm.type === 'video') {
       root.append(media('poster', 'Poster image (shown while loading and with reduced motion)'),
         el('p', { class: 'muted', text: 'The video is muted and loops. It stays paused for visitors who ask for reduced motion.' }));
+    }
+  }
+  // Grid or dot pattern over any background except video.
+  if (bgm.type !== 'video') {
+    const pat = bgm.pattern || {};
+    const setPat = (patch, redraw = false) => {
+      const next = { ...(bgm.pattern || {}), ...patch };
+      Object.keys(next).forEach((k) => { if (next[k] === '' || next[k] == null) delete next[k]; });
+      set({ pattern: next.kind ? next : '' }, redraw);
+    };
+    root.append(pills('Pattern', [['', 'None'], ['grid', 'Grid'], ['dots', 'Dots']], pat.kind || (bgm.type === 'pattern' ? 'grid' : ''), (v) => setPat({ kind: v }, true)));
+    if (pat.kind || bgm.type === 'pattern') {
+      root.append(
+        field('Pattern color', colorIn(pat.color, '#808080', (color) => setPat({ color }))),
+        field('Pattern size (px)', num(pat.size ?? 40, 8, 120, (size) => setPat({ size }))),
+        el('label', { class: 'toolchain-check' }, el('input', { type: 'checkbox', checked: !!pat.fade, onchange: (e) => setPat({ fade: e.target.checked }) }), ' Fade out toward the edges'),
+      );
     }
   }
   root.append(
@@ -308,7 +361,7 @@ export function renderBlockSettings(root, node, { changed }) {
         },
       })));
       return row;
-    })()),
+    })(), check('Reveal child items one after another (staggered)', 'stagger')),
   );
   const proBox = accordion('CSS class & attributes',
     field('Extra CSS classes', el('input', {

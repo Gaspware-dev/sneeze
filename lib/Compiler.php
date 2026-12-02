@@ -403,6 +403,18 @@ class Compiler
         }
         if ($hasHeader) {
             $rendered = $header !== '' ? $this->interpolator->render($header, $context) : '';
+            if (str_contains($rendered, 'sz-skip')) {
+                // The skip link needs a target: give <main> an id, or point the link at the one it has.
+                if (preg_match('/<main\b([^>]*)>/i', $html, $m)) {
+                    if (preg_match('/\bid=["\']([^"\']+)["\']/i', $m[1], $idm)) {
+                        $rendered = str_replace('href="#main"', 'href="#' . $idm[1] . '"', $rendered);
+                    } else {
+                        $html = preg_replace('/<main\b/i', '<main id="main" tabindex="-1"', $html, 1) ?? $html;
+                    }
+                } else {
+                    $rendered = preg_replace('/<a class="sz-skip"[^>]*>.*?<\/a>\s*/s', '', $rendered, 1) ?? $rendered;
+                }
+            }
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);
             if ($rendered !== '' && $chrome['header_preset'] && $inherits((string) ($page['header_mode'] ?? 'inherit'))) {
                 $this->chromeCss[] = "/* header preset */\n" . ChromeLayouts::headerCss();
