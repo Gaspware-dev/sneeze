@@ -468,7 +468,7 @@ expectContains('modal: form inside dialog', $modalHome, 'name="form_id" value="a
 expectContains('sz:form button points at first modal form', $modalHome, 'href="#sz-form-ask" data-sz-form="ask">Open form');
 expectContains('sz:form:id button keeps its id', $modalHome, 'href="#sz-form-other" data-sz-form="other">Open other');
 expect('no raw sz:form href left', str_contains($modalHome, 'href="sz:'), false);
-expectContains('hero eyebrow', $modalHome, '<p class="hero__eyebrow">Since 1950</p>');
+expectContains('hero eyebrow', $modalHome, '<p class="hero__eyebrow sz-eyebrow">Since 1950</p>');
 expectContains('hero note', $modalHome, '<p class="hero__note">Free entry</p>');
 expectContains('hero sz:form button', $modalHome, 'href="#sz-form-ask" data-sz-form="ask"><svg');
 expectContains('hero second button icon', $modalHome, 'hero__btn-alt" href="https://facebook.com/x"><svg');
@@ -4697,8 +4697,8 @@ foreach ($vStored['blocks'] as $vNode) {
         $vHero = $vNode;
     }
 }
-expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 2);
-expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered"');
+expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 4);
+expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered v-overlay-default v-eyebrow-plain"');
 $vBlocks = $vStored['blocks'];
 foreach ($vBlocks as $vi => $vNode) {
     if (($vNode['block_type']['slug'] ?? '') === 'hero') {
@@ -4712,8 +4712,8 @@ foreach (PageRepository::get((int) $home['id'])['blocks'] as $vNode) {
         $vSaved = $vNode['data']['_variants'] ?? null;
     }
 }
-expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered']);
-expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered"');
+expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered', 'overlay' => 'default', 'eyebrow' => 'plain']);
+expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered v-overlay-default v-eyebrow-plain"');
 expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
 PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
 
@@ -6901,6 +6901,56 @@ expect('switching off keeps files that are not Sneeze\'s', is_file($siteRoot . '
 expect('links are gone once switched off', str_contains((string) file_get_contents($siteRoot . '/faq-page.html'), 'text/markdown'), false);
 unlink($siteRoot . '/own.md');
 SiteDetails::save(['social' => []]);
+
+// Flexible blocks and design options
+$flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
+$flexTypes = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $flexTypes[$bt['slug']] = (int) $bt['id'];
+}
+$flexAdd = static fn(string $slug, array $data) => PageRepository::addBlock((int) $flexPage['id'], ['block_type_id' => $flexTypes[$slug], 'data' => $data]);
+$flexAdd('section-heading', ['eyebrow' => 'Why us', 'heading' => 'Built to last', 'intro' => '<p>Short intro with <code>inline()</code> code.</p>', '_variants' => ['level' => 'h3', 'align' => 'center', 'eyebrow' => 'pill']]);
+$flexAdd('code', ['code' => "<b>x</b>\nline two", 'language' => 'html', '_variants' => ['numbers' => 'on']]);
+$flexAdd('table', ['caption' => 'Plans', 'rows_text' => "Plan|Free|Pro\nSeats|1|10", 'highlight' => 3, '_variants' => ['rowhead' => 'head']]);
+$flexAdd('hero', ['title' => 'Hi', 'image' => 'uploads/a.jpg', '_variants' => ['overlay' => 'strong', 'eyebrow' => 'badge']]);
+$flexAdd('heading', ['text' => 'Staggered', '_settings' => ['anim' => 'slide', 'stagger' => true], '_design' => ['bgm' => ['type' => 'glow', 'base' => 'token:navy', 'glows' => [['c' => '#d04c4c', 'x' => 20, 'y' => 0, 's' => 55], ['c' => 'token:brand', 'x' => 90, 'y' => 100, 's' => 40]], 'pattern' => ['kind' => 'dots', 'size' => 24, 'fade' => true]]]]);
+$flexAdd('heading', ['text' => 'Stops', '_design' => ['bgm' => ['type' => 'gradient', 'shape' => 'radial', 'x' => 30, 'y' => 20, 'stops' => [['c' => '#111111', 'p' => 0], ['c' => 'token:brand', 'p' => 50], ['c' => '#ffffff', 'p' => 100]]]]]);
+$flexAdd('heading', ['text' => 'Grid', '_design' => ['bgm' => ['type' => 'pattern', 'pattern' => ['kind' => 'grid']]]]);
+$flexChromeBefore = DesignRepository::chrome();
+DesignRepository::saveChrome(['layout' => ChromeLayouts::defaults()]);
+$flexHtml = (new Compiler())->compilePage((int) $flexPage['id'], false);
+DesignRepository::saveChrome(['layout' => $flexChromeBefore['layout']]);
+expectContains('section heading tag', $flexHtml, '<h3 class="sz-sh__title">Built to last</h3>');
+expectContains('section heading variants', $flexHtml, 'class="sz-sh wrap v-level-h3 v-align-center v-eyebrow-pill');
+expectContains('section heading eyebrow', $flexHtml, '<p class="sz-eyebrow">Why us</p>');
+expectContains('inline code survives in rich text', $flexHtml, '<code>inline()</code>');
+expectContains('code block escapes code', $flexHtml, '&lt;b&gt;x&lt;/b&gt;');
+expectContains('code block language label', $flexHtml, '<figcaption class="sz-code__lang">html</figcaption>');
+expectContains('code block language class', $flexHtml, '<code class="language-html">');
+expectContains('code block copy button', $flexHtml, 'data-sz-copy');
+expectContains('table scroll region is focusable', $flexHtml, 'role="region" aria-label="Plans" tabindex="0"');
+expectContains('table row headers', $flexHtml, '<th scope="row">Seats</th>');
+expectContains('table highlighted column', $flexHtml, '<td class="is-hl">10</td>');
+expectContains('table highlighted header', $flexHtml, '<th scope="col" class="is-hl">Pro</th>');
+expectContains('hero overlay and eyebrow variants', $flexHtml, 'v-overlay-strong v-eyebrow-badge');
+expectContains('glow background css', $flexHtml, 'radial-gradient(circle at 20% 0%,#d04c4c 0,transparent 55%),radial-gradient(circle at 90% 100%,var(--color-brand) 0,transparent 40%)');
+expectContains('glow base is a token', $flexHtml, 'background-color:var(--color-navy)');
+expectContains('dot pattern with fade', $flexHtml, 'radial-gradient(rgba(127,127,127,.25) 1.5px,transparent 1.5px);background-size:24px 24px;-webkit-mask-image');
+expectContains('multi-stop radial gradient', $flexHtml, 'radial-gradient(circle at 30% 20%,#111111 0%,var(--color-brand) 50%,#ffffff 100%)');
+expectContains('grid pattern background', $flexHtml, 'linear-gradient(rgba(127,127,127,.25) 1px,transparent 1px),linear-gradient(90deg');
+expectContains('stagger class', $flexHtml, 'sz-anim-slide sz-stagger');
+expectContains('stagger script marks items', $flexHtml, 'sz-st');
+expect('glow without glows is dropped', BlockOptions::cleanBackground(['type' => 'glow', 'glows' => []]), []);
+expect('gradient stops capped at six', count(BlockOptions::cleanBackground(['type' => 'gradient', 'stops' => array_fill(0, 9, ['c' => '#fff', 'p' => 5])])['stops']), 6);
+expect('bad color in a stop is dropped', BlockOptions::cleanBackground(['type' => 'gradient', 'stops' => [['c' => 'red;}', 'p' => 1], ['c' => '#fff', 'p' => 2]], 'from' => '#000', 'to' => '#fff'])['from'] ?? null, '#000');
+expectContains('header has skip link', ChromeLayouts::renderHeader([]), '<a class="sz-skip" href="#main">Skip to content</a>');
+foreach (array_keys(ChromeLayouts::HEADER_LAYOUTS) as $flexLayout) {
+    expectContains("skip link in {$flexLayout} header", ChromeLayouts::renderHeader(['layout' => $flexLayout]), 'class="sz-skip"');
+}
+expectContains('published page gives main an id', $flexHtml, '<main id="main" tabindex="-1"');
+expectContains('two-tone logo', ChromeLayouts::renderHeader(['logo_text' => 'Acme', 'logo_suffix' => '.dev']), '<span class="sz-hd__logo-main">Acme</span><span class="sz-hd__logo-suffix">.dev</span>');
+expect('no suffix, plain logo', str_contains(ChromeLayouts::renderHeader(['logo_text' => 'Acme']), 'sz-hd__logo-suffix'), false);
+PageRepository::delete((int) $flexPage['id']);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

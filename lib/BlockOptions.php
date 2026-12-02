@@ -73,24 +73,68 @@ final class BlockOptions
     }
 
     /**
-     * Section background: a full-bleed image, a looping video or a gradient, with an optional dark overlay.
-     * {type: image|video|gradient, src, poster, from, to, angle, overlay 0-80, light}
+     * Section background: an image, a looping video, a gradient (linear or radial, up to six stops),
+     * soft radial glows or a grid/dot pattern, with an optional dark overlay. Colors are #hex, rgb()/rgba()
+     * or `token:name`, so a background follows the site's colors when they change.
+     *
+     * {type: image|video|gradient|glow|pattern, overlay 0-80, light,
+     *  image/video: src, poster
+     *  gradient: from, to (or stops [{c, p 0-100}]), angle, shape linear|radial, x, y (radial center, %)
+     *  glow: base, glows [{c, x, y, s}] (x, y = position %, s = size %)
+     *  pattern: base, pattern {kind grid|dots, color, size 8-120, fade}; also allowed on gradient, glow and image}
      *
      * @return array<string, mixed>
      */
     public static function cleanBackground(mixed $raw): array
     {
-        if (!is_array($raw) || !in_array($raw['type'] ?? '', ['image', 'video', 'gradient'], true)) {
+        if (!is_array($raw) || !in_array($raw['type'] ?? '', ['image', 'video', 'gradient', 'glow', 'pattern'], true)) {
             return [];
         }
         $out = ['type' => (string) $raw['type']];
+        $pct = static fn(mixed $v, int $d): int => max(0, min(100, is_numeric($v) ? (int) $v : $d));
         if ($out['type'] === 'gradient') {
-            $from = self::cleanColor($raw['from'] ?? null);
-            $to = self::cleanColor($raw['to'] ?? null);
-            if ($from === null || $to === null) {
+            $stops = [];
+            if (is_array($raw['stops'] ?? null)) {
+                foreach (array_slice(array_values($raw['stops']), 0, 6) as $i => $stop) {
+                    $c = is_array($stop) ? self::cleanColor($stop['c'] ?? null) : null;
+                    if ($c !== null) {
+                        $stops[] = ['c' => $c, 'p' => $pct($stop['p'] ?? null, (int) round($i * 100 / 5))];
+                    }
+                }
+            }
+            if (count($stops) >= 2) {
+                $out['stops'] = $stops;
+            } else {
+                $from = self::cleanColor($raw['from'] ?? null);
+                $to = self::cleanColor($raw['to'] ?? null);
+                if ($from === null || $to === null) {
+                    return [];
+                }
+                $out += ['from' => $from, 'to' => $to];
+            }
+            $out['angle'] = max(0, min(360, (int) ($raw['angle'] ?? 135)));
+            if (($raw['shape'] ?? '') === 'radial') {
+                $out['shape'] = 'radial';
+                $out['x'] = $pct($raw['x'] ?? null, 50);
+                $out['y'] = $pct($raw['y'] ?? null, 50);
+            }
+        } elseif ($out['type'] === 'glow') {
+            $glows = [];
+            if (is_array($raw['glows'] ?? null)) {
+                foreach (array_slice(array_values($raw['glows']), 0, 4) as $g) {
+                    $c = is_array($g) ? self::cleanColor($g['c'] ?? null) : null;
+                    if ($c !== null) {
+                        $glows[] = ['c' => $c, 'x' => $pct($g['x'] ?? null, 50), 'y' => $pct($g['y'] ?? null, 0), 's' => max(10, $pct($g['s'] ?? null, 60))];
+                    }
+                }
+            }
+            if ($glows === []) {
                 return [];
             }
-            $out += ['from' => $from, 'to' => $to, 'angle' => max(0, min(360, (int) ($raw['angle'] ?? 135)))];
+            $out['glows'] = $glows;
+            $out['base'] = self::cleanColor($raw['base'] ?? null) ?? 'token:navy';
+        } elseif ($out['type'] === 'pattern') {
+            $out['base'] = self::cleanColor($raw['base'] ?? null) ?? 'token:navy';
         } else {
             $src = self::cleanMediaUrl($raw['src'] ?? '');
             if ($src === '') {
@@ -101,6 +145,15 @@ final class BlockOptions
                 $out['poster'] = $poster;
             }
         }
+        $pat = is_array($raw['pattern'] ?? null) ? $raw['pattern'] : [];
+        if (in_array($pat['kind'] ?? '', ['grid', 'dots'], true) || $out['type'] === 'pattern') {
+            $out['pattern'] = [
+                'kind' => in_array($pat['kind'] ?? '', ['grid', 'dots'], true) ? (string) $pat['kind'] : 'grid',
+                'color' => self::cleanColor($pat['color'] ?? null) ?? 'rgba(127,127,127,.25)',
+                'size' => max(8, min(120, is_numeric($pat['size'] ?? null) ? (int) $pat['size'] : 40)),
+                'fade' => !empty($pat['fade']),
+            ];
+        }
         $overlay = (int) ($raw['overlay'] ?? 0);
         if ($overlay > 0) {
             $out['overlay'] = min(80, $overlay);
@@ -109,6 +162,45 @@ final class BlockOptions
             $out['light'] = true;
         }
         return $out;
+    }
+
+    /** Scoped CSS for a section background's layer (gradient, glows, pattern, overlay). */
+    private static function backgroundCss(string $scope, array $bgm): string
+    {
+        $layer = '.' . $scope . ' .sz-bgm__layer';
+        $css = '';
+        if ($bgm['type'] === 'gradient') {
+            if (isset($bgm['stops'])) {
+                $stops = implode(',', array_map(fn(array $s): string => self::cssColor($s['c']) . ' ' . $s['p'] . '%', $bgm['stops']));
+            } else {
+                $stops = self::cssColor($bgm['from']) . ',' . self::cssColor($bgm['to']);
+            }
+            $fn = ($bgm['shape'] ?? '') === 'radial'
+                ? 'radial-gradient(circle at ' . $bgm['x'] . '% ' . $bgm['y'] . '%,' . $stops . ')'
+                : 'linear-gradient(' . $bgm['angle'] . 'deg,' . $stops . ')';
+            $css .= $layer . '{background:' . $fn . '}';
+        } elseif ($bgm['type'] === 'glow') {
+            $layers = array_map(
+                fn(array $g): string => 'radial-gradient(circle at ' . $g['x'] . '% ' . $g['y'] . '%,' . self::cssColor($g['c']) . ' 0,transparent ' . $g['s'] . '%)',
+                $bgm['glows']
+            );
+            $css .= $layer . '{background-color:' . self::cssColor($bgm['base']) . ';background-image:' . implode(',', $layers) . '}';
+        } elseif ($bgm['type'] === 'pattern') {
+            $css .= $layer . '{background:' . self::cssColor($bgm['base']) . '}';
+        }
+        if (isset($bgm['pattern'])) {
+            $p = $bgm['pattern'];
+            $c = self::cssColor($p['color']);
+            $img = $p['kind'] === 'dots'
+                ? 'radial-gradient(' . $c . ' 1.5px,transparent 1.5px)'
+                : 'linear-gradient(' . $c . ' 1px,transparent 1px),linear-gradient(90deg,' . $c . ' 1px,transparent 1px)';
+            $css .= $layer . '::before{content:"";position:absolute;inset:0;background-image:' . $img . ';background-size:' . $p['size'] . 'px ' . $p['size'] . 'px'
+                . ($p['fade'] ? ';-webkit-mask-image:radial-gradient(ellipse at 50% 40%,#000 25%,transparent 75%);mask-image:radial-gradient(ellipse at 50% 40%,#000 25%,transparent 75%)' : '') . '}';
+        }
+        if (isset($bgm['overlay'])) {
+            $css .= $layer . '::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,' . ($bgm['overlay'] / 100) . ')}';
+        }
+        return $css;
     }
 
     /** A site path or http(s) address with no characters that could break out of an attribute. */
@@ -217,6 +309,9 @@ final class BlockOptions
         }
         if (in_array($raw['anim'] ?? '', self::ANIMATIONS, true)) {
             $out['anim'] = $raw['anim'];
+        }
+        if (!empty($raw['stagger'])) {
+            $out['stagger'] = true;
         }
         if (is_bool($raw['locked'] ?? null)) {
             $out['locked'] = $raw['locked'];
@@ -366,14 +461,7 @@ final class BlockOptions
             }
         }
         if (isset($design['bgm'])) {
-            $bgm = $design['bgm'];
-            if ($bgm['type'] === 'gradient') {
-                $css .= '.' . $scope . ' .sz-bgm__layer{background:linear-gradient(' . $bgm['angle'] . 'deg,'
-                    . self::cssColor($bgm['from']) . ',' . self::cssColor($bgm['to']) . ')}';
-            }
-            if (isset($bgm['overlay'])) {
-                $css .= '.' . $scope . ' .sz-bgm__layer::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,' . ($bgm['overlay'] / 100) . ')}';
-            }
+            $css .= self::backgroundCss($scope, $design['bgm']);
         }
         if (isset($design['custom'])) {
             foreach (self::BREAKPOINTS as $bp => $max) {
@@ -403,6 +491,9 @@ final class BlockOptions
         }
         if (isset($settings['anim'])) {
             $classes[] = 'sz-anim-' . $settings['anim'];
+            if (!empty($settings['stagger'])) {
+                $classes[] = 'sz-stagger'; // child items reveal one after another
+            }
         }
         if (isset($settings['class'])) {
             $classes[] = $settings['class'];
@@ -483,7 +574,12 @@ final class BlockOptions
 .sz-js .sz-anim-slide{transform:translateY(1.5rem)}
 .sz-js .sz-anim-zoom{transform:scale(.94)}
 .sz-js .sz-anim-fade.sz-in,.sz-js .sz-anim-slide.sz-in,.sz-js .sz-anim-zoom.sz-in{opacity:1;transform:none}
-@media (prefers-reduced-motion:reduce){.sz-js .sz-anim-fade,.sz-js .sz-anim-slide,.sz-js .sz-anim-zoom{opacity:1;transform:none;transition:none}}
+.sz-js .sz-stagger.sz-anim-fade,.sz-js .sz-stagger.sz-anim-slide,.sz-js .sz-stagger.sz-anim-zoom{opacity:1;transform:none;transition:none}
+.sz-js .sz-stagger .sz-st{opacity:0;transition:opacity .6s ease,transform .6s ease;transition-delay:calc(var(--sz-i,0)*90ms)}
+.sz-js .sz-stagger.sz-anim-slide .sz-st{transform:translateY(1.5rem)}
+.sz-js .sz-stagger.sz-anim-zoom .sz-st{transform:scale(.94)}
+.sz-js .sz-stagger.sz-in .sz-st{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.sz-js .sz-anim-fade,.sz-js .sz-anim-slide,.sz-js .sz-anim-zoom,.sz-js .sz-stagger .sz-st{opacity:1;transform:none;transition:none}}
 CSS;
     }
 
@@ -491,7 +587,7 @@ CSS;
     public static function animJs(): string
     {
         return <<<'JS'
-(function(){var els=document.querySelectorAll(".sz-anim-fade,.sz-anim-slide,.sz-anim-zoom");if(!els.length||!("IntersectionObserver" in window))return;document.documentElement.classList.add("sz-js");var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sz-in");io.unobserve(e.target)}})},{threshold:.12});els.forEach(function(el){io.observe(el)})})();
+(function(){var els=document.querySelectorAll(".sz-anim-fade,.sz-anim-slide,.sz-anim-zoom");if(!els.length||!("IntersectionObserver" in window))return;document.documentElement.classList.add("sz-js");[].forEach.call(document.querySelectorAll(".sz-stagger"),function(w){var c=[w],i,items=[];while(c.length&&items.length<2){var n=c.shift(),k=[].filter.call(n.children,function(x){return x.tagName!=="BUTTON"&&!x.classList.contains("sz-bgm__layer")});if(n!==w&&k.length>1){items=k;break}c.push.apply(c,k)}items.forEach(function(x,j){x.classList.add("sz-st");x.style.setProperty("--sz-i",j)})});var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("sz-in");io.unobserve(e.target)}})},{threshold:.12});els.forEach(function(el){io.observe(el)})})();
 JS;
     }
 }
