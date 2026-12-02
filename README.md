@@ -144,7 +144,8 @@ return true;
 - **Languages** — Settings → Languages takes one language per line (`en English`, `no Norsk`); the first is the default and publishes at the top of the site, every other language publishes under its code (`/no/about.html`, home page `no/index`). Each page is written in one language; the page editor links translations and can create a draft copy for another language. Published pages get `<html lang>`, hreflang links (with `x-default`) and sitemap alternates once a site address is set. The menu shows each reader their own language (custom menus swap in the translation and skip untranslated items). Templates can use `{{#each languages}}` (`code`, `label`, `url`, `current`) and `{{lang.code}}`; the header presets include a language switcher that stays hidden on single-language sites
 - **Custom 404 page** — mark any page as the 404 page and it is also published as `404.html` (noindex, left out of the menu and sitemap). Point your web server's error page at `/404.html`
 - **CMS plugin** — posts and remote sources are a separate plugin with id `cms`. It publishes static files. Visitors never call a CMS
-- **Users** — admin and editor roles
+- **Users** — admin and editor roles. An admin can take the **publish** permission from one editor (Users → Remove publish): that editor can still save drafts and request review, but publishing, scheduling and Update pages are refused until an admin or another publisher does it
+- **Password reset** — "Forgot your password?" on the sign-in page mails a one-hour, single-use link to the email address on the account (set in Profile, or by an admin when adding a user). The answer never says whether an account exists, requests are limited to 5 an hour per IP address, and the link goes to the address recorded when an admin last signed in, not to the request's Host header. Where mail does not work, an admin uses Users → Reset link and hands the link over. Using a link signs the person out everywhere, revokes their API tokens, and still asks for their two-factor code at the next sign-in
 - **TypeScript** — page/block/global scripts compile to JS on preview and publish
 - **Tailwind CSS** — utility classes in HTML (and `@apply` in CSS) compile against `tailwind.config.ts` and design tokens
 - **Plugins** — addons in `data/plugins/{id}` (or a zip from the Plugins workspace); dedicated Plugins workspace and settings slots for plugin options. Plugin API version 5 (loads API 1 to 4 plugins)
@@ -240,6 +241,7 @@ The suite covers template rendering and the publish/export step: inline CSS and 
 - Session cookies scoped to `/sneeze/`
 - CSRF protection on mutating requests
 - Path traversal blocked on published-file writes
+- Studio responses are sent `Cache-Control: no-store`, `X-Frame-Options`, `Referrer-Policy`, a `Permissions-Policy`, a Content-Security-Policy that blocks framing, plugins (`object-src`), `<base>` changes and cross-site form posts, and HSTS when served over HTTPS
 - `data/`, `lib/`, `views/` blocked via `.htaccess`
 
 ## Removing Sneeze

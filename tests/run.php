@@ -5985,6 +5985,98 @@ expectContains('studio: canvas forwards pasted block clips', $compilerPhp, 'type
 expectContains('studio: canvas forwards dropped files', $compilerPhp, 'type: "sneeze:drop-files"');
 expectContains('studio: image drops refresh the canvas', $adminJs, 'function setBlockImage(node, field, url)');
 
+// Password reset by link, private email address, publish permission
+$_SESSION = [];
+$rsAdmin = Auth::createUser('rs-admin', 'rs-admin-pass', 'admin');
+$rsEditor = Auth::createUser('rs-editor', 'rs-editor-pass', 'editor');
+$sent = [];
+Mailer::$transport = static function (string $to, string $subject, string $body, string $headers) use (&$sent): bool {
+    $sent[] = compact('to', 'subject', 'body', 'headers');
+    return true;
+};
+expect('email is trimmed and lower-cased', Auth::setEmail((int) $rsEditor['id'], '  Editor@Example.COM '), 'editor@example.com');
+expect('email is stored', Auth::email((int) $rsEditor['id']), 'editor@example.com');
+expectRejected('email must look like an address', $installDir, "Auth::setEmail({$rsEditor['id']}, 'not-an-address');", 'not a valid email');
+expect('email can be cleared', Auth::setEmail((int) $rsEditor['id'], ''), '');
+Auth::setEmail((int) $rsEditor['id'], 'editor@example.com');
+
+// Asking for a link: nothing is sent until an admin has signed in and recorded where the studio lives
+$rs = PasswordReset::request('rs-editor', '10.0.0.1');
+expect('reset request sends nothing without a recorded studio address', [$rs['sent'], $sent], [false, []]);
+Config::set('admin_origin', 'https://studio.example.test');
+$rs = PasswordReset::request('rs-editor', '10.0.0.1');
+expect('reset request by username mails the address on file', [$rs['sent'], count($sent), $sent[0]['to'] ?? null], [true, 1, 'editor@example.com']);
+expectContains('reset mail links to the recorded studio address', $sent[0]['body'] ?? '', 'https://studio.example.test');
+expectContains('reset mail carries a 64-character token', $sent[0]['body'] ?? '', '?token=');
+preg_match('/token=([a-f0-9]{64})/', $sent[0]['body'] ?? '', $tm);
+$token = $tm[1] ?? '';
+expect('token is valid and names the account', PasswordReset::check($token), 'rs-editor');
+expect('only a hash of the token is stored', (int) Database::pdo()->query("SELECT COUNT(*) FROM password_resets WHERE token_hash = '{$token}'")->fetchColumn(), 0);
+$rs = PasswordReset::request('EDITOR@example.com', '10.0.0.2');
+expect('reset request by email works too', count($sent), 2);
+expect('a new link replaces the older one', PasswordReset::check($token), null);
+$rs = PasswordReset::request('nobody-here', '10.0.0.3');
+$rs2 = PasswordReset::request('rs-admin', '10.0.0.3');
+expect('unknown names and accounts without an address send nothing', [$rs['sent'], $rs2['sent'], count($sent)], [false, false, 2]);
+for ($i = 0; $i < PasswordReset::MAX_REQUESTS_PER_HOUR; $i++) {
+    Database::pdo()->prepare("INSERT INTO password_resets (user_id, token_hash, ip, created_at, expires_at) VALUES (NULL, 'x', '10.0.0.9', ?, ?)")
+        ->execute([date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
+}
+expectRejected('reset requests are limited per address', $installDir, "PasswordReset::request('rs-editor', '10.0.0.9');", 'Too many requests');
+
+// An admin's link, then using it
+$_SESSION = [];
+Auth::login('rs-editor', 'rs-editor-pass');
+$editorSessionBefore = $_SESSION;
+$_SESSION = [];
+$_SERVER['HTTP_HOST'] = 'admin.example.test';
+$link = PasswordReset::generate((int) $rsAdmin['id'], (int) $rsEditor['id']);
+expectContains('admin link points at the studio reset page', $link['url'], '/reset?token=');
+preg_match('/token=([a-f0-9]{64})/', $link['url'], $lm);
+$adminToken = $lm[1] ?? '';
+expect('admin link is valid', PasswordReset::check($adminToken), 'rs-editor');
+expectRejected('a weak password is refused and the link survives', $installDir, "PasswordReset::complete('{$adminToken}', 'short');", 'at least 8');
+expect('link still valid after a refused password', PasswordReset::check($adminToken), 'rs-editor');
+$done = PasswordReset::complete($adminToken, 'rs-editor-new-pass');
+expect('reset sets the new password', password_verify('rs-editor-new-pass', (string) Database::pdo()->query("SELECT password_hash FROM users WHERE id = {$rsEditor['id']}")->fetchColumn()), true);
+expect('reset names the account', $done['username'], 'rs-editor');
+expect('a link works once', PasswordReset::check($adminToken), null);
+expectRejected('a used link is refused', $installDir, "PasswordReset::complete('{$adminToken}', 'another-new-pass');", 'expired or was already used');
+$_SESSION = $editorSessionBefore;
+expect('reset ends the old session', Auth::user(), null);
+$_SESSION = [];
+expect('garbage tokens are refused', PasswordReset::check('nope'), null);
+$expired = PasswordReset::generate((int) $rsAdmin['id'], (int) $rsEditor['id']);
+preg_match('/token=([a-f0-9]{64})/', $expired['url'], $em);
+Database::pdo()->exec("UPDATE password_resets SET expires_at = '2000-01-01 00:00:00' WHERE user_id = {$rsEditor['id']}");
+expect('an expired link is refused', PasswordReset::check($em[1] ?? ''), null);
+Mailer::$transport = null;
+Database::pdo()->exec('DELETE FROM login_attempts');
+
+// Publish permission
+expect('editors can publish by default', UserPermissions::can((int) $rsEditor['id'], UserPermissions::CORE_PUBLISH), true);
+UserPermissions::set((int) $rsEditor['id'], UserPermissions::CORE_PUBLISH, false);
+expect('publish can be taken from one editor', UserPermissions::can((int) $rsEditor['id'], UserPermissions::CORE_PUBLISH), false);
+expect('admins always publish', UserPermissions::can((int) $rsAdmin['id'], UserPermissions::CORE_PUBLISH), true);
+$threw = '';
+try {
+    Collaboration::assertCanPublish(1, (int) $rsEditor['id']);
+} catch (InvalidArgumentException $e) {
+    $threw = $e->getMessage();
+}
+expectContains('publishing without the permission is refused', $threw, 'not allowed to publish');
+UserPermissions::reset();
+expect('core permission survives reset()', isset(UserPermissions::all()['core.publish']), true);
+UserPermissions::set((int) $rsEditor['id'], UserPermissions::CORE_PUBLISH, null);
+expect('publish returns to the role default', UserPermissions::can((int) $rsEditor['id'], UserPermissions::CORE_PUBLISH), true);
+
+$indexSource = (string) file_get_contents(dirname(__DIR__) . '/index.php');
+expectContains('studio sends a no-store cache header', $indexSource, "header('Cache-Control: no-store');");
+expectContains('studio sends HSTS over HTTPS', $indexSource, 'Strict-Transport-Security');
+expectContains('studio locks base-uri and form-action', $indexSource, "base-uri 'self'; form-action 'self'");
+expectContains('reset page is routed', $indexSource, "'/reset'");
+unset($_SERVER['HTTP_HOST']);
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
 

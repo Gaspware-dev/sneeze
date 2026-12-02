@@ -545,6 +545,50 @@ class Auth
         return ['id' => (int) $row['id'], 'username' => $row['username'], 'role' => $row['role']];
     }
 
+    /**
+     * Finish a password reset by link: new password, every API token revoked. Sessions end by themselves
+     * because they carry a fingerprint of the old hash. Two-factor sign-in still applies afterwards.
+     *
+     * @return array{id: int, username: string}
+     */
+    public static function completeReset(int $userId, string $newPassword): array
+    {
+        $row = self::userRow($userId);
+        if (!$row) {
+            Response::error('Not found', 404);
+        }
+        self::assertPasswordPolicy($newPassword);
+        self::storePassword($userId, $newPassword);
+        ApiTokens::revokeAllFor($userId);
+        self::clearAttempts(self::clientIp());
+        return ['id' => (int) $row['id'], 'username' => (string) $row['username']];
+    }
+
+    /** The address a person gave for password resets ('' for none). */
+    public static function email(int $userId): string
+    {
+        $stmt = Database::pdo()->prepare('SELECT email FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        return (string) ($stmt->fetchColumn() ?: '');
+    }
+
+    public static function setEmail(int $userId, string $email): string
+    {
+        $email = PasswordReset::cleanEmail($email);
+        Database::pdo()->prepare('UPDATE users SET email = ? WHERE id = ?')->execute([$email, $userId]);
+        return $email;
+    }
+
+    /** Error 403 unless the signed-in user has the permission (admins always do). */
+    public static function requirePermission(string $permission): array
+    {
+        $user = self::requireAuth();
+        if (!UserPermissions::can((int) $user['id'], $permission)) {
+            Response::error('You do not have permission to do this', 403);
+        }
+        return $user;
+    }
+
     private static function assertPasswordPolicy(string $password): void
     {
         if (strlen($password) < 8) {

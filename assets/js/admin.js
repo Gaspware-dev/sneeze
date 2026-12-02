@@ -114,6 +114,10 @@ const dashboard = createDashboard({
 
 const tour = createTour({ getUserId: () => state.user?.id });
 
+function canPublish() {
+  return state.user?.role === 'admin' || state.user?.permissions?.['core.publish'] !== false;
+}
+
 function isAdmin() {
   return state.user?.role === 'admin';
 }
@@ -223,7 +227,7 @@ function syncPageActions() {
   archiveBtn.disabled = !page || home;
   deleteBtn.disabled = !page || home;
   document.getElementById('btn-duplicate-page').disabled = !page;
-  publishBtn.disabled = archived || collab.publishBlocked();
+  publishBtn.disabled = archived || collab.publishBlocked() || !canPublish();
   const isGlobal = page?.kind === 'global';
   publishBtn.textContent = isGlobal ? 'Update pages' : 'Publish';
   publishBtn.title = isGlobal ? 'Republish every published page that uses this section' : collab.publishHint();
@@ -3754,6 +3758,7 @@ function bindUsers() {
           username: document.getElementById('new-username').value,
           password: document.getElementById('new-password').value,
           role: document.getElementById('new-role').value,
+          email: document.getElementById('new-email').value,
         }),
       });
       e.target.reset();
@@ -3838,7 +3843,7 @@ async function loadUsers() {
   tbody.innerHTML = '';
   data.users.forEach((u) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
+    tr.innerHTML = `<td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}${u.two_factor ? ' · 2FA' : ''}${u.role === 'editor' && !u.can_publish ? ' · cannot publish' : ''}</td><td>${escapeHtml(u.email || '')}</td><td>${escapeHtml(u.created_at)}</td><td></td>`;
     if (u.id !== state.user.id) {
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -3846,6 +3851,36 @@ async function loadUsers() {
       reset.textContent = 'Reset password';
       reset.addEventListener('click', () => openResetPassword(u));
       tr.lastChild.appendChild(reset);
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn btn--ghost btn--sm';
+      link.textContent = 'Reset link';
+      link.title = 'Make a one-hour link this person can use to choose a new password';
+      link.addEventListener('click', async () => {
+        try {
+          const made = await api(`api/users/${u.id}/reset-link`, { method: 'POST' });
+          window.prompt(`Give this link to ${u.username}. It works once, for one hour:`, made.url);
+        } catch (err) {
+          showStatus(toast, err.message, true);
+        }
+      });
+      tr.lastChild.appendChild(link);
+      if (u.role === 'editor') {
+        const perm = document.createElement('button');
+        perm.type = 'button';
+        perm.className = 'btn btn--ghost btn--sm';
+        perm.textContent = u.can_publish ? 'Remove publish' : 'Allow publish';
+        perm.title = 'Editors without this can save drafts and request review, but an admin or publisher publishes';
+        perm.addEventListener('click', async () => {
+          try {
+            await api(`api/users/${u.id}/permissions`, { method: 'PUT', body: JSON.stringify({ permission: 'core.publish', allowed: !u.can_publish }) });
+            await loadUsers();
+          } catch (err) {
+            showStatus(toast, err.message, true);
+          }
+        });
+        tr.lastChild.appendChild(perm);
+      }
       if (u.two_factor) {
         const off = document.createElement('button');
         off.type = 'button';

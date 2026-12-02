@@ -797,7 +797,7 @@ $user = Auth::user();
     <section class="card card--flat">
       <h3>Users</h3>
       <table class="users-table">
-        <thead><tr><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Username</th><th>Role</th><th>Email</th><th>Created</th><th></th></tr></thead>
         <tbody id="users-tbody"></tbody>
       </table>
       <h3 style="margin-top:2rem">Add user</h3>
@@ -809,6 +809,10 @@ $user = Auth::user();
         <div class="contact-form__field">
           <label for="new-password">Password</label>
           <input type="password" id="new-password" required minlength="8">
+        </div>
+        <div class="contact-form__field">
+          <label for="new-email">Email (optional, for password reset)</label>
+          <input type="email" id="new-email" autocomplete="off">
         </div>
         <div class="contact-form__field">
           <label for="new-role">Role</label>
@@ -1361,6 +1365,11 @@ $user = Auth::user();
             <button type="button" class="btn btn--ghost btn--sm" id="profile-avatar-pick">Choose from media</button>
             <button type="button" class="btn btn--ghost btn--sm hidden" id="profile-avatar-clear">Remove</button>
           </div>
+        </div>
+        <div class="contact-form__field">
+          <label for="profile-email">Email</label>
+          <input type="email" id="profile-email" autocomplete="email">
+          <p class="muted">Private. Used only to email you a password reset link.</p>
         </div>
         <div class="contact-form__field">
           <label for="profile-bio">Bio</label>

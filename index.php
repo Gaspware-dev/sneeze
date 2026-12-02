@@ -56,9 +56,17 @@ Auth::startSession($installDir);
 
 // The studio is never meant to be framed by another site, and its responses are not for sniffing.
 header('X-Frame-Options: SAMEORIGIN');
-header("Content-Security-Policy: frame-ancestors 'self'");
+// No plugins, no <base> tricks, forms only post back here. Scripts are not restricted: the studio loads
+// its editors from a CDN and plugins add their own code.
+header("Content-Security-Policy: frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()');
+// Studio pages and API answers belong to one signed-in person: never keep them in a shared cache.
+header('Cache-Control: no-store');
+if ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') {
+    header('Strict-Transport-Security: max-age=15552000');
+}
 
 if (Config::isSetupComplete()) {
     Plugins::boot();
@@ -107,6 +115,11 @@ if ($uri === '/login') {
         exit;
     }
     require __DIR__ . '/views/login.php';
+    exit;
+}
+
+if ($uri === '/reset') {
+    require __DIR__ . '/views/reset.php';
     exit;
 }
 

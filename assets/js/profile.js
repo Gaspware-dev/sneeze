@@ -47,6 +47,7 @@ export function bindProfile(toast, { pickImage, onSaved } = {}) {
     $('profile-username').textContent = profile.username;
     $('profile-display-name').value = profile.has_display_name ? profile.display_name : '';
     $('profile-display-name').placeholder = profile.username;
+    $('profile-email').value = profile.email || '';
     $('profile-bio').value = profile.bio || '';
     $('profile-links').value = (profile.links || []).map((l) => `${l.label} | ${l.url}`).join('\n');
     setAvatar(profile.avatar_media_id || null, '');
@@ -118,6 +119,7 @@ export function bindProfile(toast, { pickImage, onSaved } = {}) {
         method: 'PUT',
         body: JSON.stringify({
           display_name: $('profile-display-name').value,
+          email: $('profile-email').value,
           bio: $('profile-bio').value,
           avatar_media_id: avatarId,
           links: parseLinks($('profile-links').value),
