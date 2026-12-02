@@ -67,10 +67,19 @@ class Api
             }
 
             $starter = trim((string) ($body['starter'] ?? ''));
+            $language = trim((string) ($body['language'] ?? 'en'));
+            $language = isset(SiteTexts::PRESETS[$language]) ? $language : 'en';
             $starterError = null;
+            if ($language !== 'en') {
+                try {
+                    Starter::applyLanguage($language);
+                } catch (Throwable $e) {
+                    $starterError = $e->getMessage();
+                }
+            }
             if ($starter !== '' && $starter !== 'standard') {
                 try {
-                    Starter::applyOnePage($starter);
+                    Starter::applyOnePage($starter, $language);
                 } catch (Throwable $e) {
                     $starterError = $e->getMessage(); // The site still works: it keeps the default home page.
                 }
