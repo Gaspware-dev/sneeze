@@ -1,8 +1,8 @@
 # Coolify Docker Compose application for testing the drop-in layout.
 #
 # Apache's document root is the public site (/). Sneeze is the /sneeze/ subfolder.
-# Point Coolify at this file (Docker Compose Location: /docker-compose.coolify.yml).
-# Do not use docker-compose.yml here: that file bind-mounts a local checkout and
+# Point Coolify at this file: Base Directory /docker, Docker Compose Location /docker-compose.coolify.yml.
+# Do not use docker/docker-compose.yml here: that file bind-mounts a local checkout and
 # publishes port 8080 for laptop testing.
 #
 # SERVICE_URL_SNEEZE_80 asks Coolify's proxy for a domain routed to container port 80.
@@ -21,8 +21,8 @@
 services:
   sneeze:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: docker/Dockerfile
     restart: unless-stopped
     environment:
       SERVICE_URL_SNEEZE_80: /

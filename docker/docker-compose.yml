@@ -1,7 +1,7 @@
 # Rapid local testing: Apache serves / from the container web root and the
 # studio at /sneeze. Bind-mount the repo so code edits are live without rebuild.
 #
-#   docker compose up --build
+#   docker compose -f docker/docker-compose.yml up --build   (from the repo root)
 #   open http://localhost:8080/sneeze/
 #
 # Setup: choose site folder /var/www/html (parent of sneeze), web base /,
@@ -9,11 +9,13 @@
 
 services:
   sneeze:
-    build: .
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
     ports:
       - "8080:80"
     volumes:
-      - .:/var/www/html/sneeze
+      - ..:/var/www/html/sneeze
       - sneeze-site-uploads:/var/www/html/uploads
     environment:
       APACHE_DOCUMENT_ROOT: /var/www/html

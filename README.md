@@ -65,7 +65,7 @@ Requirements: PHP 8.2+ with `pdo_sqlite`, DOM, JSON and fileinfo; Apache (or ngi
 Want to try it first?
 
 ```bash
-docker compose up --build
+docker compose -f docker/docker-compose.yml up --build
 # Studio: http://localhost:8080/sneeze/
 ```
 
@@ -76,7 +76,7 @@ Details for Docker, Coolify, nginx, cron and updates are in the reference below 
 - [Plugin API docs](https://gaspware-dev.github.io/sneeze/latest/) (versioned)
 - [Studio guide](docs/STUDIO.md)
 - [Full feature reference](docs/FEATURES.md)
-- [Architecture notes](PLAN.md)
+- [Architecture notes](docs/PLAN.md)
 
 ## Versioning
 
@@ -140,10 +140,10 @@ Optional: `php8.3-gd` for upload thumbnails.
 
 ### Docker (rapid testing)
 
-The included `Dockerfile` copies Sneeze into `/sneeze/` under Apache’s document root so the public site is served from `/` and the studio from `/sneeze/` — the same drop-in layout as a real install.
+The `Dockerfile` in `docker/` copies Sneeze into `/sneeze/` under Apache’s document root so the public site is served from `/` and the studio from `/sneeze/` — the same drop-in layout as a real install.
 
 ```bash
-docker compose up --build
+docker compose -f docker/docker-compose.yml up --build
 # Studio:  http://localhost:8080/sneeze/
 # Site:    http://localhost:8080/  (after Publish)
 ```
@@ -152,7 +152,7 @@ During setup, choose site folder `/var/www/html`, public URL path `/`, and asset
 
 ### Coolify
 
-`docker-compose.coolify.yml` is that same layout for a Coolify Docker Compose application. Set **Docker Compose Location** to `/docker-compose.coolify.yml`. Coolify's proxy routes the generated domain to Apache port 80 (`SERVICE_URL_SNEEZE_80`), with no published host port.
+`docker/docker-compose.coolify.yml` is that same layout for a Coolify Docker Compose application. Set **Base Directory** to `/docker` and **Docker Compose Location** to `/docker-compose.coolify.yml`. Coolify's proxy routes the generated domain to Apache port 80 (`SERVICE_URL_SNEEZE_80`), with no published host port.
 
 The public site is `https://<domain>/`. The studio is `https://<domain>/sneeze/`. A volume on `/var/www/html` keeps published HTML, uploads, and `sneeze/data` across redeploys; startup refreshes the `/sneeze` app files and leaves `sneeze/data` in place.
 
