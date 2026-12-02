@@ -1318,6 +1318,7 @@ class Compiler
 .sneeze-block .sz-anim-fade, .sneeze-block .sz-anim-slide { opacity: 1 !important; transform: none !important; }
 .sneeze-bar {
   position: absolute; top: 6px; right: 6px; z-index: 50;
+  width: max-content; max-width: calc(100vw - 24px);
   display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end;
   padding: 4px; border-radius: 10px; background: #2a2438; color: #fff;
   font: 600 12px system-ui, sans-serif; cursor: default; box-shadow: 0 4px 16px rgba(0,0,0,.25);
@@ -1327,6 +1328,8 @@ class Compiler
   border-radius: 6px; padding: 4px 8px; cursor: pointer;
 }
 .sneeze-bar select option { color: #2a2438; }
+.sneeze-bar select { max-width: 11rem; text-overflow: ellipsis; }
+.sneeze-bar button { white-space: nowrap; }
 .sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
 .sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
 .sneeze-dropzone--slim[data-sneeze-parent="0"] { position: relative; }

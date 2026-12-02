@@ -6,6 +6,7 @@ import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldActio
 import { renderPageFields } from './page-fields.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { renderDesign, renderBlockSettings } from './inspector.js';
+import { bindPanels, togglePanel, toggleFocus } from './panels.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
 import {
   GLOBAL_SLUG, isGlobalRef, refKey, renderGlobalList, renderGlobalPanel, renderMakeGlobal,
@@ -805,6 +806,18 @@ function handleShortcut(e, editing) {
     removeBlock(state.selectedId);
     return true;
   }
+  if (!mod && !e.altKey && key === '[') {
+    togglePanel('left');
+    return true;
+  }
+  if (!mod && !e.altKey && key === ']') {
+    togglePanel('right');
+    return true;
+  }
+  if (!mod && !e.altKey && key === '\\') {
+    toggleFocus();
+    return true;
+  }
   if (e.altKey && key === 'm') {
     const next = state.mode === 'pro' ? 'simple' : 'pro';
     if (!document.getElementById('mode-switch').classList.contains('hidden')) setMode(next, true);
@@ -880,6 +893,9 @@ function paletteCommands() {
       run: () => setMode(state.mode === 'pro' ? 'simple' : 'pro', true),
     });
   }
+  cmds.push({ group: 'Actions', label: 'Toggle sections panel', hint: '[', keywords: 'drawer sidebar left', run: inStudio(() => togglePanel('left')) });
+  cmds.push({ group: 'Actions', label: 'Toggle inspector', hint: ']', keywords: 'drawer sidebar right panel', run: inStudio(() => togglePanel('right')) });
+  cmds.push({ group: 'Actions', label: 'Focus on the canvas (hide both panels)', hint: '\\', keywords: 'zen fullscreen preview bigger', run: inStudio(toggleFocus) });
   cmds.push({ group: 'Actions', label: 'Change studio theme (auto, light, dark)', keywords: 'dark mode light appearance', run: cycleChoice });
   cmds.push({ group: 'Actions', label: 'Keyboard shortcuts', hint: '?', keywords: 'help keys cheat sheet', run: openShortcuts });
   cmds.push({ group: 'Actions', label: 'Log out', keywords: 'sign out', run: click('btn-logout') });
@@ -1097,6 +1113,7 @@ function bindStudio() {
   });
 
   bindDevicePreview();
+  bindPanels();
   bindBlockClipboard();
   bindFileDrops();
 

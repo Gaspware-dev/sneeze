@@ -249,6 +249,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--ghost btn--sm admin-only hidden" id="global-delete" title="Delete this section (only when no page uses it)">Delete</button>
       </div>
       <div class="preview-toolbar">
+        <button type="button" class="preview-tool panel-toggle" id="btn-panel-left" aria-pressed="true" aria-controls="studio-drawer" title="Hide sections panel ([)"><span aria-hidden="true">&#9776;</span> Sections</button>
         <div class="history-controls">
           <button type="button" id="btn-undo" disabled title="Undo (Ctrl+Z)">Undo</button>
           <button type="button" id="btn-redo" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -268,6 +269,7 @@ $user = Auth::user();
             <a href="#" class="menu__item preview-live hidden" id="btn-live" role="menuitem" target="_blank" rel="noopener">Open published</a>
           </div>
         </div>
+        <button type="button" class="preview-tool panel-toggle" id="btn-panel-right" aria-pressed="true" aria-controls="studio-inspector" title="Hide inspector (])">Inspector <span aria-hidden="true">&#9703;</span></button>
       </div>
       <div class="preview-stage" id="preview-stage">
         <iframe id="preview-frame" title="Live preview" sandbox="allow-scripts allow-same-origin"></iframe>
@@ -275,7 +277,9 @@ $user = Auth::user();
       <nav class="canvas-crumbs pro-only" id="canvas-crumbs" aria-label="Selected block path"></nav>
     </section>
 
-    <aside class="side-pane">
+    <div class="studio-scrim" id="studio-scrim"></div>
+
+    <aside class="side-pane" id="studio-inspector" aria-label="Inspector">
       <div class="side-tabs" id="side-tabs">
         <button type="button" class="is-active" data-tab="write">Content</button>
         <button type="button" data-tab="design">Design</button>
