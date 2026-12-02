@@ -308,6 +308,7 @@ SQL);
         self::ensureHeroVariants($pdo);
         self::ensureGlobalSections($pdo);
         Seed::ensureFormBlockType($pdo);
+        self::ensureCoreBlocks($pdo);
 
         DesignRepository::ensureChrome();
         ToolchainRepository::ensure();
@@ -600,6 +601,28 @@ SQL);
             $type['name'], $type['slug'], $type['category'], $type['icon'],
             Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
         ]);
+    }
+
+    /**
+     * Add core block types (CoreBlocks) that an install created before them lacks.
+     * Existing slugs are never touched, so edits to a block survive. Runs on every connect.
+     */
+    private static function ensureCoreBlocks(PDO $pdo): void
+    {
+        $have = $pdo->query('SELECT slug FROM block_types')->fetchAll(PDO::FETCH_COLUMN);
+        $now = date('Y-m-d H:i:s');
+        foreach (CoreBlocks::types() as $type) {
+            if (in_array($type['slug'], $have, true)) {
+                continue;
+            }
+            $pdo->prepare(
+                'INSERT INTO block_types (name, slug, category, icon, schema_json, html, css, js, is_system, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+            )->execute([
+                $type['name'], $type['slug'], $type['category'], $type['icon'],
+                Json::encode($type['schema']), $type['html'], $type['css'], $type['js'], $now, $now,
+            ]);
+        }
     }
 
     /**

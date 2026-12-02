@@ -3812,6 +3812,31 @@ foreach (BlockTypeRepository::all() as $bt) {
     }
 }
 
+// Core blocks (CoreBlocks)
+$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text'];
+$haveCore = Database::pdo()->query("SELECT slug FROM block_types")->fetchAll(PDO::FETCH_COLUMN);
+expect('core blocks seeded', array_values(array_diff($coreSlugs, $haveCore)), []);
+Database::pdo()->exec("DELETE FROM block_types WHERE slug IN ('list','tabs')");
+remigrate();
+expect('core blocks added on existing install', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug IN ('list','tabs')")->fetchColumn(), 2);
+$cbId = static fn(string $slug): int => (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = '$slug'")->fetchColumn();
+$cbHome = PageRepository::create(['title' => 'Core', 'slug' => 'core-blocks', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $cbHome['id'], ['blocks' => [
+    ['block_type_id' => $cbId('list'), 'data' => ['items_text' => "One\nTwo <b>\n", '_variants' => ['style' => 'number']]],
+    ['block_type_id' => $cbId('table'), 'data' => ['rows_text' => "Name | Age\nAda | 36", 'caption' => 'People']],
+    ['block_type_id' => $cbId('embed'), 'data' => ['url' => 'https://youtu.be/dQw4w9WgXcQ']],
+    ['block_type_id' => $cbId('embed'), 'data' => ['url' => 'https://evil.example/x']],
+    ['block_type_id' => $cbId('buttons'), 'data' => [], 'children' => [['block_type_id' => $cbId('button'), 'slot' => 'buttons', 'data' => ['label' => 'Go', 'url' => '/x']]]],
+]]);
+$cbHtml = (new Compiler())->compilePage((int) $cbHome['id'], false);
+expectContains('list ordered', $cbHtml, '<ol class="sz-list');
+expectContains('list escapes', $cbHtml, '<li>Two &lt;b&gt;</li>');
+expectContains('table head', $cbHtml, '<th scope="col">Name</th>');
+expectContains('table cell', $cbHtml, '<td>Ada</td>');
+expectContains('embed youtube nocookie', $cbHtml, 'youtube-nocookie.com/embed/dQw4w9WgXcQ');
+expect('embed rejects unknown host', CoreBlocks::embed('https://evil.example/x'), null);
+expect('embed rejects javascript url', CoreBlocks::embed('javascript:alert(1)'), null);
+expectContains('buttons nest button', $cbHtml, 'class="sz-btn v-style-primary" href="/x">Go</a>');
 $parsed = FormBlock::parseFields("Your name | text | required\nEmail | email | required\nTopic | select:Sales/Support\nAgree | checkbox | required\n | text\nName | text");
 expect('form field count', count($parsed), 5);
 expect('form field name slug', $parsed[0]['name'], 'your_name');

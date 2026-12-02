@@ -726,6 +726,7 @@ CSS,
                 'css' => '',
             ],
             self::formBlockType(),
+            ...CoreBlocks::types(),
         ];
     }
 }
