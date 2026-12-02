@@ -1588,6 +1588,12 @@ Register with `filter()` or `on()`. Lower priority runs first. Plugins may also 
 - Runs after an admin approves a page draft or sends it back with a note.
 - Arguments: `context: {review_id: int, page_id: int, slug: string, page_kind: string, approved: bool, user_id: int, requested_by: int|null, note: string}`
 
+### `import.post`
+
+- Kind: `filter`
+- A blog post found by the site importer (WordPress export or Markdown under posts/ or blog/). Return an array (optionally with id and slug) once your plugin has stored the post; core then counts it as handed off and creates no page. Return the value unchanged (null) to leave it to core, which imports it as an ordinary draft page.
+- Arguments: `value: null|array; context: {title: string, slug: string, html: string (sanitized), excerpt: string, date: string, status: string (publish|draft|pending|future|private), categories: list<string>, tags: list<string>, author: string, source: string (wordpress|markdown), source_url: string, user_id: int}`
+
 ## Deploy targets
 
 After a publish, Sneeze can push the generated site to deploy targets (Settings, Deploy). FTP/FTPS, SFTP, S3-compatible storage and Netlify are built in. A plugin with the `deploy` capability adds another type with `deployTarget(Class::class)`; the class implements `DeployTarget`.
