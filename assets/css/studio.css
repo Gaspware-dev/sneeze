@@ -2326,3 +2326,23 @@ body[data-workspace]:not([data-workspace="studio"]) [data-studio-only] { display
 .menu__item:disabled { opacity: 0.45; cursor: not-allowed; }
 .menu__item--danger { color: var(--color-brand-red-dark); }
 .menu__item.hidden { display: none; }
+.menu__item--mobile { display: none; }
+
+/* Phones: one compact header row (menu, page, Publish, notifications, account); the rest is in menus */
+@media (max-width: 720px) {
+  .studio-top { flex-wrap: nowrap; gap: 0.4rem; padding: 0.4rem 0.6rem; min-height: 52px; }
+  .studio-top .btn--sm { padding-inline: 0.7rem; }
+  .studio-top__title, .studio-top__brand .brand-logo, #btn-palette, #btn-appearance, .studio-top__spacer, #btn-new-page { display: none; }
+  .studio-top__page { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; }
+  .studio-page-picker { flex: 1 1 0; min-width: 0; }
+  .studio-page-picker select { width: 100%; min-width: 0; }
+  .studio-top__status { gap: 0.4rem; }
+  .save-state { display: none; }
+  .mode-switch { display: none; }
+  #btn-save-draft { display: none; }
+  .menu__item--mobile { display: block; }
+  .menu__label { display: none; }
+  #btn-nav-toggle { padding-inline: 0.55rem; }
+  .menu--right .menu__panel, .menu .menu__panel { max-width: calc(100vw - 1rem); }
+  #user-label { display: none; }
+}
