@@ -1595,7 +1595,11 @@ if ($imgSupport['gd']) {
     expectContains('later images load lazily', $optHtml, 'alt="own srcset" loading="lazy" decoding="async">');
     expect('first image stays eager', preg_match('/<img\b[^>]*alt="wide"[^>]*loading=/', $optHtml), 0);
     expect('avif support flag', is_bool($imgSupport['avif']), true);
-    if (!$imgSupport['avif']) {
+    if ($imgSupport['avif']) {
+        expect('avif copy written', is_file(MediaStore::publishedAbs($bigStem . '.avif')), true);
+        expect('avif variant written', is_file(MediaStore::publishedAbs($bigStem . '-480w.avif')), true);
+        expectContains('avif source comes before webp', $optHtml, 'type="image/avif" srcset="');
+    } else {
         expect('no avif sources without encoder', str_contains($optHtml, 'image/avif'), false);
     }
     expect('addLazyLoading respects own loading', ImageOptimizer::addLazyLoading('<html><body><img src="a"><img src="b" loading="eager"><img src="c" fetchpriority="high"></body></html>'), '<html><body><img src="a"><img src="b" loading="eager" decoding="async"><img src="c" fetchpriority="high" decoding="async"></body></html>');
@@ -1605,7 +1609,7 @@ if ($imgSupport['gd']) {
     if ($imgSupport['webp']) {
         expect('webp copy written', is_file(MediaStore::publishedAbs($bigStem . '.webp')), true);
         expect('webp variant written', is_file(MediaStore::publishedAbs($bigStem . '-480w.webp')), true);
-        expectContains('img wrapped in picture', $optHtml, '<picture><source type="image/webp" srcset="');
+        expectContains('img wrapped in picture', $optHtml, '<picture><source type="image/' . ($imgSupport['avif'] ? 'avif' : 'webp') . '" srcset="');
         expect('existing picture not double wrapped', substr_count($optHtml, '<picture>'), 2);
     }
     $before = filemtime(MediaStore::publishedAbs($bigStem . '-480w.jpg'));
