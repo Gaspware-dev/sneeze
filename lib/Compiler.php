@@ -1115,6 +1115,9 @@ class Compiler
         $disabledScripts = array_fill_keys(PageRepository::idList($page['disabled_script_ids'] ?? []), true);
 
         $cssParts = [DesignRepository::tokensToCss(Fonts::applyToTokens(DesignRepository::tokens()))];
+        if ($blocks !== []) {
+            $cssParts[] = "/* block tokens */\n" . BlockStyle::tokensCss() . "\n" . BlockStyle::baseCss();
+        }
         $fontFaces = Fonts::css($preview);
         if ($fontFaces !== '') {
             array_unshift($cssParts, $fontFaces);

@@ -27,6 +27,11 @@ class BlockTypeRepository
         $row['is_system'] = (int) ($row['is_system'] ?? 0);
         $row['schema'] = Json::object($row['schema_json'] ?? '{}');
         unset($row['schema_json']);
+        if (isset($row['schema']['hooks'])) {
+            $row['schema']['hooks'] = BlockStyle::cleanHooks($row['schema']['hooks']);
+        } elseif ($row['is_system'] === 1 && isset(BlockStyle::stockHooks()[$row['slug'] ?? ''])) {
+            $row['schema']['hooks'] = BlockStyle::stockHooks()[$row['slug']];
+        }
         return $row;
     }
 
@@ -41,6 +46,9 @@ class BlockTypeRepository
         $schema = $body['schema'] ?? Json::object($body['schema_json'] ?? '{}');
         if (!is_array($schema)) {
             $schema = [];
+        }
+        if (isset($schema['hooks'])) {
+            $schema['hooks'] = BlockStyle::cleanHooks($schema['hooks']);
         }
         $schemaJson = Json::encode($schema);
         $category = trim((string) ($body['category'] ?? 'content')) ?: 'content';

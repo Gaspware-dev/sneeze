@@ -713,6 +713,48 @@ CSS;
             'form' => 'eef93c8f38cf7383c3256c9891aa7e5e',
             'contact' => 'e88ba87b8403692cc527913cef386258',
         ];
+        // Definitions shipped up to 2.1.0 before the block overhaul (shared tokens, hooks, more variants).
+        $before21 = [
+            'hero' => 'c83bfc2079b1c3ffebe06777ca871cb5',
+            'heading' => '8fa3a7d3af2763fedd5d52edd259b21d',
+            'richtext' => 'b0c319d11f77694f8fc3cb9fd141d37d',
+            'image' => '5b6dbda4e0ffad49560add7bcf783917',
+            'columns' => 'd1fa4f45d9a114102bb2803d351de285',
+            'quote' => '428b3ceda41be6439431b22cb30c5a42',
+            'cta' => '832eb4fb38c09af08bec39037405d136',
+            'search' => '28a5913c48ae20966be84e2c08c96777',
+            'spacer' => '76308e608912866fd978de8af282e34a',
+            'html' => '687dec1c30415cc2f0d9617d32614361',
+            'form' => '9a55efcc4897e24cb06788acf30f227d',
+            'button' => '8ce5b32b3c623d549172f168fa5ab744',
+            'buttons' => 'fb3a1dfc083eea197bacdeb2b9b4cb3a',
+            'group' => '333a71f82f8920f838f66a5bedf1fc41',
+            'list' => '6071db473bb17c0d08ebb484173bf29c',
+            'separator' => '637e32e908eb986389a4fdcc77a63d8f',
+            'section-heading' => 'dbd0f2153252fc9dc571677a80b7b8ba',
+            'code' => '618d30ede84bed419185af4db6d4e1f0',
+            'table' => '76f843d344a9884d154edc059606b18d',
+            'video' => 'b9f21af6cbe0a89d79b3fa89909162bf',
+            'audio' => '7668ddeed2aeba0206670bd930f4ba02',
+            'embed' => 'b4939c1afcc9af88e74a3609b58e4733',
+            'cookie-consent' => 'b12859d8b267bb7641ebb44df0795475',
+            'cover' => '0a5f23d62ba1a6e7690a650ab775bfa8',
+            'gallery' => 'c1da9147e3f8a2ecc28cc9872401f7bf',
+            'accordion' => 'fae7f96010600be52ad42978f528862d',
+            'accordion-item' => '4189689abd8657f6580f44dcbf47eb57',
+            'privacy' => '32a8bcc7c56d4e95299e37c2bf5504f0',
+            'tabs' => '17967064b2763fea77a54c297cc96b3b',
+            'tab' => '4a07055cdb6a7438bb3fb1b650d8c843',
+            'cards' => 'a5a147ea400e52c3b0a366df4d114320',
+            'card' => 'e1dc30d65018cd153bc5a99dbdaa0987',
+            'callout' => '5f55a11338f30d49ffe620c9bfac227a',
+            'media-text' => 'd134f1c652740712207cb214061ba3bd',
+            'contact' => '8871bf371d2cf9ea843dbe2ca563ef85',
+            'global-section' => '68b329da9893e34099c7d8ad5cb9c940',
+        ];
+        foreach ($before21 as $slug => $hash) {
+            $shipped[$slug] = array_values(array_unique([...(array) ($shipped[$slug] ?? []), $hash]));
+        }
         $current = null;
         $rows = $pdo->query("SELECT id, slug, html, css FROM block_types WHERE is_system = 1 AND slug IN ('" . implode("','", array_keys($shipped)) . "')")->fetchAll();
         foreach ($rows as $row) {
@@ -724,8 +766,8 @@ CSS;
             if ($type === null) {
                 continue;
             }
-            $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ?, updated_at = ? WHERE id = ?')
-                ->execute([Json::encode($type['schema']), $type['html'], $type['css'], date('Y-m-d H:i:s'), $row['id']]);
+            $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ?, js = ?, updated_at = ? WHERE id = ?')
+                ->execute([Json::encode($type['schema']), $type['html'], $type['css'], $type['js'] ?? '', date('Y-m-d H:i:s'), $row['id']]);
         }
     }
 

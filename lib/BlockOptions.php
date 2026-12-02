@@ -46,6 +46,10 @@ final class BlockOptions
                 }
             }
         }
+        $vars = self::cleanVars($raw['vars'] ?? null);
+        if ($vars !== []) {
+            $out['vars'] = $vars;
+        }
         $bgm = self::cleanBackground($raw['bgm'] ?? null);
         if ($bgm !== []) {
             $out['bgm'] = $bgm;
@@ -85,6 +89,26 @@ final class BlockOptions
      *
      * @return array<string, mixed>
      */
+    /**
+     * Style hook values (data._design.vars): custom property name => colour or length.
+     *
+     * @return array<string, string>
+     */
+    public static function cleanVars(mixed $raw): array
+    {
+        $out = [];
+        foreach (is_array($raw) ? $raw : [] as $name => $value) {
+            if (!is_string($name) || !preg_match('/^--sz-[a-z0-9-]{1,40}$/', $name) || count($out) >= 24) {
+                continue;
+            }
+            $clean = BlockStyle::cleanHookValue('color', $value) ?? BlockStyle::cleanHookValue('length', $value);
+            if ($clean !== null) {
+                $out[$name] = $clean;
+            }
+        }
+        return $out;
+    }
+
     public static function cleanBackground(mixed $raw): array
     {
         if (!is_array($raw) || !in_array($raw['type'] ?? '', ['image', 'video', 'gradient', 'glow', 'pattern'], true)) {
@@ -432,7 +456,7 @@ final class BlockOptions
             }
             $layer = '<div class="sz-bgm__layer" aria-hidden="true">' . $layer . '</div>';
         }
-        if (isset($design['custom']) || isset($design['style']) || isset($design['bgm'])) {
+        if (isset($design['custom']) || isset($design['style']) || isset($design['bgm']) || isset($design['vars'])) {
             $scope = 'szb-' . abs((int) $blockId);
             $classes[] = $scope;
             if (isset($design['style'])) {
@@ -459,6 +483,13 @@ final class BlockOptions
                     $css .= '.' . $scope . ',.' . $scope . ' :is(h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,th,td){color:' . $c . '}';
                 }
             }
+        }
+        if (isset($design['vars'])) {
+            $decl = '';
+            foreach ($design['vars'] as $name => $value) {
+                $decl .= $name . ':' . $value . ' !important;';
+            }
+            $css .= '.' . $scope . ',.' . $scope . ' *{' . $decl . '}';
         }
         if (isset($design['bgm'])) {
             $css .= self::backgroundCss($scope, $design['bgm']);
