@@ -6095,6 +6095,77 @@ expect('search cache stable between runs', (string) file_get_contents($searchCac
 file_put_contents($searchCache, 'not json');
 expect('search cache survives corruption', SiteSearch::entries(), $firstEntries);
 
+// Incremental publish, preflight and shared preview links (batch E).
+$ixNames = Database::pdo()->query("SELECT name FROM sqlite_master WHERE type = 'index'")->fetchAll(PDO::FETCH_COLUMN);
+expect('page_blocks has an index on page_id', in_array('idx_page_blocks_page', $ixNames, true), true);
+expect('page_revisions has an index on page_id', in_array('idx_page_revisions_page', $ixNames, true), true);
+
+$incPublisher = new Publisher();
+$incFirst = $incPublisher->publishAll(null, true);
+$incPages = count($incFirst['pages']);
+expect('full publish builds every page', $incFirst['built'], $incPages);
+$incSecond = $incPublisher->publishAll(null);
+expect('second publish skips unchanged pages', $incSecond['skipped'], $incPages);
+expect('skipped pages report their path', is_string($incSecond['pages'][0]['path']), true);
+$revCount = static fn (): int => (int) Database::pdo()->query('SELECT COUNT(*) FROM page_revisions')->fetchColumn();
+$revsBefore = $revCount();
+$incPublisher->publishAll(null);
+expect('skipped pages add no revisions', $revCount(), $revsBefore);
+
+$incPage = PageRepository::create(['title' => 'Incremental one', 'slug' => 'inc-one', 'template_id' => (int) $home['template_id']]);
+$incThird = $incPublisher->publishAll(null);
+expect('a new page rebuilds the pages that list it', $incThird['built'] >= 1, true);
+expect('then the site settles', $incPublisher->publishAll(null)['built'], 0);
+$incHeading = (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = 'heading'")->fetchColumn();
+PageRepository::update((int) $incPage['id'], ['blocks' => [['block_type_id' => $incHeading, 'data' => ['text' => 'Incremental one edited']]]]);
+$incFourth = $incPublisher->publishAll(null);
+expect('a block edit rebuilds only its page', $incFourth['built'], 1);
+expectContains('edit reaches the file', file_get_contents($siteRoot . '/inc-one.html') ?: '', 'Incremental one edited');
+unlink($siteRoot . '/inc-one.html');
+$incFifth = $incPublisher->publishAll(null);
+expect('a missing output file is rebuilt', $incFifth['built'], 1);
+expect('the file is back', is_file($siteRoot . '/inc-one.html'), true);
+file_put_contents($siteRoot . '/inc-one.html', 'edited by hand');
+expect('a hand-edited output file is rebuilt', $incPublisher->publishAll(null)['built'], 1);
+$incSteps = $incPublisher->planAll();
+$incBatch = $incPublisher->publishBatch(array_slice($incSteps, 0, 2), null);
+expect('batch publish skips unchanged pages', count(array_filter($incBatch, static fn (array $r): bool => !empty($r['skipped']))), 2);
+expect('finishAll closes the run', $incPublisher->finishAll(null, $incSteps, $incBatch)['ok'], true);
+Database::pdo()->exec("UPDATE stylesheets SET updated_at = datetime('now', '+1 second')");
+$cssRow = Database::pdo()->query('SELECT id FROM stylesheets LIMIT 1')->fetchColumn();
+if ($cssRow !== false) {
+    Database::pdo()->prepare('UPDATE stylesheets SET css = css || ? WHERE id = ?')->execute(["\n/* changed */", $cssRow]);
+    expect('a shared change rebuilds every page', $incPublisher->publishAll(null)['skipped'], 0);
+}
+expect('single page publish still compiles', ($incPublisher->publishPage((int) $incPage['id']))['ok'], true);
+expect('publish-all steps need the publish scope', ApiTokens::requiredScope('POST', '/api/publish-all/batch'), 'publish');
+
+$pre = (new PublishPreflight())->run();
+expect('preflight reports page count', $pre['pages'] > 0, true);
+expect('preflight finds missing SEO fields', isset($pre['groups']['seo']), true);
+expect('preflight flags a page that was never published', array_key_exists('new_pages', $pre['counts']), true);
+expect('seo gaps skip noindex pages', PublishPreflight::seoGaps(['noindex' => true, 'seo_title' => '']), []);
+expect('seo gaps list a bare page', count(PublishPreflight::seoGaps(['seo_title' => '', 'seo_description' => '', 'og_image' => '', 'page_kind' => ''])), 3);
+
+$shareLink = SharedPreviews::create((int) $incPage['id'], 3600, 'For the client');
+expectContains('share link points at the shared preview route', $shareLink['url'], 'api/shared-preview/' . $incPage['id'] . '?sig=');
+$shareSig = substr($shareLink['url'], strpos($shareLink['url'], 'sig=') + 4);
+expect('share link is live', SignedLinks::valid('core', SharedPreviews::path((int) $incPage['id']), $shareSig), true);
+expect('share link is not valid for another page', SignedLinks::valid('core', SharedPreviews::path((int) $home['id']), $shareSig), false);
+$shareHtml = (new Compiler())->compileView((int) $incPage['id']);
+expect('shared view has no editing chrome', str_contains($shareHtml, 'data-sneeze-block') || str_contains($shareHtml, 'sneeze-dropzone'), false);
+$shareWithImg = SharedPreviews::withFileLinks('<head></head><img src="http://x/studio/api/media/file/7">', (int) $incPage['id'], $shareSig);
+expectContains('shared view signs library images', $shareWithImg, 'api/media/file/7?sh=' . $shareSig . '~' . $incPage['id'] . '~');
+expectContains('shared view is not indexed', $shareWithImg, 'noindex');
+$proofParts = explode('~', substr($shareWithImg, strpos($shareWithImg, '?sh=') + 4));
+$proofOk = SignedLinks::proof('core', SharedPreviews::path((int) $incPage['id']), $shareSig, 'media:7');
+expect('image proof matches the page link', $proofOk === explode('"', $proofParts[2])[0], true);
+expect('image proof does not carry to another file', SignedLinks::proof('core', SharedPreviews::path((int) $incPage['id']), $shareSig, 'media:8') === $proofOk, false);
+expect('listing shows the link', count(SharedPreviews::list((int) $incPage['id'])), 1);
+expect('revoking works', SharedPreviews::revoke($shareLink['id']), true);
+expect('revoked link is dead', SignedLinks::valid('core', SharedPreviews::path((int) $incPage['id']), $shareSig), false);
+expect('revoked link has no proof', SignedLinks::proof('core', SharedPreviews::path((int) $incPage['id']), $shareSig, 'media:7'), null);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

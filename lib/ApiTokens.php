@@ -140,7 +140,7 @@ SQL);
         }
         if (
             $method !== 'GET' && (
-                $uri === '/api/publish-all' || $uri === '/api/deploy/run'
+                preg_match('#^/api/publish-all(/|$)#', $uri) === 1 || $uri === '/api/deploy/run'
                 || preg_match('#^/api/(pages|globals)/\d+/publish$#', $uri) === 1
             )
         ) {

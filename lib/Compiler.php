@@ -21,6 +21,8 @@ class Compiler
     }
 
     private static int $compileDepth = 0;
+    /** When set, a preview compile leaves out the studio's editing chrome (shared preview links). */
+    private static bool $viewOnly = false;
 
     public static function isCompiling(): bool
     {
@@ -34,6 +36,21 @@ class Compiler
             return PageRepository::withActiveMemo($run);
         } finally {
             self::$compileDepth--;
+        }
+    }
+
+    /**
+     * The draft as a visitor would see it, without the studio's selection chrome. Nothing is written to the
+     * site: library images keep their studio URLs, as in the studio preview.
+     */
+    public function compileView(int $pageId): string
+    {
+        $previous = self::$viewOnly;
+        self::$viewOnly = true;
+        try {
+            return $this->compilePage($pageId, true);
+        } finally {
+            self::$viewOnly = $previous;
         }
     }
 
@@ -617,18 +634,18 @@ class Compiler
             }
             $matched[] = $block;
         }
-        if ($preview && $matched === []) {
+        if ($preview && $matched === [] && !self::$viewOnly) {
             return $this->dropzoneHtml($parentId, $slot, 0, 'Add a block');
         }
 
         $html = '';
         foreach ($matched as $index => $block) {
-            if ($preview) {
+            if ($preview && !self::$viewOnly) {
                 $html .= $this->dropzoneHtml($parentId, $slot, $index, '');
             }
             $html .= $this->renderBlock($block, $preview, $parentId, $slot, $index);
         }
-        if ($preview) {
+        if ($preview && !self::$viewOnly) {
             $html .= $this->dropzoneHtml($parentId, $slot, count($matched), '');
         }
         return $html;
@@ -719,7 +736,7 @@ class Compiler
         if ($wrap !== null) {
             $inner = $wrap['open'] . $inner . '</div>';
         }
-        if (!$preview) {
+        if (!$preview || self::$viewOnly) {
             return $inner;
         }
 
@@ -766,7 +783,7 @@ class Compiler
         if ($wrap !== null) {
             $inner = $wrap['open'] . $inner . '</div>';
         }
-        if (!$preview) {
+        if (!$preview || self::$viewOnly) {
             return $inner;
         }
 
@@ -1112,7 +1129,7 @@ class Compiler
         if ($meta !== null) {
             $html = $this->injectHeadMeta($html, $meta, $preview, $coreHeadTags);
         }
-        if ($previewChrome) {
+        if ($previewChrome && !self::$viewOnly) {
             $html = $this->injectPreviewChrome($html);
         }
         $next = PluginHooks::filter(PluginHooks::COMPILE_HTML, $html, $base);

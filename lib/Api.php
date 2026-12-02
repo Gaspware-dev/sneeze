@@ -130,6 +130,9 @@ class Api
         if (str_starts_with($uri, '/api/plugin/')) {
             Plugins::dispatchSigned($method, $uri);
         }
+        if (str_starts_with($uri, '/api/shared-preview/') || str_starts_with($uri, '/api/media/file/')) {
+            SharedPreviews::dispatch($method, $uri);
+        }
 
         $user = Auth::requireAuth();
         Auth::enforceScope($method, $uri);
@@ -612,12 +615,80 @@ class Api
             Auth::verifyCsrf();
             Auth::requireAdmin();
             try {
-                $published = (new Publisher())->publishAll((int) $user['id']);
+                $published = (new Publisher())->publishAll((int) $user['id'], !empty(self::jsonBody()['full']));
             } catch (Throwable $e) {
                 self::publishFailed($e, (int) $user['id']);
                 throw $e;
             }
             Response::json($published);
+        }
+
+        // Publish all in steps, for a progress bar: start lists the pages, batch publishes some of them, finish
+        // writes the sitemap and runs the deploys. /api/publish-all does the same in one request.
+        if ($uri === '/api/publish-all/start' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $pages = array_map(static fn (array $p): array => ['id' => (int) $p['id'], 'title' => (string) $p['title']], PageRepository::active());
+            Response::json(['pages' => $pages, 'full' => !empty(self::jsonBody()['full'])]);
+        }
+
+        if ($uri === '/api/publish-all/batch' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $ids = array_values(array_filter(array_map('intval', is_array($body['ids'] ?? null) ? $body['ids'] : []), static fn (int $id): bool => $id > 0));
+            try {
+                $results = (new Publisher())->publishBatch(array_slice($ids, 0, 200), (int) $user['id'], !empty($body['full']));
+            } catch (Throwable $e) {
+                self::publishFailed($e, (int) $user['id']);
+                throw $e;
+            }
+            Response::json(['results' => array_map(static fn (array $r): array => [
+                'path' => $r['path'], 'skipped' => !empty($r['skipped']), 'title' => (string) ($r['page']['title'] ?? ''),
+            ], $results)]);
+        }
+
+        if ($uri === '/api/publish-all/finish' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $body = self::jsonBody();
+            $ids = array_values(array_filter(array_map('intval', is_array($body['ids'] ?? null) ? $body['ids'] : []), static fn (int $id): bool => $id > 0));
+            try {
+                $done = (new Publisher())->finishAll((int) $user['id'], $ids);
+            } catch (Throwable $e) {
+                self::publishFailed($e, (int) $user['id']);
+                throw $e;
+            }
+            unset($done['pages']);
+            Response::json($done);
+        }
+
+        if ($uri === '/api/publish-preflight' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json((new PublishPreflight())->run());
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/shares$#', $uri, $m)) {
+            $pageId = (int) $m[1];
+            if ($method === 'GET') {
+                PageRepository::get($pageId, false);
+                Response::json(['links' => SharedPreviews::list($pageId)]);
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                Auth::requirePermission(UserPermissions::CORE_PUBLISH);
+                $body = self::jsonBody();
+                $ttl = (int) ($body['ttl'] ?? SignedLinks::DEFAULT_TTL);
+                $link = SharedPreviews::create($pageId, $ttl, trim((string) ($body['label'] ?? '')));
+                Auth::audit((int) $user['id'], 'share_preview', (string) PageRepository::get($pageId, false)['slug']);
+                Response::json($link);
+            }
+        }
+
+        if (preg_match('#^/api/pages/(\d+)/shares/(\d+)$#', $uri, $m) && $method === 'DELETE') {
+            Auth::verifyCsrf();
+            Auth::requirePermission(UserPermissions::CORE_PUBLISH);
+            Response::json(['ok' => SharedPreviews::revoke((int) $m[2])]);
         }
 
         if ($uri === '/api/templates' && $method === 'GET') {

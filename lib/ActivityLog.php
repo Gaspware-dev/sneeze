@@ -30,7 +30,7 @@ final class ActivityLog
     private const ACTION_CATEGORY = [
         'create_page' => 'pages', 'save_page' => 'pages', 'delete_page' => 'pages', 'archive_page' => 'pages',
         'restore_page' => 'pages', 'move_pages' => 'pages', 'duplicate_page' => 'pages', 'translate_page' => 'pages', 'import_html' => 'pages', 'import_site' => 'pages',
-        'publish' => 'publishing', 'unpublish' => 'publishing', 'rollback' => 'publishing', 'site_rollback' => 'publishing',
+        'publish' => 'publishing', 'share_preview' => 'publishing', 'unpublish' => 'publishing', 'rollback' => 'publishing', 'site_rollback' => 'publishing',
         'deploy' => 'publishing', 'deploy_target_add' => 'publishing', 'deploy_target_save' => 'publishing',
         'deploy_target_delete' => 'publishing',
         'upload' => 'media', 'replace_media' => 'media', 'delete_media' => 'media', 'update_media' => 'media',
