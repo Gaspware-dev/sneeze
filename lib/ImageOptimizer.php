@@ -25,9 +25,10 @@ class ImageOptimizer
 
     private const QUALITY = 82;
     private const WEBP_QUALITY = 80;
+    private const AVIF_QUALITY = 55;
 
     /**
-     * @return array{gd: bool, webp: bool}
+     * @return array{gd: bool, webp: bool, avif: bool}
      */
     public static function support(): array
     {
@@ -35,7 +36,8 @@ class ImageOptimizer
             && function_exists('imagecreatetruecolor')
             && function_exists('imagecopyresampled');
         $webp = $gd && function_exists('imagewebp') && !empty((gd_info())['WebP Support']);
-        return ['gd' => $gd, 'webp' => $webp];
+        $avif = $gd && function_exists('imageavif') && !empty((gd_info())['AVIF Support']);
+        return ['gd' => $gd, 'webp' => $webp, 'avif' => $avif];
     }
 
     public static function enabled(): bool
@@ -48,7 +50,7 @@ class ImageOptimizer
      * Returns null when the image should be copied as-is instead.
      *
      * @param array<string, mixed> $row media row
-     * @return array{width: int, variants: array<int, string>, webp: array<int, string>}|null
+     * @return array{width: int, variants: array<int, string>, webp: array<int, string>, avif: array<int, string>}|null
      *         variants/webp map width => storage key, including the full-size file
      */
     public static function publish(array $row): ?array
@@ -81,11 +83,13 @@ class ImageOptimizer
         $mainW = min($srcW, $maxW);
         $widths = array_values(array_filter(self::WIDTHS, static fn(int $w): bool => $w < $mainW));
         $webp = self::support()['webp'] && $mime !== 'image/webp';
+        $avif = Config::imageAvif() && self::support()['avif'];
 
         $ext = strtolower(pathinfo($key, PATHINFO_EXTENSION));
         $stem = substr($key, 0, -strlen($ext) - 1);
         $variants = [];
         $webps = [];
+        $avifs = [];
         $jobs = [];
         // Full-size file keeps the original key so existing references stay valid.
         $variants[$mainW] = $key;
@@ -103,6 +107,14 @@ class ImageOptimizer
             foreach ($widths as $w) {
                 $webps[$w] = $stem . '-' . $w . 'w.webp';
                 $jobs[] = [$webps[$w], $w, 'image/webp'];
+            }
+        }
+        if ($avif) {
+            $avifs[$mainW] = $stem . '.avif';
+            $jobs[] = [$avifs[$mainW], $mainW, 'image/avif'];
+            foreach ($widths as $w) {
+                $avifs[$w] = $stem . '-' . $w . 'w.avif';
+                $jobs[] = [$avifs[$w], $w, 'image/avif'];
             }
         }
 
@@ -140,9 +152,17 @@ class ImageOptimizer
                 $webps = [];
             }
         }
+        if ($avifs !== []) {
+            $mainSize = @filesize(MediaStore::publishedAbs($key));
+            $avifSize = @filesize(MediaStore::publishedAbs($avifs[$mainW]));
+            if ($mainSize === false || $avifSize === false || $avifSize >= $mainSize) {
+                $avifs = [];
+            }
+        }
         ksort($variants);
         ksort($webps);
-        return ['width' => $mainW, 'variants' => $variants, 'webp' => $webps, 'crops' => $cropResults];
+        ksort($avifs);
+        return ['width' => $mainW, 'variants' => $variants, 'webp' => $webps, 'avif' => $avifs, 'crops' => $cropResults];
     }
 
     /**
@@ -245,11 +265,13 @@ class ImageOptimizer
     public static function rewriteImgTags(string $html, string $target, array $result, string $fromFile): string
     {
         $crops = $result['crops'] ?? [];
-        if (count($result['variants']) < 2 && $result['webp'] === [] && $crops === []) {
+        $avifSet = ($result['avif'] ?? []) !== [];
+        if (count($result['variants']) < 2 && $result['webp'] === [] && !$avifSet && $crops === []) {
             return $html;
         }
         $srcset = self::srcset($result['variants'], $fromFile);
         $webpSet = $result['webp'] !== [] ? self::srcset($result['webp'], $fromFile) : '';
+        $avifSrcset = $avifSet ? self::srcset($result['avif'], $fromFile) : '';
         $sizes = '(max-width: ' . $result['width'] . 'px) 100vw, ' . $result['width'] . 'px';
 
         $out = '';
@@ -271,7 +293,7 @@ class ImageOptimizer
             }
             $selfClosing = str_ends_with($tag, '/>');
             $newTag = rtrim(substr($tag, 0, $selfClosing ? -2 : -1)) . $attrs . ($selfClosing ? ' />' : '>');
-            if (($webpSet !== '' || $crops !== []) && !self::insidePicture($html, $offset)) {
+            if (($webpSet !== '' || $avifSrcset !== '' || $crops !== []) && !self::insidePicture($html, $offset)) {
                 $sources = '';
                 foreach ($crops as $crop) {
                     $media = ' media="(max-width: ' . $crop['max'] . 'px)"';
@@ -279,6 +301,10 @@ class ImageOptimizer
                         $sources .= '<source type="image/webp"' . $media . ' srcset="' . htmlspecialchars(self::relative($crop['webp'], $fromFile), ENT_QUOTES) . '">';
                     }
                     $sources .= '<source' . $media . ' srcset="' . htmlspecialchars(self::relative($crop['file'], $fromFile), ENT_QUOTES) . '">';
+                }
+                if ($avifSrcset !== '') {
+                    $sources .= '<source type="image/avif" srcset="' . htmlspecialchars($avifSrcset, ENT_QUOTES)
+                        . '" sizes="' . htmlspecialchars($tagSizes, ENT_QUOTES) . '">';
                 }
                 if ($webpSet !== '') {
                     $sources .= '<source type="image/webp" srcset="' . htmlspecialchars($webpSet, ENT_QUOTES)
@@ -290,6 +316,41 @@ class ImageOptimizer
             $pos = $offset + strlen($tag);
         }
         return $out . substr($html, $pos);
+    }
+
+    /**
+     * Add loading="lazy" and decoding="async" to <img> tags in the page body. The first image is
+     * left eager because it is usually the largest one on screen. A tag that already sets loading,
+     * fetchpriority or decoding keeps its own value.
+     */
+    public static function addLazyLoading(string $html): string
+    {
+        $bodyAt = stripos($html, '<body');
+        if ($bodyAt === false) {
+            return $html;
+        }
+        $head = substr($html, 0, $bodyAt);
+        $first = true;
+        $body = (string) preg_replace_callback('/<img\b[^>]*>/i', static function (array $m) use (&$first): string {
+            $tag = $m[0];
+            if ($first) {
+                $first = false;
+                return $tag;
+            }
+            $add = '';
+            if (!preg_match('/\s(loading|fetchpriority)\s*=/i', $tag)) {
+                $add .= ' loading="lazy"';
+            }
+            if (!preg_match('/\sdecoding\s*=/i', $tag)) {
+                $add .= ' decoding="async"';
+            }
+            if ($add === '') {
+                return $tag;
+            }
+            $selfClosing = str_ends_with($tag, '/>');
+            return rtrim(substr($tag, 0, $selfClosing ? -2 : -1)) . $add . ($selfClosing ? ' />' : '>');
+        }, substr($html, $bodyAt));
+        return $head . $body;
     }
 
     /**
@@ -305,10 +366,13 @@ class ImageOptimizer
             return [];
         }
         $stem = substr(MediaStore::publishedAbs($key), 0, -strlen($ext) - 1);
-        $files = glob($stem . '-*w.{' . $ext . ',webp}', GLOB_BRACE) ?: [];
+        $files = glob($stem . '-*w.{' . $ext . ',webp,avif}', GLOB_BRACE) ?: [];
         $files = array_merge($files, glob($stem . '-crop-*.{' . $ext . ',webp}', GLOB_BRACE) ?: []);
         if (strtolower($ext) !== 'webp' && is_file($stem . '.webp')) {
             $files[] = $stem . '.webp';
+        }
+        if (strtolower($ext) !== 'avif' && is_file($stem . '.avif')) {
+            $files[] = $stem . '.avif';
         }
         return $files;
     }
@@ -431,6 +495,7 @@ class ImageOptimizer
             'image/jpeg' => imagejpeg($dst, $tmp, self::QUALITY),
             'image/png' => imagepng($dst, $tmp, 9),
             'image/webp' => imagewebp($dst, $tmp, self::WEBP_QUALITY),
+            'image/avif' => function_exists('imageavif') && imageavif($dst, $tmp, self::AVIF_QUALITY),
             default => false,
         };
         if ($dst !== $image) {

@@ -4267,6 +4267,8 @@ function bindSettings() {
           review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Math.round(Number(document.getElementById('settings-inline-kb').value) * 1024),
           image_optimize: document.getElementById('settings-image-optimize').checked,
+          image_avif: document.getElementById('settings-image-avif').checked,
+          image_lazy: document.getElementById('settings-image-lazy').checked,
           image_max_width: Number(document.getElementById('settings-image-max-width').value),
         }),
       });
@@ -4366,6 +4368,8 @@ function renderImageSupport(support) {
     el.textContent = 'This server has no GD extension, so images are published unchanged.';
   } else if (!support.webp) {
     el.textContent = 'This server\'s GD has no WebP support, so only resizing and srcset are used.';
+  } else if (!support.avif) {
+    el.textContent = 'This server\'s GD cannot write AVIF, so WebP is used instead.';
   } else {
     el.textContent = '';
   }
@@ -4384,6 +4388,8 @@ async function loadSettings() {
   document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-kb').value = Math.round((s.inline_image_max_bytes ?? 8192) / 1024);
   document.getElementById('settings-image-optimize').checked = s.image_optimize !== false;
+  document.getElementById('settings-image-avif').checked = s.image_avif !== false;
+  document.getElementById('settings-image-lazy').checked = s.image_lazy !== false;
   document.getElementById('settings-image-max-width').value = s.image_max_width || 2000;
   renderImageSupport(s.image_support);
   document.getElementById('settings-dirty')?.classList.add('hidden');

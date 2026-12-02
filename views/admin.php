@@ -906,13 +906,21 @@ $user = Auth::user();
           </label>
           <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
         </div>
-        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp srcset inline kb size width resize backup retention advanced">
+        <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp avif lazy loading srcset inline kb size width resize backup retention advanced">
           <h4 class="settings-section__title">Images</h4>
           <label class="toolchain-check" for="settings-image-optimize">
             <input type="checkbox" id="settings-image-optimize" checked>
             Optimize images on publish
           </label>
           <p class="muted">Makes published images smaller so pages load faster. Your uploaded originals are not changed. <span id="settings-image-support"></span></p>
+          <label class="toolchain-check" for="settings-image-avif">
+            <input type="checkbox" id="settings-image-avif" checked>
+            Also write AVIF copies when the server supports it
+          </label>
+          <label class="toolchain-check" for="settings-image-lazy">
+            <input type="checkbox" id="settings-image-lazy" checked>
+            Load images lazily (the first image on each page loads at once)
+          </label>
           <details class="settings-advanced">
             <summary>Advanced image and backup options</summary>
             <div class="contact-form__field">
