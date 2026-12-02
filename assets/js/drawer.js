@@ -1,13 +1,5 @@
 import { flattenTokens, unflattenTokens } from './fields.js';
-
-const FONT_PAIRS = [
-  { name: 'Classic serif', display: 'Georgia, "Times New Roman", serif', body: 'system-ui, "Segoe UI", sans-serif' },
-  { name: 'Modern sans', display: 'system-ui, "Segoe UI", sans-serif', body: 'system-ui, "Segoe UI", sans-serif' },
-  { name: 'Editorial', display: '"Palatino Linotype", Palatino, serif', body: 'Georgia, "Times New Roman", serif' },
-  { name: 'Mono accent', display: 'ui-monospace, "SF Mono", Menlo, monospace', body: 'system-ui, "Segoe UI", sans-serif' },
-];
-
-const HEX = /^#[0-9a-f]{6}$/i;
+import { renderColorRows, renderFonts, renderPreview, renderShape } from './brand-info.js';
 
 /** Left drawer tabs (Sections / Outline / Brand). */
 export function bindDrawerTabs() {
@@ -35,46 +27,19 @@ export function createBrand({ api, isAdmin, onSaved, status }) {
   let flat = {};
 
   const colorsEl = document.getElementById('brand-colors');
+  const previewEl = document.getElementById('brand-preview');
+  const shapeEl = document.getElementById('brand-shape');
   const fontsEl = document.getElementById('brand-fonts');
   const tokensEl = document.getElementById('brand-tokens');
   const canEdit = () => isAdmin();
 
   function render() {
-    colorsEl.innerHTML = '';
-    Object.entries(flat).filter(([k, v]) => k.startsWith('color.') && HEX.test(String(v))).forEach(([path, value]) => {
-      const wrap = document.createElement('label');
-      wrap.className = 'brand-swatch';
-      wrap.innerHTML = '<span></span><input type="color">';
-      wrap.firstChild.textContent = path.slice(6);
-      const input = wrap.querySelector('input');
-      input.value = value;
-      input.disabled = !canEdit();
-      input.addEventListener('input', () => {
-        flat[path] = input.value;
-        syncTokenInput(path);
-      });
-      colorsEl.appendChild(wrap);
-    });
+    const changed = (path) => syncTokenInput(path);
+    renderColorRows(colorsEl, flat, { canEdit, onChange: changed, preview: previewEl });
+    renderShape(shapeEl, flat, { canEdit, onChange: changed, preview: previewEl });
+    renderPreview(previewEl, flat);
 
-    fontsEl.innerHTML = '';
-    FONT_PAIRS.forEach((pair) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'brand-font' + (flat['font.display'] === pair.display && flat['font.body'] === pair.body ? ' is-active' : '');
-      btn.disabled = !canEdit();
-      btn.innerHTML = '<strong></strong><span></span>';
-      btn.firstChild.textContent = pair.name;
-      btn.firstChild.style.fontFamily = pair.display;
-      btn.lastChild.textContent = 'Headings and body';
-      btn.addEventListener('click', () => {
-        flat['font.display'] = pair.display;
-        flat['font.body'] = pair.body;
-        syncTokenInput('font.display');
-        syncTokenInput('font.body');
-        render();
-      });
-      fontsEl.appendChild(btn);
-    });
+    renderFonts(fontsEl, flat, { canEdit, onChange: (path) => { syncTokenInput(path); render(); }, preview: previewEl });
 
     tokensEl.innerHTML = '';
     Object.entries(flat).forEach(([path, value]) => {
@@ -135,5 +100,10 @@ export function createBrand({ api, isAdmin, onSaved, status }) {
     });
   }
 
-  return { load, bind };
+  /** Hex color tokens by short name, e.g. { brand: '#d04c4c' }. */
+  function colors() {
+    return Object.fromEntries(Object.entries(flat).filter(([k, v]) => k.startsWith('color.') && /^#[0-9a-f]{6}$/i.test(String(v))).map(([k, v]) => [k.slice(6), v]));
+  }
+
+  return { load, bind, colors };
 }

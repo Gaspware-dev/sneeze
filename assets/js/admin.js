@@ -6,6 +6,7 @@ import { emitStudio, mountPlugins, getPageFields, getFieldActions, runFieldActio
 import { renderPageFields } from './page-fields.js';
 import { bindGitHubUpdates, loadGitHubUpdates } from './updates.js';
 import { renderDesign, renderBlockSettings } from './inspector.js';
+import { renderColorRows, renderFonts, renderPreview, renderShape } from './brand-info.js';
 import { bindPanels, togglePanel, toggleFocus } from './panels.js';
 import { bindDrawerTabs, createBrand, showDrawer } from './drawer.js';
 import {
@@ -2210,7 +2211,7 @@ function removeBlock(id) {
 
 function renderInspector() {
   const node = findBlock(state.selectedId);
-  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector });
+  renderDesign(document.getElementById('design-fields'), node, { changed: markDirty, rerender: renderInspector, colors: brand.colors() });
   renderBlockSettings(document.getElementById('block-settings'), node, { changed: markDirty });
 }
 
@@ -3378,22 +3379,37 @@ async function loadDesign() {
   state.design = await api('api/design');
   const box = document.getElementById('token-fields');
   if (box) {
-    box.innerHTML = '';
     const flat = flattenTokens(state.design.tokens || {});
+    const colorsEl = document.getElementById('design-colors');
+    const shapeEl = document.getElementById('design-shape');
+    const previewEl = document.getElementById('design-preview');
+    const canEdit = () => state.user?.role === 'admin';
+    const syncRaw = (path) => {
+      const input = box.querySelector(`[data-token="${CSS.escape(path)}"]`);
+      if (input) input.value = String(flat[path]);
+    };
+    const drawRich = () => {
+      renderColorRows(colorsEl, flat, { canEdit, onChange: syncRaw, preview: previewEl });
+      renderShape(shapeEl, flat, { canEdit, onChange: syncRaw, preview: previewEl });
+      renderFonts(document.getElementById('design-fonts'), flat, { canEdit, onChange: (p) => { syncRaw(p); drawRich(); }, preview: previewEl });
+      renderPreview(previewEl, flat);
+    };
+    box.innerHTML = '';
     Object.entries(flat).forEach(([path, value]) => {
       const field = document.createElement('div');
       field.className = 'contact-form__field';
       field.innerHTML = `<label>${escapeHtml(path)}</label><input data-token="${escapeAttr(path)}" value="${escapeAttr(String(value))}">`;
+      field.querySelector('input').addEventListener('change', (e) => {
+        flat[path] = e.target.value;
+        drawRich();
+      });
       box.appendChild(field);
     });
+    drawRich();
     document.getElementById('btn-save-tokens').onclick = async () => {
-      const next = {};
-      box.querySelectorAll('[data-token]').forEach((input) => {
-        next[input.dataset.token] = input.value;
-      });
       try {
-        await api('api/design/tokens', { method: 'PUT', body: JSON.stringify({ tokens: unflattenTokens(next) }) });
-        showStatus(toast, 'Tokens saved');
+        await api('api/design/tokens', { method: 'PUT', body: JSON.stringify({ tokens: unflattenTokens(flat) }) });
+        showStatus(toast, 'Brand saved');
         schedulePreview();
       } catch (e) {
         showStatus(toast, e.message, true);

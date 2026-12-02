@@ -67,6 +67,10 @@ The choice is stored in `data._variants`. The first option is the default. Templ
 
 `data._design` holds presets (`bg`: surface, brand, dark; `space`: compact, spacious; `align`: left, center) and an optional `custom` object (background color, top and bottom padding for desktop, tablet and mobile). `data._settings` holds `anchor`, `hide_mobile`, `hide_desktop`, `anim` (fade, slide), `class`, `attrs` and `locked`. Both are cleaned by `lib/BlockOptions.php`. A block with any of them (other than `locked`) is wrapped in one `div` on publish, and the page gets a small preset stylesheet.
 
+`data._design.style` is simple styling open to everyone (Simple and Pro): `text` color, `border` (`width` 1 to 12 px, `style` solid/dashed/dotted, `color`), `radius` (px), `shadow` (soft, strong) and `size` (small, large, xlarge). Colors are `#hex`, `rgb()`/`rgba()` or `token:name`, which resolves to `var(--color-name)` so the block follows the brand when it changes. Pro mode still has custom CSS, JS, classes and attributes.
+
+The Brand drawer and Design, Colors & fonts show each color token with a plain name, a note on where it is used, and a live preview; hovering a color highlights the parts of the preview it drives. Names live in `assets/js/brand-info.js`.
+
 ## Locked sections
 
 Adding or moving a block into a locked section asks "Unlock section layout to customize?". Stock sections that have slots start locked; any block can be locked or unlocked under Settings → Layout lock. In Pro the prompt has "Don't ask again".

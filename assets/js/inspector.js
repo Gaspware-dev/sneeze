@@ -43,8 +43,72 @@ function empty(root, text) {
   root.append(el('p', { class: 'muted', text }));
 }
 
+const BORDER_W = [['', 'None'], ['1', 'Thin'], ['2', 'Medium'], ['4', 'Thick']];
+const BORDER_STYLE = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
+const RADIUS = [['', 'Square'], ['6', 'Small'], ['12', 'Medium'], ['24', 'Large'], ['64', 'Pill']];
+const SHADOW = [['', 'None'], ['soft', 'Soft'], ['strong', 'Strong']];
+const TEXT_SIZE = [['', 'Normal'], ['small', 'Small'], ['large', 'Large'], ['xlarge', 'Extra large']];
+const HEX6 = /^#[0-9a-f]{6}$/i;
+
+/** Brand color chips (follow the site's colors) plus a custom picker and a reset. */
+function colorField(label, value, colors, onPick) {
+  const row = el('div', { class: 'color-chips', role: 'group', 'aria-label': label });
+  Object.entries(colors).forEach(([name, hex]) => {
+    const token = `token:${name}`;
+    row.append(el('button', {
+      type: 'button',
+      class: 'color-chip' + (value === token ? ' is-active' : ''),
+      style: `background:${hex}`,
+      title: name,
+      'aria-label': name,
+      'aria-pressed': value === token ? 'true' : 'false',
+      onclick: () => onPick(token),
+    }));
+  });
+  const custom = HEX6.test(value || '') ? value : '#000000';
+  row.append(el('input', {
+    type: 'color', class: 'color-chip color-chip--custom', value: custom, title: 'Custom color', 'aria-label': 'Custom color',
+    oninput: (e) => onPick(e.target.value),
+  }));
+  row.append(el('button', { type: 'button', class: 'pill', text: 'Reset', onclick: () => onPick('') }));
+  return el('div', { class: 'contact-form__field' }, el('label', { text: label }), row);
+}
+
+/** Text color, border, corners, shadow and size: simple styling for everyone (data._design.style). */
+function renderStyle(root, node, { changed, rerender, colors }) {
+  const style = node.data._design?.style || {};
+  const set = (patch) => {
+    const next = { ...(node.data._design?.style || {}), ...patch };
+    Object.keys(next).forEach((k) => { if (next[k] === '' || next[k] == null) delete next[k]; });
+    node.data._design = { ...(node.data._design || {}), style: next };
+    changed();
+    rerender();
+  };
+  const border = style.border || {};
+  const setBorder = (patch) => {
+    const next = { ...border, ...patch };
+    set({ border: Number(next.width) > 0 ? next : '' });
+  };
+  root.append(
+    el('p', { class: 'block-settings__title', text: 'Text & border' }),
+    colorField('Text color', style.text, colors, (v) => set({ text: v })),
+    pills('Text size', TEXT_SIZE, style.size, (v) => set({ size: v })),
+    pills('Border', BORDER_W, border.width ? String(border.width) : '', (v) => setBorder({ width: v ? Number(v) : 0 })),
+  );
+  if (border.width) {
+    root.append(
+      pills('Border style', BORDER_STYLE, border.style || 'solid', (v) => setBorder({ style: v })),
+      colorField('Border color', border.color, colors, (v) => setBorder({ color: v })),
+    );
+  }
+  root.append(
+    pills('Corners', RADIUS, style.radius ? String(style.radius) : '', (v) => set({ radius: v ? Number(v) : '' })),
+    pills('Shadow', SHADOW, style.shadow, (v) => set({ shadow: v })),
+  );
+}
+
 /** Design tab: presets for everyone, a Custom toggle with raw values and breakpoints in Pro. */
-export function renderDesign(root, node, { changed, rerender }) {
+export function renderDesign(root, node, { changed, rerender, colors = {} }) {
   if (!node) return empty(root, 'Select a block to style it.');
   root.innerHTML = '';
   node.data = node.data || {};
@@ -59,6 +123,7 @@ export function renderDesign(root, node, { changed, rerender }) {
     pills('Space around', SPACE, design.space, (v) => set({ space: v })),
     pills('Alignment', ALIGN, design.align, (v) => set({ align: v })),
   );
+  renderStyle(root, node, { changed, rerender, colors });
 
   const cur = () => node.data._design?.custom || {};
   const custom = cur();
