@@ -240,6 +240,7 @@ function syncPageActions() {
   }
   const historyBtn = document.getElementById('btn-history');
   historyBtn.disabled = !page || archived || isGlobal;
+  document.getElementById('btn-share-preview').disabled = !page || archived || isGlobal || !page.id;
   historyBtn.title = archived ? 'Restore this page to browse its publish history' : 'Browse published versions of this page and roll back';
   const homeTitle = 'The home page cannot be archived or deleted';
   archiveBtn.title = home ? homeTitle : (archived ? 'Restore this page as a draft' : 'Archive this page and remove its live HTML file');
@@ -475,6 +476,7 @@ function bindShell() {
   document.getElementById('btn-duplicate-page').addEventListener('click', () => duplicateCurrentPage());
   document.getElementById('btn-archive-page').addEventListener('click', () => archiveOrRestorePage());
   document.getElementById('btn-history').addEventListener('click', () => openHistory());
+  bindSharePreview();
   document.getElementById('btn-history-restore').addEventListener('click', () => rollBackToSelected());
   bindHistoryExtras();
   document.getElementById('history-list').addEventListener('click', (e) => {
@@ -892,6 +894,7 @@ function paletteCommands() {
     ['Publish', 'btn-publish', 'live deploy'],
     ['Duplicate page', 'btn-duplicate-page', 'copy'],
     ['Page history', 'btn-history', 'versions rollback revisions'],
+    ['Share preview link', 'btn-share-preview', 'draft review client expiring'],
     ['Archive page', 'btn-archive-page', ''],
     ['Import HTML', 'btn-import-html', ''],
     ['Import site', 'btn-import-site', 'wordpress markdown html folder zip'],
@@ -2914,6 +2917,157 @@ async function confirmLinks(url, kind = 'links') {
   });
 }
 
+const PUBLISH_BATCH_SIZE = 10;
+
+/** Publish all one batch at a time, so the settings page can show how far it is. */
+async function publishAllWithProgress(full) {
+  const bar = document.getElementById('publish-all-progress');
+  const label = document.getElementById('publish-all-status');
+  const show = (text, value, max) => {
+    bar.classList.remove('hidden');
+    label.classList.remove('hidden');
+    bar.max = max || 1;
+    bar.value = value;
+    label.textContent = text;
+  };
+  try {
+    show('Starting…', 0, 1);
+    const plan = await api('api/publish-all/start', { method: 'POST', body: JSON.stringify({ full }) });
+    const ids = plan.pages.map((p) => p.id);
+    let built = 0;
+    let skipped = 0;
+    for (let i = 0; i < ids.length; i += PUBLISH_BATCH_SIZE) {
+      const slice = ids.slice(i, i + PUBLISH_BATCH_SIZE);
+      show(`Publishing ${Math.min(i + 1, ids.length)}–${Math.min(i + slice.length, ids.length)} of ${ids.length}…`, i, ids.length);
+      const data = await api('api/publish-all/batch', { method: 'POST', body: JSON.stringify({ ids: slice, full }) });
+      data.results.forEach((r) => { if (r.skipped) skipped += 1; else built += 1; });
+    }
+    show('Writing sitemap and deploying…', ids.length, ids.length);
+    await api('api/publish-all/finish', { method: 'POST', body: JSON.stringify({ ids }) });
+    const note = skipped ? ` (${built} rebuilt, ${skipped} unchanged)` : '';
+    showStatus(toast, `Published ${ids.length} pages${note}`);
+  } finally {
+    bar.classList.add('hidden');
+    label.classList.add('hidden');
+  }
+}
+
+/** The pre-publish screen for Publish all. Resolves true when there is nothing to show or the person goes ahead. */
+async function confirmPreflight() {
+  const label = document.getElementById('publish-all-status');
+  label.classList.remove('hidden');
+  label.textContent = 'Checking the site…';
+  let report;
+  try {
+    report = await api('api/publish-preflight');
+  } catch {
+    return true;
+  } finally {
+    label.classList.add('hidden');
+  }
+  if (report.clean) return true;
+  const hints = {
+    links: 'Visitors would hit these after publishing.',
+    alt: 'Screen readers cannot describe these images.',
+    a11y: 'These can make a page hard to use for some visitors.',
+    seo: 'Search results and shared links will fall back to defaults.',
+    new_pages: 'Publish all also publishes pages that are still drafts.',
+  };
+  document.getElementById('link-check-title').textContent = 'Before you publish';
+  document.getElementById('link-check-lead').textContent = `Checked ${report.pages} pages. You can still publish and fix these later.`;
+  document.getElementById('link-check-list').innerHTML = Object.entries(report.groups).map(([key, group]) => `
+    <h3 class="media-detail__heading">${escapeHtml(group.label)} (${group.items.length})</h3>
+    <p class="muted">${escapeHtml(hints[key] || '')}</p>
+    <ul class="media-detail__usage">${group.items.map((i) =>
+      `<li><strong>${escapeHtml(i.title)}</strong> <span class="muted">${escapeHtml(i.detail)}</span></li>`
+    ).join('')}</ul>`).join('');
+  const dialog = document.getElementById('modal-link-check');
+  return new Promise((resolve) => {
+    let go = false;
+    const publish = document.getElementById('btn-link-check-publish');
+    const cancel = document.getElementById('btn-link-check-cancel');
+    const onPublish = () => { go = true; dialog.close(); };
+    const onCancel = () => dialog.close();
+    publish.addEventListener('click', onPublish);
+    cancel.addEventListener('click', onCancel);
+    dialog.addEventListener('close', () => {
+      publish.removeEventListener('click', onPublish);
+      cancel.removeEventListener('click', onCancel);
+      resolve(go);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
+/** Expiring preview links for the open page. */
+async function openSharePreview() {
+  const page = state.page;
+  if (!page || isArchivedPage(page)) return;
+  document.getElementById('share-preview-new').classList.add('hidden');
+  document.getElementById('share-preview-label').value = '';
+  document.getElementById('modal-share-preview').dataset.pageId = String(page.id);
+  document.getElementById('modal-share-preview').showModal();
+  await loadShareLinks(page.id);
+}
+
+async function loadShareLinks(pageId) {
+  const list = document.getElementById('share-preview-list');
+  try {
+    const data = await api(`api/pages/${pageId}/shares`);
+    const live = data.links.filter((l) => !l.expired && !l.revoked);
+    list.innerHTML = live.length ? live.map((l) => `
+      <li>${escapeHtml(l.label || 'Preview link')} <span class="muted">expires ${escapeHtml(l.expires_at)} UTC</span>
+        <button type="button" class="btn btn--ghost btn--sm" data-revoke-share="${l.id}">Revoke</button></li>`).join('')
+      : '<li class="muted">No active links.</li>';
+  } catch (err) {
+    list.innerHTML = `<li class="muted">${escapeHtml(err.message)}</li>`;
+  }
+}
+
+function bindSharePreview() {
+  document.getElementById('btn-share-preview').addEventListener('click', openSharePreview);
+  const dialog = document.getElementById('modal-share-preview');
+  document.getElementById('btn-share-preview-create').addEventListener('click', async () => {
+    const pageId = Number(dialog.dataset.pageId);
+    try {
+      const link = await api(`api/pages/${pageId}/shares`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ttl: Number(document.getElementById('share-preview-ttl').value),
+          label: document.getElementById('share-preview-label').value,
+        }),
+      });
+      const input = document.getElementById('share-preview-url');
+      input.value = link.url;
+      document.getElementById('share-preview-new').classList.remove('hidden');
+      input.select();
+      await loadShareLinks(pageId);
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+  document.getElementById('btn-share-preview-copy').addEventListener('click', async () => {
+    const input = document.getElementById('share-preview-url');
+    try {
+      await navigator.clipboard.writeText(input.value);
+      showStatus(toast, 'Link copied');
+    } catch {
+      input.select();
+    }
+  });
+  document.getElementById('share-preview-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-revoke-share]');
+    if (!btn) return;
+    const pageId = Number(dialog.dataset.pageId);
+    try {
+      await api(`api/pages/${pageId}/shares/${btn.dataset.revokeShare}`, { method: 'DELETE' });
+      await loadShareLinks(pageId);
+    } catch (err) {
+      showStatus(toast, err.message, true);
+    }
+  });
+}
+
 function movedMessage(moved) {
   if (!moved) return '';
   if (moved.action === 'redirect') return ` ${moved.from} now redirects here.`;
@@ -4372,13 +4526,15 @@ function bindSettings() {
     }
   });
   document.getElementById('btn-publish-all').addEventListener('click', async () => {
-    if (!(await confirmLinks('api/link-check'))) return;
-    if (!(await confirmLinks('api/a11y-check', 'a11y'))) return;
+    const button = document.getElementById('btn-publish-all');
+    button.disabled = true;
     try {
-      const data = await api('api/publish-all', { method: 'POST' });
-      showStatus(toast, `Published ${data.pages.length} pages`);
+      if (!(await confirmPreflight())) return;
+      await publishAllWithProgress(document.getElementById('publish-all-full').checked);
     } catch (err) {
       showStatus(toast, err.message, true);
+    } finally {
+      button.disabled = false;
     }
   });
   bindGitHubUpdates(toast);

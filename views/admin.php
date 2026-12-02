@@ -108,6 +108,7 @@ $user = Auth::user();
           <button type="button" class="menu__item menu__item--mobile" data-studio-only role="menuitem" data-click="#btn-save-draft">Save draft</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-duplicate-page" disabled title="Copy this page and its blocks as a new draft">Duplicate</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-history" disabled title="Browse published versions of this page and roll back">History</button>
+          <button type="button" class="menu__item" role="menuitem" id="btn-share-preview" disabled title="Make an expiring link that shows this draft to anyone, without signing in">Share preview</button>
           <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-html">Import HTML</button>
           <button type="button" class="menu__item pro-only admin-only hidden" role="menuitem" id="btn-import-site" title="Import a Markdown folder, an HTML folder or a WordPress export">Import site</button>
           <button type="button" class="menu__item" role="menuitem" id="btn-archive-page" disabled>Archive</button>
@@ -958,6 +959,9 @@ $user = Auth::user();
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
           <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>
+          <label class="muted" style="display:inline-flex;gap:.35rem;align-items:center" title="Normally pages that have not changed since their last publish are skipped"><input type="checkbox" id="publish-all-full"> Rebuild every page</label>
+          <progress id="publish-all-progress" class="hidden" max="1" value="0" aria-label="Publishing progress" style="width:10rem"></progress>
+          <span class="muted hidden" id="publish-all-status" role="status"></span>
           <span class="settings-dirty hidden" id="settings-dirty" role="status">Unsaved changes</span>
         </div>
       </form>
@@ -1698,6 +1702,37 @@ $user = Auth::user();
         <button type="button" class="btn btn--ghost" id="btn-link-check-cancel">Go back</button>
         <button type="button" class="btn btn--primary" id="btn-link-check-publish">Publish anyway</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="contact-modal" id="modal-share-preview">
+    <div class="contact-modal__inner">
+      <button type="button" class="contact-modal__close" data-close-modal>&times;</button>
+      <h2 class="contact-modal__title">Share a preview</h2>
+      <p class="contact-modal__lead">Anyone with the link sees the current draft of this page, without signing in. The link expires and can be revoked. It is not indexed by search engines.</p>
+      <div class="contact-form__field">
+        <label for="share-preview-ttl">Expires after</label>
+        <select id="share-preview-ttl">
+          <option value="86400">1 day</option>
+          <option value="259200">3 days</option>
+          <option value="604800" selected>7 days</option>
+          <option value="2592000">30 days</option>
+        </select>
+      </div>
+      <div class="contact-form__field">
+        <label for="share-preview-label">Note (only you see it)</label>
+        <input type="text" id="share-preview-label" maxlength="120" placeholder="For the client">
+      </div>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-share-preview-create">Create link</button>
+      </div>
+      <div class="contact-form__field hidden" id="share-preview-new">
+        <label for="share-preview-url">New link (shown once)</label>
+        <input type="text" id="share-preview-url" readonly>
+        <button type="button" class="btn btn--ghost btn--sm" id="btn-share-preview-copy">Copy</button>
+      </div>
+      <h3 class="media-detail__heading">Links to this page</h3>
+      <ul class="media-detail__usage" id="share-preview-list"></ul>
     </div>
   </dialog>
 

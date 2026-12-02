@@ -299,6 +299,7 @@ SQL);
         PasswordReset::ensureTable($pdo);
         Trash::ensureTable($pdo);
         SignedLinks::ensureTable($pdo);
+        PublishCache::ensureTable($pdo);
         PluginStore::ensureTable($pdo);
         PluginJobs::ensureTable($pdo);
         PluginUsage::ensureTable($pdo);

@@ -53,11 +53,38 @@ class Publisher
         return ['ok' => true, 'pages' => $results] + ($deploy === [] ? [] : ['deploy' => $deploy]);
     }
 
-    public function publishAll(?int $userId = null): array
+    /**
+     * Publish every page that is not archived. Unless $full is set, pages whose inputs and output file are
+     * unchanged since their last publish are skipped (see PublishCache); their result has skipped: true.
+     */
+    public function publishAll(?int $userId = null, bool $full = false): array
+    {
+        $pageIds = $this->planAll();
+        $results = $this->publishBatch($pageIds, $userId, $full);
+        return $this->finishAll($userId, $pageIds, $results);
+    }
+
+    /**
+     * The pages Publish all would handle, in order. A client that wants to show progress calls this, then
+     * publishBatch() with slices of the list, then finishAll().
+     *
+     * @return list<int>
+     */
+    public function planAll(): array
+    {
+        return array_map(static fn (array $page): int => (int) $page['id'], PageRepository::active());
+    }
+
+    /**
+     * Publish some pages as part of a Publish all run: no sitemap and no deploy until finishAll().
+     *
+     * @param list<int> $pageIds
+     * @return list<array<string, mixed>> one result per page; skipped pages carry skipped: true
+     */
+    public function publishBatch(array $pageIds, ?int $userId = null, bool $full = false): array
     {
         $results = [];
-        $pageIds = [];
-        // One commit for the whole run instead of an fsync per statement. A failure part-way still
+        // One commit for the batch instead of an fsync per statement. A failure part-way still
         // commits what was published, matching the files already on disk.
         $pdo = Database::pdo();
         $batch = !$pdo->inTransaction() && $pdo->beginTransaction();
@@ -69,17 +96,30 @@ class Publisher
         };
         register_shutdown_function($commit);
         try {
-            foreach (PageRepository::active() as $page) {
-                $pageIds[] = (int) $page['id'];
+            $siteHash = PublishCache::siteHash();
+            foreach ($pageIds as $pageId) {
                 // Publish all has no one to ask, so renamed pages keep a redirect at their old address.
-                $results[] = $this->publishPageWithoutFeeds((int) $page['id'], $userId);
+                $results[] = $this->publishPageWithoutFeeds((int) $pageId, $userId, self::OLD_SLUG_REDIRECT, $siteHash, !$full);
             }
         } finally {
             $commit();
         }
+        return $results;
+    }
+
+    /**
+     * Close a Publish all run: sitemap, search index, plugin hook and automatic deploys.
+     *
+     * @param list<int> $pageIds
+     * @param list<array<string, mixed>> $results
+     */
+    public function finishAll(?int $userId, array $pageIds, array $results = []): array
+    {
         $this->writeSitemap('all');
         $deploy = $this->finishPublish('all', $userId, $pageIds);
-        return ['ok' => true, 'pages' => $results] + ($deploy === [] ? [] : ['deploy' => $deploy]);
+        $skipped = count(array_filter($results, static fn (array $r): bool => !empty($r['skipped'])));
+        return ['ok' => true, 'pages' => $results, 'skipped' => $skipped, 'built' => count($results) - $skipped]
+            + ($deploy === [] ? [] : ['deploy' => $deploy]);
     }
 
     /**
@@ -398,8 +438,27 @@ class Publisher
     private function publishPageWithoutFeeds(
         int $pageId,
         ?int $userId = null,
-        string $oldSlugAction = self::OLD_SLUG_REDIRECT
+        string $oldSlugAction = self::OLD_SLUG_REDIRECT,
+        ?string $siteHash = null,
+        bool $skipUnchanged = false
     ): array {
+        // Publish all passes the site hash: a page built from the same inputs whose file is intact is left alone.
+        $inputHash = $siteHash !== null ? PublishCache::inputHash($pageId, $siteHash) : '';
+        if ($skipUnchanged && PublishCache::isCurrent($pageId, $inputHash, $this)) {
+            $page = PageRepository::get($pageId, false);
+            if (($page['status'] ?? '') !== 'published') {
+                PageRepository::markPublished($pageId);
+                $page = PageRepository::get($pageId, false);
+            }
+            return [
+                'ok' => true,
+                'skipped' => true,
+                'path' => Compiler::outputPath((string) $page['slug']),
+                'moved' => null,
+                'url' => Compiler::pageUrl((string) $page['slug']),
+                'page' => $page,
+            ];
+        }
         PluginHooks::action(PluginHooks::PUBLISH_BEFORE, [
             'page_id' => $pageId,
             'page_kind' => PageRepository::kindOf($pageId),
@@ -415,6 +474,9 @@ class Publisher
         PageRepository::addRevision($pageId, $html, $userId, PageRepository::draftSnapshot($pageId));
         PageRepository::markPublished($pageId);
         $moved = $this->settleSlug($page, $oldSlugAction);
+        if ($inputHash !== '') {
+            PublishCache::record($pageId, $inputHash, $html, $relative);
+        }
         Auth::audit($userId ?? 0, 'publish', $relative);
         $result = [
             'ok' => true,
