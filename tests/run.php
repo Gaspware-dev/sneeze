@@ -3746,6 +3746,48 @@ $deployReply = static fn (array $req): array => ['status' => 200, 'headers' => [
 expect('netlify test ok', Deploy::instance($netlify['id'])->test(), 'Connected to Netlify site my-site.');
 Deploy::remove($netlify['id']);
 
+// GitHub: one commit per deploy through blobs, a tree and a ref update.
+$gh = Deploy::save(['type' => 'github', 'name' => 'GitHub', 'auto' => false, 'config' => ['repo' => 'acme/site', 'branch' => 'gh-pages', 'token' => 'ghp_secret', 'folder' => 'docs']], null);
+$deployCalls = [];
+$deployReply = static function (array $req): array {
+    $ok = static fn (int $s, array $b): array => ['status' => $s, 'headers' => [], 'body' => json_encode($b), 'error' => '', 'errno' => 0];
+    $u = $req['url'];
+    if ($req['method'] === 'GET' && str_contains($u, '/git/ref/heads/')) {
+        return $ok(200, ['object' => ['sha' => 'c0']]);
+    }
+    if ($req['method'] === 'GET' && str_contains($u, '/git/commits/')) {
+        return $ok(200, ['tree' => ['sha' => 't0']]);
+    }
+    if (str_contains($u, '/git/blobs')) {
+        return $ok(201, ['sha' => sha1($req['body'])]);
+    }
+    if (str_contains($u, '/git/trees')) {
+        return $ok(201, ['sha' => 't1']);
+    }
+    if (str_contains($u, '/git/commits')) {
+        return $ok(201, ['sha' => 'abcdef1234']);
+    }
+    if ($req['method'] === 'PATCH') {
+        return $ok(200, []);
+    }
+    return $ok(200, ['permissions' => ['push' => true]]);
+};
+$gRun = Deployer::run($gh['id'], 'manual', 1)[0];
+expect('github run ok', $gRun['status'], 'ok');
+$gTree = null;
+foreach ($deployCalls as $c) {
+    if (str_contains($c['url'], '/git/trees')) {
+        $gTree = json_decode($c['body'], true);
+        break;
+    }
+}
+expect('github tree builds on the branch tree', $gTree['base_tree'] ?? '', 't0');
+expect('github files go under the folder', str_starts_with($gTree['tree'][0]['path'] ?? '', 'docs/'), true);
+$gLast = end($deployCalls);
+expect('github moves the branch last', $gLast['method'], 'PATCH');
+expect('github header carries the token', in_array('Authorization: Bearer ghp_secret', $gLast['headers'], true), true);
+Deploy::remove($gh['id']);
+
 // FTP / SFTP URLs, authentication and deletes.
 $ftp = Deploy::save(['type' => 'ftp', 'name' => 'Host', 'config' => ['host' => 'ftp.example.com', 'username' => 'bob', 'password' => 'p@ss:word', 'remote_path' => '/public_html', 'security' => 'explicit']], null);
 $deployCalls = [];

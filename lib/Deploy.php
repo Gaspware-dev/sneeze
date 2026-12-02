@@ -14,6 +14,7 @@ final class Deploy
         'sftp' => SftpDeployTarget::class,
         's3' => S3DeployTarget::class,
         'netlify' => NetlifyDeployTarget::class,
+        'github' => GitHubDeployTarget::class,
     ];
 
     /** @var array<string, array{class: class-string<DeployTarget>, plugin: string}> */
@@ -323,7 +324,7 @@ final class Deploy
     {
         foreach ($class::describe()['fields'] as $field) {
             $key = (string) $field['key'];
-            if (!empty($field['secret']) || in_array($field['type'] ?? '', ['secret', 'checkbox'], true) || in_array($key, ['username', 'cache_control'], true)) {
+            if (!empty($field['secret']) || in_array($field['type'] ?? '', ['secret', 'checkbox'], true) || in_array($key, ['username', 'cache_control', 'message'], true)) {
                 continue;
             }
             if (($before[$key] ?? null) !== ($after[$key] ?? null)) {
