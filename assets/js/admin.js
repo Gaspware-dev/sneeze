@@ -2750,8 +2750,21 @@ async function saveDraft(silent) {
         blocks: state.page.blocks,
       }),
     });
-    const prevSelected = state.selectedId;
+    let prevSelected = state.selectedId;
     const editedMeanwhile = (state.rev || 0) !== revAtStart;
+    // Blocks added since the last save carry temporary ids; the server hands back real ones.
+    let idsChanged = false;
+    if (!editedMeanwhile) {
+      const walk = (a, b) => (a || []).forEach((n, i) => {
+        if (!b?.[i]) return;
+        if (String(n.id) !== String(b[i].id)) {
+          idsChanged = true;
+          if (String(n.id) === String(prevSelected)) prevSelected = b[i].id;
+        }
+        walk(n.children, b[i].children);
+      });
+      walk(state.page.blocks, data.page.blocks);
+    }
     // Edits typed while the request was in flight are newer than the response: keep them.
     state.page = editedMeanwhile ? { ...data.page, blocks: state.page.blocks } : data.page;
     applyLocalTypes(state.page.blocks || []);
@@ -2760,6 +2773,11 @@ async function saveDraft(silent) {
       state.selectedId = state.page.blocks?.[0]?.id ?? null;
     } else {
       state.selectedId = prevSelected;
+    }
+    if (idsChanged) {
+      // Inspector and preview still point at the old temporary ids.
+      renderWrite();
+      refreshPreview();
     }
     state.dirty = editedMeanwhile;
     if (editedMeanwhile) scheduleSave();
