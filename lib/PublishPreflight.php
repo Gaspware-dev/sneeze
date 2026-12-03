@@ -38,6 +38,7 @@ final class PublishPreflight
             }
         }
         $pages = PageRepository::active();
+        $externalCache = ExternalLinks::cache();
         $regimes = PrivacyChecker::regimes();
         $privacyPage = false;
         $privacyFacts = [];
@@ -57,6 +58,9 @@ final class PublishPreflight
             }
             foreach ($links->checkHtml($html, $slug) as $issue) {
                 $add('links', trim($issue['message'] . ' ' . $issue['url']));
+            }
+            foreach (ExternalLinks::brokenIn($html, $externalCache) as $message) {
+                $add('links', $message);
             }
             foreach ($a11y->checkHtml($html) as $issue) {
                 $add($issue['type'] === AccessibilityChecker::MISSING_ALT ? 'alt' : 'a11y', trim($issue['message'] . ' ' . ($issue['target'] ?? '')));

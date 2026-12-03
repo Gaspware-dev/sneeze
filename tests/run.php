@@ -7256,6 +7256,54 @@ Database::pdo()->prepare("UPDATE pages SET published_at = '2020-05-06 10:00:00',
 expectContains('sitemap lastmod is the publish day, not the draft edit day', (string) file_get_contents($siteRoot . '/sitemap.xml'), '/lastmod-page.html</loc><lastmod>2020-05-06</lastmod>');
 (new Publisher())->unpublishPage(PageRepository::get((int) $lmPage["id"], false));
 
+// Bulk page actions and outbound link check
+$bkUser = Database::pdo()->query("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetch();
+$bkBulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bkA = PageRepository::create(['title' => 'Bulk A', 'slug' => 'bulk-a', 'status' => 'published']);
+$bkB = PageRepository::create(['title' => 'Bulk B', 'slug' => 'bulk-b']);
+(new Publisher())->publishPage((int) $bkA['id']);
+$bkRes = $bkBulk->invoke(null, ['action' => 'unpublish', 'ids' => [(int) $bkA['id'], (int) $bkB['id']]], $bkUser);
+expect('bulk unpublish: published page done, draft skipped', [$bkRes['done'], array_column($bkRes['skipped'], 'reason')], [[(int) $bkA['id']], ['Not published']]);
+expect('bulk unpublish removes the live file and goes back to draft', [is_file($siteRoot . '/bulk-a.html'), PageRepository::get((int) $bkA['id'], false)['status']], [false, 'draft']);
+$bkPagesBefore = count(PageRepository::all());
+$bkRes = $bkBulk->invoke(null, ['action' => 'duplicate', 'ids' => [(int) $bkA['id'], (int) $bkB['id']]], $bkUser);
+expect('bulk duplicate adds one copy per page', [count($bkRes['done']), count(PageRepository::all()) - $bkPagesBefore], [2, 2]);
+$bkTemplates = TemplateRepository::all();
+$bkOther = null;
+foreach ($bkTemplates as $tpl) {
+    if ((int) $tpl['id'] !== (int) PageRepository::get((int) $bkB['id'], false)['template_id']) {
+        $bkOther = (int) $tpl['id'];
+        break;
+    }
+}
+if ($bkOther !== null) {
+    $bkRes = $bkBulk->invoke(null, ['action' => 'template', 'ids' => [(int) $bkB['id']], 'template_id' => $bkOther], $bkUser);
+    expect('bulk template changes the page template', [$bkRes['done'], (int) PageRepository::get((int) $bkB['id'], false)['template_id']], [[(int) $bkB['id']], $bkOther]);
+    $bkRes = $bkBulk->invoke(null, ['action' => 'template', 'ids' => [(int) $bkB['id']], 'template_id' => $bkOther], $bkUser);
+    expect('bulk template skips pages that already use it', array_column($bkRes['skipped'], 'reason'), ['Already uses that template']);
+}
+
+expect('outbound link addresses lose their fragment', ExternalLinks::normalize('https://example.org/a?b=1#top'), 'https://example.org/a?b=1');
+expect('plain http links are not checked', ExternalLinks::normalize('http://example.org/'), '');
+ExternalLinks::$fetcher = static function (string $method, string $url): array {
+    return match (true) {
+        str_contains($url, '/gone') => ['status' => 404, 'location' => ''],
+        str_contains($url, '/nohead') => $method === 'HEAD' ? ['status' => 405, 'location' => ''] : ['status' => 200, 'location' => ''],
+        str_contains($url, '/moved') => ['status' => 301, 'location' => '/new'],
+        str_contains($url, '/loop') => ['status' => 302, 'location' => 'https://loop.example/loop'],
+        str_contains($url, '/bot') => ['status' => 403, 'location' => ''],
+        default => ['status' => 200, 'location' => ''],
+    };
+};
+expect('a dead link is reported', ExternalLinks::check('https://a.example/gone'), ['status' => 404, 'error' => '']);
+expect('a server that dislikes HEAD is asked again with GET', ExternalLinks::check('https://a.example/nohead')['status'], 200);
+expect('a redirect is followed', ExternalLinks::check('https://a.example/moved')['status'], 200);
+expect('a redirect loop gives up', ExternalLinks::check('https://a.example/loop')['error'], 'Too many redirects');
+expect('403 is not counted as broken, 404 and no answer are', [ExternalLinks::broken(['status' => 403, 'error' => '', 'checked_at' => 0]), ExternalLinks::broken(['status' => 404, 'error' => '', 'checked_at' => 0]), ExternalLinks::broken(['status' => 0, 'error' => 'x', 'checked_at' => 0])], [false, true, true]);
+$elCache = ['https://a.example/gone' => ['status' => 404, 'error' => '', 'checked_at' => time()], 'https://a.example/fine' => ['status' => 200, 'error' => '', 'checked_at' => time()]];
+expect('the publish check names broken outbound links on a page', ExternalLinks::brokenIn('<a href="https://a.example/gone#x">x</a><a href="https://a.example/fine">y</a>', $elCache), ['Outbound link answers 404: https://a.example/gone']);
+ExternalLinks::$fetcher = null;
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];

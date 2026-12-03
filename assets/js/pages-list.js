@@ -212,6 +212,8 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
     select.value = ui.kind;
   }
 
+  let templates = [];
+
   function renderBulk(visible) {
     const n = ui.selected.size;
     const selectedPages = getPages().filter((p) => ui.selected.has(p.id));
@@ -235,6 +237,17 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
     add('__none__', 'No folder');
     folderNames().forEach((name) => add(`f:${name}`, name));
     add('__new__', 'New folder…');
+    const more = $('pages-bulk-more');
+    more.innerHTML = '';
+    const addMore = (value, text) => {
+      const opt = el('option', '', text);
+      opt.value = value;
+      more.appendChild(opt);
+    };
+    addMore('', 'More…');
+    addMore('unpublish', 'Unpublish (back to draft)');
+    addMore('duplicate', 'Duplicate');
+    templates.forEach((t) => addMore(`t:${t.id}`, `Use template: ${t.name}`));
   }
 
   async function bulk(action, extra = {}) {
@@ -244,7 +257,7 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
       const result = await api('api/pages/bulk', { method: 'POST', body: JSON.stringify({ action, ids, ...extra }) });
       const done = result.done?.length || 0;
       const skipped = result.skipped || [];
-      const verbs = { publish: 'Published', archive: 'Archived', restore: 'Restored', move: 'Moved' };
+      const verbs = { publish: 'Published', archive: 'Archived', restore: 'Restored', move: 'Moved', unpublish: 'Unpublished', duplicate: 'Duplicated', template: 'Changed the template of' };
       let message = `${verbs[action]} ${done} page${done === 1 ? '' : 's'}`;
       if (skipped.length) message += `. Skipped ${skipped.length}: ${skipped.map((s) => `${s.title} (${s.reason})`).join('; ')}`;
       ui.selected.clear();
@@ -303,6 +316,22 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
       if (window.confirm(`Archive ${ui.selected.size} selected page${ui.selected.size === 1 ? '' : 's'}? Their live files are removed. You can restore them later.`)) bulk('archive');
     });
     $('pages-bulk-restore').addEventListener('click', () => bulk('restore'));
+    $('pages-bulk-more').addEventListener('change', async (e) => {
+      const value = e.target.value;
+      e.target.value = '';
+      if (!value) return;
+      if (value === 'unpublish') {
+        if (window.confirm(`Unpublish ${ui.selected.size} selected page${ui.selected.size === 1 ? '' : 's'}? Their live files are removed and they go back to draft.`)) bulk('unpublish');
+      } else if (value === 'duplicate') {
+        bulk('duplicate');
+      } else if (value.startsWith('t:')) {
+        bulk('template', { template_id: Number(value.slice(2)) });
+      }
+    });
+    api('api/templates').then((r) => {
+      templates = r.templates || [];
+      render();
+    }).catch(() => {});
     $('pages-bulk-move').addEventListener('change', (e) => {
       const value = e.target.value;
       if (!value) return;
