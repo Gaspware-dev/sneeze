@@ -226,7 +226,7 @@ CSS;
     {
         $js = 'var d=document,w=window,root=d.documentElement,hdr=d.querySelector("[data-sz-header]");'
             . 'var reduce=w.matchMedia&&w.matchMedia("(prefers-reduced-motion: reduce)").matches;'
-            . 'function el(t,c){var e=d.createElement(t);e.className=c;return e}'
+            . 'function el(t,c){var e=d.createElement(t);e.className=c;e.setAttribute("data-sz-float","");return e}'
             . 'var bar=null,top=null,dots=[],titled=[];';
         $update = 'var y=w.scrollY||root.scrollTop,max=root.scrollHeight-w.innerHeight,line=(hdr?hdr.offsetHeight:0)+w.innerHeight*0.25;';
         if ($cfg['bar']) {
@@ -254,7 +254,11 @@ CSS;
                 . 'if(e.id)[].forEach.call(d.querySelectorAll(\'a[href$="#\'+e.id+\'"]\'),function(a){var li=a.closest("li")||a;li.hidden=!on})});';
         }
         if ($cfg['video']) {
-            $js .= '[].forEach.call(d.querySelectorAll("video.sz-bgm__media"),function(v){if(reduce){v.removeAttribute("autoplay");v.pause()}});';
+            // Background videos: still for reduced motion; on Save-Data or a very slow connection the poster is all that loads;
+            // otherwise they play only while on screen.
+            $js .= '[].forEach.call(d.querySelectorAll("video.sz-bgm__media"),function(v){var c=navigator.connection||{},slow=!!c.saveData||/(^|-)2g$/.test(c.effectiveType||"");'
+                . 'if(reduce||slow){v.removeAttribute("autoplay");v.pause();if(slow&&v.getAttribute("poster")){v.removeAttribute("src");v.load()}return}'
+                . 'if("IntersectionObserver" in w)new IntersectionObserver(function(l){l.forEach(function(x){if(x.isIntersecting){var p=v.play();if(p&&p.catch)p.catch(function(){})}else v.pause()})},{threshold:0.1}).observe(v)});';
         }
         if ($cfg['share']) {
             $js .= 'd.addEventListener("click",function(ev){var b=ev.target.closest&&ev.target.closest("[data-sz-share]");if(!b)return;'

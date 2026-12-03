@@ -12,10 +12,10 @@ final class FormModal
 {
     public const ID_PREFIX = 'sz-form-';
 
-    /** True for `sz:form` and `sz:form:<id>` (the only sz: links there are). */
+    /** True for `sz:form`, `sz:form:<id>` and `sz:print` (the only sz: links there are; PrintStyles handles the last). */
     public static function isOpenUrl(string $url): bool
     {
-        return preg_match('/^sz:form(:[a-z0-9-]{1,40})?$/i', preg_replace('/[\x00-\x20\x7f]+/', '', $url) ?? '') === 1;
+        return preg_match('/^sz:(form(:[a-z0-9-]{1,40})?|print)$/i', preg_replace('/[\x00-\x20\x7f]+/', '', $url) ?? '') === 1;
     }
 
     /**
@@ -104,7 +104,7 @@ CSS;
             . 'if(e.target.tagName==="DIALOG"&&e.target.classList.contains("sz-dialog")){var r=e.target.getBoundingClientRect();'
             . 'if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close()}});'
             . 'd.addEventListener("close",function(e){if(e.target.classList&&e.target.classList.contains("sz-dialog"))root.classList.remove("sz-modal-open")},true);'
-            . 'if(C.fab){var t=target(C.fab.form)||target("");if(t){var b=d.createElement("button");b.type="button";b.className="sz-fab";'
+            . 'if(C.fab){var t=target(C.fab.form)||target("");if(t){var b=d.createElement("button");b.type="button";b.className="sz-fab";b.setAttribute("data-sz-float","");'
             . 'b.textContent=C.fab.label;b.setAttribute("data-sz-form",t.id.slice(P.length));d.body.appendChild(b)}}'
             . 'if(location.hash.indexOf("#"+P)===0){var h=d.getElementById(location.hash.slice(1));if(h&&h.tagName==="DIALOG"){history.replaceState(null,"",location.pathname+location.search);open(h)}}';
     }

@@ -39,7 +39,7 @@ final class SiteExtras
         if ($bar) {
             $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $url = trim((string) ($onePage['announcement_url'] ?? ''));
-            $markup = '<div class="sz-announce" role="region" aria-label="' . $e(SiteTexts::get('announce_label')) . '"'
+            $markup = '<div class="sz-announce" data-sz-float role="region" aria-label="' . $e(SiteTexts::get('announce_label')) . '"'
                 . ($until !== '' ? ' data-sz-until="' . $e($until) . '"' : '') . ' data-sz-key="' . substr(sha1($text . '|' . $url . '|' . $until), 0, 10) . '">'
                 . '<p class="sz-announce__text">' . $e($text)
                 . ($url !== '' ? ' <a href="' . $e($url) . '">' . $e(SiteTexts::get('event_more')) . '</a>' : '') . '</p>'
@@ -156,7 +156,7 @@ CSS;
 
     public static function themeJs(string $labelJson): string
     {
-        return '(function(){var r=document.documentElement,b=document.createElement("button");b.type="button";b.className="sz-theme";b.setAttribute("aria-label",' . $labelJson . ');'
+        return '(function(){var r=document.documentElement,b=document.createElement("button");b.type="button";b.className="sz-theme";b.setAttribute("data-sz-float","");b.setAttribute("data-sz-float","");b.setAttribute("aria-label",' . $labelJson . ');'
             . 'function paint(){var dark=r.getAttribute("data-theme")==="dark";b.setAttribute("aria-pressed",dark?"true":"false");b.textContent=dark?"☀":"☾"}'
             . 'b.addEventListener("click",function(){var n=r.getAttribute("data-theme")==="dark"?"light":"dark";r.setAttribute("data-theme",n);try{localStorage.setItem("sz-theme",n)}catch(e){}paint()});'
             . 'paint();document.body.appendChild(b)})();';

@@ -337,6 +337,61 @@ document.querySelectorAll('.sz-cd[data-sz-until]').forEach(function (root) {
 });
 JS),
 
+            // ---- Before / after ----
+            $t('Before and after', 'compare', 'media', '◐',
+                [
+                    $f('before', 'Before image', 'image'), $f('before_alt', 'Before: alt text'), $f('after', 'After image', 'image'), $f('after_alt', 'After: alt text'),
+                    $f('before_label', 'Before label (empty = "Before")'), $f('after_label', 'After label (empty = "After")'), $f('caption', 'Caption'),
+                ], [],
+                [$v('start', 'Starting position', ['50' => 'Middle', '25' => 'Mostly after', '75' => 'Mostly before']), $v('ratio', 'Image shape', ['landscape' => 'Landscape (4:3)', 'wide' => 'Wide (16:9)', 'square' => 'Square'])],
+                '<figure class="sz-cmp wrap {{variant_class}}" style="--sz-cmp-pos:{{variant_start}}%"><div class="sz-cmp__stage"><img class="sz-cmp__img sz-cmp__after" src="{{after}}" alt="{{after_alt}}" loading="lazy" decoding="async"><img class="sz-cmp__img sz-cmp__before" src="{{before}}" alt="{{before_alt}}" loading="lazy" decoding="async"><span class="sz-cmp__tag sz-cmp__tag--before">{{cmp_before}}</span><span class="sz-cmp__tag sz-cmp__tag--after">{{cmp_after}}</span><span class="sz-cmp__bar" aria-hidden="true"></span><input class="sz-cmp__range" type="range" min="0" max="100" value="{{variant_start}}" aria-label="{{cmp_label}}" hidden></div>{{#if caption}}<figcaption>{{caption}}</figcaption>{{/if}}</figure>',
+                <<<'CSS'
+.sz-cmp { --sz-cmp-pos: 50%; --sz-cmp-ratio: 4 / 3; margin: 1.5rem auto; max-width: 56rem; }
+.sz-cmp.v-ratio-wide { --sz-cmp-ratio: 16 / 9; } .sz-cmp.v-ratio-square { --sz-cmp-ratio: 1; }
+.sz-cmp__stage { position: relative; overflow: hidden; aspect-ratio: var(--sz-cmp-ratio); border-radius: var(--sz-radius); background: var(--sz-surface-alt); }
+.sz-cmp__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.sz-cmp__before { clip-path: inset(0 calc(100% - var(--sz-cmp-pos)) 0 0); }
+.sz-cmp__bar { position: absolute; top: 0; bottom: 0; left: var(--sz-cmp-pos); width: 3px; margin-left: -1.5px; background: var(--sz-on-brand); box-shadow: 0 0 0 1px var(--sz-overlay); pointer-events: none; }
+.sz-cmp__bar::after { content: "\2194"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 2.5rem; height: 2.5rem; border-radius: 50%; background: var(--sz-brand); color: var(--sz-on-brand); display: grid; place-items: center; font-size: 1.1rem; }
+.sz-cmp__tag { position: absolute; bottom: .75rem; padding: .2rem .65rem; border-radius: var(--sz-radius-pill); background: var(--sz-overlay); color: var(--sz-on-brand); font-size: .8rem; pointer-events: none; }
+.sz-cmp__tag--before { left: .75rem; } .sz-cmp__tag--after { right: .75rem; }
+.sz-cmp__range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.sz-cmp__range:focus-visible ~ .sz-cmp__bar::after { outline: 3px solid var(--sz-focus); outline-offset: 3px; }
+.sz-cmp figcaption { margin-top: .5rem; color: var(--sz-muted); font-size: .9rem; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-cmp').forEach(function (root) {
+  var range = root.querySelector('.sz-cmp__range');
+  if (!range) return;
+  range.hidden = false;
+  function set() { root.style.setProperty('--sz-cmp-pos', range.value + '%'); }
+  range.addEventListener('input', set); set();
+});
+JS),
+
+            // ---- Newsletter signup ----
+            $t('Newsletter signup', 'newsletter', 'sections', '✉',
+                [
+                    $f('heading', 'Heading'), $f('text', 'Text', 'richtext'),
+                    $f('action', 'Form address from your newsletter service (https://…; the block stays empty until this is set)', 'url'),
+                    $f('email_name', 'Email field name the service expects (e.g. EMAIL for Mailchimp; empty = email)'),
+                    $f('hidden_text', 'Hidden fields the service gives you (one per line, name=value)', 'code'),
+                    $f('button_label', 'Button label'), $f('consent', 'Consent text with a checkbox (empty = none)'),
+                ], [],
+                [$v('layout', 'Layout', ['inline' => 'Field and button in a row', 'stacked' => 'Stacked']), $v('surface', 'Surface', ['filled' => 'Filled', 'outlined' => 'Outlined', 'plain' => 'Plain']), $v('target', 'After sending', ['same' => 'Same tab', 'new' => 'New tab'])],
+                '{{#if nl_action}}<section class="sz-news wrap {{variant_class}}">{{#if heading}}<h2 class="sz-news__title">{{heading}}</h2>{{/if}}{{#if text}}<div class="sz-news__text">{{{text}}}</div>{{/if}}<form class="sz-news__form" action="{{nl_action}}" method="post"{{#if nl_newtab}} target="_blank" rel="noopener"{{/if}}><label class="sz-visually-hidden" for="{{nl_id}}">{{nl_label}}</label><input id="{{nl_id}}" class="sz-news__input" type="email" name="{{nl_email}}" placeholder="{{nl_label}}" autocomplete="email" required>{{#each nl_hidden}}<input type="hidden" name="{{name}}" value="{{value}}">{{/each}}<button class="btn sz-news__button" type="submit">{{nl_button}}</button>{{#if consent}}<label class="sz-news__consent"><input type="checkbox" required> <span>{{consent}}</span></label>{{/if}}</form></section>{{/if}}',
+                <<<'CSS'
+.sz-news { --sz-news-bg: var(--sz-surface-alt); padding: 2rem; margin-block: 1.5rem; border-radius: var(--sz-radius); background: var(--sz-news-bg); box-sizing: border-box; }
+.sz-news.v-surface-outlined { background: transparent; border: 1px solid var(--sz-border); } .sz-news.v-surface-plain { background: transparent; padding-inline: 0; }
+.sz-news__title { margin: 0 0 .4rem; font-family: var(--sz-font-display); }
+.sz-news__text > :first-child { margin-top: 0; } .sz-news__text > :last-child { margin-bottom: 0; }
+.sz-news__form { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; align-items: stretch; }
+.sz-news__input { flex: 1 1 14rem; min-width: 0; padding: .7rem .9rem; border: 1px solid var(--sz-border); border-radius: var(--sz-radius-sm); font: inherit; background: var(--sz-surface); color: var(--sz-text); }
+.sz-news__input:focus-visible { outline: 2px solid var(--sz-focus); outline-offset: 1px; }
+.sz-news__consent { flex: 1 1 100%; display: flex; gap: .5rem; align-items: flex-start; color: var(--sz-muted); font-size: .88rem; }
+.sz-news.v-layout-stacked .sz-news__form { flex-direction: column; } .sz-news.v-layout-stacked .sz-news__input { flex: none; }
+CSS),
+
             // ---- Events ----
             $t('Events', 'events', 'sections', '▦', [$f('empty', 'Text when nothing is coming up')], ['events'],
                 [
@@ -399,6 +454,7 @@ JS),
             'plan' => [$c('--sz-plan-bg', 'Background'), $c('--sz-plan-border', 'Border'), $c('--sz-plan-accent', 'Accent')],
             'logos' => [['name' => '--sz-logo-h', 'label' => 'Logo height', 'type' => 'length']],
             'countdown' => [$c('--sz-cd-accent', 'Number colour')],
+            'newsletter' => [$c('--sz-news-bg', 'Background')],
             'map' => [['name' => '--sz-map-h', 'label' => 'Map height', 'type' => 'length']],
         ];
     }
@@ -426,6 +482,14 @@ JS),
                 return self::mapContext($data);
             case 'event':
                 return self::eventContext($data);
+            case 'gallery':
+                return ['g_prev' => SiteTexts::get('gallery_prev'), 'g_next' => SiteTexts::get('gallery_next'), 'g_close' => SiteTexts::get('dialog_close')];
+            case 'compare':
+                $b = trim((string) ($data['before_label'] ?? ''));
+                $a = trim((string) ($data['after_label'] ?? ''));
+                return ['cmp_before' => $b !== '' ? $b : SiteTexts::get('compare_before'), 'cmp_after' => $a !== '' ? $a : SiteTexts::get('compare_after'), 'cmp_label' => SiteTexts::get('compare_label')];
+            case 'newsletter':
+                return self::newsletterContext($data);
             case 'toc':
                 $levels = (string) ($data['variant_levels'] ?? '2');
                 $title = trim((string) ($data['title'] ?? ''));
@@ -482,6 +546,30 @@ JS),
         return [
             'm_address' => $address, 'm_embed' => $embed, 'm_link' => $link, 'hours' => $hours,
             'm_open' => SiteTexts::get('map_open'), 'm_load' => SiteTexts::get('map_load'), 'm_notice' => SiteTexts::get('map_notice'),
+        ];
+    }
+
+    /** @param array<string, mixed> $data */
+    private static function newsletterContext(array $data): array
+    {
+        $action = trim((string) ($data['action'] ?? ''));
+        $action = preg_match('#^https://[^\s"<>]+$#i', $action) === 1 ? $action : '';
+        $name = trim((string) ($data['email_name'] ?? ''));
+        $hidden = [];
+        foreach (preg_split('/\R/', (string) ($data['hidden_text'] ?? '')) ?: [] as $line) {
+            if (preg_match('/^\s*([A-Za-z0-9_\-\[\]]{1,60})\s*=\s*(.*?)\s*$/', $line, $m) === 1) {
+                $hidden[] = ['name' => $m[1], 'value' => $m[2]];
+            }
+        }
+        $button = trim((string) ($data['button_label'] ?? ''));
+        return [
+            'nl_action' => $action,
+            'nl_email' => preg_match('/^[A-Za-z0-9_\-\[\]]{1,60}$/', $name) === 1 ? $name : 'email',
+            'nl_hidden' => array_slice($hidden, 0, 20),
+            'nl_label' => SiteTexts::get('newsletter_email'),
+            'nl_button' => $button !== '' ? $button : SiteTexts::get('newsletter_join'),
+            'nl_newtab' => ($data['variant_target'] ?? '') === 'new' ? '1' : '',
+            'nl_id' => 'sz-news-' . substr(md5($action . $name . (string) ($data['heading'] ?? '')), 0, 6),
         ];
     }
 

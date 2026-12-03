@@ -211,6 +211,129 @@ final class Fonts
         return $tokens;
     }
 
+    /**
+     * The file a browser would pick for a weight (CSS font matching): the exact weight, else for under 400 the
+     * next lighter then heavier, for over 500 the next heavier then lighter, and 400 and 500 look at each other first.
+     *
+     * @param list<array<string, mixed>> $set files of one family and style
+     * @return array<string, mixed>|null
+     */
+    private static function nearest(array $set, int $w): ?array
+    {
+        foreach ($set as $f) {
+            if ($w >= $f['weight'] && $w <= $f['weight_to']) {
+                return $f;
+            }
+        }
+        $lighter = array_values(array_filter($set, static fn (array $f): bool => $f['weight_to'] < $w));
+        usort($lighter, static fn (array $a, array $b): int => $b['weight_to'] <=> $a['weight_to']);
+        $heavier = array_values(array_filter($set, static fn (array $f): bool => $f['weight'] > $w));
+        usort($heavier, static fn (array $a, array $b): int => $a['weight'] <=> $b['weight']);
+        if ($w === 400 || $w === 500) {
+            $near = array_values(array_filter($heavier, static fn (array $f): bool => $f['weight'] <= 500));
+            return $near[0] ?? $lighter[0] ?? $heavier[0] ?? null;
+        }
+        return $w < 400 ? ($lighter[0] ?? $heavier[0] ?? null) : ($heavier[0] ?? $lighter[0] ?? null);
+    }
+
+    /**
+     * Which registered font files the site's pages most likely use, so unused ones can be removed (each one
+     * is a download for visitors). A heuristic, read from the compiled pages: weights come from font-weight
+     * in the page CSS and inline styles, plus 400 always and 700 where there are headings, bold text or table
+     * headers; italics from <em>, <i>, <cite> and font-style. The browser picks the nearest weight a family has.
+     *
+     * @return array{files: list<array<string, mixed>>, weights: list<int>, italic: bool, pages: int, unused_bytes: int}
+     */
+    public static function usageReport(): array
+    {
+        $stored = self::stored();
+        $rows = self::rows($stored);
+        $weights = [400 => true];
+        $italic = false;
+        $text = '';
+        $pages = 0;
+        if ($stored['files'] !== []) {
+            foreach (PageRepository::active() as $page) {
+                try {
+                    $html = (new Compiler())->compilePage((int) $page['id'], true);
+                } catch (Throwable) {
+                    continue;
+                }
+                $pages++;
+                $css = '';
+                if (preg_match_all('~<style\b[^>]*>(.*?)</style>~is', $html, $m) > 0) {
+                    $css = preg_replace('~@font-face\s*\{[^}]*\}~i', '', implode("\n", $m[1])) ?? '';
+                }
+                preg_match_all('~\sstyle="([^"]*)"~i', $html, $inline);
+                $text .= "\n" . $css . "\n" . implode("\n", $inline[1]);
+                if (preg_match('~<(h[1-6]|b|strong|th|dt)[\s>]~i', $html) === 1) {
+                    $weights[700] = true;
+                }
+                if (preg_match('~<(em|i|cite|dfn)[\s>]~i', $html) === 1) {
+                    $italic = true;
+                }
+                $text .= "\n" . strip_tags($html, '');
+            }
+            if (preg_match_all('~font-weight\s*:\s*([a-z0-9]+)~i', $text, $fw) > 0) {
+                foreach ($fw[1] as $w) {
+                    $w = strtolower($w);
+                    $n = ctype_digit($w) ? (int) $w : ['bold' => 700, 'bolder' => 700, 'normal' => 400, 'lighter' => 300][$w] ?? 0;
+                    if ($n >= 100 && $n <= 900) {
+                        $weights[(int) (round($n / 100) * 100)] = true;
+                    }
+                }
+            }
+            if (preg_match_all('~\bfont\s*:\s*[^;}"]*?\b([1-9]00|bold)\b~i', $text, $sh) > 0) {
+                foreach ($sh[1] as $w) {
+                    $weights[strtolower($w) === 'bold' ? 700 : (int) $w] = true;
+                }
+            }
+            if (preg_match('~font-style\s*:\s*(italic|oblique)~i', $text) === 1) {
+                $italic = true;
+            }
+        }
+        ksort($weights);
+        $wanted = array_keys($weights);
+        $roleFamilies = array_filter([$stored['display'], $stored['body']]);
+        $used = [];
+        $reason = [];
+        foreach (array_unique(array_column($stored['files'], 'family')) as $family) {
+            $inUse = in_array($family, $roleFamilies, true) || stripos($text, $family) !== false;
+            foreach (['normal', 'italic'] as $style) {
+                $set = array_values(array_filter($stored['files'], static fn (array $f): bool => $f['family'] === $family && $f['style'] === $style));
+                if ($set === []) {
+                    continue;
+                }
+                foreach ($set as $f) {
+                    $reason[$f['id']] = !$inUse ? 'No page or heading/body choice uses this family'
+                        : ($style === 'italic' && !$italic ? 'No page uses italic text' : 'No page seems to use this weight');
+                }
+                if (!$inUse || ($style === 'italic' && !$italic)) {
+                    continue;
+                }
+                foreach ($wanted as $w) {
+                    $best = self::nearest($set, $w);
+                    if ($best !== null) {
+                        $used[$best['id']] = true;
+                    }
+                }
+            }
+        }
+        $files = [];
+        $unused = 0;
+        foreach ($stored['files'] as $f) {
+            $row = $rows[(string) $f['media_id']] ?? null;
+            $bytes = $row ? (int) $row['size'] : 0;
+            $isUsed = isset($used[$f['id']]);
+            if (!$isUsed) {
+                $unused += $bytes;
+            }
+            $files[] = ['id' => $f['id'], 'family' => $f['family'], 'weight' => $f['weight'], 'weight_to' => $f['weight_to'], 'style' => $f['style'],
+                'bytes' => $bytes, 'used' => $isUsed, 'why' => $isUsed ? '' : ($reason[$f['id']] ?? '')];
+        }
+        return ['files' => $files, 'weights' => $wanted, 'italic' => $italic, 'pages' => $pages, 'unused_bytes' => $unused];
+    }
+
     /** @return list<string> preload links for the display and body fonts (upright files, a few per role) */
     public static function preloadTags(bool $preview): array
     {

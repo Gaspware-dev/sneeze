@@ -67,3 +67,16 @@ Already available and unchanged: FAQ structured data from Accordion items, the b
 
 - Pages without a sharing image get a 1200×630 PNG (`og/<slug>.png`) made at publish time from the page title, site name and the `navy` and `brand` design colours, and used as `og:image`. Needs GD with FreeType. Switch off in Settings → Site files.
 - The dashboard shows an advisory privacy summary for admins. Each publish scans the published page and stores the facts in `data/privacy-status.json`; the dashboard evaluates them against the current country and language settings without compiling anything. Pages not published since the check started are counted as not covered yet.
+
+## Before and after, Newsletter signup, gallery lightbox
+
+- **Before and after**: two images with a slider (a native range input, so keyboard and touch work). Without JavaScript it shows the starting split.
+- **Newsletter signup**: a plain HTML form that posts straight to your newsletter service (Mailchimp, Buttondown and similar). Paste the form address, the email field name the service expects and any hidden fields it gives you (`name=value`, one per line). Only `https://` addresses are accepted; with no address the block publishes nothing. No script, no tracking. The privacy check sees it as a form that collects an email address, so mention the service in your privacy notice.
+- **Gallery lightbox**: captions, a counter, previous/next buttons, arrow keys and swipe. Image alt text names the dialog.
+
+## Print, fonts report, removing pages, background video
+
+- **Print**: every page gets a print stylesheet (no header, footer, banners or floating buttons; link addresses after links; no breaks inside cards, tables and figures). A button or link set to `sz:print` opens the print dialog (Save as PDF). Switch off in Settings → Site files.
+- **Font usage** (Design → Your own fonts → Check which files pages use): estimates which uploaded font files the pages use, from the weights in the compiled CSS plus 400, and 700 where there are headings or bold text, and from italic use. Unused files are listed with their size. It is an estimate: check the site before deleting a file.
+- **Archiving a page**: if other pages link to it, Studio lists them and offers a 301 redirect for the old address (home page by default) before archiving. Pages nobody links to are archived as before. Renaming a page already redirects the old address.
+- **Background videos** play only while on screen, stay still for reduced motion, and on Save-Data or a very slow connection show the poster image instead of loading the video.

@@ -7175,7 +7175,7 @@ expectContains('event script rechecks the date in the browser', $lbHtml, 'data-s
 expectContains('event structured data', $lbHtml, '"@type":"Event"');
 expect('past events are left out of structured data', str_contains($lbHtml, 'Old party","startDate'), false);
 expectContains('faq structured data still there', $lbHtml, '"@type":"FAQPage"');
-expectContains('announcement bar markup', $lbHtml, 'class="sz-announce" role="region"');
+expectContains('announcement bar markup', $lbHtml, 'class="sz-announce" data-sz-float role="region"');
 expectContains('announcement bar expiry for the browser', $lbHtml, 'data-sz-until="' . $lbFuture . '"');
 expectContains('announcement link', $lbHtml, '<a href="/signup.html">More info</a>');
 expectContains('theme applied before paint', $lbHtml, 'localStorage.getItem("sz-theme")');
@@ -7243,6 +7243,98 @@ $ps2 = PrivacyStatus::summary();
 expect('a tracker published without consent is flagged', $ps2['count'] > $ps['count'], true);
 PageRepository::delete((int) $psPage['id']);
 expect('a deleted page drops out of the summary', PrivacyStatus::summary()['count'], $ps['count']);
+
+// Round 2 part B: before/after, newsletter, gallery lightbox, print, fonts report, archive redirects, video fallback
+$rbPage = PageRepository::create(['title' => 'Round B', 'slug' => 'round-b', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $rbPage['id'], ['blocks' => [
+    ['block_type_id' => $lbId('compare'), 'data' => ['before' => 'uploads/b.jpg', 'before_alt' => 'Old', 'after' => 'uploads/a.jpg', 'after_alt' => 'New', 'caption' => 'Kitchen'], 'children' => []],
+    ['block_type_id' => $lbId('newsletter'), 'data' => ['heading' => 'Stay in touch', 'action' => 'https://news.example/subscribe', 'email_name' => 'EMAIL', 'hidden_text' => "u=abc\nid=42\nbad name=x", 'consent' => 'I agree'], 'children' => []],
+    ['block_type_id' => $lbId('newsletter'), 'data' => ['heading' => 'No action here', 'action' => 'javascript:alert(1)'], 'children' => []],
+    ['block_type_id' => $lbId('gallery'), 'data' => [], 'children' => [['block_type_id' => $lbId('image'), 'slot' => 'images', 'data' => ['src' => 'uploads/a.jpg', 'alt' => 'A', 'caption' => 'First']]]],
+]]);
+$rbHtml = (new Compiler())->compilePage((int) $rbPage['id'], false);
+expectContains('compare shows both images', $rbHtml, 'class="sz-cmp__img sz-cmp__before" src="uploads/b.jpg" alt="Old"');
+expectContains('compare slider has a label', $rbHtml, 'aria-label="Compare before and after"');
+expectContains('compare start position', $rbHtml, '--sz-cmp-pos:50%');
+expectContains('newsletter posts to the service', $rbHtml, '<form class="sz-news__form" action="https://news.example/subscribe" method="post">');
+expectContains('newsletter uses the field name the service expects', $rbHtml, 'type="email" name="EMAIL"');
+expectContains('newsletter hidden fields', $rbHtml, '<input type="hidden" name="u" value="abc"><input type="hidden" name="id" value="42">');
+expect('newsletter drops invalid hidden field names', str_contains($rbHtml, 'bad name'), false);
+expectContains('newsletter consent checkbox', $rbHtml, 'type="checkbox" required');
+expect('newsletter without a safe https address publishes nothing', str_contains($rbHtml, 'No action here'), false);
+expectContains('gallery lightbox has translated labels', $rbHtml, 'data-t-prev="Previous image"');
+expectContains('lightbox shows captions and a counter', $rbHtml, 'sz-lightbox__count');
+Config::set('print_css', true);
+[$prHtml, $prAssets] = PrintStyles::apply('<a href="sz:print">Print</a>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false);
+expectContains('print stylesheet', $prAssets['css'], '@media print{');
+expectContains('print link becomes a button for the script', $prHtml, 'href="#print" data-sz-print');
+expectContains('print script', $prAssets['jsFoot'], 'window.print()');
+Config::set('print_css', false);
+[, $prOff] = PrintStyles::apply('<p>x</p>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false);
+expect('print stylesheet can be switched off', $prOff['css'], '');
+expect('sz:print is an accepted link', FormModal::isOpenUrl('sz:print'), true);
+expect('other sz: links are not', FormModal::isOpenUrl('sz:eval'), false);
+PageRepository::delete((int) $rbPage['id']);
+
+// Font usage report
+$fuMedia = static function (string $name): int {
+    Database::pdo()->prepare("INSERT INTO media (filename, path, mime, size, created_at) VALUES (?, ?, 'font/woff2', 40960, datetime('now'))")->execute([$name, 'uploads/' . $name]);
+    return (int) Database::pdo()->lastInsertId();
+};
+try {
+    $fuRegular = $fuMedia('fu-regular.woff2');
+    $fuBold = $fuMedia('fu-bold.woff2');
+    $fuLight = $fuMedia('fu-light.woff2');
+    $fuItalic = $fuMedia('fu-italic.woff2');
+    Config::set('fonts', ['files' => [
+        ['media_id' => $fuRegular, 'family' => 'Test Sans', 'weight' => 400, 'style' => 'normal'],
+        ['media_id' => $fuBold, 'family' => 'Test Sans', 'weight' => 700, 'style' => 'normal'],
+        ['media_id' => $fuLight, 'family' => 'Test Sans', 'weight' => 300, 'style' => 'normal'],
+        ['media_id' => $fuItalic, 'family' => 'Test Sans', 'weight' => 400, 'style' => 'italic'],
+    ], 'display' => 'Test Sans', 'body' => 'Test Sans']);
+    $fuPage = PageRepository::create(['title' => 'Fonts', 'slug' => 'fonts-usage', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+    PageRepository::update((int) $fuPage['id'], ['blocks' => [['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Hi', 'level' => 'h2'], 'children' => []]]]);
+    $fu = Fonts::usageReport();
+    $fuUsed = [];
+    foreach ($fu['files'] as $f) {
+        $fuUsed[$f['weight'] . $f['style']] = $f['used'];
+    }
+    expect('regular and bold are used', [$fuUsed['400normal'] ?? null, $fuUsed['700normal'] ?? null], [true, true]);
+    expect('italic follows whether any page uses italic text', $fuUsed['400italic'] ?? null, $fu['italic']);
+    expect('unused bytes are summed', $fu['unused_bytes'], array_sum(array_map(static fn (array $f): int => $f['used'] ? 0 : $f['bytes'], $fu['files'])));
+    $fuNear = new ReflectionMethod(Fonts::class, 'nearest');
+    $fuNear->setAccessible(true);
+    $fuSet = [['id' => 'a', 'weight' => 300, 'weight_to' => 300], ['id' => 'b', 'weight' => 400, 'weight_to' => 400], ['id' => 'c', 'weight' => 700, 'weight_to' => 700], ['id' => 'd', 'weight' => 900, 'weight_to' => 900]];
+    expect('exact weight', $fuNear->invoke(null, $fuSet, 700)['id'], 'c');
+    expect('500 prefers 400', $fuNear->invoke(null, $fuSet, 500)['id'], 'b');
+    expect('200 takes the next heavier when nothing is lighter', $fuNear->invoke(null, $fuSet, 200)['id'], 'a');
+    expect('600 takes the next heavier', $fuNear->invoke(null, $fuSet, 600)['id'], 'c');
+    expect('800 takes the next heavier', $fuNear->invoke(null, $fuSet, 800)['id'], 'd');
+    expect('a variable file covers its range', $fuNear->invoke(null, [['id' => 'v', 'weight' => 200, 'weight_to' => 900]], 600)['id'], 'v');
+    PageRepository::delete((int) $fuPage['id']);
+} finally {
+    Config::set('fonts', []);
+    Database::pdo()->exec("DELETE FROM media WHERE filename LIKE 'fu-%'");
+}
+
+// Archiving a page: who links to it, and a redirect for the old address
+$arTarget = PageRepository::create(['title' => 'Old offer', 'slug' => 'old-offer', 'status' => 'published']);
+$arLinker = PageRepository::create(['title' => 'Links to offer', 'slug' => 'links-to-offer', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $arLinker['id'], ['blocks' => [['block_type_id' => $lbId('richtext'), 'data' => ['body' => '<p><a href="old-offer.html">see</a> <a href="https://example.org/old-offer.html">other</a> <a href="/old-offer.html#x">again</a></p>'], 'children' => []]]]);
+$arInbound = (new LinkChecker())->inbound((int) $arTarget['id']);
+expect('inbound links name the page and count only site links', array_map(static fn (array $l): array => [$l['slug'], $l['count']], $arInbound), [['links-to-offer', 2]]);
+expect('a page nobody links to has none', (new LinkChecker())->inbound((int) $arLinker['id']), []);
+$arCandidates = new ReflectionMethod(Api::class, 'redirectTargets');
+$arCandidates->setAccessible(true);
+expect('home is the first redirect target', $arCandidates->invoke(null, (int) $arTarget['id'], 'old-offer')[0]['label'], 'Home page');
+Redirects::upsert(Compiler::pageUrl('old-offer'), 'index.html', 301, 'page-removed');
+expect('a redirect to the home page is accepted', (bool) Redirects::findByFrom(Redirects::normalizeFrom('old-offer.html')), true);
+PageRepository::delete((int) $arLinker['id']);
+PageRepository::delete((int) $arTarget['id']);
+
+// Background video fallbacks
+expectContains('video fallback checks Save-Data', OnePage::js(['back_to_top' => false], ['sections' => [], 'share' => false, 'sched' => false, 'video' => true, 'titles' => false]), 'saveData');
+expectContains('video pauses off screen', OnePage::js(['back_to_top' => false], ['sections' => [], 'share' => false, 'sched' => false, 'video' => true, 'titles' => false]), 'v.pause()');
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

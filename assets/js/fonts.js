@@ -94,7 +94,41 @@ export async function loadFonts() {
   drawSelects(fonts.display, fonts.body);
 }
 
+function kb(bytes) {
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Which uploaded files the pages seem to use. Unused ones are a download for every visitor. */
+async function checkUsage() {
+  const box = $('fonts-usage');
+  box.textContent = 'Reading your pages…';
+  try {
+    const { usage } = await api('api/design/fonts/usage');
+    box.textContent = '';
+    if (!usage.files.length) {
+      box.textContent = 'No font files uploaded yet.';
+      return;
+    }
+    const head = document.createElement('p');
+    head.textContent = `Read ${usage.pages} page${usage.pages === 1 ? '' : 's'}. Weights in use: ${usage.weights.join(', ')}${usage.italic ? ', plus italics' : ''}.`
+      + (usage.unused_bytes ? ` ${kb(usage.unused_bytes)} of font files look unused.` : ' Every file looks used.');
+    const list = document.createElement('ul');
+    usage.files.forEach((f) => {
+      const li = document.createElement('li');
+      const range = f.weight_to > f.weight ? `${f.weight}–${f.weight_to}` : String(f.weight);
+      li.textContent = `${f.used ? 'Used' : 'Unused'}: ${f.family} ${range} ${f.style} (${kb(f.bytes)})${f.used ? '' : ` — ${f.why}`}`;
+      list.appendChild(li);
+    });
+    const note = document.createElement('p');
+    note.textContent = 'This is an estimate from the pages’ CSS and HTML. Remove a file, publish, and look at the site before deleting it from the library.';
+    box.append(head, list, note);
+  } catch (error) {
+    box.textContent = error.message;
+  }
+}
+
 export function bindFonts(onSaved) {
+  $('btn-fonts-usage')?.addEventListener('click', checkUsage);
   const input = $('fonts-upload');
   if (!input) return;
   const status = $('fonts-status');

@@ -92,6 +92,7 @@ const SWITCHES = {
   jsonld_organization: 'jsonld-organization',
   jsonld_faq: 'jsonld-faq',
   og_cards: 'og-cards',
+  print_css: 'print-css',
 };
 
 function apply(data) {

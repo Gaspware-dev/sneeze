@@ -712,6 +712,8 @@ CSS;
             'richtext' => '6fb87d196db0c347e9b15923f8b5aa9d',
             'form' => 'eef93c8f38cf7383c3256c9891aa7e5e',
             'contact' => 'e88ba87b8403692cc527913cef386258',
+            // Gallery before the lightbox got captions, arrows and a counter.
+            'gallery' => '0fd6feefcb5aa2624e6535ca9c145df2',
         ];
         // Definitions shipped up to 2.1.0 before the block overhaul (shared tokens, hooks, more variants).
         $before21 = [
