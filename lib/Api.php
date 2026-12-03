@@ -447,11 +447,27 @@ class Api
             Response::json(self::dashboard($user));
         }
 
+        if (preg_match('#^/api/pages/(\d+)/inbound-links$#', $uri, $m) && $method === 'GET') {
+            $id = (int) $m[1];
+            $page = PageRepository::get($id, false);
+            Response::json(['links' => (new LinkChecker())->inbound($id), 'targets' => self::redirectTargets($id, (string) $page['slug'])]);
+        }
+
         if (preg_match('#^/api/pages/(\d+)/archive$#', $uri, $m) && $method === 'POST') {
             Auth::verifyCsrf();
             $id = (int) $m[1];
+            $redirectTo = trim((string) (self::jsonBody()['redirect_to'] ?? ''));
             $page = PageRepository::archive($id);
             (new Publisher())->unpublishPage($page);
+            if ($redirectTo !== '') {
+                // Visitors and search engines that still use the old address are sent on (301), as with a renamed page.
+                try {
+                    Redirects::upsert(Compiler::pageUrl((string) $page['slug']), $redirectTo, 301, 'page-removed');
+                    Redirects::sync();
+                } catch (InvalidArgumentException $e) {
+                    Response::error($e->getMessage());
+                }
+            }
             Auth::audit((int) $user['id'], 'archive_page', $page['slug']);
             Response::json(['page' => PageRepository::get($id, false)]);
         }
@@ -976,6 +992,11 @@ class Api
                 'header_html' => ChromeLayouts::renderHeader($layout['header']),
                 'footer_html' => ChromeLayouts::renderFooter($layout['footer']),
             ]);
+        }
+
+        if ($uri === '/api/design/fonts/usage' && $method === 'GET') {
+            Auth::requireAdmin();
+            Response::json(['usage' => Fonts::usageReport()]);
         }
 
         if ($uri === '/api/design/fonts') {
@@ -2440,6 +2461,27 @@ class Api
             'drafts' => $drafts,
             'privacy' => ($user['role'] ?? '') === 'admin' ? PrivacyStatus::summary() : null,
         ];
+    }
+
+    /**
+     * Places visitors can be sent when a page goes away: the home page, then the pages next to it in its folder.
+     *
+     * @return list<array{url: string, label: string}>
+     */
+    private static function redirectTargets(int $pageId, string $slug): array
+    {
+        $out = [['url' => Compiler::pageUrl('index'), 'label' => 'Home page']];
+        $folder = str_contains($slug, '/') ? substr($slug, 0, (int) strrpos($slug, '/')) : '';
+        foreach (PageRepository::active() as $page) {
+            if ((int) $page['id'] === $pageId || (string) $page['slug'] === 'index' || ($page['status'] ?? '') !== 'published') {
+                continue;
+            }
+            $pageFolder = str_contains((string) $page['slug'], '/') ? substr((string) $page['slug'], 0, (int) strrpos((string) $page['slug'], '/')) : '';
+            if ($pageFolder === $folder) {
+                $out[] = ['url' => Compiler::pageUrl((string) $page['slug']), 'label' => (string) $page['title']];
+            }
+        }
+        return array_slice($out, 0, 40);
     }
 
     private static function jsonBody(): array

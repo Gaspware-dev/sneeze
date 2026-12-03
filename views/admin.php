@@ -574,7 +574,9 @@ $user = Auth::user();
             </div>
             <div class="contact-form__actions">
               <button type="button" class="btn btn--primary" id="btn-save-fonts">Save fonts</button>
+              <button type="button" class="btn btn--ghost" id="btn-fonts-usage">Check which files pages use</button>
             </div>
+            <div id="fonts-usage" class="muted" aria-live="polite"></div>
             <p class="contact-form__status hidden" id="fonts-status" role="status"></p>
           </div>
           <div class="brand-preview brand-preview--sticky" id="design-preview" aria-label="Preview of where each color is used"></div>
@@ -1283,6 +1285,10 @@ $user = Auth::user();
         <label class="toolchain-check" for="jsonld-faq">
           <input type="checkbox" id="jsonld-faq">
           FAQ on every page with Accordion items (each item becomes a question and answer)
+        </label>
+        <label class="toolchain-check" for="print-css">
+          <input type="checkbox" id="print-css">
+          Print stylesheet on every page (no header, footer or banners, link addresses after links). A button or link set to <code>sz:print</code> opens the print dialog, which offers Save as PDF
         </label>
         <label class="toolchain-check" for="og-cards">
           <input type="checkbox" id="og-cards">

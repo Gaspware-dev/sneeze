@@ -21,6 +21,7 @@ import { loadNavigation } from './navigation.js';
 import { loadChromeEditor } from './chrome.js';
 import { bindBackups, loadBackups } from './backup.js';
 import { bindTrash, bindFindReplace } from './trash.js';
+import { askBeforeRemoving } from './removal.js';
 import { loadSystem } from './system.js';
 import { bindActivity, loadActivity } from './activity.js';
 import { bindSecurity } from './security.js';
@@ -2769,7 +2770,9 @@ async function archiveOrRestorePage() {
       await saveDraft(true);
       if (state.dirty) return;
     }
-    await api(`api/pages/${page.id}/archive`, { method: 'POST' });
+    const choice = await askBeforeRemoving(page);
+    if (!choice.proceed) return;
+    await api(`api/pages/${page.id}/archive`, { method: 'POST', body: JSON.stringify({ redirect_to: choice.redirectTo }) });
     const leftId = page.id;
     state.dirty = false;
     await loadPages();

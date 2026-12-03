@@ -1285,6 +1285,7 @@ class Compiler
     ): string {
         $html = Toc::apply($html, $preview);
         [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
+        [$html, $assets] = PrintStyles::apply($html, $assets, $preview);
         [$html, $assets] = SiteExtras::apply($html, $assets, $preview, OnePage::settings());
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
