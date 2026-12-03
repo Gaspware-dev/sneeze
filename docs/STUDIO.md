@@ -152,3 +152,8 @@ Tokens never reach account endpoints: password, two-factor, token management and
 - **Settings → Webhooks** (admins): up to 10 https addresses, each subscribed to `publish`, `form.submitted`, `page.saved` and `page.deleted`. Every request carries `X-Sneeze-Event` and `X-Sneeze-Signature: t=<unix time>,v1=<hex>`, where `v1` is HMAC-SHA256 of `<t>.<raw body>` with the webhook's secret (shown once when created; "New secret" replaces it). Reject a `t` older than a few minutes. Private addresses are refused. A webhook that fails 10 times in a row switches itself off; turning it on again resets the count.
 - **Settings → Personal data**: look up a person by email or username, export their form submissions and user accounts as JSON, or erase them. Your own account and the last admin are kept. The activity log keeps its security records.
 - **Cookie consent block**: a banner with equal Accept and Reject buttons; the choice is kept in `localStorage` (`sneeze-consent`). Put analytics or embeds in `<script type="text/plain" data-sneeze-consent src="…">`: they only run after Accept. A link to `#cookie-settings` reopens the banner. The page fires `sneeze:consent` and sets `data-consent` on `<html>`. Published pages need no `/sneeze/` folder.
+
+
+## Button tiers
+
+Each screen has at most one **primary** (filled) button for its main action. **Secondary** (outlined, `btn--ghost`) is for the other important actions. **Quiet** buttons (top bar, workspace and panel headers, folder rows, bulk bar) show no border until hovered, and rarely used actions live under a "More" or "Actions" menu (`details.row-menu`).
