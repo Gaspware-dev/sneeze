@@ -7180,6 +7180,13 @@ expect('google import files are woff2 in the library', pathinfo((string) $gf['fi
 Fonts::$fetcher = null;
 Fonts::install([], '', '');
 
+$cfFields = FormBlock::parseFields("Topic | select:Sales/Support | required\nBudget | text | | if: Topic = Sales\nMessage | textarea");
+expect('conditional field is parsed', [$cfFields[1]['if'], $cfFields[0]['if'], $cfFields[2]['if']], [['field' => 'topic', 'value' => 'Sales'], null, null]);
+$cfHtml = FormBlock::fieldsHtml($cfFields, 'cf');
+expectContains('conditional field starts hidden', $cfHtml, '<div data-if="topic" data-if-value="Sales" hidden class="sneeze-form__field">');
+expectContains('conditional forms get the small script', $cfHtml, 'data-if');
+expect('forms without conditions carry no script', str_contains(FormBlock::fieldsHtml(FormBlock::parseFields(''), 'x'), '<script'), false);
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];
