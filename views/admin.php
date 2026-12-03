@@ -1244,6 +1244,7 @@ $user = Auth::user();
         <label class="check"><input type="checkbox" id="speed-speculation"> Instant page loads: browsers prefetch a page when a visitor hovers its link</label>
         <label class="check"><input type="checkbox" id="speed-preconnect"> Connect early to outside sites a page loads from</label>
         <label class="check"><input type="checkbox" id="speed-server"> Compression and browser caching rules (adds a marked block to the site's <code>.htaccess</code>; also shown in the nginx and Caddy rules)</label>
+        <label class="check"><input type="checkbox" id="speed-shared"> Shared files for big sites: write the design's CSS and JS once (<code>sz-assets/</code>) instead of inside every page, so visitors' browsers reuse it. Pages are no longer fully self-contained. Leave off for single-page and small sites.</label>
         <h4>Maintenance mode</h4>
         <label class="check"><input type="checkbox" id="maint-enabled"> Publish a holding page instead of every page (drafts and previews are not affected)</label>
         <div class="contact-form__field"><label for="maint-title">Title</label><input id="maint-title" type="text" maxlength="120" placeholder="Back soon"></div>

@@ -1115,6 +1115,9 @@ class Compiler
         return $html;
     }
 
+    private string $sharedCssPrefix = '';
+    private string $sharedJsPrefix = '';
+
     private function collectAssets(array $template, array $blocks, array $page, bool $preview = false): array
     {
         $disabledSheets = array_fill_keys(PageRepository::idList($page['disabled_stylesheet_ids'] ?? []), true);
@@ -1137,6 +1140,8 @@ class Compiler
                 $cssParts[] = "/* {$sheet['name']} */\n" . $sheet['css'];
             }
         }
+        // What every page gets from the design alone: the part "Shared files" can move to a file of its own.
+        $this->sharedCssPrefix = implode("\n\n", array_filter($cssParts));
         if (trim((string) $template['css']) !== '') {
             $cssParts[] = "/* template */\n" . $template['css'];
         }
@@ -1158,6 +1163,9 @@ class Compiler
                 $jsFoot[] = $chunk;
             }
         }
+        $sharedHead = trim(implode("\n\n", $jsHead));
+        $sharedFoot = implode("\n\n", $jsFoot);
+        $this->sharedJsPrefix = $sharedHead !== '' && trim($sharedFoot) !== '' ? $sharedHead . "\n" . $sharedFoot : $sharedHead . $sharedFoot;
         if (trim((string) $template['js']) !== '') {
             $jsFoot[] = "/* template */\n" . $template['js'];
         }
@@ -1508,6 +1516,25 @@ class Compiler
             $js = $foot;
         }
 
+        // "Shared files": the design's part of the CSS and JS goes to files every page links to.
+        $cssLink = '';
+        $jsLink = '';
+        if (!$preview && SharedAssets::enabled()) {
+            try {
+                if ($css !== '' && ($split = SharedAssets::split($css, $this->sharedCssPrefix)) !== null) {
+                    $cssLink = '<link rel="stylesheet" href="' . htmlspecialchars(Compiler::absoluteUrl(SharedAssets::store('css', Minifier::css($split['shared']))), ENT_QUOTES, 'UTF-8') . '">';
+                    $css = $split['rest'];
+                }
+                if ($js !== '' && ($split = SharedAssets::split($js, $this->sharedJsPrefix)) !== null) {
+                    $jsLink = '<script src="' . htmlspecialchars(Compiler::absoluteUrl(SharedAssets::store('js', Minifier::js($split['shared']))), ENT_QUOTES, 'UTF-8') . '"></script>';
+                    $js = $split['rest'];
+                }
+            } catch (RuntimeException) {
+                // The folder is not writable: keep everything inline.
+                $cssLink = $jsLink = '';
+            }
+        }
+
         if (!$preview) {
             if ($css !== '') {
                 $css = Minifier::css($css);
@@ -1517,9 +1544,8 @@ class Compiler
             }
         }
 
-        if ($css !== '') {
-            $css = Minifier::escapeInline($css, 'style');
-            $style = '<style>' . $css . '</style>';
+        if ($css !== '' || $cssLink !== '') {
+            $style = $cssLink . ($css !== '' ? '<style>' . Minifier::escapeInline($css, 'style') . '</style>' : '');
             if (preg_match('/<\/head>/i', $html)) {
                 $html = preg_replace('/<\/head>/i', $style . "\n</head>", $html, 1) ?? ($html . $style);
             } else {
@@ -1527,9 +1553,8 @@ class Compiler
             }
         }
 
-        if ($js !== '') {
-            $js = Minifier::escapeInline($js, 'script');
-            $script = '<script>' . $js . '</script>';
+        if ($js !== '' || $jsLink !== '') {
+            $script = $jsLink . ($js !== '' ? '<script>' . Minifier::escapeInline($js, 'script') . '</script>' : '');
             if (preg_match('/<\/body>/i', $html)) {
                 $html = preg_replace('/<\/body>/i', $script . "\n</body>", $html, 1) ?? ($html . $script);
             } else {

@@ -7199,7 +7199,7 @@ expect('step texts have defaults', [SiteTexts::get('form_next'), SiteTexts::get(
 
 // Speed: speculation rules, preconnect, page tokens, server rules, sitemap images
 Config::set('speed', []);
-expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false]);
+expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false, 'shared' => false]);
 $spHtml = '<html><head><link rel="stylesheet" href="https://cdn.one.test/a.css"></head><body><script src="https://cdn.one.test/b.js"></script><img src="https://img.two.test/x.png"><img src="https://img.two.test/y.png"><img src="https://img.two.test/z.png"><script src="https://third.test/c.js"></script><link rel="preconnect" href="https://third.test"></body></html>';
 $spTags = implode("\n", SiteSpeed::headTags($spHtml, false));
 expectContains('preconnect to the busiest origin', $spTags, '<link rel="preconnect" href="https://img.two.test">');
@@ -7303,6 +7303,37 @@ expect('403 is not counted as broken, 404 and no answer are', [ExternalLinks::br
 $elCache = ['https://a.example/gone' => ['status' => 404, 'error' => '', 'checked_at' => time()], 'https://a.example/fine' => ['status' => 200, 'error' => '', 'checked_at' => time()]];
 expect('the publish check names broken outbound links on a page', ExternalLinks::brokenIn('<a href="https://a.example/gone#x">x</a><a href="https://a.example/fine">y</a>', $elCache), ['Outbound link answers 404: https://a.example/gone']);
 ExternalLinks::$fetcher = null;
+
+// Shared CSS and JS files (opt-in)
+$shPage = PageRepository::create(['title' => 'Shared files', 'slug' => 'shared-files', 'status' => 'published']);
+(new Publisher())->publishPage((int) $shPage['id']);
+$shInline = (string) file_get_contents($siteRoot . '/shared-files.html');
+expect('shared files are off by default: no link, no folder', [str_contains($shInline, 'sz-assets/'), is_dir($siteRoot . '/sz-assets')], [false, false]);
+expect('by default the design CSS is inline', str_contains($shInline, ':root'), true);
+SiteSpeed::save(['shared' => true]);
+(new Publisher())->publishPage((int) $shPage['id']);
+$shHtml = (string) file_get_contents($siteRoot . '/shared-files.html');
+preg_match('#href="[^"]*(sz-assets/site-[0-9a-f]{10}\.css)"#', $shHtml, $shCss);
+expect('the page links a shared stylesheet', isset($shCss[1]), true);
+expect('the shared stylesheet holds the design tokens', isset($shCss[1]) && str_contains((string) file_get_contents($siteRoot . '/' . $shCss[1]), ':root'), true);
+expect('the design CSS is no longer inline', preg_match('#<style>[^<]*:root#', $shHtml), 0);
+expect('shared files are deployed', isset($shCss[1]) && isset(Deployer::fileSet()[$shCss[1]]), true);
+expect('the preview never uses shared files', str_contains((new Compiler())->compilePage((int) $shPage['id'], true), 'sz-assets/'), false);
+file_put_contents($siteRoot . '/sz-assets/site-0000000000.css', 'old');
+expect('pruning removes only files no page links to', [SharedAssets::prune(), is_file($siteRoot . '/sz-assets/site-0000000000.css'), isset($shCss[1]) && is_file($siteRoot . '/' . $shCss[1])], [1, false, true]);
+$shScript = DesignRepository::saveScript(['name' => 'Shared test script', 'js' => 'window.__szShared = 1;', 'placement' => 'footer', 'enabled' => 1]);
+SiteSpeed::save(['shared' => true]);
+(new Publisher())->publishPage((int) $shPage['id']);
+$shHtml2 = (string) file_get_contents($siteRoot . '/shared-files.html');
+preg_match('#<script src="[^"]*(sz-assets/site-[0-9a-f]{10}\.js)"#', $shHtml2, $shJs);
+expect('the global script moves to a shared file', [isset($shJs[1]) && str_contains((string) file_get_contents($siteRoot . '/' . $shJs[1]), '__szShared'), str_contains(preg_replace('#<script src[^>]*></script>#', '', $shHtml2), '__szShared')], [true, false]);
+DesignRepository::deleteScript((int) $shScript['id']);
+expect('split keeps everything inline when the start differs', SharedAssets::split('b{}a{}', 'a{}'), null);
+expect('split separates the shared start', SharedAssets::split("a{}\n\nb{}", 'a{}'), ['shared' => 'a{}', 'rest' => 'b{}']);
+SiteSpeed::save(['shared' => false]);
+(new Publisher())->publishPage((int) $shPage['id']);
+expect('switching it off brings the CSS back inline', str_contains((string) file_get_contents($siteRoot . '/shared-files.html'), 'sz-assets/'), false);
+(new Publisher())->unpublishPage(PageRepository::get((int) $shPage['id'], false));
 
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
