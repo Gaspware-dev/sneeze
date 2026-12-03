@@ -53,6 +53,38 @@ final class CoreBlocks
 .sz-btn:focus-visible { outline: 3px solid var(--sz-focus); outline-offset: 2px; }
 .sz-buttons .sz-button, .sz-buttons .wrap { width: auto; margin: 0; padding: 0; }
 CSS),
+            $t('Contact link', 'contact-link', 'content', '☎',
+                [$f('kind', 'Type', 'select', ['options' => ['Phone', 'Email', 'WhatsApp', 'Map']]), $f('value', 'Number, address or place'), $f('label', 'Label'),
+                    $f('hours', 'Open hours (one per line: Mon-Fri 09:00-17:00). Leave empty to always show', 'code', ['mode' => 'text']),
+                    $f('timezone', 'Time zone for the hours (like Europe/Oslo)'), $f('closed_label', 'Text outside the hours (empty hides the link)')], [],
+                [$v('style', 'Style', ['primary' => 'Primary', 'outline' => 'Outline', 'text' => 'Text link']), $v('align', 'Align', ['left' => 'Left', 'center' => 'Centered', 'right' => 'Right'])],
+                '{{#if cl_href}}<div class="sz-clink wrap {{variant_class}}"><a class="sz-clink__a {{variant_class}}" href="{{cl_href}}"{{#if cl_external}} target="_blank" rel="noopener"{{/if}}{{#if cl_hours}} data-hours="{{cl_hours}}" data-tz="{{cl_tz}}" data-closed="{{closed_label}}"{{/if}}>{{cl_label}}</a></div>{{/if}}',
+                <<<'CSS'
+.sz-clink { padding: .5rem 0; }
+.sz-clink.v-align-center { text-align: center; }
+.sz-clink.v-align-right { text-align: right; }
+.sz-clink__a { display: inline-block; padding: .7rem 1.3rem; border-radius: var(--sz-radius); border: 2px solid var(--sz-brand); background: var(--sz-brand); color: var(--sz-on-brand); font-weight: 600; text-decoration: none; }
+.sz-clink__a.v-style-outline { background: transparent; color: var(--sz-brand); }
+.sz-clink__a.v-style-text { background: none; border-color: transparent; color: var(--sz-brand); padding-left: 0; text-decoration: underline; }
+.sz-clink__a.is-closed { opacity: .6; pointer-events: none; }
+.sz-clink__a:focus-visible { outline: 3px solid var(--sz-focus); outline-offset: 2px; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-clink__a[data-hours]').forEach(function (a) {
+  var rules; try { rules = JSON.parse(a.dataset.hours); } catch (e) { return; }
+  var parts, tz = a.dataset.tz || undefined;
+  try {
+    parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  } catch (e) { return; }
+  var get = function (t) { return (parts.filter(function (p) { return p.type === t; })[0] || {}).value; };
+  var day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+  var min = parseInt(get('hour'), 10) * 60 + parseInt(get('minute'), 10);
+  var open = rules.some(function (r) { return r.d.indexOf(day) !== -1 && min >= r.f && min < r.t; });
+  if (open) return;
+  if (a.dataset.closed) { a.textContent = a.dataset.closed; a.classList.add('is-closed'); a.removeAttribute('href'); }
+  else { a.parentNode.hidden = true; }
+});
+JS),
             $t('Buttons', 'buttons', 'layout', '▭▭', [], ['buttons'],
                 [$v('align', 'Align', ['left' => 'Left', 'center' => 'Centered', 'right' => 'Right'])],
                 '<div class="sz-buttons wrap {{variant_class}}">{{slot:buttons}}</div>',
@@ -223,7 +255,7 @@ JS),
 .sz-audio figcaption { margin-top: .5rem; color: var(--sz-muted); font-size: .9rem; }
 CSS),
             $t('Embed', 'embed', 'media', '⧉',
-                [$f('url', 'Link (YouTube, Vimeo, Spotify, Dailymotion, TED)', 'url'), $f('title', 'Title (for screen readers)'), $f('caption', 'Caption')], [],
+                [$f('url', 'Link (YouTube, Vimeo, Spotify, Dailymotion, TED, Google Maps, OpenStreetMap, Calendly)', 'url'), $f('title', 'Title (for screen readers)'), $f('caption', 'Caption')], [],
                 [],
                 <<<'HTML'
 <figure class="sz-embed wrap">
@@ -521,7 +553,7 @@ CSS),
 CSS),
             $t('Contact section', 'contact', 'sections', '✉',
                 [$f('heading', 'Heading'), $f('intro', 'Intro text', 'richtext'), $f('email', 'Email address'), $f('phone', 'Phone number'), $f('address', 'Address'),
-                    $f('fields', 'Form fields (one per line: Label | type | required)', 'code', ['mode' => 'text']),
+                    $f('fields', 'Form fields (one per line: Label | type | required | if: Other field = value)', 'code', ['mode' => 'text']),
                     $f('submit_label', 'Button label'), $f('success_message', 'Success message'),
                     $f('destination', 'Send submissions to', 'select', ['options' => ['Sneeze', 'External URL']]),
                     $f('form_id', 'Form name (groups submissions in Sneeze)'), $f('endpoint', 'External URL (e.g. a Formspree endpoint)', 'url'),
@@ -651,6 +683,8 @@ JS),
                     'c_reject' => $text('reject_label', 'Reject'),
                     'c_policy' => $text('policy_label', 'Cookie policy'),
                 ];
+            case 'contact-link':
+                return self::contactLink($data);
             case 'button':
                 return ['newtab' => ($data['variant_target'] ?? '') === 'new' ? '1' : ''];
             case 'hero':
@@ -712,6 +746,79 @@ CSS;
     }
 
     /**
+     * Link, label and hours rules for the Contact link block.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, string>
+     */
+    public static function contactLink(array $data): array
+    {
+        $kind = (string) ($data['kind'] ?? 'Phone');
+        $value = trim((string) ($data['value'] ?? ''));
+        $href = '';
+        $external = '';
+        if ($value !== '') {
+            switch ($kind) {
+                case 'Email':
+                    $href = filter_var($value, FILTER_VALIDATE_EMAIL) ? 'mailto:' . $value : '';
+                    break;
+                case 'WhatsApp':
+                    $digits = preg_replace('/\D/', '', $value) ?? '';
+                    $href = strlen($digits) >= 6 ? 'https://wa.me/' . $digits : '';
+                    $external = $href !== '' ? '1' : '';
+                    break;
+                case 'Map':
+                    $href = 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode(mb_substr($value, 0, 200));
+                    $external = '1';
+                    break;
+                default:
+                    $digits = (string) preg_replace('/(?!^\+)[^0-9]/', '', $value);
+                    $href = strlen($digits) >= 3 ? 'tel:' . $digits : '';
+            }
+        }
+        $label = trim((string) ($data['label'] ?? ''));
+        $rules = self::hoursRules((string) ($data['hours'] ?? ''));
+        $tz = trim((string) ($data['timezone'] ?? ''));
+        return [
+            'cl_href' => $href,
+            'cl_external' => $external,
+            'cl_label' => $label !== '' ? $label : $value,
+            'cl_hours' => $rules !== [] ? (string) json_encode($rules) : '',
+            'cl_tz' => $rules !== [] && in_array($tz, timezone_identifiers_list(), true) ? $tz : '',
+        ];
+    }
+
+    /**
+     * "Mon-Fri 09:00-17:00" lines as [{d: [1..5], f: minutes, t: minutes}]. Lines that do not parse are skipped.
+     *
+     * @return list<array{d: list<int>, f: int, t: int}>
+     */
+    public static function hoursRules(string $text): array
+    {
+        $days = ['sun' => 0, 'mon' => 1, 'tue' => 2, 'wed' => 3, 'thu' => 4, 'fri' => 5, 'sat' => 6];
+        $out = [];
+        foreach (preg_split('/\R/', $text) ?: [] as $line) {
+            if (preg_match('/^\s*([A-Za-z]{3})(?:\s*-\s*([A-Za-z]{3}))?\s+(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/', $line, $m) !== 1) {
+                continue;
+            }
+            $from = $days[strtolower($m[1])] ?? null;
+            $to = $m[2] !== '' ? ($days[strtolower($m[2])] ?? null) : $from;
+            if ($from === null || $to === null || (int) $m[3] > 24 || (int) $m[5] > 24 || (int) $m[4] > 59 || (int) $m[6] > 59) {
+                continue;
+            }
+            $set = [];
+            for ($d = $from, $n = 0; $n < 7; $n++, $d = ($d + 1) % 7) {
+                $set[] = $d;
+                if ($d === $to) {
+                    break;
+                }
+            }
+            $out[] = ['d' => $set, 'f' => (int) $m[3] * 60 + (int) $m[4], 't' => (int) $m[5] * 60 + (int) $m[6]];
+        }
+        return $out;
+    }
+
+    /**
      * Turn a share link into an iframe src from a fixed allowlist of providers.
      *
      * @return array{src: string, ratio: string, provider: string}|null
@@ -752,6 +859,20 @@ CSS;
         }
         if ($host === 'ted.com' && preg_match('#^/talks/([A-Za-z0-9_]+)#', $path, $m)) {
             return ['src' => 'https://embed.ted.com/talks/' . $m[1], 'ratio' => '16 / 9', 'provider' => 'TED'];
+        }
+        if (($host === 'google.com' || $host === 'maps.google.com') && ($path === '/maps' || str_starts_with($path, '/maps/embed')) && ($q['q'] ?? $q['pb'] ?? '') !== '') {
+            $src = str_starts_with($path, '/maps/embed')
+                ? 'https://www.google.com/maps/embed?pb=' . rawurlencode((string) $q['pb'])
+                : 'https://maps.google.com/maps?q=' . rawurlencode(mb_substr((string) $q['q'], 0, 200)) . '&output=embed';
+            return ['src' => $src, 'ratio' => '4 / 3', 'provider' => 'Google Maps'];
+        }
+        if ($host === 'openstreetmap.org' && $path === '/export/embed.html' && preg_match('/^[0-9.,-]+$/', (string) ($q['bbox'] ?? '')) === 1) {
+            $marker = preg_match('/^[0-9.,-]+$/', (string) ($q['marker'] ?? '')) === 1 ? '&marker=' . rawurlencode((string) $q['marker']) : '';
+            return ['src' => 'https://www.openstreetmap.org/export/embed.html?bbox=' . rawurlencode((string) $q['bbox']) . '&layer=mapnik' . $marker, 'ratio' => '4 / 3', 'provider' => 'OpenStreetMap'];
+        }
+        if ($host === 'calendly.com' && preg_match('#^/([A-Za-z0-9._-]{2,64})(?:/([A-Za-z0-9._-]{1,64}))?/?$#', $path, $m)) {
+            $site = (string) parse_url(SiteFiles::siteUrl(), PHP_URL_HOST);
+            return ['src' => 'https://calendly.com/' . $m[1] . (($m[2] ?? '') !== '' ? '/' . $m[2] : '') . ($site !== '' ? '?embed_domain=' . rawurlencode($site) . '&embed_type=Inline' : ''), 'ratio' => '3 / 4', 'provider' => 'Calendly'];
         }
         return null;
     }

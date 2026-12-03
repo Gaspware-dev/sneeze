@@ -129,6 +129,24 @@ async function checkUsage() {
 
 export function bindFonts(onSaved) {
   $('btn-fonts-usage')?.addEventListener('click', checkUsage);
+  $('btn-fonts-google')?.addEventListener('click', async () => {
+    const status = $('fonts-status');
+    const family = $('fonts-google').value.trim();
+    if (!family) return showStatus(status, 'Enter a family name first', true);
+    showStatus(status, 'Downloading…');
+    try {
+      const { fonts } = await api('api/design/fonts/google', {
+        method: 'POST',
+        body: JSON.stringify({ family, weights: [400, 700], italic: $('fonts-google-italic').checked, subsets: ['latin'] }),
+      });
+      files = fonts.files;
+      draw();
+      drawSelects($('fonts-display').value, $('fonts-body').value);
+      showStatus(status, `${family} is in your library. Pick it for headings or body text and save.`);
+    } catch (error) {
+      showStatus(status, error.message, true);
+    }
+  }, { once: false });
   const input = $('fonts-upload');
   if (!input) return;
   const status = $('fonts-status');

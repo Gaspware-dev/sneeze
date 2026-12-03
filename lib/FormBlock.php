@@ -42,7 +42,7 @@ class FormBlock
     }
 
     /**
-     * @return list<array{name: string, label: string, type: string, required: bool, options: list<string>}>
+     * @return list<array{name: string, label: string, type: string, required: bool, options: list<string>, if: ?array{field: string, value: string}}>
      */
     public static function parseFields(string $spec): array
     {
@@ -78,7 +78,12 @@ class FormBlock
             }
             $seen[$name] = true;
             $required = isset($parts[2]) && in_array(strtolower($parts[2]), ['required', 'req', '*', 'yes'], true);
-            $fields[] = ['name' => $name, 'label' => $label, 'type' => $type, 'required' => $required, 'options' => $options];
+            // Optional fourth part: "if: Topic = Sales" shows the field only while that field has that value.
+            $showIf = null;
+            if (isset($parts[3]) && preg_match('/^if\s*:\s*(.+?)\s*=\s*(.+)$/i', $parts[3], $c) === 1) {
+                $showIf = ['field' => self::fieldName($c[1]), 'value' => trim($c[2])];
+            }
+            $fields[] = ['name' => $name, 'label' => $label, 'type' => $type, 'required' => $required, 'options' => $options, 'if' => $showIf];
             if (count($fields) >= 20) {
                 break;
             }
@@ -171,7 +176,9 @@ class FormBlock
     {
         $out = '';
         $prefix = 'sf-' . substr(md5($formId), 0, 6) . '-';
+        $conditional = false;
         foreach ($fields as $f) {
+            $before = strlen($out);
             $id = $prefix . $f['name'];
             $label = self::e($f['label']);
             $req = $f['required'] ? ' required' : '';
@@ -184,10 +191,12 @@ class FormBlock
                 $out .= $custom['wrap']
                     ? '<div class="sneeze-form__field sneeze-form__field--' . self::e($f['type']) . '"><label for="' . $id . '">' . $label . ($f['required'] ? ' <span aria-hidden="true">*</span>' : '') . '</label>' . $control . '</div>'
                     : $control;
+                self::wrapConditional($out, $before, $f, $conditional);
                 continue;
             }
             if ($f['type'] === 'checkbox') {
                 $out .= '<div class="sneeze-form__field sneeze-form__field--check"><label for="' . $id . '"><input type="checkbox" id="' . $id . '" name="' . $name . '" value="Yes"' . $req . '> ' . $label . '</label></div>';
+                self::wrapConditional($out, $before, $f, $conditional);
                 continue;
             }
             $out .= '<div class="sneeze-form__field"><label for="' . $id . '">' . $label . ($f['required'] ? ' <span aria-hidden="true">*</span>' : '') . '</label>';
@@ -204,8 +213,31 @@ class FormBlock
                 $out .= '<input type="' . $f['type'] . '" id="' . $id . '" name="' . $name . '"' . $req . ($auto !== '' ? ' autocomplete="' . $auto . '"' : '') . '>';
             }
             $out .= '</div>';
+            self::wrapConditional($out, $before, $f, $conditional);
+        }
+        if ($conditional) {
+            $out .= '<script>(function(s){var f=s.closest("form");if(!f)return;function n(x){return f.elements[x]}function v(e){if(!e)return"";if(e.type==="checkbox")return e.checked?"Yes":"";return e.value}'
+                . 'function u(){f.querySelectorAll("[data-if]").forEach(function(w){var show=v(n(w.dataset.if)).toLowerCase()===w.dataset.ifValue.toLowerCase();w.hidden=!show;w.querySelectorAll("input,select,textarea").forEach(function(c){c.disabled=!show})})}'
+                . 'f.addEventListener("input",u);f.addEventListener("change",u);u()})(document.currentScript)</script>';
         }
         return $out;
+    }
+
+    /**
+     * Mark the field just written to $out (from offset $before) as shown only while another field has a value.
+     * The field is hidden and its controls disabled until then, so it is neither required nor submitted.
+     *
+     * @param array<string, mixed> $f
+     */
+    private static function wrapConditional(string &$out, int $before, array $f, bool &$conditional): void
+    {
+        if (empty($f['if'])) {
+            return;
+        }
+        $conditional = true;
+        $markup = substr($out, $before);
+        $attrs = ' data-if="' . self::e((string) $f['if']['field']) . '" data-if-value="' . self::e((string) $f['if']['value']) . '" hidden';
+        $out = substr($out, 0, $before) . (preg_replace('/^<div\b/', '<div' . str_replace(['\\', '$'], ['\\\\', '\\$'], $attrs), $markup, 1) ?? $markup);
     }
 
     private static function captchaHtml(string $provider, string $siteKey): string

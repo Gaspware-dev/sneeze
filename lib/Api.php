@@ -1002,6 +1002,19 @@ class Api
             Response::json(['usage' => Fonts::usageReport()]);
         }
 
+        if ($uri === '/api/design/fonts/google' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $b = self::jsonBody();
+            try {
+                $fonts = Fonts::importGoogle((string) ($b['family'] ?? ''), is_array($b['weights'] ?? null) ? $b['weights'] : [400, 700], !empty($b['italic']), is_array($b['subsets'] ?? null) ? $b['subsets'] : ['latin'], (int) $user['id']);
+            } catch (PluginException $e) {
+                Response::error('Could not download the font: ' . $e->getMessage(), 502);
+            }
+            Auth::audit((int) $user['id'], 'import_google_font', (string) ($b['family'] ?? ''));
+            Response::json(['fonts' => $fonts]);
+        }
+
         if ($uri === '/api/design/fonts') {
             Auth::requireAdmin();
             if ($method === 'GET') {
@@ -1038,6 +1051,19 @@ class Api
                 $details = SiteDetails::save(self::jsonBody());
                 Auth::audit((int) $user['id'], 'save_site_details', '');
                 Response::json(['site_details' => $details]);
+            }
+        }
+
+        if ($uri === '/api/site-tools') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(SiteTools::payload());
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                $report = SiteTools::save(self::jsonBody(), new Publisher());
+                Auth::audit((int) $user['id'], 'save_site_tools', implode(', ', array_keys(array_filter($report, static fn ($r) => $r === 'written' || $r === 'removed'))));
+                Response::json(SiteTools::payload($report));
             }
         }
 

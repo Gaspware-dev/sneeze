@@ -203,7 +203,7 @@ class SiteFiles
         } else {
             $report['llms.txt'] = self::removeGenerated($publisher, 'llms.txt');
         }
-        return $report + DiscoveryFiles::write($publisher);
+        return $report + DiscoveryFiles::write($publisher) + SiteIcon::write($publisher) + SecurityHeaders::write($publisher);
     }
 
     public static function robotsTxt(): string

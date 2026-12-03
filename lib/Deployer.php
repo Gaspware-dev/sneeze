@@ -34,7 +34,7 @@ final class Deployer
             $paths[] = Compiler::outputPath((string) $slug);
         }
         array_push($paths, 'sitemap.xml', 'robots.txt', 'llms.txt', '404.html', SiteSearch::FILE);
-        array_push($paths, ...DiscoveryFiles::paths());
+        array_push($paths, ...DiscoveryFiles::paths(), ...SiteIcon::paths(), ...SecurityHeaders::paths());
         $uploads = $root . '/' . Config::uploadDir();
         if (is_dir($uploads)) {
             $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploads, FilesystemIterator::SKIP_DOTS));
@@ -54,7 +54,7 @@ final class Deployer
                 continue;
             }
             $path = ltrim(str_replace('\\', '/', $path), '/');
-            if ($path === '' || str_contains($path, '..') || preg_match('#(^|/)\.#', $path) === 1 || str_contains($path, '.tmp.')) {
+            if ($path === '' || str_contains($path, '..') || (preg_match('#(^|/)\.#', $path) === 1 && $path !== SecurityHeaders::SECURITY_TXT) || str_contains($path, '.tmp.')) {
                 continue;
             }
             $full = realpath($root . '/' . $path);

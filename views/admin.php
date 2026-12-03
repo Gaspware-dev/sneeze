@@ -555,6 +555,12 @@ $user = Auth::user();
             <p class="muted">Upload <code>.woff2</code> files, give each a family name and weight, then pick the family for headings and body text. Sneeze writes the <code>@font-face</code> rules and preloads these fonts when you publish.</p>
             <div id="fonts-files"></div>
             <div class="contact-form__field">
+              <label for="fonts-google">Download from Google Fonts (visitors then load it from your own site)</label>
+              <input type="text" id="fonts-google" maxlength="60" placeholder="Inter, Playfair Display, …">
+              <label class="check"><input type="checkbox" id="fonts-google-italic"> Include italics</label>
+              <button type="button" class="btn btn--ghost" id="btn-fonts-google">Download weights 400 and 700</button>
+            </div>
+            <div class="contact-form__field">
               <label for="fonts-upload">Add a font file</label>
               <input type="file" id="fonts-upload" accept=".woff2,font/woff2" multiple>
             </div>
@@ -1211,6 +1217,34 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Save site details</button>
         </div>
         <p class="contact-form__status hidden" id="site-details-status" role="status"></p>
+      </form>
+    </section>
+    <section class="card card--flat" id="site-tools" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Site icon, security &amp; maintenance</h3>
+      <p class="muted">Static files and tags only: nothing here runs PHP for visitors. Publish all pages after saving to update the site.</p>
+      <form id="site-tools-form">
+        <h4>Site icon</h4>
+        <p class="muted">One image becomes favicon.ico, the phone home-screen icons and <code>site.webmanifest</code>. Square images work best (at least 512 px).</p>
+        <div class="contact-form__field"><label for="site-icon-media">Image from the media library</label><select id="site-icon-media"></select></div>
+        <div class="contact-form__field"><label for="site-icon-color">Browser colour (like #1a73e8, optional)</label><input id="site-icon-color" type="text" maxlength="7" placeholder="#1a73e8"></div>
+        <div class="contact-form__field"><label for="site-icon-short">Short name under the home-screen icon (optional)</label><input id="site-icon-short" type="text" maxlength="30"></div>
+        <h4>Security headers</h4>
+        <label class="check"><input type="checkbox" id="sec-enabled"> Write security headers (<code>_headers</code> for Netlify and Cloudflare Pages, and rules to paste for Apache, nginx and Caddy)</label>
+        <div class="contact-form__field"><label for="sec-csp">Content Security Policy</label>
+          <select id="sec-csp"><option value="off">Off</option><option value="report">Report only (the browser console lists what it would block)</option><option value="enforce">Enforce</option></select></div>
+        <label class="check"><input type="checkbox" id="sec-hsts"> Force HTTPS for a year (Strict-Transport-Security). Only when the whole site is served over HTTPS.</label>
+        <label class="check"><input type="checkbox" id="sec-txt"> Publish <code>.well-known/security.txt</code> with the email from Site details</label>
+        <details><summary>Rules to paste for your web server</summary>
+          <p class="muted">Apache (<code>.htaccess</code>)</p><pre id="sec-apache" class="muted" style="white-space:pre-wrap"></pre>
+          <p class="muted">nginx (inside <code>server {}</code>)</p><pre id="sec-nginx" class="muted" style="white-space:pre-wrap"></pre>
+          <p class="muted">Caddy</p><pre id="sec-caddy" class="muted" style="white-space:pre-wrap"></pre>
+        </details>
+        <h4>Maintenance mode</h4>
+        <label class="check"><input type="checkbox" id="maint-enabled"> Publish a holding page instead of every page (drafts and previews are not affected)</label>
+        <div class="contact-form__field"><label for="maint-title">Title</label><input id="maint-title" type="text" maxlength="120" placeholder="Back soon"></div>
+        <div class="contact-form__field"><label for="maint-message">Message</label><textarea id="maint-message" rows="2" maxlength="600" placeholder="We are making some changes. Please check back in a little while."></textarea></div>
+        <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Save</button></div>
+        <p class="contact-form__status hidden" id="site-tools-status" role="status"></p>
       </form>
     </section>
     <section class="card card--flat site-files" id="site-files" data-settings-group="publishing" style="margin-top:1.5rem">

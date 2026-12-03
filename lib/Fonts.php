@@ -71,6 +71,100 @@ final class Fonts
         return $row;
     }
 
+    /** Test hook: fn(string $url): string returns the body of a Google Fonts URL. */
+    public static ?\Closure $fetcher = null;
+
+    private const GOOGLE_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+
+    private static function fetchGoogle(string $url): string
+    {
+        if (self::$fetcher !== null) {
+            return (string) (self::$fetcher)($url);
+        }
+        $res = PluginHttp::request(self::GOOGLE_HOSTS, 'GET', $url, [
+            'timeout' => 30,
+            // Without a browser User-Agent Google answers with .ttf files instead of .woff2.
+            'headers' => ['User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'],
+        ]);
+        if ($res['status'] !== 200) {
+            throw new PluginException('Google Fonts answered ' . $res['status']);
+        }
+        return $res['body'];
+    }
+
+    /**
+     * Download a Google Fonts family into the media library and register it, so pages stop loading it from
+     * Google. Only the "latin" part is fetched unless $subsets adds more (latin-ext, cyrillic, greek, vietnamese).
+     *
+     * @param list<int> $weights
+     * @param list<string> $subsets
+     * @return array<string, mixed> the studio form data
+     */
+    public static function importGoogle(string $family, array $weights, bool $italic, array $subsets, int $userId): array
+    {
+        $family = self::cleanFamily($family);
+        if ($family === '') {
+            Response::error('Enter a Google Fonts family name, like Inter or Playfair Display');
+        }
+        $weights = array_values(array_unique(array_filter(array_map(static fn ($w): int => max(100, min(900, (int) (round((int) $w / 100) * 100))), $weights))));
+        $weights = $weights !== [] ? array_slice($weights, 0, 6) : [400];
+        sort($weights);
+        $allowed = ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext', 'greek', 'vietnamese'];
+        $subsets = array_values(array_intersect($allowed, array_map('strval', $subsets ?: ['latin'])));
+        $subsets = $subsets !== [] ? $subsets : ['latin'];
+        $spec = [];
+        foreach ($weights as $w) {
+            $spec[] = '0,' . $w;
+            if ($italic) {
+                $spec[] = '1,' . $w;
+            }
+        }
+        sort($spec);
+        $css = self::fetchGoogle('https://fonts.googleapis.com/css2?family=' . str_replace('%20', '+', rawurlencode($family)) . ':ital,wght@' . implode(';', $spec) . '&display=swap');
+        $faces = [];
+        if (preg_match_all('#/\*\s*([a-z-]+)\s*\*/\s*@font-face\s*\{([^}]*)\}#i', $css, $m, PREG_SET_ORDER)) {
+            foreach ($m as $face) {
+                if (!in_array($face[1], $subsets, true)) {
+                    continue;
+                }
+                if (preg_match('/font-style:\s*(normal|italic)/', $face[2], $st) && preg_match('/font-weight:\s*(\d{3})/', $face[2], $wt)
+                    && preg_match('#url\((https://fonts\.gstatic\.com/[^)\s]+\.woff2)\)#', $face[2], $u)) {
+                    $faces[] = ['subset' => $face[1], 'style' => $st[1], 'weight' => (int) $wt[1], 'url' => $u[1]];
+                }
+            }
+        }
+        if ($faces === []) {
+            Response::error('Google Fonts has no family called ' . $family . ' with those weights');
+        }
+        $store = new MediaStore();
+        $stored = self::stored();
+        $files = $stored['files'];
+        $tmpDir = sys_get_temp_dir();
+        foreach ($faces as $face) {
+            $data = self::fetchGoogle($face['url']);
+            if (strncmp($data, 'wOF2', 4) !== 0) {
+                continue;
+            }
+            $slug = strtolower(preg_replace('/[^A-Za-z0-9]+/', '-', $family) ?? 'font');
+            $name = $slug . '-' . $face['weight'] . ($face['style'] === 'italic' ? 'i' : '') . ($face['subset'] === 'latin' ? '' : '-' . $face['subset']) . '.woff2';
+            $tmp = tempnam($tmpDir, 'szf');
+            file_put_contents($tmp, $data);
+            $item = $store->ingest($tmp, $name, $userId);
+            @unlink($tmp);
+            if (!$item || self::mediaRow((int) $item['id']) === null) {
+                continue;
+            }
+            $files[] = self::cleanFile(['family' => $family, 'media_id' => (int) $item['id'], 'weight' => $face['weight'], 'style' => $face['style']]) ?? [];
+        }
+        $files = array_values(array_filter($files));
+        if (count($files) > self::MAX_FILES) {
+            Response::error('At most ' . self::MAX_FILES . ' font files. Remove some first.');
+        }
+        Config::set('fonts', ['files' => $files, 'display' => $stored['display'], 'body' => $stored['body']]);
+        Config::save();
+        return self::settings();
+    }
+
     /** The studio form data: registered files with their library names, and the two role choices. */
     public static function settings(): array
     {
