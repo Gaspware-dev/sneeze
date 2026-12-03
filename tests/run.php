@@ -6805,6 +6805,12 @@ expect('site-wide banner brings its script', str_contains($pcInjected[1]['jsFoot
 expect('banner is counted as present by the checker', PrivacyChecker::scan($pcInjected[0])['banner'], true);
 $pcOff = SiteExtras::apply('<html><body><p>x</p></body></html>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false, ['privacy_site' => false]);
 expect('no banner when off', str_contains($pcOff[0], 'data-consent-key'), false);
+PluginHooks::listen(PluginHooks::PREFLIGHT_DOCUMENTS, static fn (array $v): array => array_merge($v, [['title' => 'Posts', 'slug' => 'posts', 'html' => '<html lang="en"><body><iframe src="https://www.youtube.com/embed/x"></iframe><a href="https://example.com/">x</a></body></html>'], ['html' => '']]), 10, 'privacy-test', 'filter');
+PluginHooks::listen(PluginHooks::PREFLIGHT_FINDINGS, static fn (array $v): array => array_merge($v, [['group' => 'seo', 'title' => 'Posts', 'slug' => 'posts', 'detail' => 'No feed'], ['detail' => '']]), 10, 'privacy-test', 'filter');
+$pcPre = (new PublishPreflight())->run();
+expect('plugin documents get the privacy check', in_array('posts', array_column($pcPre['groups']['privacy']['items'] ?? [], 'slug'), true), true);
+expect('plugin findings join the list', in_array('No feed', array_column($pcPre['groups']['seo']['items'] ?? [], 'detail'), true), true);
+expect('plugin document title is kept', in_array('Posts', array_column($pcPre['groups']['privacy']['items'] ?? [], 'title'), true), true);
 expect('plugin disclosure becomes a finding', count(PrivacyChecker::evaluate(PrivacyChecker::scan(''), ['eu'], $pcSite, $pcPlugin)['actions']), 1);
 
 $shareLink = SharedPreviews::create((int) $incPage['id'], 3600, 'For the client');

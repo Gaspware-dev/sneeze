@@ -66,6 +66,25 @@ final class PublishPreflight
                 $add('new_pages', $page['status'] === 'published' ? 'Published before without a record' : 'Still a draft');
             }
         }
+        // Pages a plugin generates (blog index, posts, ...) have no page row. Plugins hand over their HTML so the
+        // same checks run on it, and may report findings of their own.
+        foreach (self::pluginDocuments() as $doc) {
+            $add = static function (string $group, string $detail) use (&$groups, $doc): void {
+                $groups[$group]['items'][] = ['page_id' => 0, 'title' => $doc['title'], 'slug' => $doc['slug'], 'detail' => $detail];
+            };
+            foreach ($links->checkHtml($doc['html'], $doc['slug']) as $issue) {
+                $add('links', trim($issue['message'] . ' ' . $issue['url']));
+            }
+            foreach ($a11y->checkHtml($doc['html']) as $issue) {
+                $add($issue['type'] === AccessibilityChecker::MISSING_ALT ? 'alt' : 'a11y', trim($issue['message'] . ' ' . ($issue['target'] ?? '')));
+            }
+            $facts = PrivacyChecker::scan($doc['html']);
+            $privacyPage = $privacyPage || $facts['privacy_block'] || PrivacyChecker::looksLikePrivacyPage($doc);
+            $privacyFacts[] = [['id' => 0, 'slug' => $doc['slug'], 'title' => $doc['title'], 'page_kind' => 'document'], $facts, $add];
+        }
+        foreach (self::pluginFindings() as $item) {
+            $groups[$item['group']]['items'][] = ['page_id' => 0, 'title' => $item['title'], 'slug' => $item['slug'], 'detail' => $item['detail']];
+        }
         $site = PrivacyChecker::siteFacts($privacyPage);
         foreach ($privacyFacts as [$page, $facts, $add]) {
             $result = PrivacyChecker::evaluate($facts, $regimes, $site, PrivacyChecker::disclosures($page, $regimes));
@@ -88,6 +107,48 @@ final class PublishPreflight
             // Draft pages going live and missing SEO are worth a look; broken links and a11y errors too.
             'clean' => array_sum($counts) === 0,
         ];
+    }
+
+    /**
+     * Documents plugins want checked: {title, slug, html} from the preflight.documents filter.
+     *
+     * @return list<array{title: string, slug: string, html: string}>
+     */
+    private static function pluginDocuments(): array
+    {
+        $out = [];
+        $raw = PluginHooks::filter(PluginHooks::PREFLIGHT_DOCUMENTS, []);
+        foreach (is_array($raw) ? $raw : [] as $d) {
+            if (is_array($d) && is_string($d['html'] ?? null) && trim($d['html']) !== '') {
+                $slug = is_string($d['slug'] ?? null) ? mb_substr($d['slug'], 0, 200) : '';
+                $out[] = ['title' => mb_substr(is_string($d['title'] ?? null) && $d['title'] !== '' ? $d['title'] : ($slug !== '' ? $slug : 'Plugin page'), 0, 200), 'slug' => $slug, 'html' => $d['html']];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Findings plugins report themselves: {group, title, slug, detail} from the preflight.findings filter.
+     * group is one of links, alt, a11y, seo, privacy (anything else becomes a11y).
+     *
+     * @return list<array{group: string, title: string, slug: string, detail: string}>
+     */
+    private static function pluginFindings(): array
+    {
+        $out = [];
+        $raw = PluginHooks::filter(PluginHooks::PREFLIGHT_FINDINGS, []);
+        foreach (is_array($raw) ? $raw : [] as $f) {
+            if (!is_array($f) || !is_string($f['detail'] ?? null) || trim($f['detail']) === '') {
+                continue;
+            }
+            $out[] = [
+                'group' => in_array($f['group'] ?? '', ['links', 'alt', 'a11y', 'seo', 'privacy'], true) ? $f['group'] : 'a11y',
+                'title' => mb_substr(is_string($f['title'] ?? null) ? $f['title'] : 'Plugin page', 0, 200),
+                'slug' => is_string($f['slug'] ?? null) ? mb_substr($f['slug'], 0, 200) : '',
+                'detail' => mb_substr(trim($f['detail']), 0, 500),
+            ];
+        }
+        return $out;
     }
 
     /**
