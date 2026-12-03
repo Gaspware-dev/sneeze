@@ -26,6 +26,7 @@ final class PublishPreflight
             'a11y' => ['label' => 'Other accessibility problems', 'items' => []],
             'anchors' => ['label' => 'Duplicate section anchors', 'items' => []],
             'seo' => ['label' => 'Missing search and sharing details', 'items' => []],
+            'speed' => ['label' => 'Page speed (advisory)', 'items' => []],
             'privacy' => ['label' => 'Privacy: consent banner or notice may be needed (advisory, not legal advice)', 'items' => []],
             'new_pages' => ['label' => 'Pages that will go live for the first time', 'items' => []],
         ];
@@ -59,6 +60,9 @@ final class PublishPreflight
             }
             foreach ($a11y->checkHtml($html) as $issue) {
                 $add($issue['type'] === AccessibilityChecker::MISSING_ALT ? 'alt' : 'a11y', trim($issue['message'] . ' ' . ($issue['target'] ?? '')));
+            }
+            foreach (SpeedBudget::check($html) as $finding) {
+                $add('speed', $finding);
             }
             $facts = PrivacyChecker::scan($html);
             $privacyPage = $privacyPage || $facts['privacy_block'] || PrivacyChecker::looksLikePrivacyPage($page);

@@ -7147,6 +7147,25 @@ expect('embed rejects a maps link without a place', CoreBlocks::embed('https://w
 expect('embed openstreetmap export', CoreBlocks::embed('https://www.openstreetmap.org/export/embed.html?bbox=10.7,59.9,10.8,59.95&marker=59.91,10.75')['provider'] ?? '', 'OpenStreetMap');
 expectContains('embed calendly link', CoreBlocks::embed('https://calendly.com/acme/intro')['src'] ?? '', 'https://calendly.com/acme/intro');
 
+$speedHtml = '<html><head><script src="/a.js"></script><script src="/b.js" defer></script><link rel="stylesheet" href="https://x.test/1.css"><link rel="stylesheet" href="https://x.test/2.css"><link rel="stylesheet" href="https://x.test/3.css"></head><body>'
+    . str_repeat('<img src="/i.png" alt="">', 5) . '</body></html>';
+$speed = implode("\n", SpeedBudget::check($speedHtml));
+expectContains('speed check flags a blocking script', $speed, '1 script in the head blocks rendering');
+expectContains('speed check flags external stylesheets', $speed, '3 external stylesheets');
+expectContains('speed check flags images without size', $speed, '5 images have no width and height');
+expectContains('speed check flags images that are not lazy', $speed, '3 images below the first two');
+expect('a lean page has no speed findings', SpeedBudget::check('<html><head><script src="/a.js" defer></script></head><body><img src="/i.png" width="1" height="1" alt="" loading="lazy"></body></html>'), []);
+expectContains('speed check flags a heavy page', implode(' ', SpeedBudget::check('<html><body>' . str_repeat('x', 500 * 1024) . '</body></html>')), 'over the 400 KB budget');
+
+expect('contact link builds a tel link', CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '+47 22 33 44 55'])['cl_href'], 'tel:+4722334455');
+expect('contact link builds a WhatsApp link', CoreBlocks::contactLink(['kind' => 'WhatsApp', 'value' => '+47 900 11 222'])['cl_href'], 'https://wa.me/4790011222');
+expect('contact link rejects a bad email', CoreBlocks::contactLink(['kind' => 'Email', 'value' => 'nope'])['cl_href'], '');
+expect('contact link builds a map search', str_starts_with(CoreBlocks::contactLink(['kind' => 'Map', 'value' => 'Karl Johans gate 1, Oslo'])['cl_href'], 'https://www.google.com/maps/search/?api=1&query=Karl%20Johans'), true);
+expect('hours parse a weekday range', CoreBlocks::hoursRules("Mon-Fri 09:00-17:00\nnonsense\nSat 10:00-14:30"), [['d' => [1, 2, 3, 4, 5], 'f' => 540, 't' => 1020], ['d' => [6], 'f' => 600, 't' => 870]]);
+expect('hours range can wrap past Sunday', CoreBlocks::hoursRules('Fri-Mon 08:00-12:00')[0]['d'], [5, 6, 0, 1]);
+expect('time zone must be a real one', [CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '12345', 'hours' => 'Mon 09:00-10:00', 'timezone' => 'Europe/Oslo'])['cl_tz'], CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '12345', 'hours' => 'Mon 09:00-10:00', 'timezone' => 'Mars/Base'])['cl_tz']], ['Europe/Oslo', '']);
+expect('contact link block type is seeded', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'contact-link'")->fetchColumn(), 1);
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];
