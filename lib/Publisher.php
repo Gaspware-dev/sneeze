@@ -11,6 +11,12 @@ class Publisher
     /** Most entries listSiteFiles() returns before it asks for a narrower folder. */
     public const MAX_LISTED = 20000;
 
+    /** @var list<string> Files written since the last publish finished (for publish.finished). */
+    private static array $written = [];
+
+    /** @var list<string> */
+    private static array $removed = [];
+
     public static function oldSlugAction(mixed $value): string
     {
         return $value === self::OLD_SLUG_DELETE ? self::OLD_SLUG_DELETE : self::OLD_SLUG_REDIRECT;
@@ -288,10 +294,16 @@ class Publisher
      */
     private function finishPublish(string $scope, ?int $userId, array $pageIds): array
     {
+        $changed = array_values(array_unique(self::$written));
+        $removed = array_values(array_unique(self::$removed));
+        self::$written = [];
+        self::$removed = [];
         PluginHooks::action(PluginHooks::PUBLISH_FINISHED, [
             'scope' => $scope,
             'user_id' => $userId,
             'page_ids' => array_values($pageIds),
+            'files_changed' => $changed,
+            'files_removed' => array_values(array_diff($removed, $changed)),
         ]);
         return Deployer::auto('publish', $userId);
     }
@@ -307,6 +319,7 @@ class Publisher
 
     private function writeSitemap(string $scope): void
     {
+        GeneratedPages::sync($this);
         $entries = [];
         $notFound = SiteFiles::notFoundPageId();
         foreach (PageRepository::active() as $page) {
@@ -331,6 +344,7 @@ class Publisher
             }
             $entries[] = $entry;
         }
+        array_push($entries, ...GeneratedPages::sitemapEntries());
         $filtered = PluginHooks::filter(PluginHooks::SITEMAP_URLS, $entries, ['scope' => $scope]);
         if (!is_array($filtered)) {
             $filtered = $entries;
@@ -525,6 +539,7 @@ class Publisher
             @unlink($tmp);
             Response::error('Failed to save file', 500);
         }
+        self::$written[] = ltrim(str_replace('\\', '/', $relativePath), '/');
     }
 
     /**
@@ -540,6 +555,7 @@ class Publisher
         if (!unlink($full)) {
             Response::error('Failed to remove published file', 500);
         }
+        self::$removed[] = ltrim(str_replace('\\', '/', $relativePath), '/');
     }
 
     /**

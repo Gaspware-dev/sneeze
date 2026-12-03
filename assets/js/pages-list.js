@@ -38,9 +38,11 @@ function el(tag, className = '', text = '') {
  * @param {(page: object) => string} deps.label  display title
  * @param {() => object[]} [deps.getKinds]  page kinds plugins declared (they are not in the normal list)
  * @param {(kind: string) => Promise<object[]>} [deps.loadKind]  fetch the pages of one kind
+ * @param {() => object[]} [deps.getColumns]  columns plugins added (API 7): {id, label, badges}
+ * @param {() => object} [deps.getColumnValues]  {column id: {page id: value}}
  * @param {HTMLElement} deps.toast
  */
-export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPage, newPage, label, toast, getKinds = () => [], loadKind = async () => [] }) {
+export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPage, newPage, label, toast, getKinds = () => [], loadKind = async () => [], getColumns = () => [], getColumnValues = () => ({}) }) {
   const ui = { search: '', status: 'active', selected: new Set(), collapsed: readCollapsed(), bound: false, kind: '', kindPages: [] };
   // A page kind filter shows that kind's pages instead of the ordinary ones; they are read-only here (no bulk actions).
   const getPages = () => (ui.kind ? ui.kindPages : getOrdinaryPages());
@@ -89,7 +91,21 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
     const [text, cls] = statusBadge(page);
     const badge = el('span', `badge ${cls}`, text);
     const when = el('span', 'pages-row__when muted', timeAgo(page.updated_at));
-    row.append(check, open, slug, badge, when);
+    const tags = el('span', 'pages-row__tags');
+    tags.appendChild(badge);
+    row.append(check, open, slug, tags);
+    // Columns from plugins: a badge when the column maps the value to one, plain text otherwise.
+    const values = getColumnValues();
+    getColumns().forEach((col) => {
+      const value = values?.[col.id]?.[page.id];
+      if (value === undefined || value === '') return;
+      const mapped = col.badges?.[value];
+      const cell = el('span', mapped ? `badge badge--${mapped.tone || 'neutral'}` : 'pages-row__col muted', mapped ? mapped.label : String(value));
+      cell.title = col.label;
+      cell.dataset.column = col.id;
+      tags.appendChild(cell);
+    });
+    row.appendChild(when);
     return row;
   }
 

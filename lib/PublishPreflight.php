@@ -29,6 +29,13 @@ final class PublishPreflight
             'privacy' => ['label' => 'Privacy: consent banner or notice may be needed (advisory, not legal advice)', 'items' => []],
             'new_pages' => ['label' => 'Pages that will go live for the first time', 'items' => []],
         ];
+        // API 7: plugins add groups of their own, {id: label}.
+        $extra = PluginHooks::filter('preflight.groups', []);
+        foreach (is_array($extra) ? $extra : [] as $id => $label) {
+            if (is_string($id) && preg_match('/^[a-z][a-z0-9_.-]{0,40}$/', $id) === 1 && !isset($groups[$id]) && is_string($label) && trim($label) !== '') {
+                $groups[$id] = ['label' => mb_substr(trim($label), 0, 120), 'items' => []];
+            }
+        }
         $pages = PageRepository::active();
         $regimes = PrivacyChecker::regimes();
         $privacyPage = false;
@@ -83,7 +90,11 @@ final class PublishPreflight
             $privacyFacts[] = [['id' => 0, 'slug' => $doc['slug'], 'title' => $doc['title'], 'page_kind' => 'document'], $facts, $add];
         }
         foreach (self::pluginFindings() as $item) {
-            $groups[$item['group']]['items'][] = ['page_id' => 0, 'title' => $item['title'], 'slug' => $item['slug'], 'detail' => $item['detail']];
+            $row = ['page_id' => 0, 'title' => $item['title'], 'slug' => $item['slug'], 'detail' => $item['detail'], 'severity' => $item['severity']];
+            if ($item['fix_url'] !== '') {
+                $row['fix_url'] = $item['fix_url'];
+            }
+            $groups[isset($groups[$item['group']]) ? $item['group'] : 'a11y']['items'][] = $row;
         }
         $site = PrivacyChecker::siteFacts($privacyPage);
         foreach ($privacyFacts as [$page, $facts, $add]) {
@@ -117,6 +128,9 @@ final class PublishPreflight
     private static function pluginDocuments(): array
     {
         $out = [];
+        foreach (GeneratedPages::live() as $doc) {
+            $out[] = ['title' => $doc['title'], 'slug' => $doc['slug'], 'html' => $doc['html']];
+        }
         $raw = PluginHooks::filter(PluginHooks::PREFLIGHT_DOCUMENTS, []);
         foreach (is_array($raw) ? $raw : [] as $d) {
             if (is_array($d) && is_string($d['html'] ?? null) && trim($d['html']) !== '') {
@@ -131,7 +145,7 @@ final class PublishPreflight
      * Findings plugins report themselves: {group, title, slug, detail} from the preflight.findings filter.
      * group is one of links, alt, a11y, seo, privacy (anything else becomes a11y).
      *
-     * @return list<array{group: string, title: string, slug: string, detail: string}>
+     * @return list<array{group: string, severity: string, fix_url: string, title: string, slug: string, detail: string}>
      */
     private static function pluginFindings(): array
     {
@@ -141,8 +155,13 @@ final class PublishPreflight
             if (!is_array($f) || !is_string($f['detail'] ?? null) || trim($f['detail']) === '') {
                 continue;
             }
+            $fix = is_string($f['fix_url'] ?? null) ? trim($f['fix_url']) : '';
             $out[] = [
-                'group' => in_array($f['group'] ?? '', ['links', 'alt', 'a11y', 'seo', 'privacy'], true) ? $f['group'] : 'a11y',
+                // Any group declared by preflight.groups is kept; self::run() falls back to a11y for unknown ones.
+                'group' => is_string($f['group'] ?? null) && preg_match('/^[a-z][a-z0-9_.-]{0,40}$/', $f['group']) === 1 ? $f['group'] : 'a11y',
+                'severity' => in_array($f['severity'] ?? '', ['error', 'warning', 'info'], true) ? $f['severity'] : 'warning',
+                // A studio address ("pages/about") or an https address; anything else is dropped.
+                'fix_url' => preg_match('#^(https://[^\s"\'<>]+|[A-Za-z0-9][A-Za-z0-9/_\-.\#?=&%]*)$#', $fix) === 1 ? mb_substr($fix, 0, 300) : '',
                 'title' => mb_substr(is_string($f['title'] ?? null) ? $f['title'] : 'Plugin page', 0, 200),
                 'slug' => is_string($f['slug'] ?? null) ? mb_substr($f['slug'], 0, 200) : '',
                 'detail' => mb_substr(trim($f['detail']), 0, 500),

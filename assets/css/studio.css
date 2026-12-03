@@ -1993,7 +1993,11 @@ button.collab-anchor { cursor: pointer; }
 .badge--published,
 .badge--draft,
 .badge--archived,
-.badge--review {
+.badge--review,
+.badge--neutral,
+.badge--good,
+.badge--warn,
+.badge--bad {
   font-size: 0.6875rem;
   padding: 0.1rem 0.5rem;
   white-space: nowrap;
@@ -2017,6 +2021,46 @@ button.collab-anchor { cursor: pointer; }
 .badge--review {
   background: var(--color-gold-light);
   color: var(--color-navy);
+}
+
+/* Badges from plugin page list columns (API 7) */
+.badge--neutral {
+  background: var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.badge--good {
+  background: rgba(46, 125, 80, 0.14);
+  color: #1f6b43;
+}
+
+.badge--warn {
+  background: var(--color-gold-light);
+  color: var(--color-navy);
+}
+
+.badge--bad {
+  background: var(--color-brand-red-soft);
+  color: var(--color-brand-red-deep);
+}
+
+/* Undo bar after a plugin's proposed change was applied (API 7) */
+.sz-undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.75rem;
+  background: var(--color-surface, #fff);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
 }
 
 /* Empty state */
@@ -2211,6 +2255,13 @@ button.collab-anchor { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pages-row__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
 }
 
 .pages-row__when {

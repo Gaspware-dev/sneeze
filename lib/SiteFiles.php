@@ -275,6 +275,7 @@ class SiteFiles
             }
             $entries[] = $entry;
         }
+        array_push($entries, ...GeneratedPages::llmsEntries());
         $filtered = PluginHooks::filter(PluginHooks::LLMS_ENTRIES, $entries);
         if (!is_array($filtered)) {
             $filtered = $entries;

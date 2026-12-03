@@ -91,6 +91,8 @@ const media = createMediaManager({ toast, pageFile: (slug) => pageFile(slug) });
 const pagesList = createPagesList({
   getPages: () => state.pages,
   getKinds: () => state.pageKinds,
+  getColumns: () => state.pageColumns || [],
+  getColumnValues: () => state.pageColumnValues || {},
   loadKind: async (kind) => (await api(`api/pages?kind=${encodeURIComponent(kind)}`)).pages,
   label: (page) => pageLabel(page),
   toast,
@@ -1333,6 +1335,8 @@ async function loadPages() {
   const data = await api('api/pages');
   state.pages = data.pages.filter((page) => !state.pendingDeletes.has(page.id));
   state.pageKinds = data.kinds || [];
+  state.pageColumns = data.columns || [];
+  state.pageColumnValues = data.column_values || {};
   const select = document.getElementById('page-select');
   select.innerHTML = '';
   const addGroup = (label, pages) => {
@@ -3065,7 +3069,7 @@ async function confirmPreflight() {
     <h3 class="media-detail__heading">${escapeHtml(group.label)} (${group.items.length})</h3>
     <p class="muted">${escapeHtml(hints[key] || '')}</p>
     <ul class="media-detail__usage">${group.items.map((i) =>
-      `<li><strong>${escapeHtml(i.title)}</strong> <span class="muted">${escapeHtml(i.detail)}</span></li>`
+      `<li${i.severity ? ` data-severity="${escapeHtml(i.severity)}"` : ''}><strong>${escapeHtml(i.title)}</strong> ${i.severity && i.severity !== 'warning' ? `<span class="muted">[${escapeHtml(i.severity)}]</span> ` : ''}<span class="muted">${escapeHtml(i.detail)}</span>${i.fix_url ? ` <a href="${/^https:/.test(i.fix_url) ? escapeHtml(i.fix_url) : '#' + escapeHtml(i.fix_url)}"${/^https:/.test(i.fix_url) ? ' target="_blank" rel="noopener"' : ''}>Fix</a>` : ''}</li>`
     ).join('')}</ul>`).join('')
     + ((report.privacy_notes || []).length ? `<h3 class="media-detail__heading">Browser storage that needs no consent</h3><ul class="media-detail__usage">${report.privacy_notes.map((n) => `<li class="muted">${escapeHtml(n)}</li>`).join('')}</ul>` : '');
   const dialog = document.getElementById('modal-link-check');
@@ -4513,6 +4517,12 @@ async function loadPlugins() {
       err.className = 'plugin-card__error';
       err.textContent = plugin.error;
       card.appendChild(err);
+    }
+    if (plugin.health && plugin.health.status !== 'ok') {
+      const health = document.createElement('p');
+      health.className = plugin.health.status === 'error' ? 'plugin-card__error' : 'muted';
+      health.textContent = `${plugin.health.status === 'error' ? 'Problem' : 'Note'}: ${plugin.health.message}`;
+      card.appendChild(health);
     }
     (plugin.settings || []).forEach((setting) => {
       const field = document.createElement('div');

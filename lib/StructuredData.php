@@ -185,6 +185,80 @@ final class StructuredData
         }));
     }
 
+    /**
+     * A JSON-LD node for a plugin (API 7, PluginApi::jsonLd()).
+     *
+     * Article, BlogPosting and NewsArticle take title (headline), url, published, modified, author (a name or
+     * {name, url}), image, description and publisher. BreadcrumbList takes items: list of {name, url}. FAQPage takes
+     * items: list of {q, a}. Any other schema.org type name passes its data through as properties.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public static function build(string $type, array $data): array
+    {
+        if (preg_match('/^[A-Z][A-Za-z]{2,40}$/', $type) !== 1) {
+            throw new PluginException('jsonLd() needs a schema.org type such as Article');
+        }
+        $str = static fn (mixed $v, int $max = 500): string => mb_substr(trim(is_scalar($v) ? (string) $v : ''), 0, $max);
+        $node = ['@context' => 'https://schema.org', '@type' => $type];
+        if (in_array($type, ['Article', 'BlogPosting', 'NewsArticle'], true)) {
+            $map = ['headline' => $str($data['title'] ?? $data['headline'] ?? '', 110), 'description' => $str($data['description'] ?? ''),
+                'datePublished' => $str($data['published'] ?? ''), 'dateModified' => $str($data['modified'] ?? '')];
+            foreach ($map as $key => $value) {
+                if ($value !== '') {
+                    $node[$key] = $value;
+                }
+            }
+            if (($data['url'] ?? '') !== '') {
+                $node['mainEntityOfPage'] = ['@type' => 'WebPage', '@id' => SiteFiles::absolute($str($data['url']))];
+            }
+            $author = $data['author'] ?? null;
+            if (is_string($author) && trim($author) !== '') {
+                $node['author'] = ['@type' => 'Person', 'name' => $str($author, 120)];
+            } elseif (is_array($author) && $str($author['name'] ?? '') !== '') {
+                $node['author'] = array_filter(['@type' => 'Person', 'name' => $str($author['name'], 120), 'url' => $str($author['url'] ?? '')]);
+            }
+            if (($data['image'] ?? '') !== '') {
+                $node['image'] = [SiteFiles::absolute($str($data['image']))];
+            }
+            if (($data['publisher'] ?? '') !== '') {
+                $node['publisher'] = ['@type' => 'Organization', 'name' => $str($data['publisher'], 120)];
+            }
+            return $node;
+        }
+        if ($type === 'BreadcrumbList') {
+            $n = 0;
+            $node['itemListElement'] = [];
+            foreach (is_array($data['items'] ?? null) ? $data['items'] : [] as $item) {
+                if (is_array($item) && $str($item['name'] ?? '') !== '') {
+                    $entry = ['@type' => 'ListItem', 'position' => ++$n, 'name' => $str($item['name'], 200)];
+                    if (($item['url'] ?? '') !== '') {
+                        $entry['item'] = SiteFiles::absolute($str($item['url']));
+                    }
+                    $node['itemListElement'][] = $entry;
+                }
+            }
+            return $node;
+        }
+        if ($type === 'FAQPage') {
+            $node['mainEntity'] = [];
+            foreach (is_array($data['items'] ?? null) ? $data['items'] : [] as $item) {
+                if (is_array($item) && $str($item['q'] ?? '') !== '' && $str($item['a'] ?? '', 2000) !== '') {
+                    $node['mainEntity'][] = ['@type' => 'Question', 'name' => $str($item['q'], 300),
+                        'acceptedAnswer' => ['@type' => 'Answer', 'text' => $str($item['a'], 2000)]];
+                }
+            }
+            return $node;
+        }
+        foreach ($data as $key => $value) {
+            if (is_string($key) && preg_match('/^[a-zA-Z][A-Za-z0-9]{0,40}$/', $key) === 1 && !in_array($key, ['context', 'type'], true)) {
+                $node[$key] = $value;
+            }
+        }
+        return $node;
+    }
+
     /** One <script> tag per object. */
     public static function tags(array $nodes): array
     {

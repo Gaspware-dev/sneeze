@@ -165,6 +165,14 @@ SQL);
             return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_send')]];
         }
 
+        // API 7: plugins validate the fields (return a list of messages) before anything is stored.
+        $problems = PluginHooks::filter('forms.validate', [], ['form_id' => $formId, 'fields' => $fields]);
+        foreach (is_array($problems) ? $problems : [] as $problem) {
+            if (is_string($problem) && trim($problem) !== '') {
+                return ['status' => 422, 'body' => ['error' => mb_substr(trim($problem), 0, 300)]];
+            }
+        }
+
         $page = substr(preg_match('#^https?://#i', $referer) === 1 && filter_var($referer, FILTER_VALIDATE_URL) ? $referer : '', 0, 500);
         Database::pdo()->prepare('INSERT INTO form_submissions (form_id, page_url, data_json, ip_hash) VALUES (?, ?, ?, ?)')
             ->execute([$formId, $page, Json::encode($fields), $ipHash]);
@@ -183,7 +191,31 @@ SQL);
         if ($mailed !== '') {
             Database::pdo()->prepare('UPDATE form_submissions SET notify_status = ? WHERE id = ?')->execute([$mailed, $submissionId]);
         }
-        return ['status' => 200, 'body' => ['ok' => true]];
+        return ['status' => 200, 'body' => self::response($formId, $fields, $submissionId)];
+    }
+
+    /**
+     * The answer to a stored submission. A plugin may add a message the visitor sees and a redirect (a site path or
+     * an https address) through the forms.respond filter (API 7).
+     *
+     * @param array<string, string> $fields
+     * @return array<string, mixed>
+     */
+    private static function response(string $formId, array $fields, int $submissionId): array
+    {
+        $body = ['ok' => true];
+        $filtered = PluginHooks::filter('forms.respond', $body, ['form_id' => $formId, 'fields' => $fields, 'submission_id' => $submissionId]);
+        if (!is_array($filtered)) {
+            return $body;
+        }
+        if (is_string($filtered['message'] ?? null) && trim($filtered['message']) !== '') {
+            $body['message'] = mb_substr(trim($filtered['message']), 0, 300);
+        }
+        $redirect = is_string($filtered['redirect'] ?? null) ? trim($filtered['redirect']) : '';
+        if ($redirect !== '' && preg_match('#^(https://[^\s"\'<>]+|/(?!/)[^\s"\'<>]*|[A-Za-z0-9][A-Za-z0-9_\-./?=&\#%]*)$#', $redirect) === 1) {
+            $body['redirect'] = mb_substr($redirect, 0, 500);
+        }
+        return $body;
     }
 
     private static function verifyCaptcha(string $provider, string $secret, string $token, string $ip): bool
