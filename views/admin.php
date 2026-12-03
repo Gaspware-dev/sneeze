@@ -449,8 +449,13 @@ $user = Auth::user();
         <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
       </div>
       <div class="ws-head__actions">
-        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-find>Find &amp; replace</button>
-        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
+        <details class="row-menu admin-only hidden">
+          <summary>More</summary>
+          <div class="row-menu__panel">
+            <button type="button" class="btn btn--ghost btn--sm" data-open-find>Find &amp; replace</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-open-trash>Trash</button>
+          </div>
+        </details>
         <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
       </div>
     </div>

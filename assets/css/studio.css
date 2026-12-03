@@ -2519,3 +2519,18 @@ body[data-workspace='settings'] #settings-subnav { display: flex; }
   .preview-toolbar #btn-panel-right { right: 0.6rem; }
   .preview-toolbar { overflow-x: auto; }
 }
+
+/* Button tiers: primary (filled) for the one main action, secondary (outlined), quiet (borderless until hovered) */
+.studio-top .btn--header:not(:hover):not(:focus-visible):not([aria-expanded='true']) { border-color: transparent; }
+.ws-head__actions .btn--ghost, .panel-head__actions .btn--ghost, .media-manager__actions .btn--ghost,
+.pages-folder__head .btn--ghost, .pages-bulk .btn--ghost {
+  border-color: transparent;
+}
+.ws-head__actions .btn--ghost:hover, .panel-head__actions .btn--ghost:hover, .media-manager__actions .btn--ghost:hover,
+.pages-folder__head .btn--ghost:hover, .pages-bulk .btn--ghost:hover { border-color: var(--color-border); }
+.pages-folder__head .btn--ghost { opacity: 0; }
+.pages-folder__head:hover .btn--ghost, .pages-folder__head:focus-within .btn--ghost { opacity: 1; }
+@media (hover: none) { .pages-folder__head .btn--ghost { opacity: 1; } }
+.pages-bar__all span { color: var(--color-text-muted); font-size: 0.8125rem; }
+.pages-tools input[type='search'], .pages-tools select { padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-white, #fff); color: inherit; font: inherit; }
+.pages-tools input[type='search'] { flex: 1 1 12rem; min-width: 0; }
