@@ -42,7 +42,7 @@ class FormBlock
     }
 
     /**
-     * @return list<array{name: string, label: string, type: string, required: bool, options: list<string>, if: ?array{field: string, value: string}}>
+     * @return list<array{name: string, label: string, type: string, required: bool, options: list<string>, if: ?array{field: string, value: string}, step: int, step_title: string}>
      */
     public static function parseFields(string $spec): array
     {
@@ -51,9 +51,17 @@ class FormBlock
         }
         $fields = [];
         $seen = [];
+        $step = 0;
+        $stepTitle = '';
         foreach (preg_split('/\R/', $spec) ?: [] as $line) {
             $line = trim($line);
             if ($line === '') {
+                continue;
+            }
+            // "--- Your details" starts a new step of a multi-step form.
+            if (str_starts_with($line, '---')) {
+                $step++;
+                $stepTitle = mb_substr(trim(ltrim($line, '-')), 0, 80);
                 continue;
             }
             $parts = array_map('trim', explode('|', $line));
@@ -83,7 +91,7 @@ class FormBlock
             if (isset($parts[3]) && preg_match('/^if\s*:\s*(.+?)\s*=\s*(.+)$/i', $parts[3], $c) === 1) {
                 $showIf = ['field' => self::fieldName($c[1]), 'value' => trim($c[2])];
             }
-            $fields[] = ['name' => $name, 'label' => $label, 'type' => $type, 'required' => $required, 'options' => $options, 'if' => $showIf];
+            $fields[] = ['name' => $name, 'label' => $label, 'type' => $type, 'required' => $required, 'options' => $options, 'if' => $showIf, 'step' => $step, 'step_title' => $stepTitle];
             if (count($fields) >= 20) {
                 break;
             }
@@ -156,7 +164,7 @@ class FormBlock
     private static function textAttributes(): string
     {
         $out = '';
-        foreach (['no_destination' => 'form_no_destination', 'wait' => 'form_wait', 'failed' => 'form_failed', 'network' => 'form_network'] as $attr => $key) {
+        foreach (['no_destination' => 'form_no_destination', 'wait' => 'form_wait', 'failed' => 'form_failed', 'network' => 'form_network', 'next' => 'form_next', 'back' => 'form_back', 'step' => 'form_step'] as $attr => $key) {
             $out .= ' data-t-' . str_replace('_', '-', $attr) . '="' . SiteTexts::e($key) . '"';
         }
         return $out;
@@ -177,7 +185,15 @@ class FormBlock
         $out = '';
         $prefix = 'sf-' . substr(md5($formId), 0, 6) . '-';
         $conditional = false;
+        $steps = count(array_unique(array_column($fields, 'step')));
+        $currentStep = null;
+        $stepNo = 0;
         foreach ($fields as $f) {
+            if ($steps > 1 && ($f['step'] ?? 0) !== $currentStep) {
+                $out .= ($currentStep !== null ? '</fieldset>' : '') . '<fieldset class="sneeze-form__step" style="border:0;margin:0;padding:0;min-width:0" data-step="' . $stepNo++ . '">'
+                    . (($f['step_title'] ?? '') !== '' ? '<legend>' . self::e((string) $f['step_title']) . '</legend>' : '');
+                $currentStep = $f['step'] ?? 0;
+            }
             $before = strlen($out);
             $id = $prefix . $f['name'];
             $label = self::e($f['label']);
@@ -215,12 +231,36 @@ class FormBlock
             $out .= '</div>';
             self::wrapConditional($out, $before, $f, $conditional);
         }
+        if ($steps > 1) {
+            $out .= '</fieldset>';
+        }
         if ($conditional) {
             $out .= '<script>(function(s){var f=s.closest("form");if(!f)return;function n(x){return f.elements[x]}function v(e){if(!e)return"";if(e.type==="checkbox")return e.checked?"Yes":"";return e.value}'
                 . 'function u(){f.querySelectorAll("[data-if]").forEach(function(w){var show=v(n(w.dataset.if)).toLowerCase()===w.dataset.ifValue.toLowerCase();w.hidden=!show;w.querySelectorAll("input,select,textarea").forEach(function(c){c.disabled=!show})})}'
                 . 'f.addEventListener("input",u);f.addEventListener("change",u);u()})(document.currentScript)</script>';
         }
+        if ($steps > 1) {
+            $out .= self::stepScript();
+        }
         return $out;
+    }
+
+    /**
+     * Turns the step fieldsets into a wizard: one step at a time, Back and Next buttons, a progress line, and
+     * the real submit button only on the last step. Each step is checked before moving on. Without JavaScript
+     * every step simply shows, one after another.
+     */
+    private static function stepScript(): string
+    {
+        return '<script>(function(s){function go(){var f=s.closest("form");if(!f)return;var st=[].slice.call(f.querySelectorAll(".sneeze-form__step"));if(st.length<2)return;'
+            . 'var sub=f.querySelector("button[type=submit]"),i=0,d=f.dataset,p=document.createElement("p"),nav=document.createElement("div"),b=document.createElement("button"),n=document.createElement("button");'
+            . 'p.className="sneeze-form__progress";p.setAttribute("aria-live","polite");nav.className="sneeze-form__nav";'
+            . 'b.type=n.type="button";b.className=n.className="btn";b.textContent=d.tBack||"Back";n.textContent=d.tNext||"Next";nav.append(b,n);'
+            . 'st[0].parentNode.insertBefore(p,st[0]);sub.parentNode.insertBefore(nav,sub);f.classList.add("is-stepped");'
+            . 'function show(k){i=k;st.forEach(function(x,j){x.hidden=j!==k});b.hidden=k===0;n.hidden=k===st.length-1;sub.hidden=k!==st.length-1;'
+            . 'p.textContent=(d.tStep||"Step {n} of {total}").replace("{n}",k+1).replace("{total}",st.length);var t=st[k].querySelector("legend");if(t)p.textContent+=": "+t.textContent}'
+            . 'n.addEventListener("click",function(){var c=st[i].querySelectorAll("input,select,textarea");for(var j=0;j<c.length;j++){if(!c[j].reportValidity())return}show(i+1);st[i].scrollIntoView({block:"nearest"})});'
+            . 'b.addEventListener("click",function(){show(i-1)});show(0)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",go);else go()})(document.currentScript)</script>';
     }
 
     /**

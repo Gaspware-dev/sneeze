@@ -481,6 +481,10 @@ HTML,
 .sneeze-form__field label { display: block; margin-bottom: .25rem; font-weight: 600; }
 .sneeze-form__field--check label { font-weight: 400; }
 .sneeze-form__field input:not([type=checkbox]), .sneeze-form__field textarea, .sneeze-form__field select { width: 100%; padding: .6rem .75rem; border: 1px solid var(--sz-border); border-radius: var(--sz-radius); font: inherit; }
+.sneeze-form__step { border: 0; margin: 0; padding: 0; min-width: 0; }
+.sneeze-form__step legend { font-weight: 700; margin-bottom: .75rem; padding: 0; }
+.sneeze-form__progress { margin: 0 0 1rem; color: var(--sz-muted); }
+.sneeze-form__nav { display: flex; gap: .75rem; margin-bottom: .75rem; }
 .sneeze-form__trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .sneeze-form__status { margin-top: 1rem; }
 .sneeze-form__status.is-error { color: var(--sz-danger); }

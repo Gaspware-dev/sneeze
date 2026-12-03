@@ -7187,6 +7187,16 @@ expectContains('conditional field starts hidden', $cfHtml, '<div data-if="topic"
 expectContains('conditional forms get the small script', $cfHtml, 'data-if');
 expect('forms without conditions carry no script', str_contains(FormBlock::fieldsHtml(FormBlock::parseFields(''), 'x'), '<script'), false);
 
+$msFields = FormBlock::parseFields("Name | text | required\n--- Your project\nTopic | select:Sales/Support\nBudget | text | | if: Topic = Sales\n--- Contact\nEmail | email | required");
+expect('steps are numbered and titled', array_map(static fn ($f) => [$f['name'], $f['step'], $f['step_title']], $msFields), [['name', 0, ''], ['topic', 1, 'Your project'], ['budget', 1, 'Your project'], ['email', 2, 'Contact']]);
+$msHtml = FormBlock::fieldsHtml($msFields, 'ms');
+expect('three steps make three fieldsets', substr_count($msHtml, '<fieldset'), 3);
+expect('fieldsets are closed', substr_count($msHtml, '</fieldset>'), 3);
+expectContains('a step shows its title as a legend', $msHtml, '<legend>Your project</legend>');
+expectContains('the step script is added', $msHtml, 'sneeze-form__progress');
+expect('a form without step lines has no fieldset', str_contains(FormBlock::fieldsHtml(FormBlock::parseFields("Name | text\nEmail | email"), 'x'), '<fieldset'), false);
+expect('step texts have defaults', [SiteTexts::get('form_next'), SiteTexts::get('form_step')], ['Next', 'Step {n} of {total}']);
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];
