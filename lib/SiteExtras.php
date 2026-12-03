@@ -33,6 +33,9 @@ final class SiteExtras
         $theme = (string) ($onePage['theme_toggle'] ?? '');
         $theme = in_array($theme, self::THEMES, true) ? $theme : '';
 
+        if (!empty($onePage['privacy_site']) && stripos($html, 'data-consent-key') === false && preg_match('/<body\b[^>]*>/i', $html) === 1) {
+            [$html, $assets] = self::consent($html, $assets, $preview);
+        }
         if ($bar) {
             $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $url = trim((string) ($onePage['announcement_url'] ?? ''));
@@ -55,6 +58,45 @@ final class SiteExtras
                 $assets['jsHead'] = rtrim($assets['jsHead']) . "\n\n/* light/dark */\n" . self::themeHeadJs($theme);
                 $assets['jsFoot'] = rtrim($assets['jsFoot']) . "\n\n/* light/dark */\n" . self::themeJs($label);
             }
+        }
+        return [$html, $assets];
+    }
+
+    /**
+     * Site-wide consent banner (Design → Header & footer → Consent and privacy). Same banner, script and consent
+     * gating as the Cookie consent block, on every page that does not already carry that block. It links to the
+     * site's privacy page when one exists.
+     *
+     * @param array{css: string, jsHead: string, jsFoot: string} $assets
+     * @return array{0: string, 1: array<string, string>}
+     */
+    private static function consent(string $html, array $assets, bool $preview): array
+    {
+        $type = null;
+        foreach (CoreBlocks::types() as $candidate) {
+            if ($candidate['slug'] === 'cookie-consent') {
+                $type = $candidate;
+            }
+        }
+        if ($type === null) {
+            return [$html, $assets];
+        }
+        $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $policy = '';
+        foreach (PageRepository::active() as $page) {
+            if (PrivacyChecker::looksLikePrivacyPage($page)) {
+                $policy = ' <a href="' . $e(Compiler::pageUrl((string) $page['slug'])) . '">' . $e(SiteTexts::get('consent_policy')) . '</a>';
+                break;
+            }
+        }
+        $markup = '<aside class="sz-consent v-position-bar" role="region" aria-label="Cookie consent" data-consent-key="sneeze-consent" hidden>'
+            . '<p class="sz-consent__text">' . $e(SiteTexts::get('consent_message')) . $policy . '</p><div class="sz-consent__actions">'
+            . '<button type="button" class="sz-btn sz-consent__reject v-style-outline" data-consent="rejected">' . $e(SiteTexts::get('consent_reject')) . '</button>'
+            . '<button type="button" class="sz-btn sz-consent__accept" data-consent="accepted">' . $e(SiteTexts::get('consent_accept')) . '</button></div></aside>' . "\n";
+        $html = preg_replace('/(<\/body>)/i', str_replace(['\\', '$'], ['\\\\', '\\$'], $markup) . '$1', $html, 1) ?? $html;
+        $assets['css'] = rtrim($assets['css']) . "\n\n/* consent banner */\n" . $type['css'];
+        if (!$preview) {
+            $assets['jsFoot'] = rtrim($assets['jsFoot']) . "\n\n/* consent banner */\n" . $type['js'];
         }
         return [$html, $assets];
     }

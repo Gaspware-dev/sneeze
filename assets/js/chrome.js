@@ -365,6 +365,8 @@ function renderOnePage() {
     ...ONEPAGE_SWITCHES.map(([key, label]) => checkbox(label, op[key], (v) => { op[key] = v; })),
     field('Floating contact button label', textInput(op.contact_button, (v) => { op.contact_button = v; }, { maxlength: 60, placeholder: 'Contact us' }), 'Leave empty for no button. It opens a form shown as a pop-up on the page, or scrolls to an inline one.'),
     field('Form the button opens', textInput(op.contact_form, (v) => { op.contact_form = v; }, { maxlength: 40, placeholder: 'Form name, empty for the first form' })),
+    el('h4', {}, 'Consent and privacy'),
+    checkbox('Show a consent banner on every page (off by default). Page ready tells you which pages need it.', op.privacy_site, (v) => { op.privacy_site = v; }),
     el('h4', {}, 'Announcement bar and light/dark'),
     field('Announcement bar text', textInput(op.announcement, (v) => { op.announcement = v; }, { maxlength: 200, placeholder: 'Registration for spring is open' }), 'One line above the header. Leave empty for no bar. Visitors can dismiss it.'),
     field('Announcement link', textInput(op.announcement_url, (v) => { op.announcement_url = v; }, { maxlength: 500, placeholder: '/signup.html or https://…' })),

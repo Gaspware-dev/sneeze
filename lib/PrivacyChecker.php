@@ -248,7 +248,7 @@ final class PrivacyChecker
         $add = static function (string $kind, string $what, bool $consent, bool $notice) use (&$actions, $banner, $noticePresent, $needsOptIn, $us, $law): void {
             $missing = [];
             if ($consent && $needsOptIn && !$banner) {
-                $missing[] = 'consent banner (add the Cookie consent block and load this through a consent-gated script)';
+                $missing[] = 'consent banner (turn on "Consent and privacy" in Design → Header & footer, and load this through a consent-gated script)';
             }
             if ($consent && $us && !$needsOptIn) {
                 $missing[] = 'notice with an opt-out of sale/sharing ("Do Not Sell or Share My Personal Information") if the business meets CCPA thresholds';
@@ -292,7 +292,7 @@ final class PrivacyChecker
             $add('cookies', 'A script sets cookies with document.cookie. Cookies that are not strictly necessary need consent.', true, true);
         }
         if (!empty($facts['gated']) && !$banner) {
-            $actions[] = ['kind' => 'gated', 'what' => 'Scripts wait for consent, but this page has no consent banner, so they never run.', 'missing' => ['consent banner (add the Cookie consent block)']];
+            $actions[] = ['kind' => 'gated', 'what' => 'Scripts wait for consent, but this page has no consent banner, so they never run.', 'missing' => ['consent banner (turn on "Consent and privacy" in Design → Header & footer)']];
         }
 
         foreach ($extra as $d) {

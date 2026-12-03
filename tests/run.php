@@ -6787,7 +6787,7 @@ $pcDone = PrivacyChecker::evaluate($pcFacts, ['eu'], ['privacy_page' => true, 'c
 expect('banner, notice and controller silence the findings', $pcDone['actions'], []);
 expect('theme switch is noted as exempt', count($pcDone['notes']) >= 1, true);
 $pcUs = json_encode(PrivacyChecker::evaluate(PrivacyChecker::scan($pcHtml), ['us'], $pcSite));
-expect('US asks for notice and opt-out, not a banner', str_contains((string) $pcUs, 'Do Not Sell') && !str_contains((string) $pcUs, 'add the Cookie consent block'), true);
+expect('US asks for notice and opt-out, not a banner', str_contains((string) $pcUs, 'Do Not Sell') && !str_contains((string) $pcUs, 'consent banner'), true);
 $pcClean = PrivacyChecker::evaluate(PrivacyChecker::scan('<html><body><p>Hello</p></body></html>'), ['eu'], $pcSite);
 expect('plain page needs nothing', $pcClean['actions'], []);
 $pcGated = PrivacyChecker::scan('<html><body><script type="text/plain" data-sneeze-consent src="https://www.googletagmanager.com/gtag/js"></script></body></html>');
@@ -6797,6 +6797,14 @@ PluginHooks::listen(PluginHooks::PRIVACY_DISCLOSURES, static fn (array $v): arra
 $pcPlugin = PrivacyChecker::disclosures(['id' => 1, 'slug' => 'x', 'page_kind' => ''], ['eu']);
 expect('plugin disclosures are cleaned', count($pcPlugin), 1);
 expect('plugin marketing defaults to consent', $pcPlugin[0]['consent'], true);
+expect('privacy_site is off by default', OnePage::defaults()['privacy_site'], false);
+expect('privacy_site normalizes to a bool', OnePage::normalize(['privacy_site' => '1'])['privacy_site'], true);
+$pcInjected = SiteExtras::apply('<html><body><p>x</p></body></html>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false, ['privacy_site' => true]);
+expect('site-wide banner is injected when on', str_contains($pcInjected[0], 'data-consent-key'), true);
+expect('site-wide banner brings its script', str_contains($pcInjected[1]['jsFoot'], 'sneeze-consent'), true);
+expect('banner is counted as present by the checker', PrivacyChecker::scan($pcInjected[0])['banner'], true);
+$pcOff = SiteExtras::apply('<html><body><p>x</p></body></html>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false, ['privacy_site' => false]);
+expect('no banner when off', str_contains($pcOff[0], 'data-consent-key'), false);
 expect('plugin disclosure becomes a finding', count(PrivacyChecker::evaluate(PrivacyChecker::scan(''), ['eu'], $pcSite, $pcPlugin)['actions']), 1);
 
 $shareLink = SharedPreviews::create((int) $incPage['id'], 3600, 'For the client');

@@ -82,6 +82,7 @@ final class PublishPreflight
             'pages' => count($pages),
             'counts' => $counts,
             'regimes' => array_map(static fn (string $r): string => PrivacyChecker::REGIMES[$r] ?? $r, $regimes),
+            'privacy_site' => !empty(OnePage::settings()['privacy_site']),
             'privacy_notes' => array_values(array_unique($notes)),
             'groups' => array_filter($groups, static fn (array $g): bool => $g['items'] !== []),
             // Draft pages going live and missing SEO are worth a look; broken links and a11y errors too.
