@@ -7,7 +7,10 @@ declare(strict_types=1);
  * its own line), missing SEO fields and pages that would go live for the first time. Each page is compiled
  * once and the link and accessibility checks share that HTML. It only reads.
  *
- * Result: {pages: int, counts: {links, a11y, alt, anchors, seo, new_pages}, groups: {key: {label, items: [...]}}}.
+ * It also runs the advisory privacy check (PrivacyChecker): cookie banner, privacy notice and controller details
+ * by the site's jurisdiction. Its exemptions and regimes come back as privacy_notes and regimes.
+ *
+ * Result: {pages: int, counts: {links, a11y, alt, anchors, seo, privacy, new_pages}, regimes, privacy_notes, groups: {key: {label, items: [...]}}}.
  * An item is {page_id, title, slug, detail}. SEO checks skip the pages a plugin hides from the pages list.
  */
 final class PublishPreflight
@@ -23,9 +26,14 @@ final class PublishPreflight
             'a11y' => ['label' => 'Other accessibility problems', 'items' => []],
             'anchors' => ['label' => 'Duplicate section anchors', 'items' => []],
             'seo' => ['label' => 'Missing search and sharing details', 'items' => []],
+            'privacy' => ['label' => 'Privacy: consent banner or notice may be needed (advisory, not legal advice)', 'items' => []],
             'new_pages' => ['label' => 'Pages that will go live for the first time', 'items' => []],
         ];
         $pages = PageRepository::active();
+        $regimes = PrivacyChecker::regimes();
+        $privacyPage = false;
+        $privacyFacts = [];
+        $notes = [];
         foreach ($pages as $page) {
             $id = (int) $page['id'];
             $title = (string) $page['title'];
@@ -45,6 +53,9 @@ final class PublishPreflight
             foreach ($a11y->checkHtml($html) as $issue) {
                 $add($issue['type'] === AccessibilityChecker::MISSING_ALT ? 'alt' : 'a11y', trim($issue['message'] . ' ' . ($issue['target'] ?? '')));
             }
+            $facts = PrivacyChecker::scan($html);
+            $privacyPage = $privacyPage || $facts['privacy_block'] || PrivacyChecker::looksLikePrivacyPage($page);
+            $privacyFacts[] = [$page, $facts, $add];
             foreach (OnePage::duplicateAnchors(PageRepository::tree($id)) as $anchor) {
                 $add('anchors', '#' . $anchor . ' is used by more than one section; links jump to the first');
             }
@@ -55,6 +66,14 @@ final class PublishPreflight
                 $add('new_pages', $page['status'] === 'published' ? 'Published before without a record' : 'Still a draft');
             }
         }
+        $site = PrivacyChecker::siteFacts($privacyPage);
+        foreach ($privacyFacts as [$page, $facts, $add]) {
+            $result = PrivacyChecker::evaluate($facts, $regimes, $site, PrivacyChecker::disclosures($page, $regimes));
+            foreach ($result['actions'] as $action) {
+                $add('privacy', $action['what'] . ' Missing: ' . implode('; ', $action['missing']) . '.');
+            }
+            $notes = array_merge($notes, $result['notes']);
+        }
         $counts = [];
         foreach ($groups as $key => $group) {
             $counts[$key] = count($group['items']);
@@ -62,6 +81,8 @@ final class PublishPreflight
         return [
             'pages' => count($pages),
             'counts' => $counts,
+            'regimes' => array_map(static fn (string $r): string => PrivacyChecker::REGIMES[$r] ?? $r, $regimes),
+            'privacy_notes' => array_values(array_unique($notes)),
             'groups' => array_filter($groups, static fn (array $g): bool => $g['items'] !== []),
             // Draft pages going live and missing SEO are worth a look; broken links and a11y errors too.
             'clean' => array_sum($counts) === 0,

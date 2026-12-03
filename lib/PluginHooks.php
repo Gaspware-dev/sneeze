@@ -47,6 +47,7 @@ class PluginHooks
     public const REVIEW_REQUESTED = 'review.requested';
     public const REVIEW_DECIDED = 'review.decided';
     public const IMPORT_POST = 'import.post';
+    public const PRIVACY_DISCLOSURES = 'privacy.disclosures';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -98,6 +99,7 @@ class PluginHooks
             self::REVIEW_REQUESTED,
             self::REVIEW_DECIDED,
             self::IMPORT_POST,
+            self::PRIVACY_DISCLOSURES,
         ];
     }
 
@@ -310,6 +312,12 @@ class PluginHooks
                 'kind' => 'filter',
                 'summary' => 'A blog post found by the site importer (WordPress export or Markdown under posts/ or blog/). Return an array (optionally with id and slug) once your plugin has stored the post; core then counts it as handed off and creates no page. Return the value unchanged (null) to leave it to core, which imports it as an ordinary draft page.',
                 'arguments' => 'value: null|array; context: {title: string, slug: string, html: string (sanitized), excerpt: string, date: string, status: string (publish|draft|pending|future|private), categories: list<string>, tags: list<string>, author: string, source: string (wordpress|markdown), source_url: string, user_id: int}',
+            ],
+            [
+                'name' => self::PRIVACY_DISCLOSURES,
+                'kind' => 'filter',
+                'summary' => 'What a plugin collects or loads on a page, for the page ready checker\'s privacy check (Publish all). Append entries to the list; core decides whether the site needs a consent banner or privacy notice for them under its jurisdiction. Advisory only: it changes nothing on the published site.',
+                'arguments' => 'value: list<array{label: string, provider?: string, category?: string (necessary|preferences|statistics|marketing|embed|form|other), consent?: bool (default true unless category is necessary or form), personal_data?: bool (default true)}>; context: {page: {id: int, slug: string, page_kind: string}, regimes: list<string> (eu|no|uk|us)}',
             ],
         ];
     }

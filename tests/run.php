@@ -6758,6 +6758,47 @@ expect('preflight flags a page that was never published', array_key_exists('new_
 expect('seo gaps skip noindex pages', PublishPreflight::seoGaps(['noindex' => true, 'seo_title' => '']), []);
 expect('seo gaps list a bare page', count(PublishPreflight::seoGaps(['seo_title' => '', 'seo_description' => '', 'og_image' => '', 'page_kind' => ''])), 3);
 
+// Privacy check in the page ready checker.
+expect('preflight lists the privacy group count', array_key_exists('privacy', $pre['counts']), true);
+expect('preflight names its jurisdictions', count($pre['regimes']) >= 1, true);
+expect('language picks Norway', PrivacyChecker::fromLanguage('nb'), 'no');
+expect('language picks UK', PrivacyChecker::fromLanguage('en-GB'), 'uk');
+expect('language picks US', PrivacyChecker::fromLanguage('en-us'), 'us');
+expect('plain English falls back to EU', PrivacyChecker::fromLanguage('en'), 'eu');
+$pcSite = ['privacy_page' => false, 'controller' => false];
+$pcHtml = '<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><script async src="https://www.googletagmanager.com/gtag/js?id=G-1"></script></head><body>'
+    . '<iframe src="https://www.youtube.com/embed/abc"></iframe><div data-sz-map="https://www.openstreetmap.org/export/embed.html"></div>'
+    . '<form><input type="email" name="email"></form><script>localStorage.setItem("mykey","1");localStorage.getItem("sz-theme")</script></body></html>';
+$pcFacts = PrivacyChecker::scan($pcHtml);
+expect('scan finds an analytics host', isset($pcFacts['trackers']['Google Tag Manager']), true);
+expect('scan finds external fonts', isset($pcFacts['fonts']['Google Fonts']), true);
+expect('scan finds an auto-loading iframe', isset($pcFacts['auto_embeds']['YouTube']), true);
+expect('scan finds the click-to-load map', isset($pcFacts['click_embeds']['OpenStreetMap']), true);
+expect('scan finds a personal-data form', $pcFacts['forms'], true);
+expect('scan separates custom storage from core', array_keys($pcFacts['custom_storage']), ['mykey']);
+$pcNo = PrivacyChecker::evaluate($pcFacts, ['no'], $pcSite);
+$pcText = json_encode($pcNo);
+expect('Norway cites ekomloven', str_contains((string) $pcText, 'ekomloven'), true);
+expect('missing banner is reported', str_contains((string) $pcText, 'consent banner'), true);
+expect('missing notice is reported', str_contains((string) $pcText, 'privacy notice'), true);
+expect('missing controller details are reported', str_contains((string) $pcText, 'controller details'), true);
+$pcFacts['banner'] = true;
+$pcDone = PrivacyChecker::evaluate($pcFacts, ['eu'], ['privacy_page' => true, 'controller' => true]);
+expect('banner, notice and controller silence the findings', $pcDone['actions'], []);
+expect('theme switch is noted as exempt', count($pcDone['notes']) >= 1, true);
+$pcUs = json_encode(PrivacyChecker::evaluate(PrivacyChecker::scan($pcHtml), ['us'], $pcSite));
+expect('US asks for notice and opt-out, not a banner', str_contains((string) $pcUs, 'Do Not Sell') && !str_contains((string) $pcUs, 'add the Cookie consent block'), true);
+$pcClean = PrivacyChecker::evaluate(PrivacyChecker::scan('<html><body><p>Hello</p></body></html>'), ['eu'], $pcSite);
+expect('plain page needs nothing', $pcClean['actions'], []);
+$pcGated = PrivacyChecker::scan('<html><body><script type="text/plain" data-sneeze-consent src="https://www.googletagmanager.com/gtag/js"></script></body></html>');
+expect('consent-gated scripts are not counted as running', $pcGated['trackers'], []);
+expect('gated scripts without a banner are flagged', count(PrivacyChecker::evaluate($pcGated, ['eu'], $pcSite)['actions']), 1);
+PluginHooks::listen(PluginHooks::PRIVACY_DISCLOSURES, static fn (array $v): array => array_merge($v, [['label' => 'Chat widget', 'category' => 'marketing'], ['label' => ''], 'junk']), 10, 'privacy-test', 'filter');
+$pcPlugin = PrivacyChecker::disclosures(['id' => 1, 'slug' => 'x', 'page_kind' => ''], ['eu']);
+expect('plugin disclosures are cleaned', count($pcPlugin), 1);
+expect('plugin marketing defaults to consent', $pcPlugin[0]['consent'], true);
+expect('plugin disclosure becomes a finding', count(PrivacyChecker::evaluate(PrivacyChecker::scan(''), ['eu'], $pcSite, $pcPlugin)['actions']), 1);
+
 $shareLink = SharedPreviews::create((int) $incPage['id'], 3600, 'For the client');
 expectContains('share link points at the shared preview route', $shareLink['url'], 'api/shared-preview/' . $incPage['id'] . '?sig=');
 $shareSig = substr($shareLink['url'], strpos($shareLink['url'], 'sig=') + 4);
