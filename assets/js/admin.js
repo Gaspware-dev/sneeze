@@ -2983,8 +2983,7 @@ async function confirmLinks(url, kind = 'links') {
     <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
     <ul class="media-detail__usage">${p.issues.map((i) =>
       `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
-    ).join('')}</ul>`).join('')
-    + ((report.privacy_notes || []).length ? `<h3 class="media-detail__heading">Browser storage that needs no consent</h3><ul class="media-detail__usage">${report.privacy_notes.map((n) => `<li class="muted">${escapeHtml(n)}</li>`).join('')}</ul>` : '');
+    ).join('')}</ul>`).join('');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
     let go = false;
@@ -3067,7 +3066,8 @@ async function confirmPreflight() {
     <p class="muted">${escapeHtml(hints[key] || '')}</p>
     <ul class="media-detail__usage">${group.items.map((i) =>
       `<li><strong>${escapeHtml(i.title)}</strong> <span class="muted">${escapeHtml(i.detail)}</span></li>`
-    ).join('')}</ul>`).join('');
+    ).join('')}</ul>`).join('')
+    + ((report.privacy_notes || []).length ? `<h3 class="media-detail__heading">Browser storage that needs no consent</h3><ul class="media-detail__usage">${report.privacy_notes.map((n) => `<li class="muted">${escapeHtml(n)}</li>`).join('')}</ul>` : '');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
     let go = false;
