@@ -59,6 +59,211 @@ const pluginEditors = {
   available: editorsAvailable,
 };
 
+/** A small modal built on the studio's own dialog styles. Resolves with what `done` is called with; Escape cancels. */
+function bridgeDialog({ title, body, actions, cancelValue = null, wide = false }) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'contact-modal' + (wide ? ' contact-modal--wide' : '');
+    dialog.dataset.pluginUi = '1';
+    const inner = document.createElement('div');
+    inner.className = 'contact-modal__inner';
+    const heading = document.createElement('h2');
+    heading.className = 'contact-modal__title';
+    heading.textContent = title;
+    inner.appendChild(heading);
+    let result = cancelValue;
+    const finish = (value) => {
+      result = value;
+      dialog.close();
+    };
+    const content = body(finish);
+    if (content) inner.appendChild(content);
+    const bar = document.createElement('div');
+    bar.className = 'contact-form__actions';
+    actions(finish).forEach((button) => bar.appendChild(button));
+    inner.appendChild(bar);
+    dialog.appendChild(inner);
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(result);
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    dialog.querySelector('input, textarea, button.btn--primary')?.focus();
+  });
+}
+
+function dialogButton(label, className, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `btn ${className}`;
+  button.textContent = label;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+/** sneeze.studio.confirm(message, {title, confirmLabel, cancelLabel}) -> Promise<boolean> */
+function bridgeConfirm(message, options = {}) {
+  return bridgeDialog({
+    title: String(options.title || 'Please confirm'),
+    cancelValue: false,
+    body: () => {
+      const p = document.createElement('p');
+      p.textContent = String(message ?? '');
+      return p;
+    },
+    actions: (finish) => [
+      dialogButton(String(options.cancelLabel || 'Cancel'), 'btn--ghost', () => finish(false)),
+      dialogButton(String(options.confirmLabel || 'OK'), 'btn--primary', () => finish(true)),
+    ],
+  });
+}
+
+/** sneeze.studio.prompt(message, {title, value, placeholder, multiline, confirmLabel}) -> Promise<string|null> */
+function bridgePrompt(message, options = {}) {
+  let field;
+  return bridgeDialog({
+    title: String(options.title || 'Enter a value'),
+    cancelValue: null,
+    body: (finish) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'contact-form__field';
+      const label = document.createElement('label');
+      label.textContent = String(message ?? '');
+      field = document.createElement(options.multiline ? 'textarea' : 'input');
+      if (!options.multiline) field.type = 'text';
+      field.value = String(options.value ?? '');
+      field.placeholder = String(options.placeholder ?? '');
+      if (!options.multiline) {
+        field.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            finish(field.value);
+          }
+        });
+      }
+      label.appendChild(field);
+      wrap.appendChild(label);
+      return wrap;
+    },
+    actions: (finish) => [
+      dialogButton('Cancel', 'btn--ghost', () => finish(null)),
+      dialogButton(String(options.confirmLabel || 'OK'), 'btn--primary', () => finish(field.value)),
+    ],
+  });
+}
+
+const MAX_PROPOSED_CHANGES = 50;
+
+function describeChange(change) {
+  if (change.label) return String(change.label);
+  switch (change.type) {
+    case 'page': return `Change page: ${Object.keys(change.partial || {}).join(', ')}`;
+    case 'block.update': return `Update block ${change.id}: ${Object.keys(change.data || {}).join(', ')}`;
+    case 'block.insert': return `Add a ${change.spec?.type || change.spec?.slug || 'block'}`;
+    case 'block.remove': return `Remove block ${change.id}`;
+    default: return 'Change';
+  }
+}
+
+/**
+ * sneeze.studio.proposeChange({summary, source, changes}) -> Promise<{accepted, undo?}>
+ * Shows what a plugin (an AI assistant, an importer) wants to change, lets the person accept or reject it, applies it
+ * as one step and offers Undo. changes: {type: 'page', partial} | {type: 'block.update', id, data} |
+ * {type: 'block.insert', spec} | {type: 'block.remove', id}, each with an optional label, before and after (text shown
+ * as the diff).
+ */
+async function bridgeProposeChange(host, proposal) {
+  const changes = Array.isArray(proposal?.changes) ? proposal.changes.slice(0, MAX_PROPOSED_CHANGES) : [];
+  if (!changes.length) return { accepted: false };
+  const accepted = await bridgeDialog({
+    title: String(proposal.title || 'Review proposed changes'),
+    wide: true,
+    cancelValue: false,
+    body: () => {
+      const wrap = document.createElement('div');
+      if (proposal.summary) {
+        const p = document.createElement('p');
+        p.textContent = String(proposal.summary);
+        wrap.appendChild(p);
+      }
+      if (proposal.source) {
+        const s = document.createElement('p');
+        s.className = 'muted';
+        s.textContent = `Proposed by ${proposal.source}`;
+        wrap.appendChild(s);
+      }
+      const list = document.createElement('ul');
+      list.className = 'media-detail__usage';
+      changes.forEach((change) => {
+        const li = document.createElement('li');
+        const strong = document.createElement('strong');
+        strong.textContent = describeChange(change);
+        li.appendChild(strong);
+        ['before', 'after'].forEach((side) => {
+          if (change[side] === undefined) return;
+          const pre = document.createElement('pre');
+          pre.className = 'system-pre';
+          pre.textContent = `${side === 'before' ? '− ' : '+ '}${String(change[side]).slice(0, 2000)}`;
+          li.appendChild(pre);
+        });
+        list.appendChild(li);
+      });
+      wrap.appendChild(list);
+      return wrap;
+    },
+    actions: (finish) => [
+      dialogButton('Reject', 'btn--ghost', () => finish(false)),
+      dialogButton(`Accept ${changes.length === 1 ? 'change' : `${changes.length} changes`}`, 'btn--primary', () => finish(true)),
+    ],
+  });
+  if (!accepted) return { accepted: false };
+  await host.pushCheckpoint();
+  try {
+    for (const change of changes) {
+      if (change.type === 'page') await host.applyPage(change.partial || {}, { checkpoint: false });
+      else if (change.type === 'block.update') await host.patchBlockData(change.id, change.data || {}, { checkpoint: false });
+      else if (change.type === 'block.insert') await host.insertBlock(change.spec || {}, { checkpoint: false });
+      else if (change.type === 'block.remove') await host.removeBlock(change.id, { checkpoint: false });
+    }
+  } catch (error) {
+    await host.undoCheckpoint();
+    throw error;
+  }
+  let undone = false;
+  const undo = async () => {
+    if (undone) return false;
+    undone = true;
+    await host.undoCheckpoint();
+    return true;
+  };
+  showUndoBar(proposal.summary ? `Applied: ${proposal.summary}` : 'Changes applied', undo);
+  return { accepted: true, undo };
+}
+
+/** A short-lived bar with an Undo button after a proposal was applied. */
+function showUndoBar(message, undo) {
+  document.querySelectorAll('.sz-undo-bar').forEach((el) => el.remove());
+  const bar = document.createElement('div');
+  bar.className = 'sz-undo-bar';
+  bar.dataset.pluginUi = '1';
+  bar.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = message;
+  bar.appendChild(text);
+  const button = dialogButton('Undo', 'btn--ghost btn--sm', async () => {
+    bar.remove();
+    try {
+      await undo();
+    } catch (error) {
+      console.error(error);
+    }
+  });
+  bar.appendChild(button);
+  document.body.appendChild(bar);
+  setTimeout(() => bar.remove(), 15000);
+}
+
 function studioBridge(host) {
   return {
     getState() {
@@ -119,6 +324,18 @@ function studioBridge(host) {
     },
     notify(message, isError = false) {
       host.notify(message, !!isError);
+    },
+    toast(message, options = {}) {
+      host.notify(String(message ?? ''), !!options?.error);
+    },
+    confirm(message, options) {
+      return bridgeConfirm(message, options);
+    },
+    prompt(message, options) {
+      return bridgePrompt(message, options);
+    },
+    proposeChange(proposal) {
+      return bridgeProposeChange(host, proposal);
     },
     pickMedia(options) {
       return host.pickMedia(options);

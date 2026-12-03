@@ -21,6 +21,27 @@ class FormBlock
     ];
 
     /**
+     * Field types plugins add through the forms.fields filter (API 7): {type: {html, label?, wrap?}}. html is the
+     * markup of the control with {{id}}, {{name}}, {{label}} and {{required}} (the attribute, or nothing) filled in;
+     * wrap: false drops the label and the field wrapper, so the html is the whole field. Use the type in the form's
+     * field list as "Rating | stars".
+     *
+     * @return array<string, array{html: string, label: string, wrap: bool}>
+     */
+    public static function customTypes(): array
+    {
+        $raw = PluginHooks::filter('forms.fields', []);
+        $out = [];
+        foreach (is_array($raw) ? $raw : [] as $type => $def) {
+            if (is_string($type) && preg_match('/^[a-z][a-z0-9_-]{1,30}$/', $type) === 1 && !in_array($type, self::TYPES, true)
+                && is_array($def) && is_string($def['html'] ?? null) && trim($def['html']) !== '') {
+                $out[$type] = ['html' => $def['html'], 'label' => (string) ($def['label'] ?? $type), 'wrap' => ($def['wrap'] ?? true) !== false];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * @return list<array{name: string, label: string, type: string, required: bool, options: list<string>}>
      */
     public static function parseFields(string $spec): array
@@ -46,7 +67,7 @@ class FormBlock
                 $options = array_values(array_filter(array_map('trim', explode('/', substr($parts[1], 7))), 'strlen'));
                 $typeSpec = 'select';
             }
-            $type = in_array($typeSpec, self::TYPES, true) ? $typeSpec : 'text';
+            $type = in_array($typeSpec, self::TYPES, true) || isset(self::customTypes()[$typeSpec]) ? $typeSpec : 'text';
             if ($type === 'select' && $options === []) {
                 $type = 'text';
             }
@@ -155,6 +176,16 @@ class FormBlock
             $label = self::e($f['label']);
             $req = $f['required'] ? ' required' : '';
             $name = self::e($f['name']);
+            $custom = self::customTypes()[$f['type']] ?? null;
+            if ($custom !== null) {
+                $control = strtr($custom['html'], [
+                    '{{id}}' => $id, '{{name}}' => $name, '{{label}}' => $label, '{{required}}' => ltrim($req),
+                ]);
+                $out .= $custom['wrap']
+                    ? '<div class="sneeze-form__field sneeze-form__field--' . self::e($f['type']) . '"><label for="' . $id . '">' . $label . ($f['required'] ? ' <span aria-hidden="true">*</span>' : '') . '</label>' . $control . '</div>'
+                    : $control;
+                continue;
+            }
             if ($f['type'] === 'checkbox') {
                 $out .= '<div class="sneeze-form__field sneeze-form__field--check"><label for="' . $id . '"><input type="checkbox" id="' . $id . '" name="' . $name . '" value="Yes"' . $req . '> ' . $label . '</label></div>';
                 continue;

@@ -425,9 +425,12 @@ class Api
         if ($uri === '/api/pages' && $method === 'GET') {
             // Pages a plugin kind keeps out of the page editor stay out unless ?kind= asks for that kind.
             $kind = PageKinds::clean($_GET['kind'] ?? '');
+            $listed = $kind !== '' ? PageRepository::ofKind($kind) : PageRepository::listed('pages');
             Response::json([
-                'pages' => $kind !== '' ? PageRepository::ofKind($kind) : PageRepository::listed('pages'),
+                'pages' => $listed,
                 'kinds' => array_values(PageKinds::all()),
+                'columns' => PluginListColumns::all(),
+                'column_values' => (object) PluginListColumns::values($listed),
             ]);
         }
 

@@ -31,12 +31,19 @@ class PluginApi
      * API 6 added what a CMS plugin needs: page kinds, compile and render calls, site services (redirects, languages,
      * link and accessibility checks), studio editors and shell, media and images, people (profiles and
      * permissions) and the outside world (host names from settings, form submissions, signed links, mail).
-     * Everything in API 1 to 5 keeps working unchanged.
+     * API 7 added generated pages (generatedPages(), paginate(), declareOutput()), registerBlockType(), forms
+     * fields, validation and responses, redirect rules, scheduler hooks, a dry-run publishPlan(), taxonomy(),
+     * pageListColumn(), responsiveImage(), jsonLd(), healthCheck(), log(), plugin requirements and per-route
+     * http hosts, and the studio bridge calls proposeChange(), confirm(), prompt() and toast().
+     * Everything in API 1 to 6 keeps working unchanged.
      */
-    public const VERSION = 6;
+    public const VERSION = 7;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
+
+    /** @var array<string, list<string>> plugin id => hosts http() is limited to inside the running route */
+    private static array $routeHosts = [];
 
     /** @var array<string, mixed> */
     private array $manifest;
@@ -268,6 +275,19 @@ class PluginApi
             self::method('usage', 'recordUsage', 'Add to a usage counter of this plugin, such as "tokens" or "requests". Counters are summed per UTC day.', 'metric: string, amount?: float', 'void', null),
             self::method('usage', 'usage', 'Usage totals {metric: total} for "day", "month" (default) or "all", in UTC. Compare with a plan limit to enforce a quota.', 'period?: string', 'array<string, int|float>', null),
             self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
+
+            self::method('site.write', 'generatedPages', 'API 7. Hand over static pages the plugin generates that have no page row (a blog index, tag and archive pages, paginated lists). provider is called on every publish and every scheduler run and returns a list of documents {slug, title, html, description?, lang?, noindex?, weight?, lastmod?, priority?, changefreq?, alternates?: [{hreflang, slug}], publish_at?, unpublish_at?, text?}. Sneeze writes each one as <slug>.html, adds it to sitemap.xml (with hreflang alternates), search-index.json, llms.txt, the Publish all check and deploys, and removes the files of documents the provider stops returning. A slug that is a page address is skipped. Call it from boot(). The generated.html filter lets a theme or another plugin change the layout.', 'provider: callable(): list<array>', 'void', 'site.write'),
+            self::method('site.read', 'paginate', 'API 7. Split items into pages for a generated list. Page 1 is at base, the others at base/page/2 and so on. Returns one entry per page: {number, total, slug, path, items, prev, next, first, last}; slug goes into generatedPages(), path (as served) into links and rel="prev"/"next".', 'items: list, per_page: int, base: string', 'list<array>', 'site.read'),
+            self::method('site.write', 'declareOutput', 'API 7. Say that a file under the site root belongs to this plugin. Declared files are added to deploys, are known to cleanups that look for unused files, and are deleted when the plugin is uninstalled. Returns false when another plugin owns the path. Files written for generatedPages() are declared by Sneeze.', 'path: string', 'bool', 'site.write'),
+            self::method('site.read', 'outputs', 'API 7. The files declared with declareOutput() (and the generated pages written for this plugin), as paths relative to the site root.', '', 'list<string>', 'site.read'),
+            self::method('site.write', 'registerBlockType', 'API 7. A block type shipped in code. spec: slug (stored as "<plugin id>-<slug>"), name, category, icon, schema (the same fields and slots as a block type made in the studio), css, js and render(data, context): string, which returns the block HTML at publish time (context: {preview, page, block}). The type is read-only in the studio and is removed on uninstall when no page uses it. Call it from boot().', 'spec: {slug: string, name: string, category?: string, icon?: string, schema?: array, css?: string, js?: string, render: callable}', 'array', 'site.write'),
+            self::method('site.read', 'publishPlan', 'API 7. A dry run of publishing: compile the pages (all active pages, or the ids given) and report what would change on disk, without writing anything or touching history. Each entry is {page_id, slug, path, status: "new"|"changed"|"unchanged"|"error"}. Generated pages are listed with page_id 0.', 'ids?: list<int>', 'list<array>', 'site.read'),
+            self::method('site.write', 'taxonomy', 'API 7. Tags, categories or any grouping of pages, stored in two tables the plugin owns. The object has addTerm(), term(), terms() (with counts), removeTerm(), assign(pageId, terms), termsFor(pageId) and pagesFor(slug). Pages get {{page.terms.<id>}} in templates (a list of {slug, name, parent, data}). id is lowercase letters, digits and _.', 'id: string', 'PluginTaxonomy', 'site.write'),
+            self::method('studio', 'pageListColumn', 'API 7. A column or badge on the studio Pages list. spec: id, label, key (a page meta key of this plugin to show), badges ({value: {label, tone: neutral|good|warn|bad}} to draw values as badges) and order. Values for computed columns come from the pages.column_values filter.', 'spec: {id: string, label: string, key?: string, badges?: array, order?: int}', 'array', 'studio'),
+            self::method('site.write', 'responsiveImage', 'API 7. Static picture markup for a library image: renditions at several widths as srcset (and WebP sources where the server can write them), width and height set, lazy loading. spec: widths (default 480, 960, 1600; never above the original), sizes, alt, class, loading, webp, from (the page slug the markup goes on, for relative paths), width, height. The files are ordinary files in the media folder.', 'media_id: int, spec?: array', 'string', 'site.write'),
+            self::method('html', 'jsonLd', 'API 7. A schema.org node for structured data: Article, BlogPosting and NewsArticle (title, url, published, modified, author, image, description, publisher), BreadcrumbList (items: [{name, url}]), FAQPage (items: [{q, a}]), or any other type with its properties. Returns the array; with as_tag it returns the <script type="application/ld+json"> tag for the head.tags or structured.data filters.', 'type: string, data: array, as_tag?: bool', 'array|string', null),
+            self::method('identity', 'healthCheck', 'API 7. A callback the Plugins screen runs to show the plugin\'s own status (a missing key, an unreachable service). Return true or null for ok, false for a problem, a string for a note, or {status: ok|warn|error, message}. A throw shows as an error. Keep it quick (no slow network calls). Call it from boot().', 'check: callable', 'void', null),
+            self::method('identity', 'log', 'API 7. Write a line to Settings → Activity under this plugin\'s name, for what happened that an admin may need to see. level is info, warning or error.', 'level: string, message: string, context?: array', 'void', null),
         ];
     }
 
@@ -450,12 +470,16 @@ class PluginApi
             Database::pdo()->prepare(
                 'DELETE FROM plugin_options WHERE plugin_id = ? AND option_key = ?'
             )->execute([$this->pluginId, $key]);
+            $this->optionSaved($key, null, $this->isSecretSetting($key));
             return;
         }
-        if (is_string($value) && $value !== '' && $this->isSecretSetting($key)) {
+        $secret = $this->isSecretSetting($key);
+        $plain = $value;
+        if (is_string($value) && $value !== '' && $secret) {
             $value = $this->sealValue($value);
         }
         $this->storeRaw($key, $value);
+        $this->optionSaved($key, $secret ? null : $plain, $secret);
     }
 
     /**
@@ -518,11 +542,34 @@ class PluginApi
     /**
      * Register an exact route under /api/plugin/{id}/.
      *
-     * @param array{admin?: bool, stream?: bool, signed?: bool} $opts
+     * @param array{admin?: bool, stream?: bool, signed?: bool, http_hosts?: list<string>} $opts http_hosts (API 7)
+     *        limits http() inside this route to those of the plugin's hosts, for example an AI route that may only reach one service
      */
     public function route(string $method, string $path, callable $handler, array $opts = []): void
     {
         $this->requireCapability('routes');
+        if (isset($opts['http_hosts'])) {
+            $limit = array_values(array_filter((array) $opts['http_hosts'], 'is_string'));
+            if ($limit === []) {
+                throw new PluginException('route http_hosts needs at least one host');
+            }
+            $inner = $handler;
+            $plugin = $this->pluginId;
+            $handler = static function (...$args) use ($inner, $limit, $plugin) {
+                $before = self::$routeHosts[$plugin] ?? null;
+                self::$routeHosts[$plugin] = $limit;
+                $result = $inner(...$args);
+                // A stream runs after this call returns, so its limit stays for the rest of the request.
+                if (!($result instanceof Traversable)) {
+                    if ($before === null) {
+                        unset(self::$routeHosts[$plugin]);
+                    } else {
+                        self::$routeHosts[$plugin] = $before;
+                    }
+                }
+                return $result;
+            };
+        }
         Plugins::addRoute(
             $this->pluginId,
             strtoupper($method),
@@ -1152,7 +1199,13 @@ class PluginApi
                 $hosts[] = $host;
             }
         }
-        return array_values(array_unique($hosts));
+        $hosts = array_values(array_unique($hosts));
+        // Inside a route with its own http_hosts only those hosts (that the plugin may call anyway) are open.
+        if (isset(self::$routeHosts[$this->pluginId])) {
+            $allowed = self::$routeHosts[$this->pluginId];
+            $hosts = array_values(array_filter($hosts, static fn (string $h): bool => in_array($h, $allowed, true)));
+        }
+        return $hosts;
     }
 
     /** A host name from what an admin typed: "mastodon.social", "https://mastodon.social/@me". Null when it is not a plain public host name. */
@@ -2331,6 +2384,170 @@ class PluginApi
     public function studioUrl(string $path = ''): string
     {
         return Config::routeUrl($path);
+    }
+
+    /**
+     * Hand over generated static pages (see the method list). The provider runs on every publish and scheduler run.
+     *
+     * @param callable(): mixed $provider returns list<array<string, mixed>>
+     */
+    public function generatedPages(callable $provider): void
+    {
+        $this->requireCapability('site.write');
+        PluginHooks::listen(GeneratedPages::FILTER, GeneratedPages::provider($this->pluginId, $provider), 10, $this->pluginId, 'filter');
+    }
+
+    /**
+     * @param list<mixed> $items
+     * @return list<array<string, mixed>>
+     */
+    public function paginate(array $items, int $perPage, string $base): array
+    {
+        $this->requireCapability('site.read');
+        return GeneratedPages::paginate($items, $perPage, $base);
+    }
+
+    /** Declare a file under the site root as this plugin's. False when another plugin owns the path. */
+    public function declareOutput(string $path): bool
+    {
+        $this->requireCapability('site.write');
+        return PluginOutputs::declare($path, $this->pluginId);
+    }
+
+    /** @return list<string> */
+    public function outputs(): array
+    {
+        $this->requireCapability('site.read');
+        return PluginOutputs::pathsFor($this->pluginId);
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed>
+     */
+    public function registerBlockType(array $spec): array
+    {
+        $this->requireCapability('site.write');
+        return PluginBlockTypes::register($this->pluginId, $spec);
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return list<array<string, mixed>>
+     */
+    public function publishPlan(array $ids = []): array
+    {
+        $this->requireCapability('site.read');
+        $publisher = new Publisher();
+        $want = array_map('intval', $ids);
+        $out = [];
+        foreach (PageRepository::active() as $page) {
+            $id = (int) $page['id'];
+            if ($want !== [] && !in_array($id, $want, true)) {
+                continue;
+            }
+            $path = Compiler::outputPath((string) $page['slug']);
+            $row = ['page_id' => $id, 'slug' => (string) $page['slug'], 'path' => $path];
+            try {
+                $html = (new Compiler())->compilePage($id, false);
+                $full = $publisher->siteFile($path);
+                $row['status'] = $full === null || !is_file($full) ? 'new' : (file_get_contents($full) === $html ? 'unchanged' : 'changed');
+            } catch (Throwable $e) {
+                $row['status'] = 'error';
+                $row['message'] = $e->getMessage();
+            }
+            $out[] = $row;
+        }
+        if ($want === []) {
+            foreach (GeneratedPages::live() as $doc) {
+                $path = Compiler::outputPath($doc['slug']);
+                $full = $publisher->siteFile($path);
+                $out[] = [
+                    'page_id' => 0, 'slug' => $doc['slug'], 'path' => $path,
+                    'status' => $full === null || !is_file($full) ? 'new' : (file_get_contents($full) === $doc['html'] ? 'unchanged' : 'changed'),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    public function taxonomy(string $id): PluginTaxonomy
+    {
+        $this->requireCapability('site.write');
+        if (!PluginTaxonomy::validId($id)) {
+            throw new PluginException('Taxonomy id must be lowercase letters, digits and _ (20 at most)');
+        }
+        $taxonomy = new PluginTaxonomy($this, $id);
+        $plugin = $this->pluginId;
+        // {{page.terms.<id>}} in templates.
+        PluginHooks::listen(PluginHooks::COMPILE_CONTEXT, static function (mixed $context) use ($taxonomy, $plugin, $id): mixed {
+            if (is_array($context) && isset($context['page']['id']) && (int) $context['page']['id'] > 0) {
+                $context['page']['terms'][$id] = $taxonomy->termsFor((int) $context['page']['id']);
+            }
+            return $context;
+        }, 10, $plugin, 'filter');
+        return $taxonomy;
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed>
+     */
+    public function pageListColumn(array $spec): array
+    {
+        $this->requireCapability('studio');
+        return PluginListColumns::register($this->pluginId, $spec);
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     */
+    public function responsiveImage(int $mediaId, array $spec = []): string
+    {
+        $this->requireCapability('site.write');
+        if (Compiler::isCompiling()) {
+            throw new PluginException('responsiveImage() cannot be called from a compile hook');
+        }
+        return ResponsiveImage::html($mediaId, $spec);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>|string
+     */
+    public function jsonLd(string $type, array $data, bool $asTag = false): array|string
+    {
+        $node = StructuredData::build($type, $data);
+        return $asTag ? (StructuredData::tags([$node])[0] ?? '') : $node;
+    }
+
+    /** @param callable(): mixed $check */
+    public function healthCheck(callable $check): void
+    {
+        Plugins::$healthChecks[$this->pluginId] = $check;
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    public function log(string $level, string $message, array $context = []): void
+    {
+        PluginLog::write($this->pluginId, $level, $message, $context);
+    }
+
+    /** Fire option.saved, but not again from inside one of its own listeners (a listener may set options). */
+    private function optionSaved(string $key, mixed $value, bool $secret): void
+    {
+        static $firing = false;
+        if ($firing) {
+            return;
+        }
+        $firing = true;
+        try {
+            PluginHooks::action(PluginHooks::OPTION_SAVED, ['plugin' => $this->pluginId, 'key' => $key, 'value' => $value, 'secret' => $secret]);
+        } finally {
+            $firing = false;
+        }
     }
 
     private function requireCapability(string $capability): void

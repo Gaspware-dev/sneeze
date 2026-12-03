@@ -44,6 +44,7 @@ final class Deployer
                 }
             }
         }
+        array_push($paths, ...array_keys(PluginOutputs::all()));
         $filtered = PluginHooks::filter(PluginHooks::DEPLOY_FILES, $paths, []);
         $paths = is_array($filtered) ? $filtered : $paths;
 

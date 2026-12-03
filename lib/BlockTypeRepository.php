@@ -56,6 +56,9 @@ class BlockTypeRepository
 
         if (!empty($body['id'])) {
             $id = (int) $body['id'];
+            if ((int) (self::get($id)['is_system'] ?? 0) === PluginBlockTypes::MANAGED) {
+                Response::error('This block type belongs to a plugin and cannot be edited');
+            }
             Database::pdo()->prepare(
                 'UPDATE block_types SET name = ?, slug = ?, category = ?, icon = ?, schema_json = ?, html = ?, css = ?, js = ?, updated_at = datetime(\'now\') WHERE id = ?'
             )->execute([

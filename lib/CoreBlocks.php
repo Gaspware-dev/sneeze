@@ -582,7 +582,7 @@ CSS,
       fetch(form.action, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && !j.error, j: j }; }); })
         .then(function (res) {
-          if (res.ok) { form.reset(); set(form.dataset.success, 'is-ok'); }
+          if (res.ok) { form.reset(); set(res.j.message || form.dataset.success, 'is-ok'); if (res.j.redirect) { window.location.href = res.j.redirect; } }
           else { set(res.j.error || res.j.message || form.dataset.tFailed || 'Sorry, that did not send. Please try again.', 'is-error'); }
         })
         .catch(function () { set(form.dataset.tNetwork || 'Network error. Please try again.', 'is-error'); })
