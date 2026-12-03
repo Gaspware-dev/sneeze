@@ -1645,6 +1645,10 @@ class Compiler
 .sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
 .sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
 .sneeze-dropzone--slim { position: relative; }
+/* Inside a grid or flex slot a slim zone would take a cell / flex slot and shift the real blocks, so it leaves the flow; the wide empty-slot zone spans all columns. */
+.sneeze-dropzone--out { position: absolute; width: 0; height: 0; min-height: 0; padding: 0; overflow: visible; }
+.sneeze-dropzone:not(.sneeze-dropzone--slim) { grid-column: 1 / -1; }
+.sneeze-dragging .sneeze-dropzone--out { position: relative; width: auto; height: auto; grid-column: 1 / -1; }
 .sneeze-dropzone--slim::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
 .sneeze-add {
   display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60;
@@ -1827,6 +1831,10 @@ class Compiler
       });
     });
     zone.appendChild(btn);
+    if (zone.classList.contains("sneeze-dropzone--slim") && zone.parentElement) {
+      var pd = getComputedStyle(zone.parentElement).display;
+      if (pd.indexOf("grid") > -1 || pd.indexOf("flex") > -1) zone.classList.add("sneeze-dropzone--out");
+    }
   });
   var wasSelected = false;
   document.addEventListener("mousedown", function (e) {
