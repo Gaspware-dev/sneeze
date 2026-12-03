@@ -39,7 +39,7 @@ final class BlockStyle
             'hero' => [$c('--sz-hero-bg', 'Background'), $c('--sz-hero-fg', 'Text'), $c('--sz-hero-tint', 'Image tint')],
             'cta' => [$c('--sz-cta-bg', 'Background'), $c('--sz-cta-fg', 'Text')],
             'quote' => [$c('--sz-quote-fg', 'Quote colour')],
-        ];
+        ] + ContentBlocks::hooks();
     }
 
     /**

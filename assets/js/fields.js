@@ -200,7 +200,7 @@ export function renderFields(container, schema, data, onChange, helpers) {
       bindCodeTextarea(el, codeMode(field.mode));
     } else {
       const el = document.createElement('input');
-      el.type = type === 'url' ? 'url' : 'text';
+      el.type = type === 'url' ? 'url' : type === 'date' ? 'date' : 'text';
       el.value = value;
       el.addEventListener('input', () => onChange(field.name, el.value));
       wrap.appendChild(el);

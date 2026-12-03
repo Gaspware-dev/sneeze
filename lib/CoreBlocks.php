@@ -27,7 +27,7 @@ final class CoreBlocks
         $f = static fn(string $name, string $label, string $type = 'text', array $extra = []): array => ['name' => $name, 'label' => $label, 'type' => $type] + $extra;
         $v = static fn(string $name, string $label, array $pairs): array => ['name' => $name, 'label' => $label, 'options' => $opt($pairs)];
 
-        return BlockStyle::withHooks([
+        return BlockStyle::withHooks(array_merge([
             $t('Button', 'button', 'content', '▭',
                 [$f('label', 'Label'), $f('url', 'URL', 'url')], [],
                 [
@@ -555,7 +555,7 @@ CSS,
   });
 })();
 JS),
-        ]);
+        ], ContentBlocks::types()));
     }
 
     /**
@@ -631,7 +631,7 @@ JS),
             case 'accordion-item':
                 return ['open_attr' => ($data['variant_open'] ?? '') === 'open' ? '1' : ''];
         }
-        return [];
+        return ContentBlocks::context($slug, $data);
     }
 
     /**

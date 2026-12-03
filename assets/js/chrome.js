@@ -365,6 +365,11 @@ function renderOnePage() {
     ...ONEPAGE_SWITCHES.map(([key, label]) => checkbox(label, op[key], (v) => { op[key] = v; })),
     field('Floating contact button label', textInput(op.contact_button, (v) => { op.contact_button = v; }, { maxlength: 60, placeholder: 'Contact us' }), 'Leave empty for no button. It opens a form shown as a pop-up on the page, or scrolls to an inline one.'),
     field('Form the button opens', textInput(op.contact_form, (v) => { op.contact_form = v; }, { maxlength: 40, placeholder: 'Form name, empty for the first form' })),
+    el('h4', {}, 'Announcement bar and light/dark'),
+    field('Announcement bar text', textInput(op.announcement, (v) => { op.announcement = v; }, { maxlength: 200, placeholder: 'Registration for spring is open' }), 'One line above the header. Leave empty for no bar. Visitors can dismiss it.'),
+    field('Announcement link', textInput(op.announcement_url, (v) => { op.announcement_url = v; }, { maxlength: 500, placeholder: '/signup.html or https://…' })),
+    field('Show until (last day)', textInput(op.announcement_until, (v) => { op.announcement_until = v; }, { type: 'date' }), 'The bar disappears by itself after this day, even if the site is not republished.'),
+    field('Light/dark switch', selectInput([['', 'Off'], ['auto', 'On, start with the visitor’s device setting'], ['light', 'On, start light'], ['dark', 'On, start dark']], op.theme_toggle || '', (v) => { op.theme_toggle = v; }), 'Adds a small button. Themes can set --sz-dark-bg, --sz-dark-surface, --sz-dark-text and more to pick the dark colours.'),
     field('Reveal sections as they scroll into view', selectInput([['', 'No animation'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']], op.reveal || '', (v) => { op.reveal = v; })),
   );
 }

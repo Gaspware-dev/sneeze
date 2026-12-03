@@ -7067,6 +7067,76 @@ expectContains('two-tone logo', ChromeLayouts::renderHeader(['logo_text' => 'Acm
 expect('no suffix, plain logo', str_contains(ChromeLayouts::renderHeader(['logo_text' => 'Acme']), 'sz-hd__logo-suffix'), false);
 PageRepository::delete((int) $flexPage['id']);
 
+// Landing blocks, announcement bar and light/dark switch (all static output)
+$lbId = static fn(string $slug): int => (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = '$slug'")->fetchColumn();
+$lbKid = static fn(string $parent, string $slot, string $slug, array $data): array => ['block_type_id' => $lbId($slug), 'slot' => $slot, 'data' => $data];
+$lbFuture = date('Y-m-d', strtotime('+30 days'));
+$lbPast = date('Y-m-d', strtotime('-30 days'));
+$lbPage = PageRepository::create(['title' => 'Landing blocks', 'slug' => 'landing-blocks', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $lbPage['id'], ['blocks' => [
+    ['block_type_id' => $lbId('stats'), 'data' => [], 'children' => [
+        $lbKid('stats', 'stats', 'stat', ['value' => '1,200+', 'label' => 'Members']),
+        $lbKid('stats', 'stats', 'stat', ['value' => '98%', 'label' => 'Happy']),
+        $lbKid('stats', 'stats', 'stat', ['value' => 'Since 1923', 'label' => 'Old']),
+    ]],
+    ['block_type_id' => $lbId('testimonials'), 'data' => [], 'children' => [$lbKid('t', 'items', 'testimonial', ['quote' => 'Great <b>work</b>', 'name' => 'Kari', 'role' => 'Chair'])]],
+    ['block_type_id' => $lbId('steps'), 'data' => [], 'children' => [$lbKid('s', 'steps', 'step', ['label' => '2024', 'title' => 'Founded', 'text' => '<p>Start</p>'])]],
+    ['block_type_id' => $lbId('logos'), 'data' => ['heading' => 'Partners'], 'children' => [
+        $lbKid('l', 'logos', 'logo', ['image' => 'uploads/a.png', 'alt' => 'Acme', 'url' => 'https://acme.test/']),
+        $lbKid('l', 'logos', 'logo', ['image' => 'uploads/b.png', 'alt' => 'Beta']),
+    ]],
+    ['block_type_id' => $lbId('pricing'), 'data' => [], 'children' => [$lbKid('p', 'plans', 'plan', ['name' => 'Pro', 'price' => '99 kr', 'period' => 'month', 'features_text' => "One\nTwo", 'button_label' => 'Join', 'button_url' => '/join.html', 'badge' => 'Popular', '_variants' => ['featured' => 'yes']])]],
+    ['block_type_id' => $lbId('map'), 'data' => ['heading' => 'Find us', 'address' => "Main St 1\n0150 Oslo", 'lat' => '59.9139', 'lon' => '10.7522', 'hours_text' => "Mon–Fri | 09:00–17:00"], 'children' => []],
+    ['block_type_id' => $lbId('events'), 'data' => ['empty' => 'Nothing planned'], 'children' => [
+        $lbKid('e', 'events', 'event', ['date' => $lbFuture, 'time' => '18:30', 'title' => 'AGM', 'place' => 'Hall', 'url' => '/agm.html']),
+        $lbKid('e', 'events', 'event', ['date' => $lbPast, 'title' => 'Old party']),
+    ]],
+    ['block_type_id' => $lbId('accordion'), 'data' => [], 'children' => [$lbKid('a', 'items', 'accordion-item', ['title' => 'Q?', 'body' => '<p>A.</p>'])]],
+]]);
+$lbBefore = DesignRepository::chrome();
+$lbLayout = ChromeLayouts::defaults();
+$lbLayout['onepage']['announcement'] = 'Spring signup is open';
+$lbLayout['onepage']['announcement_url'] = '/signup.html';
+$lbLayout['onepage']['announcement_until'] = $lbFuture;
+$lbLayout['onepage']['theme_toggle'] = 'auto';
+DesignRepository::saveChrome(['layout' => $lbLayout]);
+$lbHtml = (new Compiler())->compilePage((int) $lbPage['id'], false);
+expectContains('stat counts up from a clean number', $lbHtml, 'data-sz-count="1200" data-sz-sep="," data-sz-pre="" data-sz-post="+">1,200+</div>');
+expectContains('stat percentage', $lbHtml, 'data-sz-count="98" data-sz-sep="" data-sz-pre="" data-sz-post="%">98%</div>');
+expect('stat with text and number counts only when it is a plain number', str_contains($lbHtml, 'Since 1923</div>') && !str_contains($lbHtml, 'data-sz-count="1923"'), false);
+expectContains('stat script ships', $lbHtml, 'data-sz-count');
+expectContains('testimonial quote', $lbHtml, '<blockquote class="sz-testi__quote">Great <b>work</b></blockquote>');
+expectContains('steps use list roles', $lbHtml, 'class="sz-step" role="listitem"');
+expectContains('logo with a link', $lbHtml, '<a class="sz-logo" href="https://acme.test/" rel="noopener">');
+expectContains('logo without a link', $lbHtml, '<span class="sz-logo"><img src="uploads/b.png"');
+expectContains('plan features list', $lbHtml, '<li>One</li><li>Two</li>');
+expectContains('plan highlight variant', $lbHtml, 'sz-plan v-featured-yes');
+expectContains('map loads only on click', $lbHtml, 'data-sz-map="https://www.openstreetmap.org/export/embed.html?bbox=');
+expect('map has no iframe until clicked', str_contains($lbHtml, '<iframe'), false);
+expectContains('map hours', $lbHtml, '<dt>Mon–Fri</dt><dd>09:00–17:00</dd>');
+expectContains('upcoming event kept', $lbHtml, 'AGM');
+expectContains('past event marked at publish', $lbHtml, 'sz-event is-past" data-sz-end="' . $lbPast);
+expectContains('event script rechecks the date in the browser', $lbHtml, 'data-sz-end');
+expectContains('event structured data', $lbHtml, '"@type":"Event"');
+expect('past events are left out of structured data', str_contains($lbHtml, 'Old party","startDate'), false);
+expectContains('faq structured data still there', $lbHtml, '"@type":"FAQPage"');
+expectContains('announcement bar markup', $lbHtml, 'class="sz-announce" role="region"');
+expectContains('announcement bar expiry for the browser', $lbHtml, 'data-sz-until="' . $lbFuture . '"');
+expectContains('announcement link', $lbHtml, '<a href="/signup.html">More info</a>');
+expectContains('theme applied before paint', $lbHtml, 'localStorage.getItem("sz-theme")');
+expectContains('dark tokens', $lbHtml, ':root[data-theme=dark]');
+$lbLayout['onepage']['announcement_until'] = $lbPast;
+$lbLayout['onepage']['theme_toggle'] = '';
+DesignRepository::saveChrome(['layout' => $lbLayout]);
+$lbHtml2 = (new Compiler())->compilePage((int) $lbPage['id'], false);
+expect('an expired announcement is not published', str_contains($lbHtml2, 'class="sz-announce"'), false);
+expect('no theme code when the switch is off', str_contains($lbHtml2, 'sz-theme'), false);
+expect('event date validation', ContentBlocks::isoDate('2026-02-30'), '');
+expect('event date accepts ISO', ContentBlocks::isoDate('2026-12-24'), '2026-12-24');
+expect('announcement link must be safe', OnePage::normalize(['announcement_url' => 'javascript:alert(1)'])['announcement_url'], '');
+DesignRepository::saveChrome(['layout' => $lbBefore['layout']]);
+PageRepository::delete((int) $lbPage['id']);
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 

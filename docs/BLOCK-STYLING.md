@@ -41,3 +41,19 @@ Stock hooks: `button` (`--sz-btn-bg`, `--sz-btn-fg`, `--sz-btn-radius`), `group`
 ## Upgrades
 
 Stock blocks that were never edited are upgraded automatically (matched by a hash of their HTML and CSS). Edited blocks are left alone and still render, because the token layer is always present. When a stock block changes again, add the hash of its previous version to `Database::ensureStockBlockUpgrades()`.
+
+## Landing blocks (v2.1.0)
+
+Stats, Testimonials, Steps, Logo strip, Pricing plans, Map and hours, and Events follow the same tokens and style hooks. Everything is static: visitors load plain HTML, CSS and a little optional JavaScript, never PHP.
+
+- **Stats**: a number like `1,200+` or `98%` counts up when it scrolls into view (not for visitors who ask for reduced motion; the final value is always in the HTML).
+- **Events**: past events are marked at publish time and again in the browser, so a site that is not republished still hides them (or dims them, per the block's setting). Upcoming events also publish as `Event` structured data.
+- **Map and hours**: the map loads from OpenStreetMap only after the visitor clicks "Show map", with a privacy notice. Without coordinates the block shows the address and a link.
+- **Logo strip**: scrolling mode clones the row in the browser and stays still for reduced motion.
+
+Site-wide, in Design → Header & footer:
+
+- **Announcement bar**: one line above the header with an optional link and last day. Past its last day it is removed at publish time and in the browser. Visitors can dismiss it.
+- **Light/dark switch**: a small button. `data-theme` is set on `<html>` before the page paints and remembered in the browser. A theme sets the dark colours with `--sz-dark-bg`, `--sz-dark-surface`, `--sz-dark-surface-alt`, `--sz-dark-text`, `--sz-dark-muted` and `--sz-dark-border`.
+
+Already available and unchanged: FAQ structured data from Accordion items, the back-to-top button and the scroll progress bar.
