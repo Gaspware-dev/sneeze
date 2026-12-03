@@ -146,6 +146,23 @@ final class StructuredData
             $nodes[] = ['@context' => 'https://schema.org', '@type' => 'FAQPage', 'mainEntity' => $entities];
         }
 
+        $events = is_array($meta['events'] ?? null) ? $meta['events'] : [];
+        foreach ($events as $ev) {
+            $node = ['@context' => 'https://schema.org', '@type' => 'Event', 'name' => (string) $ev['name'], 'startDate' => (string) $ev['start'],
+                'eventAttendanceMode' => 'https://schema.org/OfflineEventAttendanceMode', 'eventStatus' => 'https://schema.org/EventScheduled'];
+            if ($ev['end'] !== '') {
+                $node['endDate'] = (string) $ev['end'];
+            }
+            if ($ev['place'] !== '') {
+                $node['location'] = ['@type' => 'Place', 'name' => (string) $ev['place'], 'address' => (string) $ev['place']];
+            }
+            $url = (string) $ev['url'];
+            if ($url !== '') {
+                $node['url'] = SiteFiles::absolute($url);
+            }
+            $nodes[] = $node;
+        }
+
         $custom = self::parseCustom((string) ($meta['schema_json'] ?? ''));
         foreach ($custom['nodes'] as $node) {
             $nodes[] = self::fillFromPage($node, $meta, $pageUrl, $image);

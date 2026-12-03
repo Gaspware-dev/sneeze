@@ -47,6 +47,14 @@ final class SiteTexts
         'code_copied' => ['Code copied note', 'Copied', 'Kopiert'],
         'menu_label' => ['Main menu label', 'Main', 'Hovedmeny'],
         'language_nav' => ['Language switcher label', 'Language', 'Språk'],
+        'map_open' => ['Map: open link', 'Open in OpenStreetMap', 'Åpne i OpenStreetMap'],
+        'map_load' => ['Map: load button', 'Show map', 'Vis kart'],
+        'map_notice' => ['Map: privacy notice', 'Showing the map loads it from OpenStreetMap, which receives your IP address.', 'Når kartet vises, lastes det fra OpenStreetMap, som da mottar IP-adressen din.'],
+        'event_more' => ['Event: link label', 'More info', 'Mer info'],
+        'months' => ['Month names (comma separated)', 'January,February,March,April,May,June,July,August,September,October,November,December', 'januar,februar,mars,april,mai,juni,juli,august,september,oktober,november,desember'],
+        'announce_label' => ['Announcement bar label', 'Announcement', 'Melding'],
+        'announce_close' => ['Announcement bar: close button', 'Dismiss announcement', 'Lukk melding'],
+        'theme_toggle' => ['Light/dark switch label', 'Switch between light and dark', 'Bytt mellom lys og mørk'],
         'dialog_close' => ['Dialog close button', 'Close', 'Lukk'],
     ];
 

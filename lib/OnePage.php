@@ -32,6 +32,10 @@ final class OnePage
             'reveal' => '',
             'contact_button' => '',
             'contact_form' => '',
+            'announcement' => '',
+            'announcement_url' => '',
+            'announcement_until' => '',
+            'theme_toggle' => '',
         ];
     }
 
@@ -48,8 +52,19 @@ final class OnePage
         // Floating contact button: its label (empty = off) and the form it opens (empty = the first form on the page).
         $out['contact_button'] = self::label($raw['contact_button'] ?? '');
         $out['contact_form'] = trim((string) ($raw['contact_form'] ?? '')) === '' ? '' : FormBlock::formId((string) $raw['contact_form']);
+        $out['announcement'] = self::label2($raw['announcement'] ?? '', 200);
+        $url = trim(is_scalar($raw['announcement_url'] ?? null) ? (string) $raw['announcement_url'] : '');
+        $out['announcement_url'] = preg_match('~^(https?://|/|#|mailto:|tel:)~i', $url) === 1 ? substr($url, 0, 500) : '';
+        $out['announcement_until'] = ContentBlocks::isoDate((string) ($raw['announcement_until'] ?? ''));
+        $out['theme_toggle'] = in_array($raw['theme_toggle'] ?? '', SiteExtras::THEMES, true) ? (string) $raw['theme_toggle'] : '';
         $out['reveal'] = in_array($raw['reveal'] ?? '', self::REVEALS, true) ? (string) $raw['reveal'] : '';
         return $out;
+    }
+
+    private static function label2(mixed $v, int $max): string
+    {
+        $v = trim(is_scalar($v) ? (string) $v : '');
+        return function_exists('mb_substr') ? mb_substr($v, 0, $max) : substr($v, 0, $max);
     }
 
     private static function label(mixed $v): string

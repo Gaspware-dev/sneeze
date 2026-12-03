@@ -569,6 +569,7 @@ class Compiler
     {
         if (isset($context['page']) && is_array($context['page'])) {
             $context['page']['faq'] = StructuredData::faqFromTree($blocks);
+            $context['page']['events'] = ContentBlocks::eventsFromTree($blocks);
         }
         return $context;
     }
@@ -1283,6 +1284,7 @@ class Compiler
         bool $coreHeadTags = true
     ): string {
         [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
+        [$html, $assets] = SiteExtras::apply($html, $assets, $preview, OnePage::settings());
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
         if (
