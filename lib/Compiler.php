@@ -1639,6 +1639,8 @@ class Compiler
 }
 .sneeze-bar select option { color: #2a2438; }
 .sneeze-bar select { max-width: 11rem; text-overflow: ellipsis; }
+.sneeze-bar__styles { display: none; gap: 4px; flex-wrap: wrap; }
+.sneeze-bar.is-open .sneeze-bar__styles { display: flex; flex-basis: 100%; }
 .sneeze-bar button { white-space: nowrap; }
 .sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
 .sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
@@ -1726,6 +1728,8 @@ class Compiler
     bar = document.createElement("div");
     bar.className = "sneeze-bar";
     bar.setAttribute("contenteditable", "false");
+    var styles = document.createElement("span");
+    styles.className = "sneeze-bar__styles";
     (tools.variants || []).forEach(function (group) {
       var sel = document.createElement("select");
       sel.title = group.label;
@@ -1740,8 +1744,21 @@ class Compiler
       sel.addEventListener("change", function () {
         post({ type: "sneeze:variant", id: id, name: group.name, value: sel.value });
       });
-      bar.appendChild(sel);
+      styles.appendChild(sel);
     });
+    if ((tools.variants || []).length) {
+      var styleBtn = document.createElement("button");
+      styleBtn.type = "button";
+      styleBtn.textContent = "Style";
+      styleBtn.title = "Show style options for this block";
+      styleBtn.setAttribute("aria-label", "Style options");
+      styleBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        bar.classList.toggle("is-open");
+      });
+      bar.appendChild(styleBtn);
+      bar.appendChild(styles);
+    }
     var outer = block.parentElement && block.parentElement.closest("[data-sneeze-block]");
     if (outer) {
       var up = document.createElement("button");
@@ -1761,7 +1778,6 @@ class Compiler
       ["\u2191", "up", "Move up"],
       ["\u2193", "down", "Move down"],
       ["\u29C9", "duplicate", "Duplicate"],
-      ["Copy", "copy", "Copy block (Ctrl+C), paste on any page with Ctrl+V"],
       ["\u2715", "remove", "Remove"]
     ].forEach(function (def) {
       if (!def) return;

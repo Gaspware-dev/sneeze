@@ -3,7 +3,7 @@
 // paths answer under index.php/ (apiUrl adds that prefix).
 import { apiUrl } from './api.js';
 
-const SETTINGS_SUBS = ['publishing', 'backup', 'activity', 'updates'];
+const SETTINGS_SUBS = ['publishing', 'backup'];
 const DESIGN_SUBS = ['brand', 'layout', 'code', 'themes'];
 const HOME_SLUG = 'index';
 
@@ -33,6 +33,7 @@ export function parseRoute(pathname) {
     // Themes moved from Settings to Design; old links still land there.
     if (second === 'themes') return { workspace: 'design', sub: 'themes' };
     if (second === 'plugins') return { workspace: 'plugins' };
+    if (second === 'activity' || second === 'updates') return { workspace: 'settings', sub: 'backup' };
     return { workspace: 'settings', sub: SETTINGS_SUBS.includes(second) ? second : 'general' };
   }
   return { workspace: first };
