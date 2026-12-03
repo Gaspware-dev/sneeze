@@ -581,6 +581,8 @@ class ServerConfig
         $root = Config::siteRoot();
         $studio = self::studioPath();
         $base = Config::siteWebBase();
+        $speed = rtrim(SiteSpeed::nginxRules(), "\n") . "\n";
+        $speed = trim($speed) === '' ? '' : $speed;
         $out = "# nginx server block for this Sneeze site. Adjust server_name, root and the PHP-FPM socket.\n"
             . "server {\n"
             . "    listen 80;\n"
@@ -612,6 +614,7 @@ class ServerConfig
             . "        try_files \$uri \$uri.html \$uri/ =404;\n"
             . "    }\n\n"
             . "    location ~ /\\.ht { deny all; }\n"
+            . ($speed !== '' ? "\n" . $speed : '')
             . "}\n";
         return $out;
     }
@@ -622,7 +625,7 @@ class ServerConfig
         $out = "# Caddyfile site block for this Sneeze site. Adjust the domain, root and the PHP-FPM socket.\n"
             . "{$host} {\n"
             . '    root * ' . self::caddyQuote(Config::siteRoot()) . "\n"
-            . "    encode gzip\n\n";
+            . "    encode gzip\n\n" . SiteSpeed::caddyRules();
         if ($parsed['redirects']) {
             $out .= "    # Redirects from .htaccess (Caddy uses Go regular expressions: no lookarounds)\n";
             foreach ($parsed['redirects'] as $i => $r) {

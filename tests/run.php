@@ -185,7 +185,7 @@ expectContains('style in head', $html, '</style>' . "\n</head>");
 expectContains('minified css', $html, ':root{');
 expect('no empty class', str_contains($html, 'class=""'), false);
 expectContains('seeded header is a preset', $html, 'class="sz-hd sz-hd--classic sz-hd--dark"');
-expect('only the menu script', substr_count($html, '<script'), 1);
+expect('only the menu script', substr_count($html, '<script>'), 1);
 expectContains('menu toggle script', $html, 'sz-hd--js');
 expect('no css comments', str_contains($html, '/* Theme'), false);
 expectContains('quote figure', $html, '<figure class="quote sz-quote wrap v-align-center v-style-plain">');
@@ -661,7 +661,7 @@ $noHeader = (new Compiler())->compilePage((int) $home['id'], false, ['header_mod
 expect('header none', str_contains($noHeader, 'data-sz-header'), false);
 expectContains('footer still', $noHeader, '<footer class="sz-ft');
 expect('no header css without header', str_contains($noHeader, '.sz-hd__bar'), false);
-expect('no menu script without header', str_contains($noHeader, '<script'), false);
+expect('no menu script without header', str_contains($noHeader, '<script>'), false);
 $customHeader = (new Compiler())->compilePage((int) $home['id'], false, [
     'header_mode' => 'custom',
     'header_html' => '<header class="custom-only">CustomNav</header>',
@@ -719,7 +719,7 @@ expect('minimal header has no toggle', str_contains($minimalHeader, 'sz-hd__togg
 expectContains('logo image alt is site title', $minimalHeader, 'alt="{{site.title}}"');
 DesignRepository::saveChrome(['layout' => $minimal]);
 $minimalHtml = (new Compiler())->compilePage((int) $home['id'], false);
-expect('no menu script without menu', str_contains($minimalHtml, '<script'), false);
+expect('no menu script without menu', str_contains($minimalHtml, '<script>'), false);
 expect('nav warning for menu-less preset', preg_match('/\{\{\s*#each\s+nav\s*\}\}/', DesignRepository::effectiveChrome()['header_html']), 0);
 
 $customPresetPage = (new Compiler())->compilePage((int) $home['id'], false, [
@@ -830,7 +830,7 @@ expect('wrote file', is_file($siteRoot . '/index.html'), true);
 $written = file_get_contents($siteRoot . '/index.html') ?: '';
 expectContains('written hero', $written, 'How it works');
 expectContains('published minified', $written, ':root{');
-expect('published only menu script', substr_count($written, '<script'), 1);
+expect('published only menu script', substr_count($written, '<script>'), 1);
 expect('sitemap written', is_file($siteRoot . '/sitemap.xml'), true);
 expect('page publish skips feed', is_file($siteRoot . '/feed.xml'), false);
 $sitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
@@ -1771,7 +1771,7 @@ $withJs = (new Compiler())->compilePage((int) $home['id'], false, [
 ]);
 expectContains('js before body end', $withJs, "</script>\n</body>");
 preg_match('/<head[\s\S]*?<\/head>/i', $withJs, $headMatch);
-expect('js not in head', str_contains(strtolower($headMatch[0] ?? ''), '<script'), false);
+expect('js not in head', str_contains(strtolower($headMatch[0] ?? ''), '<script>'), false);
 expect('ts compiled away', str_contains($withJs, ': string'), false);
 
 $tpl = TemplateRepository::get((int) $home['template_id']);
@@ -7196,6 +7196,65 @@ expectContains('a step shows its title as a legend', $msHtml, '<legend>Your proj
 expectContains('the step script is added', $msHtml, 'sneeze-form__progress');
 expect('a form without step lines has no fieldset', str_contains(FormBlock::fieldsHtml(FormBlock::parseFields("Name | text\nEmail | email"), 'x'), '<fieldset'), false);
 expect('step texts have defaults', [SiteTexts::get('form_next'), SiteTexts::get('form_step')], ['Next', 'Step {n} of {total}']);
+
+// Speed: speculation rules, preconnect, page tokens, server rules, sitemap images
+Config::set('speed', []);
+expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false]);
+$spHtml = '<html><head><link rel="stylesheet" href="https://cdn.one.test/a.css"></head><body><script src="https://cdn.one.test/b.js"></script><img src="https://img.two.test/x.png"><img src="https://img.two.test/y.png"><img src="https://img.two.test/z.png"><script src="https://third.test/c.js"></script><link rel="preconnect" href="https://third.test"></body></html>';
+$spTags = implode("\n", SiteSpeed::headTags($spHtml, false));
+expectContains('preconnect to the busiest origin', $spTags, '<link rel="preconnect" href="https://img.two.test">');
+expectContains('preconnect to a second origin', $spTags, '<link rel="preconnect" href="https://cdn.one.test">');
+expect('no second hint for an origin the page already hints', str_contains($spTags, 'href="https://third.test"'), false);
+expectContains('speculation rules are added', $spTags, '<script type="speculationrules">');
+expectContains('speculation rules skip the studio', SiteSpeed::speculationJson(), '"not":{"href_matches"');
+expect('no hints in the preview', SiteSpeed::headTags($spHtml, true), []);
+SiteSpeed::save(['speculation' => false, 'preconnect' => false]);
+expect('both hints can be switched off', SiteSpeed::headTags($spHtml, false), []);
+SiteSpeed::save(['speculation' => true, 'preconnect' => true]);
+expectContains('the CSP allows inline speculation rules', SecurityHeaders::csp(new Publisher()), "'inline-speculation-rules'");
+
+$spTokens = SiteSpeed::pageTokens(['id' => 0], 'en');
+expect('updated token is an ISO date', preg_match('/^\d{4}-\d{2}-\d{2}$/', $spTokens['updated']), 1);
+expect('reading time is at least one minute', SiteSpeed::readingMinutes([]), 1);
+expect('reading time follows the words', SiteSpeed::readingMinutes([['data' => ['text' => str_repeat('word ', 650), 'url' => 'https://x.test/a b c', 'variant_x' => 'one two'], 'children' => [['data' => ['body' => '<p>' . str_repeat('more ', 100) . '</p>'], 'children' => []]]]]), 4);
+
+expect('server rules are off by default', [SiteSpeed::htaccessBlock(), SiteSpeed::nginxRules()], ['', '']);
+Config::set('speed', ['server' => true]);
+expectContains('server block compresses', SiteSpeed::htaccessBlock(), 'AddOutputFilterByType DEFLATE');
+expectContains('server block caches fonts for a year', SiteSpeed::htaccessBlock(), 'ExpiresByType font/woff2 "access plus 1 year"');
+$spMerged = SiteSpeed::mergeBlock("RewriteEngine On\n", SiteSpeed::htaccessBlock());
+expect('merging twice changes nothing', SiteSpeed::mergeBlock($spMerged, SiteSpeed::htaccessBlock()), $spMerged);
+expect('an empty block removes it', str_contains(SiteSpeed::mergeBlock($spMerged, ''), 'Sneeze speed'), false);
+ServerConfig::$fetcher = static fn (string $url, array $h): ?array => ['status' => 200, 'body' => ''];
+$spHt = $siteRoot . '/.htaccess';
+$spHtBefore = is_file($spHt) ? (string) file_get_contents($spHt) : null;
+expect('sync writes the block', SiteSpeed::sync()['ok'] && str_contains((string) file_get_contents($spHt), SiteSpeed::BEGIN), true);
+expectContains('nginx rules carry the cache lines', ServerConfig::rules()['nginx'], 'gzip on;');
+expectContains('caddy rules carry the cache lines', ServerConfig::rules()['caddy'], 'Cache-Control "public, max-age=31536000"');
+Config::set('speed', ['server' => false]);
+expect('switching off removes the block', SiteSpeed::sync()['ok'] && !str_contains((string) file_get_contents($spHt), 'Sneeze speed'), true);
+if ($spHtBefore === null) {
+    @unlink($spHt);
+} else {
+    file_put_contents($spHt, $spHtBefore);
+}
+ServerConfig::$fetcher = null;
+Config::set('speed', []);
+
+file_put_contents($siteRoot . '/sp-img.html', '<html><body><img src="uploads/a.png"><img src="/uploads/b.png?x=1"><img src="data:image/png;base64,AAAA"><img src="https://elsewhere.test/c.png"></body></html>');
+SiteFiles::save(['site_url' => 'https://example.test'], new Publisher());
+expect('sitemap images are the site\'s own, resolved to full URLs', SiteSpeed::sitemapImages(new Publisher(), 'sp-img'), ['https://example.test/uploads/a.png', 'https://example.test/uploads/b.png']);
+$spMap = (new Compiler())->compileSitemap([['loc' => 'https://example.test/sp-img.html', 'lastmod' => '2026-01-02', 'images' => ['https://example.test/uploads/a.png']]]);
+expectContains('sitemap lists images', $spMap, '<image:image><image:loc>https://example.test/uploads/a.png</image:loc></image:image>');
+expectContains('sitemap declares the image namespace', $spMap, 'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"');
+unlink($siteRoot . '/sp-img.html');
+
+$lmPage = PageRepository::create(['title' => 'Lastmod page', 'slug' => 'lastmod-page', 'status' => 'published']);
+(new Publisher())->publishPage((int) $lmPage['id']);
+Database::pdo()->prepare("UPDATE pages SET published_at = '2020-05-06 10:00:00', updated_at = '2026-11-11 10:00:00' WHERE id = ?")->execute([(int) $lmPage['id']]);
+(new ReflectionMethod(Publisher::class, 'writeSitemap'))->invoke(new Publisher(), 'test');
+expectContains('sitemap lastmod is the publish day, not the draft edit day', (string) file_get_contents($siteRoot . '/sitemap.xml'), '/lastmod-page.html</loc><lastmod>2020-05-06</lastmod>');
+(new Publisher())->unpublishPage(PageRepository::get((int) $lmPage["id"], false));
 
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);

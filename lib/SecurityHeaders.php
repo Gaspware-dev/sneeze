@@ -102,7 +102,7 @@ final class SecurityHeaders
         $list = static fn (array $o, string ...$extra): string => implode(' ', array_values(array_unique(array_merge($extra, array_keys($o)))));
         $directives = [
             "default-src 'self'",
-            'script-src ' . $list($origins['script'], "'self'", "'unsafe-inline'"),
+            'script-src ' . $list($origins['script'], "'self'", "'unsafe-inline'", ...(SiteSpeed::stored()['speculation'] ? ["'inline-speculation-rules'"] : [])),
             'style-src ' . $list($origins['style'], "'self'", "'unsafe-inline'"),
             'img-src ' . $list($origins['img'], "'self'", 'data:'),
             'font-src ' . $list($origins['font'], "'self'", 'data:'),

@@ -631,7 +631,7 @@ class Compiler
                 'robots' => $noindex ? 'noindex' : '',
                 'meta' => is_array($page['meta'] ?? null) ? $page['meta'] : [],
                 'alternates' => $multilingual && !empty($page['id']) ? Languages::alternates($page) : [],
-            ],
+            ] + SiteSpeed::pageTokens($page, $lang),
             'lang' => [
                 'code' => $lang,
                 'label' => $multilingual ? Languages::label($lang) : '',
@@ -707,6 +707,10 @@ class Compiler
                 $hasAlternates = true;
             }
             $extra = '';
+            foreach (array_slice(array_filter(is_array($entry['images'] ?? null) ? $entry['images'] : [], 'is_string'), 0, SiteSpeed::MAX_SITEMAP_IMAGES) as $img) {
+                $extra .= '<image:image><image:loc>' . htmlspecialchars($img, ENT_QUOTES, 'UTF-8') . '</image:loc></image:image>';
+                $hasImages = true;
+            }
             $changefreq = $entry['changefreq'] ?? null;
             if (is_string($changefreq) && in_array($changefreq, ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'], true)) {
                 $extra .= "<changefreq>{$changefreq}</changefreq>";
@@ -722,7 +726,8 @@ class Compiler
             }
             $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$extra}{$links}</url>{$note}\n";
         }
-        $xhtml = !empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
+        $xhtml = (!empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '')
+            . (!empty($hasImages) ? ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"' : '');
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             . "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"{$xhtml}>\n"
             . $body
@@ -1446,7 +1451,7 @@ class Compiler
             }
         }
         if ($core) {
-            $tags = array_merge($tags, Fonts::preloadTags($preview), DiscoveryFiles::headTags($meta, $preview), SiteIcon::headTags($preview));
+            $tags = array_merge($tags, Fonts::preloadTags($preview), DiscoveryFiles::headTags($meta, $preview), SiteIcon::headTags($preview), SiteSpeed::headTags($html, $preview));
             if (!$preview) {
                 $tags = array_merge($tags, StructuredData::tags(StructuredData::nodes($meta, $lang, $image, $html)));
             }
