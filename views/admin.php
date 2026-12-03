@@ -1220,7 +1220,7 @@ $user = Auth::user();
       </form>
     </section>
     <section class="card card--flat" id="site-tools" data-settings-group="publishing" style="margin-top:1.5rem">
-      <h3>Site icon, security &amp; maintenance</h3>
+      <h3>Site icon, security, speed &amp; maintenance</h3>
       <p class="muted">Static files and tags only: nothing here runs PHP for visitors. Publish all pages after saving to update the site.</p>
       <form id="site-tools-form">
         <h4>Site icon</h4>
@@ -1239,6 +1239,10 @@ $user = Auth::user();
           <p class="muted">nginx (inside <code>server {}</code>)</p><pre id="sec-nginx" class="muted" style="white-space:pre-wrap"></pre>
           <p class="muted">Caddy</p><pre id="sec-caddy" class="muted" style="white-space:pre-wrap"></pre>
         </details>
+        <h4>Speed</h4>
+        <label class="check"><input type="checkbox" id="speed-speculation"> Instant page loads: browsers prefetch a page when a visitor hovers its link</label>
+        <label class="check"><input type="checkbox" id="speed-preconnect"> Connect early to outside sites a page loads from</label>
+        <label class="check"><input type="checkbox" id="speed-server"> Compression and browser caching rules (adds a marked block to the site's <code>.htaccess</code>; also shown in the nginx and Caddy rules)</label>
         <h4>Maintenance mode</h4>
         <label class="check"><input type="checkbox" id="maint-enabled"> Publish a holding page instead of every page (drafts and previews are not affected)</label>
         <div class="contact-form__field"><label for="maint-title">Title</label><input id="maint-title" type="text" maxlength="120" placeholder="Back soon"></div>

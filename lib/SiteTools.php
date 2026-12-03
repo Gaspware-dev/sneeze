@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * One Settings card group for the small site-wide switches that write files or change every page:
- * the site icon (SiteIcon), security headers (SecurityHeaders) and maintenance mode (Maintenance).
+ * the site icon (SiteIcon), security headers (SecurityHeaders), maintenance mode (Maintenance) and speed (SiteSpeed).
  */
 final class SiteTools
 {
@@ -19,6 +19,7 @@ final class SiteTools
             'icon' => SiteIcon::settings(),
             'security' => SecurityHeaders::stored() + ['snippets' => SecurityHeaders::snippets($publisher), 'has_email' => (string) (SiteDetails::stored()['email'] ?? '') !== ''],
             'maintenance' => Maintenance::stored(),
+            'speed' => SiteSpeed::stored(),
             'report' => $report,
         ];
     }
@@ -38,6 +39,14 @@ final class SiteTools
         if (is_array($body['maintenance'] ?? null)) {
             Maintenance::save($body['maintenance']);
         }
-        return SiteFiles::writeTextFiles($publisher);
+        $report = SiteFiles::writeTextFiles($publisher);
+        if (is_array($body['speed'] ?? null)) {
+            SiteSpeed::save($body['speed']);
+            $sync = SiteSpeed::sync();
+            if (!$sync['ok']) {
+                Response::error($sync['message']);
+            }
+        }
+        return $report;
     }
 }

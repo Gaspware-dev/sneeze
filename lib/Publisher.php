@@ -328,8 +328,13 @@ class Publisher
             }
             $entry = [
                 'loc' => SiteFiles::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? '')))),
-                'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
+                // The day the live page was last published, not the last draft edit.
+                'lastmod' => substr((string) (($page['published_at'] ?? '') !== '' ? $page['published_at'] : ($page['updated_at'] ?? date('Y-m-d'))), 0, 10),
             ];
+            $images = SiteSpeed::sitemapImages($this, (string) ($page['published_slug'] ?? $page['slug'] ?? ''));
+            if ($images !== []) {
+                $entry['images'] = $images;
+            }
             // One-page sites: list the menu sections' anchors (written as a comment, since sitemaps ignore fragments).
             $anchors = array_column(BlockOptions::menuSections(PageRepository::tree((int) $page['id'])), 'anchor');
             if ($anchors !== []) {
