@@ -2438,6 +2438,7 @@ class Api
             'reviews' => $reviews,
             'review_mode' => Collaboration::reviewRequired(),
             'drafts' => $drafts,
+            'privacy' => ($user['role'] ?? '') === 'admin' ? PrivacyStatus::summary() : null,
         ];
     }
 

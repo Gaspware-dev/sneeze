@@ -259,6 +259,84 @@ document.querySelectorAll('[data-sz-map]').forEach(function (box) {
 });
 JS),
 
+            // ---- On this page (table of contents) ----
+            $t('On this page', 'toc', 'content', '☷', [$f('title', 'Title (empty = "On this page" in the site language)')], [],
+                [
+                    $v('levels', 'Headings to list', ['2' => 'H2 only', '23' => 'H2 and H3', '234' => 'H2 to H4']),
+                    $v('style', 'Style', ['plain' => 'Plain', 'boxed' => 'Boxed']),
+                    $v('sticky', 'Position', ['flow' => 'In the flow', 'sticky' => 'Sticks while scrolling']),
+                ],
+                '<nav class="sz-toc wrap {{variant_class}}" aria-label="{{toc_title}}" data-sz-toc="{{toc_levels}}" data-sz-toc-title="{{toc_title}}"><p class="sz-toc__title">{{toc_title}}</p><ol class="sz-toc__list"></ol></nav>',
+                <<<'CSS'
+.sz-toc { padding: 1rem 0; }
+.sz-toc__title { margin: 0 0 .5rem; font-weight: 700; font-family: var(--sz-font-display); }
+.sz-toc__list { margin: 0; padding: 0; list-style: none; display: grid; gap: .3rem; }
+.sz-toc__list a { text-decoration: none; color: var(--sz-muted); }
+.sz-toc__list a:is(:hover, :focus-visible, [aria-current]) { color: var(--sz-brand); text-decoration: underline; }
+.sz-toc__list a[aria-current] { font-weight: 600; }
+.sz-toc__l3 { padding-left: 1rem; } .sz-toc__l4 { padding-left: 2rem; font-size: .92em; }
+.sz-toc.v-style-boxed { padding: 1.1rem 1.4rem; border: 1px solid var(--sz-border); border-radius: var(--sz-radius); background: var(--sz-surface-alt); box-sizing: border-box; }
+.sz-toc.v-sticky-sticky { position: sticky; top: 1rem; }
+@media (max-width: 800px) { .sz-toc.v-sticky-sticky { position: static; } }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-toc').forEach(function (root) {
+  var links = [].slice.call(root.querySelectorAll('a[href^="#"]'));
+  if (!links.length || !('IntersectionObserver' in window)) return;
+  var targets = links.map(function (a) { return document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); });
+  function mark() {
+    var cur = -1;
+    targets.forEach(function (t, i) { if (t && t.getBoundingClientRect().top <= window.innerHeight * 0.3) cur = i; });
+    links.forEach(function (a, i) { if (i === cur) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current'); });
+  }
+  var tick = false;
+  window.addEventListener('scroll', function () { if (tick) return; tick = true; requestAnimationFrame(function () { tick = false; mark(); }); }, { passive: true });
+  mark();
+});
+JS),
+
+            // ---- Countdown ----
+            $t('Countdown', 'countdown', 'sections', '⏱',
+                [$f('heading', 'Heading'), $f('date', 'Date', 'date'), $f('time', 'Time (e.g. 18:00; empty = start of the day)'), $f('done', 'Message when it has started')], [],
+                [$v('units', 'Show', ['dhms' => 'Days, hours, minutes, seconds', 'dhm' => 'Days, hours, minutes', 'd' => 'Days only']), $v('align', 'Align', ['center' => 'Centered', 'left' => 'Left'])],
+                '<section class="sz-cd wrap {{variant_class}}"{{#if cd_iso}} data-sz-until="{{cd_iso}}" data-sz-units="{{variant_units}}"{{/if}}>{{#if heading}}<h2 class="sz-cd__title">{{heading}}</h2>{{/if}}<p class="sz-cd__when">{{cd_when}}</p><div class="sz-cd__grid" role="timer" hidden><div class="sz-cd__cell"><span class="sz-cd__n" data-u="d">0</span><span class="sz-cd__l">{{cd_days}}</span></div><div class="sz-cd__cell" data-unit="h"><span class="sz-cd__n" data-u="h">0</span><span class="sz-cd__l">{{cd_hours}}</span></div><div class="sz-cd__cell" data-unit="m"><span class="sz-cd__n" data-u="m">0</span><span class="sz-cd__l">{{cd_minutes}}</span></div><div class="sz-cd__cell" data-unit="s"><span class="sz-cd__n" data-u="s">0</span><span class="sz-cd__l">{{cd_seconds}}</span></div></div>{{#if done}}<p class="sz-cd__done" hidden>{{done}}</p>{{/if}}</section>',
+                <<<'CSS'
+.sz-cd { padding: 2.5rem 0; text-align: center; }
+.sz-cd.v-align-left { text-align: left; }
+.sz-cd__title { margin: 0 0 .5rem; font-family: var(--sz-font-display); }
+.sz-cd__when { margin: 0 0 1rem; color: var(--sz-muted); }
+.sz-cd__grid { display: inline-flex; gap: var(--sz-gap); flex-wrap: wrap; justify-content: center; }
+.sz-cd__grid[hidden] { display: none; }
+.sz-cd__cell { min-width: 5.5rem; padding: 1rem .75rem; border: 1px solid var(--sz-border); border-radius: var(--sz-radius); background: var(--sz-surface); }
+.sz-cd__n { display: block; font-family: var(--sz-font-display); font-size: clamp(2rem, 6vw, 3rem); font-weight: 700; line-height: 1; color: var(--sz-cd-accent, var(--sz-brand)); font-variant-numeric: tabular-nums; }
+.sz-cd__l { display: block; margin-top: .35rem; color: var(--sz-muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; }
+.sz-cd__done { margin: 0; font-size: 1.3rem; font-weight: 600; }
+.sz-cd.is-done .sz-cd__when, .sz-cd.is-done .sz-cd__grid { display: none; }
+CSS,
+                <<<'JS'
+document.querySelectorAll('.sz-cd[data-sz-until]').forEach(function (root) {
+  var end = Date.parse(root.getAttribute('data-sz-until'));
+  if (isNaN(end)) return;
+  var units = root.getAttribute('data-sz-units') || 'dhms', grid = root.querySelector('.sz-cd__grid'), done = root.querySelector('.sz-cd__done');
+  var cells = { d: root.querySelector('[data-u=d]'), h: root.querySelector('[data-u=h]'), m: root.querySelector('[data-u=m]'), s: root.querySelector('[data-u=s]') };
+  ['h', 'm', 's'].forEach(function (u) { if (units.indexOf(u) < 0) cells[u].parentNode.hidden = true; });
+  grid.hidden = false;
+  var timer;
+  function tick() {
+    var left = Math.max(0, end - Date.now());
+    if (left === 0) {
+      root.classList.add('is-done'); if (done) done.hidden = false; else grid.hidden = true;
+      clearInterval(timer); return;
+    }
+    var s = Math.floor(left / 1000);
+    cells.d.textContent = Math.floor(s / 86400); cells.h.textContent = Math.floor(s % 86400 / 3600);
+    cells.m.textContent = Math.floor(s % 3600 / 60); cells.s.textContent = s % 60;
+  }
+  tick();
+  if (end > Date.now()) timer = setInterval(tick, units.indexOf('s') >= 0 ? 1000 : 30000);
+});
+JS),
+
             // ---- Events ----
             $t('Events', 'events', 'sections', '▦', [$f('empty', 'Text when nothing is coming up')], ['events'],
                 [
@@ -320,6 +398,7 @@ JS),
             'testimonial' => [$c('--sz-testi-bg', 'Background'), $c('--sz-testi-border', 'Border')],
             'plan' => [$c('--sz-plan-bg', 'Background'), $c('--sz-plan-border', 'Border'), $c('--sz-plan-accent', 'Accent')],
             'logos' => [['name' => '--sz-logo-h', 'label' => 'Logo height', 'type' => 'length']],
+            'countdown' => [$c('--sz-cd-accent', 'Number colour')],
             'map' => [['name' => '--sz-map-h', 'label' => 'Map height', 'type' => 'length']],
         ];
     }
@@ -347,6 +426,12 @@ JS),
                 return self::mapContext($data);
             case 'event':
                 return self::eventContext($data);
+            case 'toc':
+                $levels = (string) ($data['variant_levels'] ?? '2');
+                $title = trim((string) ($data['title'] ?? ''));
+                return ['toc_levels' => in_array($levels, ['2', '23', '234'], true) ? $levels : '2', 'toc_title' => $title !== '' ? $title : SiteTexts::get('toc_label')];
+            case 'countdown':
+                return self::countdownContext($data);
         }
         return [];
     }
@@ -398,6 +483,27 @@ JS),
             'm_address' => $address, 'm_embed' => $embed, 'm_link' => $link, 'hours' => $hours,
             'm_open' => SiteTexts::get('map_open'), 'm_load' => SiteTexts::get('map_load'), 'm_notice' => SiteTexts::get('map_notice'),
         ];
+    }
+
+    /** @param array<string, mixed> $data */
+    private static function countdownContext(array $data): array
+    {
+        $date = self::isoDate((string) ($data['date'] ?? ''));
+        $time = trim((string) ($data['time'] ?? ''));
+        $time = preg_match('/^\d{1,2}:\d{2}$/', $time) === 1 ? str_pad($time, 5, '0', STR_PAD_LEFT) : '00:00';
+        $out = ['cd_days' => SiteTexts::get('cd_days'), 'cd_hours' => SiteTexts::get('cd_hours'), 'cd_minutes' => SiteTexts::get('cd_minutes'), 'cd_seconds' => SiteTexts::get('cd_seconds'), 'cd_iso' => '', 'cd_when' => ''];
+        if ($date === '') {
+            return $out;
+        }
+        try {
+            // The date and time are in the site's own time zone, whoever opens the page.
+            $at = new DateTimeImmutable($date . ' ' . $time . ':00');
+        } catch (Throwable) {
+            return $out;
+        }
+        $out['cd_iso'] = $at->format('c');
+        $out['cd_when'] = self::longDate($date) . ($time !== '00:00' ? ', ' . $time : '');
+        return $out;
     }
 
     /** @param array<string, mixed> $data */
