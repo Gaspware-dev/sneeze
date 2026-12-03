@@ -555,6 +555,12 @@ $user = Auth::user();
             <p class="muted">Upload <code>.woff2</code> files, give each a family name and weight, then pick the family for headings and body text. Sneeze writes the <code>@font-face</code> rules and preloads these fonts when you publish.</p>
             <div id="fonts-files"></div>
             <div class="contact-form__field">
+              <label for="fonts-google">Download from Google Fonts (visitors then load it from your own site)</label>
+              <input type="text" id="fonts-google" maxlength="60" placeholder="Inter, Playfair Display, …">
+              <label class="check"><input type="checkbox" id="fonts-google-italic"> Include italics</label>
+              <button type="button" class="btn btn--ghost" id="btn-fonts-google">Download weights 400 and 700</button>
+            </div>
+            <div class="contact-form__field">
               <label for="fonts-upload">Add a font file</label>
               <input type="file" id="fonts-upload" accept=".woff2,font/woff2" multiple>
             </div>

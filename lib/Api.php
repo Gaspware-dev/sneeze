@@ -1002,6 +1002,19 @@ class Api
             Response::json(['usage' => Fonts::usageReport()]);
         }
 
+        if ($uri === '/api/design/fonts/google' && $method === 'POST') {
+            Auth::verifyCsrf();
+            Auth::requireAdmin();
+            $b = self::jsonBody();
+            try {
+                $fonts = Fonts::importGoogle((string) ($b['family'] ?? ''), is_array($b['weights'] ?? null) ? $b['weights'] : [400, 700], !empty($b['italic']), is_array($b['subsets'] ?? null) ? $b['subsets'] : ['latin'], (int) $user['id']);
+            } catch (PluginException $e) {
+                Response::error('Could not download the font: ' . $e->getMessage(), 502);
+            }
+            Auth::audit((int) $user['id'], 'import_google_font', (string) ($b['family'] ?? ''));
+            Response::json(['fonts' => $fonts]);
+        }
+
         if ($uri === '/api/design/fonts') {
             Auth::requireAdmin();
             if ($method === 'GET') {

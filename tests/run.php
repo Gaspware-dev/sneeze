@@ -7166,6 +7166,20 @@ expect('hours range can wrap past Sunday', CoreBlocks::hoursRules('Fri-Mon 08:00
 expect('time zone must be a real one', [CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '12345', 'hours' => 'Mon 09:00-10:00', 'timezone' => 'Europe/Oslo'])['cl_tz'], CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '12345', 'hours' => 'Mon 09:00-10:00', 'timezone' => 'Mars/Base'])['cl_tz']], ['Europe/Oslo', '']);
 expect('contact link block type is seeded', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'contact-link'")->fetchColumn(), 1);
 
+Fonts::$fetcher = static function (string $url): string {
+    if (str_contains($url, 'fonts.googleapis.com')) {
+        return "/* cyrillic */\n@font-face {\n  font-family: 'Acme Sans';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/acme/c400.woff2) format('woff2');\n}\n/* latin */\n@font-face {\n  font-family: 'Acme Sans';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/acme/l400.woff2) format('woff2');\n}\n/* latin */\n@font-face {\n  font-family: 'Acme Sans';\n  font-style: normal;\n  font-weight: 700;\n  src: url(https://fonts.gstatic.com/s/acme/l700.woff2) format('woff2');\n}\n";
+    }
+    return 'wOF2' . str_repeat($url, 20);
+};
+$gfBefore = count(Fonts::stored()['files']);
+$gf = Fonts::importGoogle('Acme Sans', [400, 700], false, ['latin'], 0);
+expect('google import registers the latin files only', count($gf['files']) - $gfBefore, 2);
+expect('google import keeps family and weights', [$gf['files'][$gfBefore]['family'], $gf['files'][$gfBefore]['weight'], $gf['files'][$gfBefore + 1]['weight']], ['Acme Sans', 400, 700]);
+expect('google import files are woff2 in the library', pathinfo((string) $gf['files'][$gfBefore]['name'], PATHINFO_EXTENSION), 'woff2');
+Fonts::$fetcher = null;
+Fonts::install([], '', '');
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];
