@@ -155,6 +155,14 @@ if (!is_dir($dataDir)) {
 file_put_contents($dataDir . '/config.json', json_encode(['setup_complete' => false]));
 Config::init($installDir);
 expect('visual editors missing key stays on', Config::get('visual_editors'), true);
+expect('rich editor defaults to quill', Config::get('rich_editor'), 'quill');
+foreach (['quill/quill.js', 'quill/quill.snow.css', 'codemirror/codemirror.min.js', 'codemirror/codemirror.min.css', 'codemirror/xml.min.js', 'codemirror/htmlmixed.min.js', 'codemirror/css.min.js', 'codemirror/javascript.min.js'] as $vendored) {
+    expect("vendored editor asset {$vendored}", is_file(__DIR__ . '/../assets/vendor/' . $vendored), true);
+}
+$adminView = (string) file_get_contents(__DIR__ . '/../views/admin.php');
+expect('studio loads no editor from a CDN', str_contains($adminView, 'cdnjs.cloudflare.com'), false);
+$editorApi = array_column(PluginClient::reference(), 'name');
+expect('editor provider API is listed', array_values(array_intersect(['sneeze.editors.registerProvider', 'sneeze.editors.providers', 'sneeze.editors.active'], $editorApi)), ['sneeze.editors.registerProvider', 'sneeze.editors.providers', 'sneeze.editors.active']);
 Database::connect(Config::dataDir());
 
 $home = PageRepository::all()[0] ?? null;

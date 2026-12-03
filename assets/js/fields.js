@@ -1,4 +1,4 @@
-import { bindCodeTextarea, codeMode, createQuillEditor } from './editors.js';
+import { bindCodeTextarea, codeMode, richTextEditor } from './editors.js';
 
 export function defaultData(schema) {
   const data = {};
@@ -16,8 +16,8 @@ export function defaultData(schema) {
  */
 let activeField = null;
 
-function trackField(name, type, el, quill) {
-  const state = { name, type, el, quill, start: 0, end: 0 };
+function trackField(name, type, el, editor, host = null) {
+  const state = { name, type, el, editor, host, start: 0, end: 0 };
   const remember = () => {
     activeField = state;
     if (el) {
@@ -28,53 +28,52 @@ function trackField(name, type, el, quill) {
   if (el) {
     ['focus', 'select', 'keyup', 'mouseup', 'input', 'blur'].forEach((evt) => el.addEventListener(evt, remember));
   }
-  if (quill) {
-    quill.on('selection-change', (range) => {
+  if (editor) {
+    // Any rich text provider: offsets index editor.getText().
+    editor.onSelection((range) => {
       if (!range) return;
       activeField = state;
-      state.start = range.index;
-      state.end = range.index + range.length;
+      state.start = range.start;
+      state.end = range.end;
     });
   }
   return state;
 }
 
+function fieldConnected(f) {
+  return (f.el || f.host)?.isConnected === true;
+}
+
 export function activeFieldSelection() {
   const f = activeField;
   if (!f || !f.name) return null;
-  const connected = f.el ? f.el.isConnected : f.quill?.root?.isConnected;
-  if (!connected) return null;
-  const value = f.el ? f.el.value : f.quill.getText().replace(/\n$/, '');
+  if (!fieldConnected(f)) return null;
+  const value = f.el ? f.el.value : f.editor.getText();
   return {
     field: f.name,
     type: f.type,
     start: f.start,
     end: f.end,
     text: value.slice(f.start, f.end),
-    value: f.el ? value : (f.quill.root.innerHTML === '<p><br></p>' ? '' : f.quill.root.innerHTML),
+    value: f.el ? value : f.editor.getHtml(),
   };
 }
 
 /** Replace the remembered selection, or the whole text when nothing is selected. Returns false when no field is active. */
 export function replaceActiveSelection(text) {
   const f = activeField;
-  if (!f || !(f.el?.isConnected || f.quill?.root?.isConnected)) return false;
+  if (!f || !fieldConnected(f)) return false;
   const insert = String(text ?? '');
+  const whole = f.start === f.end;
   if (f.el) {
-    const whole = f.start === f.end;
     f.el.focus();
     f.el.setSelectionRange(whole ? 0 : f.start, whole ? f.el.value.length : f.end);
     f.el.setRangeText(insert, whole ? 0 : f.start, whole ? f.el.value.length : f.end, 'end');
     f.el.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   }
-  const q = f.quill;
-  const length = q.getLength();
-  const whole = f.start === f.end;
-  const index = whole ? 0 : f.start;
-  const span = whole ? Math.max(length - 1, 0) : f.end - f.start;
-  q.deleteText(index, span, 'user');
-  q.insertText(index, insert, 'user');
+  const length = f.editor.getText().length;
+  f.editor.replaceText(whole ? 0 : f.start, whole ? length : f.end, insert);
   return true;
 }
 
@@ -120,18 +119,16 @@ export function renderFields(container, schema, data, onChange, helpers) {
     const type = field.type || 'text';
 
     if (type === 'textarea' || type === 'richtext') {
-      const quill = createQuillEditor(value, (html) => onChange(field.name, html), helpers?.pickMedia);
-      if (quill) {
-        wrap.appendChild(quill);
-        trackField(field.name, type, null, quill._quill);
-      } else {
-        const el = document.createElement('textarea');
-        el.rows = type === 'richtext' ? 8 : 4;
-        el.value = value;
-        el.addEventListener('input', () => onChange(field.name, el.value));
-        wrap.appendChild(el);
-        trackField(field.name, type, el, null);
-      }
+      const host = document.createElement('div');
+      wrap.appendChild(host);
+      const editor = richTextEditor(host, {
+        html: value,
+        rows: type === 'richtext' ? 8 : 4,
+        onChange: (html) => onChange(field.name, html),
+        pickImage: helpers?.pickMedia,
+      });
+      // The plain-text fallback is a textarea: track it like any other.
+      trackField(field.name, type, editor.kind === 'textarea' ? editor.native : null, editor.kind === 'textarea' ? null : editor, host);
     } else if (type === 'select') {
       const el = document.createElement('select');
       for (const opt of field.options || []) {

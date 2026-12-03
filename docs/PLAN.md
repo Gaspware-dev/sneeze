@@ -183,5 +183,5 @@ Later adapters (Contentful, Sanity, WordPress REST) implement the same `CmsAdapt
 ## Non-goals
 
 - No PHP on the public site at request time
-- No Node build required to run Sneeze (vanilla JS + CodeMirror CDN)
+- No Node build required to run Sneeze (vanilla JS; Quill and CodeMirror are vendored in assets/vendor/)
 - No replacing the host web server; Sneeze only writes files

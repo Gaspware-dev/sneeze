@@ -49,8 +49,11 @@ import { createSettingsNav, collapseSettingsSections } from './settings-nav.js';
 import { initMenus } from './menus.js';
 import {
   bindCodeTextarea,
+  onRichEditorsChange,
   refreshCodeEditor,
+  richEditorProviders,
   setCodeValue,
+  setRichEditor,
   setVisualEditors,
   visualEditorsEnabled,
 } from './editors.js';
@@ -291,6 +294,7 @@ async function init() {
       if (ver) ver.textContent = `Sneeze v${data.config.version}`;
     }
     setVisualEditors(data.config?.visual_editors !== false);
+    setRichEditor(data.config?.rich_editor);
     initMode(data.config?.studio_pro_for_editors !== false);
     bindPageCodeEditors();
     if (isAdmin()) {
@@ -4615,6 +4619,7 @@ function bindSettings() {
           site_title: document.getElementById('settings-title').value,
           site_root: document.getElementById('settings-site-root').value,
           visual_editors: document.getElementById('settings-visual-editors').checked,
+          ...(richEditorChoiceVisible() ? { rich_editor: document.getElementById('settings-rich-editor').value } : {}),
           studio_pro_for_editors: document.getElementById('settings-pro-editors').checked,
           review_mode: document.getElementById('settings-review-mode').value,
           inline_image_max_bytes: Math.round(Number(document.getElementById('settings-inline-kb').value) * 1024),
@@ -4625,6 +4630,7 @@ function bindSettings() {
         }),
       });
       setVisualEditors(document.getElementById('settings-visual-editors').checked);
+      if (richEditorChoiceVisible()) setRichEditor(document.getElementById('settings-rich-editor').value);
       remountVisualEditors();
       if (data.settings?.version) {
         document.getElementById('settings-version').textContent = `Sneeze v${data.settings.version}`;
@@ -4741,6 +4747,8 @@ async function loadSettings() {
   document.getElementById('settings-retention').value = s.backup_retention || 20;
   document.getElementById('settings-title').value = s.site_title || '';
   document.getElementById('settings-visual-editors').checked = s.visual_editors !== false;
+  settingsRichEditor = s.rich_editor || 'quill';
+  drawRichEditorSetting();
   document.getElementById('settings-pro-editors').checked = s.studio_pro_for_editors !== false;
   document.getElementById('settings-review-mode').value = s.review_mode === 'editors' ? 'editors' : 'off';
   document.getElementById('settings-inline-kb').value = Math.round((s.inline_image_max_bytes ?? 8192) / 1024);
@@ -4769,6 +4777,34 @@ function bindPageCodeEditors() {
   bindCodeTextarea(document.getElementById('page-header-html'), 'html');
   bindCodeTextarea(document.getElementById('page-footer-html'), 'html');
 }
+
+/** The "Rich text editor" setting only shows once a plugin has added a second editor. */
+let settingsRichEditor = 'quill';
+function drawRichEditorSetting() {
+  const select = document.getElementById('settings-rich-editor');
+  const row = document.getElementById('settings-rich-editor-row');
+  if (!select || !row) return;
+  const list = richEditorProviders();
+  select.replaceChildren(
+    ...list.map((p) => {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.label;
+      return o;
+    }),
+  );
+  select.value = list.some((p) => p.id === settingsRichEditor) ? settingsRichEditor : 'quill';
+  row.classList.toggle('hidden', list.length < 2);
+}
+
+function richEditorChoiceVisible() {
+  return !document.getElementById('settings-rich-editor-row')?.classList.contains('hidden');
+}
+
+onRichEditorsChange(() => {
+  drawRichEditorSetting();
+  if (state.user && document.getElementById('studio-main')) renderWrite();
+});
 
 function remountVisualEditors() {
   bindPageCodeEditors();

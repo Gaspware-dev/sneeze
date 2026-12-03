@@ -28,8 +28,8 @@ $user = Auth::user();
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/studio.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/palette.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/dark.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/codemirror.min.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/vendor/quill/quill.snow.css">
 </head>
 <body class="studio-app">
   <a class="skip-link" href="#studio-main">Skip to content</a>
@@ -986,7 +986,12 @@ $user = Auth::user();
             <input type="checkbox" id="settings-visual-editors" checked>
             Visual editors
           </label>
-          <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
+          <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes. Both ship with Sneeze and work offline.</p>
+          <div class="contact-form__field hidden" id="settings-rich-editor-row">
+            <label for="settings-rich-editor">Rich text editor</label>
+            <select id="settings-rich-editor"></select>
+            <p class="muted">Which editor writes rich text fields. Plugins can add more. The saved HTML is the same either way.</p>
+          </div>
         </div>
         <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp avif lazy loading srcset inline kb size width resize backup retention advanced">
           <h4 class="settings-section__title">Images</h4>
@@ -2052,12 +2057,12 @@ $user = Auth::user();
     </div>
   </div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/codemirror.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/xml.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/htmlmixed.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/css.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/javascript.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/quill/quill.js"></script>
   <script type="module" src="<?= htmlspecialchars($assetBase) ?>/js/admin.js"></script>
 </body>
 </html>

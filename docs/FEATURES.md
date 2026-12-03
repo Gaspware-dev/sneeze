@@ -6,7 +6,7 @@ The full list of what Sneeze does, moved out of the README. For the overview see
 - **Versioned updates** — Settings → Update Sneeze installs a GitHub release (stable, prerelease, or a pinned tag) with one button, or accepts a **Code → Download ZIP**; `data/` is preserved
 - **Studio** — live preview on the left; blocks, writing, and code on the right
 - **Preview DnD & inline edit** — drag blocks in the iframe; edit text fields in place
-- **Visual editors** — Quill rich text in Write, CodeMirror for HTML/CSS/JS in Code
+- **Visual editors** — Quill rich text in Write (a plugin can add another editor), CodeMirror for HTML/CSS/JS in Code; both bundled locally, no CDN
 - **Page archive & delete** — archive studio pages from the Pages workspace, or delete them
 - **Trash** — deleted pages, global sections and media files wait in Trash (Pages and Media headers, admins only) for 30 days (`trash_days` in `data/config.json`, 1 to 365). Restoring brings back the same ids: pages return as drafts with their blocks and plugin fields (revisions, comments and published files are not kept; a taken address gets a number), media files return with their tags and thumbnail. Items older than the limit are removed the next time anyone deletes something or opens the Trash
 - **Find & replace** — Pages → Find & replace searches block text, page titles and search/social fields across every page and global section, with match case and whole word options and a list of hits in context. Untick hits you want to keep, then replace. Admins only. It edits drafts, saves a checkpoint of each page first (so Restore a draft undoes it), and changes the live site only when you publish
