@@ -107,6 +107,7 @@ export function renderFields(container, schema, data, onChange, helpers) {
     return;
   }
 
+  let more = null;
   for (const field of fields) {
     const wrap = document.createElement('div');
     wrap.className = 'contact-form__field';
@@ -207,7 +208,19 @@ export function renderFields(container, schema, data, onChange, helpers) {
       trackField(field.name, type, el, null);
     }
 
-    container.appendChild(wrap);
+    // Long forms: unused fields past the sixth wait behind "More options" so the first ones stay in view.
+    const index = fields.indexOf(field);
+    if (index >= 6 && fields.length > 8 && (data[field.name] ?? '') === '') {
+      if (!more) {
+        more = document.createElement('details');
+        more.className = 'acc fields-more';
+        more.appendChild(Object.assign(document.createElement('summary'), { textContent: 'More options' }));
+        container.appendChild(more);
+      }
+      more.appendChild(wrap);
+    } else {
+      container.appendChild(wrap);
+    }
   }
 }
 

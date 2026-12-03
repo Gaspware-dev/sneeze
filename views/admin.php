@@ -484,6 +484,7 @@ $user = Auth::user();
 
   <!-- Library -->
   <div class="workspace workspace--scroll" id="workspace-library">
+    <p class="muted library-intro">Templates set a page's layout; block types are the building blocks you add in Studio. Most sites never need to change these.</p>
     <div class="library-layout">
       <aside class="card card--flat library-sidebar" aria-label="Templates and block types">
         <div class="panel-head">
@@ -755,7 +756,9 @@ $user = Auth::user();
           </label>
         </div>
       </div>
-      <p class="muted">Drop files anywhere on this page, paste an image, or use Upload files. Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
+      <p class="muted">Drop files anywhere on this page, paste an image, or use Upload files.</p>
+      <details class="acc"><summary>How media is stored and published</summary>
+      <p class="muted">Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p></details>
       <div class="media-uploads hidden" id="media-uploads" aria-live="polite"></div>
       <div class="media-layout">
         <aside class="media-side" aria-label="Folders and tags">
@@ -900,19 +903,22 @@ $user = Auth::user();
     <section class="card card--flat">
       <h3>Plugins</h3>
       <p class="muted" id="plugins-api">Plugin API</p>
-      <p class="muted">Drop a folder in <code>data/plugins/{id}</code> or upload a zip. Installed plugins survive Update Sneeze. Enable a plugin to load it.</p>
-      <div class="contact-form__field">
-        <label for="plugin-zip">Plugin zip</label>
-        <input type="file" id="plugin-zip" accept=".zip,application/zip">
-      </div>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--primary btn--sm" id="btn-install-plugin">Install</button>
-      </div>
       <div id="plugin-list" class="plugin-list"></div>
+      <details class="acc">
+        <summary>Install from a zip</summary>
+        <p class="muted">Drop a folder in <code>data/plugins/{id}</code> or upload a zip. Installed plugins survive Update Sneeze. Enable a plugin to load it.</p>
+        <div class="contact-form__field">
+          <label for="plugin-zip">Plugin zip</label>
+          <input type="file" id="plugin-zip" accept=".zip,application/zip">
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary btn--sm" id="btn-install-plugin">Install</button>
+        </div>
+      </details>
     </section>
     <section class="card card--flat">
       <h3>Marketplace</h3>
-      <p class="muted" id="marketplace-source">Install plugins from a GitHub-hosted list. Each plugin installs from its newest stable release and stays disabled until you enable it. Plugins are trusted PHP: only install ones you trust.</p>
+      <p class="muted" id="marketplace-source">Plugins install from their newest stable release and stay disabled until you enable them. Plugins are trusted PHP: only install ones you trust.</p>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary btn--sm" id="btn-marketplace-browse">Browse marketplace</button>
       </div>
@@ -1409,7 +1415,7 @@ $user = Auth::user();
     </section>
     <section class="card card--flat deploy" id="deploy" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Deploy</h3>
-      <p class="muted">Push the published site to a server or host after you publish. Only files that changed are sent, and files you unpublish are removed. Passwords and tokens are stored encrypted. They are not included in site backups, so enter them again after a restore.</p>
+      <p class="muted">Push the published site to a server or host after you publish. Only changed files are sent. Passwords and tokens are stored encrypted and are not in backups.</p>
       <ul class="deploy__targets" id="deploy-targets"></ul>
       <p class="muted hidden" id="deploy-empty">No deploy targets yet.</p>
       <div class="server-rules__row">
@@ -1438,9 +1444,11 @@ $user = Auth::user();
         </div>
       </form>
       <p class="contact-form__status hidden" id="deploy-status" role="status"></p>
-      <h4>Deploy log</h4>
-      <ul class="deploy__log" id="deploy-log"></ul>
-      <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
+      <details class="acc">
+        <summary>Deploy log</summary>
+        <ul class="deploy__log" id="deploy-log"></ul>
+        <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
+      </details>
     </section>
     <section class="card card--flat" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>

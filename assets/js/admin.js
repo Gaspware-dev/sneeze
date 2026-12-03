@@ -4013,6 +4013,9 @@ async function loadForms() {
   const list = document.getElementById('forms-list');
   list.innerHTML = '';
   document.getElementById('forms-empty').classList.toggle('hidden', data.submissions.length > 0);
+  // With nothing to filter or export, show only the empty message.
+  document.getElementById('forms-filter').closest('.contact-form__field').classList.toggle('hidden', data.submissions.length === 0 && !wanted);
+  document.getElementById('forms-export').closest('.contact-form__actions').classList.toggle('hidden', data.submissions.length === 0);
   data.submissions.forEach((sub) => {
     const card = document.createElement('details');
     card.className = 'site-files__preview';
@@ -4140,6 +4143,17 @@ async function loadUsers() {
         await loadUsers();
       });
       tr.lastChild.appendChild(btn);
+      // Row actions fold into one menu so the table stays calm.
+      const cell = tr.lastChild;
+      const menu = document.createElement('details');
+      menu.className = 'row-menu';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Actions';
+      const panel = document.createElement('div');
+      panel.className = 'row-menu__panel';
+      panel.append(...cell.children);
+      menu.append(summary, panel);
+      cell.appendChild(menu);
     }
     tbody.appendChild(tr);
   });
