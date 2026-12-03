@@ -1488,6 +1488,7 @@ function renderPalette() {
     btn.title = `Add ${type.name} (or drag into preview)`;
     btn.addEventListener('click', () => addBlock(type.id));
     btn.addEventListener('dragstart', (e) => {
+      document.body.classList.add('is-block-dragging');
       e.dataTransfer.effectAllowed = 'copy';
       e.dataTransfer.setData('application/x-sneeze-type', String(type.id));
       e.dataTransfer.setData('text/plain', String(type.id));
@@ -1680,6 +1681,7 @@ function outlineItem(node, parentId = null, slotName = 'content') {
   wrap.dataset.slot = parentId ? slotName : 'content';
   wrap.addEventListener('dragstart', (e) => {
     e.stopPropagation();
+    document.body.classList.add('is-block-dragging');
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('application/x-sneeze-outline', String(node.id));
   });
@@ -2225,6 +2227,8 @@ async function dropFilesOnBlock({ id, src, files }) {
 
 /** Dropping files anywhere in the Studio uploads them instead of letting the browser open them. */
 function bindFileDrops() {
+  document.addEventListener('dragend', () => document.body.classList.remove('is-block-dragging'), true);
+  document.addEventListener('drop', () => document.body.classList.remove('is-block-dragging'), true);
   const active = () => document.getElementById('workspace-studio')?.classList.contains('is-active');
   document.addEventListener('dragover', (e) => {
     if (active() && hasFileDrag(e) && !e.target.closest?.('dialog')) {
