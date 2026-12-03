@@ -223,7 +223,7 @@ JS),
 .sz-audio figcaption { margin-top: .5rem; color: var(--sz-muted); font-size: .9rem; }
 CSS),
             $t('Embed', 'embed', 'media', '⧉',
-                [$f('url', 'Link (YouTube, Vimeo, Spotify, Dailymotion, TED)', 'url'), $f('title', 'Title (for screen readers)'), $f('caption', 'Caption')], [],
+                [$f('url', 'Link (YouTube, Vimeo, Spotify, Dailymotion, TED, Google Maps, OpenStreetMap, Calendly)', 'url'), $f('title', 'Title (for screen readers)'), $f('caption', 'Caption')], [],
                 [],
                 <<<'HTML'
 <figure class="sz-embed wrap">
@@ -752,6 +752,20 @@ CSS;
         }
         if ($host === 'ted.com' && preg_match('#^/talks/([A-Za-z0-9_]+)#', $path, $m)) {
             return ['src' => 'https://embed.ted.com/talks/' . $m[1], 'ratio' => '16 / 9', 'provider' => 'TED'];
+        }
+        if (($host === 'google.com' || $host === 'maps.google.com') && ($path === '/maps' || str_starts_with($path, '/maps/embed')) && ($q['q'] ?? $q['pb'] ?? '') !== '') {
+            $src = str_starts_with($path, '/maps/embed')
+                ? 'https://www.google.com/maps/embed?pb=' . rawurlencode((string) $q['pb'])
+                : 'https://maps.google.com/maps?q=' . rawurlencode(mb_substr((string) $q['q'], 0, 200)) . '&output=embed';
+            return ['src' => $src, 'ratio' => '4 / 3', 'provider' => 'Google Maps'];
+        }
+        if ($host === 'openstreetmap.org' && $path === '/export/embed.html' && preg_match('/^[0-9.,-]+$/', (string) ($q['bbox'] ?? '')) === 1) {
+            $marker = preg_match('/^[0-9.,-]+$/', (string) ($q['marker'] ?? '')) === 1 ? '&marker=' . rawurlencode((string) $q['marker']) : '';
+            return ['src' => 'https://www.openstreetmap.org/export/embed.html?bbox=' . rawurlencode((string) $q['bbox']) . '&layer=mapnik' . $marker, 'ratio' => '4 / 3', 'provider' => 'OpenStreetMap'];
+        }
+        if ($host === 'calendly.com' && preg_match('#^/([A-Za-z0-9._-]{2,64})(?:/([A-Za-z0-9._-]{1,64}))?/?$#', $path, $m)) {
+            $site = (string) parse_url(SiteFiles::siteUrl(), PHP_URL_HOST);
+            return ['src' => 'https://calendly.com/' . $m[1] . (($m[2] ?? '') !== '' ? '/' . $m[2] : '') . ($site !== '' ? '?embed_domain=' . rawurlencode($site) . '&embed_type=Inline' : ''), 'ratio' => '3 / 4', 'provider' => 'Calendly'];
         }
         return null;
     }

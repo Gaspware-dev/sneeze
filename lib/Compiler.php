@@ -1287,6 +1287,7 @@ class Compiler
         [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
         [$html, $assets] = PrintStyles::apply($html, $assets, $preview);
         [$html, $assets] = SiteExtras::apply($html, $assets, $preview, OnePage::settings());
+        $html = Maintenance::apply($html, $preview);
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
         if (
@@ -1445,7 +1446,7 @@ class Compiler
             }
         }
         if ($core) {
-            $tags = array_merge($tags, Fonts::preloadTags($preview), DiscoveryFiles::headTags($meta, $preview));
+            $tags = array_merge($tags, Fonts::preloadTags($preview), DiscoveryFiles::headTags($meta, $preview), SiteIcon::headTags($preview));
             if (!$preview) {
                 $tags = array_merge($tags, StructuredData::tags(StructuredData::nodes($meta, $lang, $image, $html)));
             }

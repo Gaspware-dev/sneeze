@@ -7080,6 +7080,73 @@ expect('links are gone once switched off', str_contains((string) file_get_conten
 unlink($siteRoot . '/own.md');
 SiteDetails::save(['social' => []]);
 
+// Site icon, security headers, maintenance mode, more embeds
+$iconImg = imagecreatetruecolor(600, 400);
+imagefill($iconImg, 0, 0, imagecolorallocate($iconImg, 200, 30, 30));
+$iconPath = sys_get_temp_dir() . '/sz-icon-' . bin2hex(random_bytes(3)) . '.png';
+imagepng($iconImg, $iconPath);
+$iconMedia = (new MediaStore())->ingest($iconPath, 'brand-icon.png', 0);
+expect('no icon tags until one is chosen', SiteIcon::headTags(false), []);
+SiteIcon::save(['media_id' => (int) $iconMedia['id'], 'theme_color' => '#1A73E8', 'short_name' => 'Acme']);
+$iconTags = implode("\n", SiteIcon::headTags(false));
+expectContains('icon tags link the favicon', $iconTags, 'favicon.ico');
+expectContains('icon tags link the manifest', $iconTags, 'site.webmanifest');
+expectContains('theme colour tag is lower case', $iconTags, '<meta name="theme-color" content="#1a73e8">');
+expect('icon tags are left out of the preview', SiteIcon::headTags(true), []);
+$iconReport = SiteIcon::write(new Publisher());
+expect('icon files are written', [$iconReport['favicon.ico'], $iconReport['icon-512.png'], $iconReport['site.webmanifest']], ['written', 'written', 'written']);
+$icon512 = getimagesize($siteRoot . '/icon-512.png');
+expect('icon is resized to a square', [$icon512[0], $icon512[1]], [512, 512]);
+expect('favicon.ico has the ICO header', substr((string) file_get_contents($siteRoot . '/favicon.ico'), 0, 4), "\0\0\1\0");
+$iconManifest = json_decode((string) file_get_contents($siteRoot . '/site.webmanifest'), true);
+expect('manifest carries the short name and colour', [$iconManifest['short_name'], $iconManifest['theme_color']], ['Acme', '#1a73e8']);
+expect('icon files are deployed', isset(Deployer::fileSet()['favicon.ico']) && isset(Deployer::fileSet()['site.webmanifest']), true);
+SiteIcon::save(['media_id' => 0, 'theme_color' => '', 'short_name' => '']);
+SiteIcon::write(new Publisher());
+expect('clearing the icon removes its files', [is_file($siteRoot . '/favicon.ico'), is_file($siteRoot . '/site.webmanifest')], [false, false]);
+(new MediaStore())->delete((int) $iconMedia['id'], true);
+
+Config::set('security', []);
+expect('security headers are off by default', SecurityHeaders::stored()['enabled'], false);
+SecurityHeaders::save(['enabled' => true, 'csp' => 'report', 'hsts' => true, 'security_txt' => true]);
+$secHeaders = SecurityHeaders::headers(new Publisher());
+expect('report only mode uses the report only header', isset($secHeaders['Content-Security-Policy-Report-Only']) && !isset($secHeaders['Content-Security-Policy']), true);
+expectContains('csp blocks plugins and framing', $secHeaders['Content-Security-Policy-Report-Only'], "object-src 'none'");
+expect('hsts is on when asked', isset($secHeaders['Strict-Transport-Security']), true);
+SecurityHeaders::save(['enabled' => true, 'csp' => 'enforce', 'hsts' => false, 'security_txt' => true]);
+expect('enforce mode uses the enforcing header', isset(SecurityHeaders::headers(new Publisher())['Content-Security-Policy']), true);
+SiteFiles::writeTextFiles(new Publisher());
+expectContains('_headers is written', (string) file_get_contents($siteRoot . '/_headers'), 'X-Content-Type-Options: nosniff');
+expect('security.txt needs an email', is_file($siteRoot . '/.well-known/security.txt'), false);
+SiteDetails::save(['email' => 'security@acme.test', 'social' => []]);
+SiteFiles::writeTextFiles(new Publisher());
+expectContains('security.txt names the contact', (string) file_get_contents($siteRoot . '/.well-known/security.txt'), 'Contact: mailto:security@acme.test');
+expect('security files are deployed', isset(Deployer::fileSet()['_headers']) && isset(Deployer::fileSet()['.well-known/security.txt']), true);
+$secSnip = SecurityHeaders::snippets(new Publisher());
+expectContains('apache snippet sets the header', $secSnip['apache'], 'Header always set X-Content-Type-Options "nosniff"');
+$secOrigins = ['script' => [], 'style' => [], 'img' => [], 'font' => [], 'frame' => [], 'connect' => [], 'media' => [], 'form' => []];
+(new ReflectionMethod(SecurityHeaders::class, 'collect'))->invokeArgs(null, ['<script src="https://cdn.example/x.js"></script><img src="/a.png"><iframe src="https://www.youtube-nocookie.com/embed/x"></iframe><form action="https://forms.example/s">', &$secOrigins]);
+expect('csp collects script and frame origins', [array_keys($secOrigins['script']), array_keys($secOrigins['frame']), array_keys($secOrigins['form'])], [['https://cdn.example'], ['https://www.youtube-nocookie.com'], ['https://forms.example']]);
+SecurityHeaders::save(['enabled' => false]);
+SiteDetails::save(['social' => []]);
+SiteFiles::writeTextFiles(new Publisher());
+expect('switching security off removes its files', [is_file($siteRoot . '/_headers'), is_file($siteRoot . '/.well-known/security.txt')], [false, false]);
+
+$maintHtml = '<!doctype html><html><head><title>x</title><meta name="robots" content="index"></head><body><h1>Secret</h1></body></html>';
+expect('maintenance is off by default', Maintenance::apply($maintHtml, false), $maintHtml);
+Maintenance::save(['enabled' => true, 'title' => 'Closed <now>', 'message' => 'Back at nine']);
+$maintOut = Maintenance::apply($maintHtml, false);
+expect('maintenance hides the page content', str_contains($maintOut, 'Secret'), false);
+expectContains('maintenance shows the escaped title', $maintOut, 'Closed &lt;now&gt;');
+expectContains('maintenance page is not indexed', $maintOut, '<meta name="robots" content="noindex">');
+expect('maintenance leaves the preview alone', Maintenance::apply($maintHtml, true), $maintHtml);
+Maintenance::save(['enabled' => false]);
+
+expect('embed google maps from a search link', CoreBlocks::embed('https://www.google.com/maps?q=Oslo+Norway')['provider'] ?? '', 'Google Maps');
+expect('embed rejects a maps link without a place', CoreBlocks::embed('https://www.google.com/maps'), null);
+expect('embed openstreetmap export', CoreBlocks::embed('https://www.openstreetmap.org/export/embed.html?bbox=10.7,59.9,10.8,59.95&marker=59.91,10.75')['provider'] ?? '', 'OpenStreetMap');
+expectContains('embed calendly link', CoreBlocks::embed('https://calendly.com/acme/intro')['src'] ?? '', 'https://calendly.com/acme/intro');
+
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
 $flexTypes = [];

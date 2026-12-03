@@ -39,6 +39,7 @@ import { emptyState } from './empty.js';
 import { serializeBlocks, parseClip, inflateBlocks } from './blockclip.js';
 import { bindSiteTexts, loadSiteTexts } from './site-texts.js';
 import { bindSiteDetails, loadSiteDetails } from './site-details.js';
+import { bindSiteTools, loadSiteTools } from './site-tools.js';
 import { bindFonts, loadFonts } from './fonts.js';
 import { bindLanguagesSettings, loadLanguages, pageLabel, renderPageLanguage } from './languages.js';
 import { loadServerRules } from './server.js';
@@ -330,6 +331,7 @@ async function init() {
     bindImport();
     bindSiteTexts();
     bindSiteDetails();
+    bindSiteTools();
     bindFonts(() => schedulePreview());
     bindLanguagesSettings(async () => {
       await loadPages();
@@ -342,6 +344,7 @@ async function init() {
       loadLanguages().catch(() => {}),
       isAdmin() ? loadSiteTexts().catch(() => {}) : Promise.resolve(),
       isAdmin() ? loadSiteDetails().catch(() => {}) : Promise.resolve(),
+      isAdmin() ? loadSiteTools().catch(() => {}) : Promise.resolve(),
       isAdmin() ? loadFonts().catch(() => {}) : Promise.resolve(),
       loadPages(),
       isAdmin() ? loadDesign() : Promise.resolve(),

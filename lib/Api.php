@@ -1041,6 +1041,19 @@ class Api
             }
         }
 
+        if ($uri === '/api/site-tools') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(SiteTools::payload());
+            }
+            if ($method === 'PUT') {
+                Auth::verifyCsrf();
+                $report = SiteTools::save(self::jsonBody(), new Publisher());
+                Auth::audit((int) $user['id'], 'save_site_tools', implode(', ', array_keys(array_filter($report, static fn ($r) => $r === 'written' || $r === 'removed'))));
+                Response::json(SiteTools::payload($report));
+            }
+        }
+
         if ($uri === '/api/design/tokens' && $method === 'PUT') {
             Auth::verifyCsrf();
             Auth::requireAdmin();
