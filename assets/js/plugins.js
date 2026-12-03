@@ -1,6 +1,6 @@
 import { api, apiUrl, stream } from './api.js';
 import { clearPluginCommands, registerPluginCommand } from './palette.js';
-import { codeEditor, editorsAvailable, registerEditorFormat, richTextEditor } from './editors.js';
+import { codeEditor, editorsAvailable, registerEditorFormat, registerEditorProvider, resetEditorProviders, richEditorId, richEditorProviders, richTextEditor } from './editors.js';
 
 const studioListeners = {
   page: new Set(),
@@ -51,10 +51,13 @@ export function emitStudio(event, payload) {
   });
 }
 
-/** sneeze.editors: the studio's own Quill and CodeMirror, so a plugin never reads window.Quill itself. */
+/** sneeze.editors: the studio's own Quill and CodeMirror, so a plugin never reads window.Quill itself, and registerProvider() for another rich text editor. */
 const pluginEditors = {
   richText: richTextEditor,
   registerFormat: registerEditorFormat,
+  registerProvider: registerEditorProvider,
+  providers: richEditorProviders,
+  active: richEditorId,
   code: codeEditor,
   available: editorsAvailable,
 };
@@ -419,6 +422,7 @@ export async function mountPlugins(host) {
   resetStudioEvents();
   clearPluginUi();
   fieldActionHandlers.clear();
+  resetEditorProviders();
   clearPluginCommands();
   pageFields = [];
   fieldActions = [];

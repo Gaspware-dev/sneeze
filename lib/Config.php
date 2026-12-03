@@ -49,6 +49,8 @@ class Config
             'backup_retention' => 20,
             'site_title' => 'Sneeze Admin',
             'visual_editors' => true,
+            // Which rich text editor Studio uses: "quill" (built in) or the id of one a plugin added.
+            'rich_editor' => 'quill',
             // Editors may switch the Studio to Pro mode. Off hides the switch for them.
             'studio_pro_for_editors' => true,
             // "editors": an editor's publish needs an admin's approval. "off": no review step.

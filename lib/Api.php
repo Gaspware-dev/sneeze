@@ -1629,6 +1629,10 @@ class Api
             if (array_key_exists('visual_editors', $body)) {
                 Config::set('visual_editors', (bool) $body['visual_editors']);
             }
+            if (array_key_exists('rich_editor', $body)) {
+                $editor = is_string($body['rich_editor']) ? $body['rich_editor'] : '';
+                Config::set('rich_editor', preg_match('/^[a-z][a-z0-9-]{1,30}$/', $editor) === 1 ? $editor : 'quill');
+            }
             if (array_key_exists('review_mode', $body)) {
                 Config::set('review_mode', Collaboration::normalizeMode($body['review_mode']));
             }
@@ -2517,6 +2521,7 @@ class Api
             'upload_dir' => Config::uploadDir(),
             'draft_upload_dir' => 'sneeze/data/uploads',
             'visual_editors' => Config::get('visual_editors', true) !== false,
+            'rich_editor' => (string) Config::get('rich_editor', 'quill'),
             'studio_pro_for_editors' => Config::get('studio_pro_for_editors', true) !== false,
             'review_mode' => Collaboration::mode(),
             'version' => Version::current(),
