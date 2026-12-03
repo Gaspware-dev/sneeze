@@ -2474,3 +2474,31 @@ body[data-workspace]:not([data-workspace="studio"]) [data-studio-only] { display
 .removal-dialog__list { margin: .5rem 0 1rem; padding-left: 1.2rem; max-height: 9rem; overflow: auto; }
 .removal-dialog select { width: 100%; margin: .35rem 0 1rem; }
 .removal-dialog__actions { display: flex; justify-content: flex-end; gap: .5rem; }
+
+/* Declutter: rail shows Design/Settings sub-pages only while inside them */
+.studio-nav-sub { display: none; }
+body[data-workspace='design'] #design-subnav,
+body[data-workspace='settings'] #settings-subnav { display: flex; }
+.studio-nav-sub.hidden { display: none !important; }
+.studio-nav-parent.is-parent-active:not(.is-active) { font-weight: 600; }
+/* Search and theme live in the account menu */
+#btn-palette, #btn-appearance { display: none; }
+.menu__item kbd { float: right; margin-left: 1rem; opacity: 0.6; font-size: 0.7rem; }
+
+.palette-search { width: 100%; margin-bottom: 0.5rem; }
+.palette__group { grid-column: 1 / -1; flex: 0 0 100%; margin: 0.6rem 0 0.1rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-text-muted, #6b6578); }
+.palette button.hidden, .palette__group.hidden { display: none; }
+/* Canvas toolbar: one scrollable row on phones */
+@media (max-width: 720px) {
+  .preview-toolbar { flex-wrap: nowrap; overflow-x: auto; }
+  .preview-toolbar > * { flex: 0 0 auto; }
+  .preview-size { display: none; }
+}
+
+/* Settings: collapsible sections, sticky save bar */
+#settings-form > .settings-section > .settings-section__title { cursor: pointer; display: flex; align-items: center; gap: 0.4rem; }
+#settings-form > .settings-section > .settings-section__title::before { content: '\25BE'; font-size: 0.8em; transition: transform 0.15s; }
+#settings-form > .settings-section.is-collapsed > .settings-section__title::before { transform: rotate(-90deg); }
+#settings-form > .settings-section.is-collapsed > :not(.settings-section__title) { display: none; }
+#settings-form > .contact-form__actions { position: sticky; bottom: 0; z-index: 4; background: var(--color-surface, inherit); padding: 0.75rem 0; border-top: 1px solid var(--color-border, rgba(0,0,0,0.1)); }
+.palette-search { padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-white, #fff); color: inherit; font: inherit; box-sizing: border-box; }

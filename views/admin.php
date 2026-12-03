@@ -50,34 +50,21 @@ $user = Auth::user();
         <div class="studio-nav-section" data-nav-section="site">
           <p class="studio-nav-section__label">Site</p>
           <div class="studio-nav-section__links">
-            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Design</p>
-            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="design-subnav" aria-label="Design sections">
-              <p class="studio-nav-sub__label">Look</p>
+            <button type="button" class="studio-workspaces__btn studio-nav-parent admin-only hidden" data-workspace="design" data-sub="brand" data-nav-parent="design">Design</button>
+            <div class="studio-nav-sub admin-only hidden" id="design-subnav" aria-label="Design sections">
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="brand">Colors &amp; fonts</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="layout">Header, footer &amp; menu</button>
-              <p class="studio-nav-sub__label">Code</p>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="code">Styles &amp; scripts</button>
-              <p class="studio-nav-sub__label">Share</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub pro-only" data-workspace="design" data-sub="code">Styles &amp; scripts</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="themes">Themes</button>
             </div>
-          </div>
-        </div>
-        <div class="studio-nav-section" data-nav-section="system">
-          <p class="studio-nav-section__label">System</p>
-          <div class="studio-nav-section__links">
             <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
-            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Settings</p>
-            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="settings-subnav" aria-label="Settings sections">
-              <p class="studio-nav-sub__label">Site</p>
+            <button type="button" class="studio-workspaces__btn studio-nav-parent admin-only hidden" data-workspace="settings" data-sub="general" data-nav-parent="settings">Settings</button>
+            <div class="studio-nav-sub admin-only hidden" id="settings-subnav" aria-label="Settings sections">
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="general">General</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
-              <p class="studio-nav-sub__label">Maintenance</p>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates &amp; system</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
-              <p class="studio-nav-sub__label">Extend</p>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Maintenance</button>
             </div>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="plugins">Plugins</button>
           </div>
         </div>
         <div class="studio-nav-section hidden" data-nav-section="plugins">
@@ -163,10 +150,11 @@ $user = Auth::user();
     <div class="menu" data-menu>
       <button type="button" class="btn btn--header btn--sm" id="btn-account-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-panel" title="Account"><span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span> &#9662;</button>
       <div class="menu__panel" id="account-menu-panel" role="menu" hidden>
-        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-palette">Search</button>
-        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-appearance">Switch theme</button>
+        <button type="button" class="menu__item" role="menuitem" data-click="#btn-palette">Search <kbd>Ctrl K</kbd></button>
+        <button type="button" class="menu__item" role="menuitem" data-click="#btn-appearance">Switch theme</button>
         <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#mode-switch [data-mode=simple]">Simple mode</button>
         <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#mode-switch [data-mode=pro]">Pro mode</button>
+        <button type="button" class="menu__item" role="menuitem" data-click="#dashboard-tour">Take the tour</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-profile">Profile</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-security">Security</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-change-password">Change password</button>
@@ -187,7 +175,7 @@ $user = Auth::user();
         <button type="button" data-drawer="comments" id="drawer-tab-comments">Comments</button>
       </div>
       <div class="drawer__body is-active" id="drawer-sections">
-        <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
+        <input type="search" id="palette-search" class="palette-search" placeholder="Find a section…" aria-label="Find a section" autocomplete="off">
         <div class="palette palette--sections" id="block-palette"></div>
         <div class="outline-head"><strong>Global sections</strong></div>
         <div class="global-list" id="global-list"></div>
@@ -445,8 +433,7 @@ $user = Auth::user();
         <p class="muted">Pick up where you left off.</p>
       </div>
       <div class="ws-head__actions">
-        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-tour">Take the tour</button>
-        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-all">All pages</button>
+        <button type="button" class="hidden" id="dashboard-tour" tabindex="-1" aria-hidden="true">Take the tour</button>
         <button type="button" class="btn btn--primary btn--sm" id="dashboard-new">New page</button>
       </div>
     </div>
@@ -557,7 +544,8 @@ $user = Auth::user();
             <div id="design-shape"></div>
             <h4>Fonts</h4>
             <div class="brand-fonts" id="design-fonts"></div>
-            <h4>Your own fonts</h4>
+            <details class="acc">
+            <summary>Your own fonts</summary>
             <p class="muted">Upload <code>.woff2</code> files, give each a family name and weight, then pick the family for headings and body text. Sneeze writes the <code>@font-face</code> rules and preloads these fonts when you publish.</p>
             <div id="fonts-files"></div>
             <div class="contact-form__field">
@@ -578,6 +566,7 @@ $user = Auth::user();
             </div>
             <div id="fonts-usage" class="muted" aria-live="polite"></div>
             <p class="contact-form__status hidden" id="fonts-status" role="status"></p>
+            </details>
           </div>
           <div class="brand-preview brand-preview--sticky" id="design-preview" aria-label="Preview of where each color is used"></div>
         </div>
@@ -876,7 +865,8 @@ $user = Auth::user();
         <thead><tr><th>Username</th><th>Role</th><th>Email</th><th>Created</th><th></th></tr></thead>
         <tbody id="users-tbody"></tbody>
       </table>
-      <h3 style="margin-top:2rem">Add user</h3>
+      <details class="acc" style="margin-top:1.5rem">
+      <summary>Add user</summary>
       <form id="add-user-form">
         <div class="contact-form__field">
           <label for="new-username">Username</label>
@@ -901,6 +891,7 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Add user</button>
         </div>
       </form>
+      </details>
     </section>
   </div>
 
@@ -1022,13 +1013,19 @@ $user = Auth::user();
         </div>
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
-          <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>
-          <label class="muted" style="display:inline-flex;gap:.35rem;align-items:center" title="Normally pages that have not changed since their last publish are skipped"><input type="checkbox" id="publish-all-full"> Rebuild every page</label>
-          <progress id="publish-all-progress" class="hidden" max="1" value="0" aria-label="Publishing progress" style="width:10rem"></progress>
-          <span class="muted hidden" id="publish-all-status" role="status"></span>
           <span class="settings-dirty hidden" id="settings-dirty" role="status">Unsaved changes</span>
         </div>
       </form>
+    </section>
+    <section class="card card--flat" id="publish-all-settings" data-settings-group="publishing">
+      <h3>Publish everything</h3>
+      <p class="muted">Publishes every page. Pages that have not changed since their last publish are skipped unless you rebuild them all.</p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-publish-all">Publish all pages</button>
+        <label class="muted" style="display:inline-flex;gap:.35rem;align-items:center"><input type="checkbox" id="publish-all-full"> Rebuild every page</label>
+        <progress id="publish-all-progress" class="hidden" max="1" value="0" aria-label="Publishing progress" style="width:10rem"></progress>
+        <span class="muted hidden" id="publish-all-status" role="status"></span>
+      </div>
     </section>
     <section class="card card--flat" id="schedule-settings" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Scheduled publishing</h3>
@@ -1062,7 +1059,7 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
     </section>
-    <section class="card card--flat" id="activity-settings" data-settings-group="activity" style="margin-top:1.5rem">
+    <section class="card card--flat" id="activity-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Activity</h3>
       <p class="muted">Who changed what, and when: page edits, publishing, media, design, settings, plugins, users and sign-ins. Plugins can add their own entries.</p>
       <div class="activity__filters">
@@ -1445,7 +1442,7 @@ $user = Auth::user();
       <ul class="deploy__log" id="deploy-log"></ul>
       <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
     </section>
-    <section class="card card--flat" data-settings-group="updates" style="margin-top:1.5rem">
+    <section class="card card--flat" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>
       <p class="muted">Check GitHub for a newer version and install it here. Nothing installs until you press Install. Runtime data (<code>data/</code>) is preserved.</p>
@@ -1477,7 +1474,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
       </div>
     </section>
-    <section class="card card--flat" id="system-settings" data-settings-group="updates" style="margin-top:1.5rem">
+    <section class="card card--flat" id="system-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>System</h3>
       <p class="health-summary" id="system-summary" role="status" aria-live="polite"></p>
       <div class="contact-form__actions">

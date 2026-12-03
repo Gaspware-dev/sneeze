@@ -45,7 +45,7 @@ import { loadServerRules } from './server.js';
 import { loadRedirects } from './redirects.js';
 import { loadWebhooks } from './webhooks.js';
 import { loadDeploy } from './deploy.js';
-import { createSettingsNav } from './settings-nav.js';
+import { createSettingsNav, collapseSettingsSections } from './settings-nav.js';
 import { initMenus } from './menus.js';
 import {
   bindCodeTextarea,
@@ -348,7 +348,7 @@ async function init() {
     } else if (state.pages[0]) {
       await openPage((state.pages.find((p) => !p.archived_at) || state.pages[0]).id);
     }
-    if (['studio', 'dashboard', 'all-pages'].includes(route.workspace)) tour.maybeStart();
+    if (route.workspace === 'dashboard') tour.maybeStart();
   } catch (e) {
     window.location.href = apiUrl('login');
   }
@@ -554,6 +554,7 @@ async function applyRoute(target, push) {
 
 initMenus();
 
+collapseSettingsSections(document);
 const settingsNav = createSettingsNav({
   root: document.getElementById('workspace-settings'),
   openGroup: (g) => switchWorkspace('settings', g),
@@ -573,13 +574,16 @@ const SUB_GROUPS = {
 
 function switchWorkspace(name, sub = null, { push = true } = {}) {
   const groups = SUB_GROUPS[name];
+  if (name === 'settings' && (sub === 'activity' || sub === 'updates')) sub = 'backup';
   const group = groups ? (groups.includes(sub) ? sub : groups[0]) : null;
   route.workspace = name;
   route.sub = group;
   document.body.dataset.workspace = name;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
-    const subOk = !group || b.dataset.workspace !== name || !b.dataset.sub || b.dataset.sub === group;
-    b.classList.toggle('is-active', b.dataset.workspace === name && subOk);
+    const subOk = !group || b.dataset.workspace !== name || !b.dataset.sub || b.dataset.sub === group || b.dataset.navParent === name;
+    b.classList.toggle('is-active', b.dataset.workspace === name && subOk && !(b.dataset.navParent === name && group));
+    if (b.dataset.navParent === name) b.classList.add('is-parent-active');
+    else if (b.dataset.navParent) b.classList.remove('is-parent-active');
     if (b.classList.contains('is-active')) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
@@ -1473,10 +1477,25 @@ function renderPalette() {
   const primitives = document.getElementById('primitive-palette');
   sections.innerHTML = '';
   primitives.innerHTML = '';
-  state.blockTypes.forEach((type) => {
+  const CATEGORY_LABELS = { sections: 'Sections', content: 'Content', media: 'Media' };
+  const ordered = [...state.blockTypes].sort((a, b) => {
+    const ia = SECTION_CATEGORIES.indexOf(a.category);
+    const ib = SECTION_CATEGORIES.indexOf(b.category);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  let lastCategory = null;
+  ordered.forEach((type) => {
     if (type.slug === GLOBAL_SLUG) return;
     const isSection = SECTION_CATEGORIES.includes(type.category);
+    if (isSection && type.category !== lastCategory) {
+      lastCategory = type.category;
+      const head = document.createElement('p');
+      head.className = 'palette__group';
+      head.textContent = CATEGORY_LABELS[type.category] || type.category;
+      sections.appendChild(head);
+    }
     const btn = document.createElement('button');
+    btn.dataset.name = type.name.toLowerCase();
     btn.type = 'button';
     btn.draggable = true;
     if (isSection) {
@@ -1497,7 +1516,25 @@ function renderPalette() {
     if (!isSection && !SIMPLE_PRIMITIVES.includes(type.slug)) btn.classList.add('pro-only');
     (isSection ? sections : primitives).appendChild(btn);
   });
+  filterPalette();
 }
+
+function filterPalette() {
+  const q = (document.getElementById('palette-search')?.value || '').trim().toLowerCase();
+  document.querySelectorAll('#block-palette button, #primitive-palette button').forEach((btn) => {
+    btn.classList.toggle('hidden', q !== '' && !(btn.dataset.name || '').includes(q));
+  });
+  document.querySelectorAll('#block-palette .palette__group').forEach((head) => {
+    let next = head.nextElementSibling;
+    let any = false;
+    while (next && !next.classList.contains('palette__group')) {
+      if (!next.classList.contains('hidden')) any = true;
+      next = next.nextElementSibling;
+    }
+    head.classList.toggle('hidden', !any);
+  });
+}
+document.getElementById('palette-search')?.addEventListener('input', filterPalette);
 
 function createBlockNode(type, parentId, slot) {
   const node = {

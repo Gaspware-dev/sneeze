@@ -117,20 +117,17 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     const root = document.getElementById('dashboard-body');
     root.innerHTML = '';
 
-    const stats = el('div', 'dash-stats');
-    [['Pages', data.counts.pages], ['Published', data.counts.published], ['Drafts', data.counts.drafts], ['Archived', data.counts.archived]]
-      .forEach(([name, n]) => {
-        const tile = el('div', 'dash-stat');
-        tile.append(el('strong', 'dash-stat__n', String(n)), el('span', 'muted', name));
-        stats.appendChild(tile);
-      });
-    // Tiles plugins add through the dashboard.counts filter.
+    // One quiet status line instead of four tiles; plugin counts (dashboard.counts filter) join it.
+    const parts = [
+      `${data.counts.pages} ${data.counts.pages === 1 ? 'page' : 'pages'}`,
+      `${data.counts.published} published`,
+      `${data.counts.drafts} ${data.counts.drafts === 1 ? 'draft' : 'drafts'}`,
+    ];
+    if (data.counts.archived) parts.push(`${data.counts.archived} archived`);
     (data.extra_counts || []).forEach((extra) => {
-      const tile = el('div', 'dash-stat');
-      tile.append(el('strong', 'dash-stat__n', String(extra.value)), el('span', 'muted', extra.hint ? `${extra.label} · ${extra.hint}` : extra.label));
-      stats.appendChild(tile);
+      parts.push(`${extra.value} ${extra.label}${extra.hint ? ` (${extra.hint})` : ''}`);
     });
-    root.appendChild(stats);
+    root.appendChild(el('p', 'dash-status muted', parts.join(' · ')));
     gettingStarted(root, data);
     privacyWarning(root, data.privacy);
 
@@ -170,17 +167,9 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
         });
         waiting.appendChild(list);
       }
-    } else {
-      waiting.appendChild(el('h3', '', 'Drafts not yet published'));
-      if (!data.drafts.length) {
-        waiting.appendChild(emptyState({ title: 'All caught up', text: 'Every recently edited page is published.' }));
-      } else {
-        const list = el('ul', 'dash-list');
-        data.drafts.forEach((page) => list.appendChild(pageItem(page)));
-        waiting.appendChild(list);
-      }
     }
-    root.appendChild(waiting);
+    // Without review mode, drafts already show in "Recently edited" with a status chip.
+    if (data.review_mode) root.appendChild(waiting);
   }
 
   async function load() {
@@ -197,7 +186,7 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     if (bound) return;
     bound = true;
     document.getElementById('dashboard-new').addEventListener('click', newPage);
-    document.getElementById('dashboard-all').addEventListener('click', () => goTo('all-pages'));
+    document.getElementById('dashboard-all')?.addEventListener('click', () => goTo('all-pages'));
     document.getElementById('dashboard-tour').addEventListener('click', startTour);
   }
 
