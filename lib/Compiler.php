@@ -1591,6 +1591,16 @@ class Compiler
   color: #8f3333;
   font-size: 12px;
 }
+/* While a block is dragged, every drop zone opens up so valid targets are obvious (opaque chips read on light and dark pages). */
+.sneeze-dragging .sneeze-dropzone {
+  display: block; box-sizing: border-box; min-height: 40px; padding: .55rem; margin: .35rem 0;
+  border: 2px dashed #d04c4c; border-radius: 10px; background: #fff1f1; color: #8f3333;
+  font: 600 12px/1.4 system-ui, sans-serif; text-align: center;
+}
+.sneeze-dragging .sneeze-dropzone--slim::before { top: -18px; bottom: -18px; }
+.sneeze-dragging .sneeze-dropzone.is-over { background: #d04c4c; border-style: solid; color: #fff; min-height: 52px; }
+.sneeze-dragging .sneeze-add { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .sneeze-dropzone { transition: none !important; } }
 .sneeze-editable {
   outline: 1px dashed transparent;
   border-radius: 2px;
@@ -2004,23 +2014,54 @@ class Compiler
     document.querySelectorAll(".sneeze-block.is-dragging").forEach(function (el) {
       el.classList.remove("is-dragging");
     });
-    clearOver();
+    setDragging(false);
     dragId = null;
   }, true);
+  var activeZone = null;
+  function isBlockDrag(e) {
+    var t = e.dataTransfer && e.dataTransfer.types;
+    if (!t) return false;
+    return Array.prototype.indexOf.call(t, "application/x-sneeze-type") >= 0 ||
+      Array.prototype.indexOf.call(t, "application/x-sneeze-block") >= 0;
+  }
+  function setDragging(on) {
+    document.documentElement.classList.toggle("sneeze-dragging", on);
+    if (!on) { clearOver(); activeZone = null; }
+  }
+  /* Generous hit area: the zone under the pointer, else the nearest one within 56px vertically. */
+  function nearestZone(e) {
+    var direct = e.target.closest && e.target.closest(".sneeze-dropzone");
+    if (direct) return direct;
+    var best = null, bestD = 56;
+    document.querySelectorAll(".sneeze-dropzone").forEach(function (z) {
+      var r = z.getBoundingClientRect();
+      var d = e.clientY < r.top ? r.top - e.clientY : (e.clientY > r.bottom ? e.clientY - r.bottom : 0);
+      if (d < bestD) { bestD = d; best = z; }
+    });
+    return best;
+  }
+  document.addEventListener("dragenter", function (e) {
+    if (isBlockDrag(e)) setDragging(true);
+  }, true);
   document.addEventListener("dragover", function (e) {
-    var zone = e.target.closest(".sneeze-dropzone");
-    if (!zone) return;
+    if (!isBlockDrag(e) && !e.target.closest(".sneeze-dropzone")) return;
+    setDragging(true);
+    var zone = nearestZone(e);
+    if (!zone) { clearOver(); activeZone = null; return; }
     e.preventDefault();
     e.dataTransfer.dropEffect = e.dataTransfer.types.indexOf("application/x-sneeze-type") >= 0 ? "copy" : "move";
-    clearOver();
-    zone.classList.add("is-over");
+    if (zone !== activeZone) {
+      clearOver();
+      zone.classList.add("is-over");
+      activeZone = zone;
+    }
   }, true);
   document.addEventListener("dragleave", function (e) {
-    var zone = e.target.closest(".sneeze-dropzone");
-    if (zone) zone.classList.remove("is-over");
+    if (!e.relatedTarget) setDragging(false);
   }, true);
   document.addEventListener("drop", function (e) {
-    var zone = e.target.closest(".sneeze-dropzone");
+    var zone = activeZone || e.target.closest(".sneeze-dropzone");
+    setDragging(false);
     if (!zone) return;
     e.preventDefault();
     clearOver();

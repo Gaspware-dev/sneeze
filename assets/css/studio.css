@@ -544,6 +544,22 @@ body[data-mode="simple"] .pro-only {
   background: var(--color-brand-red-soft);
 }
 
+/* While a block is dragged, every outline slot shows as a target with a roomier hit area */
+body.is-block-dragging .outline-slot {
+  min-height: 2.75rem;
+  outline: 2px dashed var(--color-brand-red);
+  outline-offset: -2px;
+  background: var(--color-brand-red-soft);
+}
+
+body.is-block-dragging .outline-slot.is-drop-target {
+  outline-style: solid;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .outline-slot { transition: min-height 0.12s, background 0.12s; }
+}
+
 .slot-empty {
   font-size: 0.75rem;
   color: var(--color-text-muted);
