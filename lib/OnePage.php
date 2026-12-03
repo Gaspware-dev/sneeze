@@ -22,6 +22,7 @@ final class OnePage
     public static function defaults(): array
     {
         return [
+            'privacy_site' => false,
             'back_to_top' => false,
             'progress_bar' => false,
             'dot_nav' => false,

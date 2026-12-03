@@ -1608,6 +1608,24 @@ Register with `filter()` or `on()`. Lower priority runs first. Plugins may also 
 - A blog post found by the site importer (WordPress export or Markdown under posts/ or blog/). Return an array (optionally with id and slug) once your plugin has stored the post; core then counts it as handed off and creates no page. Return the value unchanged (null) to leave it to core, which imports it as an ordinary draft page.
 - Arguments: `value: null|array; context: {title: string, slug: string, html: string (sanitized), excerpt: string, date: string, status: string (publish|draft|pending|future|private), categories: list<string>, tags: list<string>, author: string, source: string (wordpress|markdown), source_url: string, user_id: int}`
 
+### `privacy.disclosures`
+
+- Kind: `filter`
+- What a plugin collects or loads on a page, for the page ready checker's privacy check (Publish all). Append entries to the list; core decides whether the site needs a consent banner or privacy notice for them under its jurisdiction. Advisory only: it changes nothing on the published site.
+- Arguments: `value: list<array{label: string, provider?: string, category?: string (necessary|preferences|statistics|marketing|embed|form|other), consent?: bool (default true unless category is necessary or form), personal_data?: bool (default true)}>; context: {page: {id: int, slug: string, page_kind: string}, regimes: list<string> (eu|no|uk|us)}`
+
+### `preflight.documents`
+
+- Kind: `filter`
+- Pages your plugin generates that have no page row (a blog index, posts, collections). Append their compiled HTML and core runs the same checks as for ordinary pages in Publish all: broken links, accessibility and the privacy check (which also asks privacy.disclosures about them). Advisory only; nothing is published or changed.
+- Arguments: `value: list<array{title: string, slug: string, html: string}>; no context`
+
+### `preflight.findings`
+
+- Kind: `filter`
+- Your plugin's own findings for the Publish all check. Append items and they show in the same list as core findings, under the group you name.
+- Arguments: `value: list<array{group: string (links|alt|a11y|seo|privacy), title: string, slug: string, detail: string}>; no context`
+
 ## Deploy targets
 
 After a publish, Sneeze can push the generated site to deploy targets (Settings, Deploy). FTP/FTPS, SFTP, S3-compatible storage and Netlify are built in. A plugin with the `deploy` capability adds another type with `deployTarget(Class::class)`; the class implements `DeployTarget`.

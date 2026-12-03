@@ -47,6 +47,9 @@ class PluginHooks
     public const REVIEW_REQUESTED = 'review.requested';
     public const REVIEW_DECIDED = 'review.decided';
     public const IMPORT_POST = 'import.post';
+    public const PRIVACY_DISCLOSURES = 'privacy.disclosures';
+    public const PREFLIGHT_DOCUMENTS = 'preflight.documents';
+    public const PREFLIGHT_FINDINGS = 'preflight.findings';
 
     /**
      * @var array<string, list<array{priority: int, seq: int, plugin: string, kind: string, fn: callable}>>
@@ -98,6 +101,9 @@ class PluginHooks
             self::REVIEW_REQUESTED,
             self::REVIEW_DECIDED,
             self::IMPORT_POST,
+            self::PRIVACY_DISCLOSURES,
+            self::PREFLIGHT_DOCUMENTS,
+            self::PREFLIGHT_FINDINGS,
         ];
     }
 
@@ -310,6 +316,24 @@ class PluginHooks
                 'kind' => 'filter',
                 'summary' => 'A blog post found by the site importer (WordPress export or Markdown under posts/ or blog/). Return an array (optionally with id and slug) once your plugin has stored the post; core then counts it as handed off and creates no page. Return the value unchanged (null) to leave it to core, which imports it as an ordinary draft page.',
                 'arguments' => 'value: null|array; context: {title: string, slug: string, html: string (sanitized), excerpt: string, date: string, status: string (publish|draft|pending|future|private), categories: list<string>, tags: list<string>, author: string, source: string (wordpress|markdown), source_url: string, user_id: int}',
+            ],
+            [
+                'name' => self::PRIVACY_DISCLOSURES,
+                'kind' => 'filter',
+                'summary' => 'What a plugin collects or loads on a page, for the page ready checker\'s privacy check (Publish all). Append entries to the list; core decides whether the site needs a consent banner or privacy notice for them under its jurisdiction. Advisory only: it changes nothing on the published site.',
+                'arguments' => 'value: list<array{label: string, provider?: string, category?: string (necessary|preferences|statistics|marketing|embed|form|other), consent?: bool (default true unless category is necessary or form), personal_data?: bool (default true)}>; context: {page: {id: int, slug: string, page_kind: string}, regimes: list<string> (eu|no|uk|us)}',
+            ],
+            [
+                'name' => self::PREFLIGHT_DOCUMENTS,
+                'kind' => 'filter',
+                'summary' => 'Pages your plugin generates that have no page row (a blog index, posts, collections). Append their compiled HTML and core runs the same checks as for ordinary pages in Publish all: broken links, accessibility and the privacy check (which also asks privacy.disclosures about them). Advisory only; nothing is published or changed.',
+                'arguments' => 'value: list<array{title: string, slug: string, html: string}>; no context',
+            ],
+            [
+                'name' => self::PREFLIGHT_FINDINGS,
+                'kind' => 'filter',
+                'summary' => 'Your plugin\'s own findings for the Publish all check. Append items and they show in the same list as core findings, under the group you name.',
+                'arguments' => 'value: list<array{group: string (links|alt|a11y|seo|privacy), title: string, slug: string, detail: string}>; no context',
             ],
         ];
     }

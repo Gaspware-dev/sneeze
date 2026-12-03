@@ -2921,7 +2921,8 @@ async function confirmLinks(url, kind = 'links') {
     <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
     <ul class="media-detail__usage">${p.issues.map((i) =>
       `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
-    ).join('')}</ul>`).join('');
+    ).join('')}</ul>`).join('')
+    + ((report.privacy_notes || []).length ? `<h3 class="media-detail__heading">Browser storage that needs no consent</h3><ul class="media-detail__usage">${report.privacy_notes.map((n) => `<li class="muted">${escapeHtml(n)}</li>`).join('')}</ul>` : '');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
     let go = false;
@@ -2994,6 +2995,7 @@ async function confirmPreflight() {
     alt: 'Screen readers cannot describe these images.',
     a11y: 'These can make a page hard to use for some visitors.',
     seo: 'Search results and shared links will fall back to defaults.',
+    privacy: `Based on: ${(report.regimes || []).join(', ')}. A prompt to look, not legal advice.`,
     new_pages: 'Publish all also publishes pages that are still drafts.',
   };
   document.getElementById('link-check-title').textContent = 'Before you publish';
