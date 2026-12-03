@@ -90,6 +90,7 @@ export function highlightUses(root, token) {
 export function renderColorRows(root, flat, { canEdit, onChange, preview }) {
   root.innerHTML = '';
   const entries = Object.entries(flat).filter(([k, v]) => k.startsWith('color.') && HEX.test(String(v)));
+  let more = null;
   GROUPS.forEach(([key, title, hint]) => {
     const rows = entries.filter(([k]) => colorInfo(k.slice(6)).group === key);
     if (!rows.length) return;
@@ -124,7 +125,18 @@ export function renderColorRows(root, flat, { canEdit, onChange, preview }) {
       row.append(input, text, hex);
       section.append(row);
     });
-    root.append(section);
+    if (key === 'line' || key === 'other') {
+      // Borders and custom colors are rarely touched: keep them one click away.
+      if (!more) {
+        more = document.createElement('details');
+        more.className = 'acc';
+        more.append(tag('summary', '', 'More colors'));
+        root.append(more);
+      }
+      more.append(section);
+    } else {
+      root.append(section);
+    }
   });
 }
 
