@@ -80,7 +80,7 @@ Details for Docker, Coolify, nginx, cron and updates are in the reference below 
 
 ## Versioning
 
-The product version lives in the root `VERSION` file (currently **2.0.0**), formatted `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`. Tags and the updater show it with a `v` prefix. The Plugin API version is separate (currently 6).
+The product version lives in the root `VERSION` file (currently **2.1.0-rc.1**), formatted `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`. Tags and the updater show it with a `v` prefix. The Plugin API version is separate (currently 6).
 
 ## Tests
 
@@ -241,7 +241,7 @@ Sneeze downloads the tag's source zip from `api.github.com` and applies it the s
 3. Sneeze extracts the package (including GitHub’s nested `owner-repo-sha/` folder), overlays app files, and leaves `sneeze/data/` alone (config, SQLite, uploads, backups).
 4. Downgrades are refused when the package `VERSION` is older than the installed version.
 
-Current version is shown in Settings (this release: **v2.0.0**).
+Current version is shown in Settings (this release: **v2.1.0-rc.1**).
 
 ### Publish pipeline
 
