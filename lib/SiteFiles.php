@@ -67,13 +67,15 @@ class SiteFiles
             'jsonld_website' => (bool) Config::get('jsonld_website', true),
             'jsonld_organization' => (bool) Config::get('jsonld_organization', true),
             'jsonld_faq' => (bool) Config::get('jsonld_faq', true),
+            // Share cards for pages without a sharing image (see OgCard): on unless switched off.
+            'og_cards' => (bool) Config::get('og_cards', true),
         ];
     }
 
     /** Settings that are plain on/off switches, and their keys in config.json. */
     public const SWITCHES = [
         'markdown_pages', 'llms_full_enabled', 'humans_enabled', 'describedby_link',
-        'jsonld_website', 'jsonld_organization', 'jsonld_faq',
+        'jsonld_website', 'jsonld_organization', 'jsonld_faq', 'og_cards',
     ];
 
     /**

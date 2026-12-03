@@ -6628,7 +6628,7 @@ if ($home) {
 $dash = new ReflectionMethod(Api::class, 'dashboard');
 $dash->setAccessible(true);
 $dashData = $dash->invoke(null, $bUser);
-expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts']);
+expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts', 'privacy']);
 expect('dashboard recent has rows', count($dashData['recent']) > 0, true);
 $pagesJs = (string) file_get_contents(__DIR__ . '/../assets/js/pages-list.js');
 expectContains('pages list bulk endpoint', $pagesJs, "api('api/pages/bulk'");
@@ -7191,6 +7191,58 @@ expect('event date accepts ISO', ContentBlocks::isoDate('2026-12-24'), '2026-12-
 expect('announcement link must be safe', OnePage::normalize(['announcement_url' => 'javascript:alert(1)'])['announcement_url'], '');
 DesignRepository::saveChrome(['layout' => $lbBefore['layout']]);
 PageRepository::delete((int) $lbPage['id']);
+
+// Round 2: share cards, privacy status, On this page, countdown
+$r2Page = PageRepository::create(['title' => 'Round two', 'slug' => 'round-two', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $r2Page['id'], ['blocks' => [
+    ['block_type_id' => $lbId('toc'), 'data' => ['_variants' => ['levels' => '23']], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Åpning & tider', 'level' => 'h2'], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Details', 'level' => 'h3'], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Details', 'level' => 'h3'], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Deep', 'level' => 'h4'], 'children' => []],
+    ['block_type_id' => $lbId('countdown'), 'data' => ['heading' => 'Opens soon', 'date' => $lbFuture, 'time' => '18:00', 'done' => 'We are open'], 'children' => []],
+]]);
+$r2Html = (new Compiler())->compilePage((int) $r2Page['id'], false);
+expectContains('toc lists h2', $r2Html, '<li class="sz-toc__l2"><a href="#apning-tider">Åpning &amp; tider</a></li>');
+expectContains('toc lists h3 with a unique id', $r2Html, '<a href="#details-2">Details</a>');
+expectContains('headings get the ids', $r2Html, '<h3 id="details-2"');
+expect('toc leaves out levels it was not asked for', str_contains($r2Html, 'href="#deep"'), false);
+expectContains('toc is plain links', $r2Html, 'class="sz-toc__list"><li');
+expectContains('countdown date for the browser', $r2Html, 'data-sz-until="' . $lbFuture . 'T18:00:00');
+expectContains('countdown done message', $r2Html, 'We are open');
+expectContains('countdown readable without script', $r2Html, 'class="sz-cd__when"');
+$r2Empty = Toc::apply('<main><nav class="sz-toc wrap" data-sz-toc="2"><ol class="sz-toc__list"></ol></nav><p>x</p></main>');
+expect('empty toc is left out of the published page', str_contains($r2Empty, 'sz-toc'), false);
+expectContains('empty toc stays in the preview', Toc::apply('<main><nav class="sz-toc wrap" data-sz-toc="2"><ol class="sz-toc__list"></ol></nav></main>', true), 'sz-toc');
+PageRepository::delete((int) $r2Page['id']);
+
+// Share cards: a page without a sharing image gets og/<slug>.png and the og:image tag
+Config::set('site_url', 'https://example.test');
+$ogPage = PageRepository::create(['title' => 'Share me', 'slug' => 'share-me', 'status' => 'published']);
+(new Publisher())->publishPage((int) $ogPage['id']);
+$ogFile = $siteRoot . '/og/share-me.png';
+if (OgCard::supported()) {
+    expect('share card written', is_file($ogFile), true);
+    expect('share card is 1200x630', is_file($ogFile) ? array_slice(getimagesize($ogFile), 0, 2) : [], [1200, 630]);
+    expectContains('og:image points at the card', (string) file_get_contents($siteRoot . '/share-me.html'), 'https://example.test/og/share-me.png');
+    expectContains('og:image size', (string) file_get_contents($siteRoot . '/share-me.html'), 'og:image:width" content="1200"');
+    Config::set('og_cards', false);
+    (new Publisher())->publishPage((int) $ogPage['id']);
+    expect('switching share cards off removes the card', is_file($ogFile), false);
+    expect('and the tag', str_contains((string) file_get_contents($siteRoot . '/share-me.html'), 'og/share-me.png'), false);
+    Config::set('og_cards', true);
+}
+PageRepository::delete((int) $ogPage['id']);
+
+// Privacy status for the dashboard
+$ps = PrivacyStatus::summary();
+expect('privacy summary shape', array_keys($ps), ['count', 'items', 'more', 'unchecked', 'regimes']);
+$psPage = PageRepository::create(['title' => 'Tracked', 'slug' => 'tracked', 'status' => 'published']);
+PrivacyStatus::record((int) $psPage['id'], $psPage, '<html><body><script src="https://www.googletagmanager.com/gtag/js"></script></body></html>');
+$ps2 = PrivacyStatus::summary();
+expect('a tracker published without consent is flagged', $ps2['count'] > $ps['count'], true);
+PageRepository::delete((int) $psPage['id']);
+expect('a deleted page drops out of the summary', PrivacyStatus::summary()['count'], $ps['count']);
 
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);

@@ -1283,6 +1283,7 @@ class Compiler
         string $forceLang = '',
         bool $coreHeadTags = true
     ): string {
+        $html = Toc::apply($html, $preview);
         [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
         [$html, $assets] = SiteExtras::apply($html, $assets, $preview, OnePage::settings());
         $base = ['page' => $page, 'preview' => $preview];
@@ -1369,6 +1370,15 @@ class Compiler
         $image = MediaStore::shareUrl((string) ($meta['og_image'] ?? ''), $preview, $origin);
         $size = $image !== '' ? MediaStore::shareSize((string) ($meta['og_image'] ?? '')) : null;
         $imageAlt = $image !== '' ? trim((string) ($meta['og_image_alt'] ?? '')) : '';
+        if ($image === '' && !$preview && $core) {
+            // No sharing image of its own: use the card made at publish time (OgCard), when there is one.
+            $card = OgCard::url((string) ($meta['slug'] ?? ''), $origin !== '' ? $origin : SiteFiles::siteUrl());
+            if ($card !== '') {
+                $image = $card;
+                $size = ['width' => OgCard::W, 'height' => OgCard::H];
+                $imageAlt = $title;
+            }
+        }
         $siteName = trim((string) ($meta['site_name'] ?? ''));
         $htmlLang = preg_match('/<html\b[^>]*\blang\s*=\s*["\']?([A-Za-z0-9-]+)/i', $html, $lm) ? $lm[1] : '';
         $locale = $htmlLang !== '' ? self::ogLocale($htmlLang) : '';

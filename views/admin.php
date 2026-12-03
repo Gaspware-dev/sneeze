@@ -1284,6 +1284,10 @@ $user = Auth::user();
           <input type="checkbox" id="jsonld-faq">
           FAQ on every page with Accordion items (each item becomes a question and answer)
         </label>
+        <label class="toolchain-check" for="og-cards">
+          <input type="checkbox" id="og-cards">
+          Share cards: pages without a sharing image get a 1200×630 picture with their title and the site name (needs the site address and PHP's GD with FreeType)
+        </label>
         <details class="site-files__preview">
           <summary>Preview robots.txt</summary>
           <pre id="robots-preview"></pre>

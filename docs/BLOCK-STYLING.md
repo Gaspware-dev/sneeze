@@ -57,3 +57,13 @@ Site-wide, in Design → Header & footer:
 - **Light/dark switch**: a small button. `data-theme` is set on `<html>` before the page paints and remembered in the browser. A theme sets the dark colours with `--sz-dark-bg`, `--sz-dark-surface`, `--sz-dark-surface-alt`, `--sz-dark-text`, `--sz-dark-muted` and `--sz-dark-border`.
 
 Already available and unchanged: FAQ structured data from Accordion items, the back-to-top button and the scroll progress bar.
+
+## On this page and Countdown
+
+- **On this page**: lists the page's H2–H4 headings (pick the depth) as plain links. The list is written into the HTML when the page is compiled, headings without an id get one, and a small script only highlights the section in view. Placed in the flow or sticky beside the text.
+- **Countdown**: counts down to a date and time in the site's time zone, then shows a message. Without JavaScript the date is shown as text.
+
+## Share cards and the privacy summary
+
+- Pages without a sharing image get a 1200×630 PNG (`og/<slug>.png`) made at publish time from the page title, site name and the `navy` and `brand` design colours, and used as `og:image`. Needs GD with FreeType. Switch off in Settings → Site files.
+- The dashboard shows an advisory privacy summary for admins. Each publish scans the published page and stores the facts in `data/privacy-status.json`; the dashboard evaluates them against the current country and language settings without compiling anything. Pages not published since the check started are counted as not covered yet.

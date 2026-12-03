@@ -470,6 +470,7 @@ class Publisher
             'user_id' => $userId,
         ]);
         $page = PageRepository::get($pageId, false);
+        OgCard::ensure($this, $page);
         $html = (new Compiler())->compilePage($pageId, false);
         $relative = Compiler::outputPath((string) $page['slug']);
         $this->writeSiteFile($relative, $html);
@@ -478,6 +479,7 @@ class Publisher
         }
         PageRepository::addRevision($pageId, $html, $userId, PageRepository::draftSnapshot($pageId));
         PageRepository::markPublished($pageId);
+        PrivacyStatus::record($pageId, $page, $html);
         $moved = $this->settleSlug($page, $oldSlugAction);
         if ($inputHash !== '') {
             PublishCache::record($pageId, $inputHash, $html, $relative);

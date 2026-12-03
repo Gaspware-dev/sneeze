@@ -84,6 +84,35 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     root.appendChild(card);
   }
 
+  /** Advisory privacy findings from the last publish of each page. Quiet when there is nothing to say. */
+  function privacyWarning(root, privacy) {
+    if (!privacy || (!privacy.count && !privacy.unchecked)) return;
+    const card = el('section', 'card card--flat dash-card');
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', 'Privacy check');
+    if (privacy.count) {
+      card.appendChild(el('h3', '', `Privacy: ${privacy.count} thing${privacy.count === 1 ? '' : 's'} to look at`));
+      const list = el('ul', 'dash-list');
+      privacy.items.forEach((item) => {
+        const row = el('li', 'dash-item');
+        const open = el('button', 'dash-item__title', item.title);
+        open.type = 'button';
+        open.addEventListener('click', () => openPage(item.page_id));
+        row.append(open, el('span', 'muted', item.detail));
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+      if (privacy.more) card.appendChild(el('p', 'muted', `and ${privacy.more} more. Publish all lists everything.`));
+    } else {
+      card.appendChild(el('h3', '', 'Privacy check'));
+    }
+    if (privacy.unchecked) {
+      card.appendChild(el('p', 'muted', `${privacy.unchecked} page${privacy.unchecked === 1 ? ' has' : 's have'} not been published since the check started, so ${privacy.unchecked === 1 ? 'it is' : 'they are'} not covered yet.`));
+    }
+    card.appendChild(el('p', 'muted', `Advisory, not legal advice. Based on: ${privacy.regimes.join('; ')}.`));
+    root.appendChild(card);
+  }
+
   function render(data) {
     const root = document.getElementById('dashboard-body');
     root.innerHTML = '';
@@ -103,6 +132,7 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     });
     root.appendChild(stats);
     gettingStarted(root, data);
+    privacyWarning(root, data.privacy);
 
     const recent = el('section', 'card card--flat dash-card');
     recent.appendChild(el('h3', '', 'Recently edited'));
