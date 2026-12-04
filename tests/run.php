@@ -4330,6 +4330,8 @@ expect('link check page result', $linkCheck->checkPage((int) $linkPage['id'])['s
 
 // Accessibility check
 $a11y = new AccessibilityChecker();
+$located = $a11y->checkHtml('<html lang="en"><body><div data-sneeze-block="7"><img src="a.png"><p>x</p><img src="b.png"></div></body></html>');
+expect('a11y issues name their block and element', [$located[1]['block'] ?? null, $located[1]['locator'] ?? null], ['7', 'img:1']);
 $a11yIssues = $a11y->checkHtml('<html><body><h1>A</h1><h3>Skip</h3><img src="a.png"><img src="b.png" alt="">'
     . '<a href="/x"></a><a href="/y">click here</a><button></button><input name="q">'
     . '<label for="e">E</label><input id="e" name="e"><p style="color:#999;background-color:#fff">low</p>'

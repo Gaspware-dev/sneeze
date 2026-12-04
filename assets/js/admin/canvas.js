@@ -238,6 +238,39 @@ export function selectBlock(id) {
   emitStudio('selection', { id, block: findBlock(id) });
 }
 
+const ISSUE_FIELD_HINTS = {
+  missing_alt: /alt|image|photo|picture/i,
+  empty_link: /link|url|text|label/i,
+  vague_link: /link|text|label/i,
+  empty_button: /text|label|button/i,
+  skipped_heading: /heading|title/i,
+  multiple_h1: /heading|title/i,
+  low_contrast: /colou?r|text/i,
+};
+
+/**
+ * Jump to the spot an accessibility finding points at: select its block, scroll the preview to the
+ * element and flash it, and put focus in the sidebar field most likely to fix it. Resolves false
+ * when the finding has no block (for example a missing page language).
+ */
+export function locateIssue(issue) {
+  if (!issue?.block || !findBlock(issue.block)) return false;
+  selectBlock(issue.block);
+  document.querySelector('#side-tabs [data-tab="write"]')?.click();
+  const frame = document.getElementById('preview-frame');
+  const send = () => frame.contentWindow?.postMessage({ type: 'sneeze:locate', id: String(issue.block), locator: issue.locator || '' }, '*');
+  send();
+  setTimeout(send, 400); // the preview may be reloading after the selection
+  const hint = ISSUE_FIELD_HINTS[issue.type];
+  if (hint) {
+    const wraps = [...document.querySelectorAll('#write-fields .field, #write-fields label')];
+    const wrap = wraps.find((w) => hint.test(w.querySelector('label, .field__label, span')?.textContent || w.textContent.slice(0, 40)));
+    const input = wrap?.querySelector('input, textarea, select');
+    if (input) { input.focus(); input.scrollIntoView({ block: 'nearest' }); }
+  }
+  return true;
+}
+
 export function moveBlock(id, dir) {
   const found = locate(state.page.blocks || [], id);
   if (!found) return;
