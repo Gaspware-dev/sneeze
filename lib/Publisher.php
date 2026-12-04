@@ -357,6 +357,9 @@ class Publisher
         $this->writeSiteFile('sitemap.xml', (new Compiler())->compileSitemap($filtered));
         SiteFiles::writeTextFiles($this);
         SiteSearch::write($this);
+        if ($scope === 'all' && SharedAssets::enabled()) {
+            SharedAssets::prune();
+        }
     }
 
     /**

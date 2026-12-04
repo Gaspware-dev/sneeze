@@ -13,7 +13,7 @@ declare(strict_types=1);
  * - Page tokens: {{page.updated}}, {{page.updated_text}} and {{page.reading_time}}.
  * - Image entries for sitemap.xml.
  *
- * Stored in config.json under "speed": {"speculation": bool, "preconnect": bool, "server": bool}.
+ * Stored in config.json under "speed": {"speculation": bool, "preconnect": bool, "server": bool, "shared": bool}.
  */
 final class SiteSpeed
 {
@@ -22,7 +22,7 @@ final class SiteSpeed
     public const MAX_PRECONNECT = 3;
     public const MAX_SITEMAP_IMAGES = 50;
 
-    /** @return array{speculation: bool, preconnect: bool, server: bool} */
+    /** @return array{speculation: bool, preconnect: bool, server: bool, shared: bool} */
     public static function stored(): array
     {
         $raw = Config::get('speed', []);
@@ -31,6 +31,7 @@ final class SiteSpeed
             'speculation' => ($raw['speculation'] ?? true) !== false,
             'preconnect' => ($raw['preconnect'] ?? true) !== false,
             'server' => !empty($raw['server']),
+            'shared' => !empty($raw['shared']),
         ];
     }
 

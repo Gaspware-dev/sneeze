@@ -1054,6 +1054,17 @@ class Api
             }
         }
 
+        if ($uri === '/api/external-links') {
+            Auth::requireAdmin();
+            if ($method === 'GET') {
+                Response::json(ExternalLinks::payload());
+            }
+            if ($method === 'POST') {
+                Auth::verifyCsrf();
+                Response::json(ExternalLinks::payload(ExternalLinks::run()));
+            }
+        }
+
         if ($uri === '/api/site-tools') {
             Auth::requireAdmin();
             if ($method === 'GET') {
@@ -2330,7 +2341,7 @@ class Api
     {
         $action = (string) ($body['action'] ?? '');
         $ids = array_values(array_unique(array_map('intval', is_array($body['ids'] ?? null) ? $body['ids'] : [])));
-        if (!in_array($action, ['publish', 'archive', 'restore', 'move'], true) || $ids === []) {
+        if (!in_array($action, ['publish', 'archive', 'restore', 'move', 'unpublish', 'duplicate', 'template'], true) || $ids === []) {
             Response::error('Choose pages and an action');
         }
         if (count($ids) > 200) {
@@ -2351,6 +2362,18 @@ class Api
         $skipped = [];
         $toPublish = [];
         $publisher = new Publisher();
+        $templateId = 0;
+        if ($action === 'unpublish' && !UserPermissions::can($userId, UserPermissions::CORE_PUBLISH)) {
+            Response::error('You do not have permission to unpublish pages', 403);
+        }
+        if ($action === 'template') {
+            $templateId = (int) ($body['template_id'] ?? 0);
+            try {
+                TemplateRepository::get($templateId);
+            } catch (Throwable) {
+                Response::error('Choose a template');
+            }
+        }
         foreach ($ids as $id) {
             try {
                 $page = PageRepository::get($id, false);
@@ -2373,6 +2396,35 @@ class Api
                     } catch (InvalidArgumentException $e) {
                         $reason = $e->getMessage();
                     }
+                }
+            } elseif ($action === 'unpublish') {
+                if ($page['slug'] === 'index') {
+                    $reason = 'The home page cannot be unpublished';
+                } elseif ($archived || $page['status'] !== 'published') {
+                    $reason = 'Not published';
+                } else {
+                    $publisher->unpublishPage($page);
+                    Database::pdo()->prepare('UPDATE pages SET status = \'draft\', published_at = NULL, publish_at = NULL WHERE id = ?')->execute([$id]);
+                    Auth::audit($userId, 'unpublish_page', $page['slug']);
+                    $done[] = $id;
+                }
+            } elseif ($action === 'duplicate') {
+                if ($archived) {
+                    $reason = 'Archived. Restore it first';
+                } else {
+                    $copy = PageRepository::duplicate($id);
+                    Auth::audit($userId, 'duplicate_page', $copy['slug']);
+                    $done[] = $id;
+                }
+            } elseif ($action === 'template') {
+                if ($archived) {
+                    $reason = 'Archived. Restore it first';
+                } elseif ((int) $page['template_id'] === $templateId) {
+                    $reason = 'Already uses that template';
+                } else {
+                    PageRepository::update($id, ['template_id' => $templateId]);
+                    Auth::audit($userId, 'save_page', $page['slug'], ['page_id' => $id, 'template_id' => $templateId]);
+                    $done[] = $id;
                 }
             } elseif ($action === 'archive') {
                 if ($page['slug'] === 'index') {

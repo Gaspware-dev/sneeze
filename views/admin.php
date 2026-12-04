@@ -481,6 +481,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-archive">Archive</button>
         <button type="button" class="btn btn--ghost btn--sm hidden" id="pages-bulk-restore">Restore</button>
         <select id="pages-bulk-move" aria-label="Move selected pages to a folder"></select>
+        <select id="pages-bulk-more" aria-label="More actions for the selected pages"></select>
         <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-clear">Clear</button>
       </div>
     </div>
@@ -1243,6 +1244,7 @@ $user = Auth::user();
         <label class="check"><input type="checkbox" id="speed-speculation"> Instant page loads: browsers prefetch a page when a visitor hovers its link</label>
         <label class="check"><input type="checkbox" id="speed-preconnect"> Connect early to outside sites a page loads from</label>
         <label class="check"><input type="checkbox" id="speed-server"> Compression and browser caching rules (adds a marked block to the site's <code>.htaccess</code>; also shown in the nginx and Caddy rules)</label>
+        <label class="check"><input type="checkbox" id="speed-shared"> Shared files for big sites: write the design's CSS and JS once (<code>sz-assets/</code>) instead of inside every page, so visitors' browsers reuse it. Pages are no longer fully self-contained. Leave off for single-page and small sites.</label>
         <h4>Maintenance mode</h4>
         <label class="check"><input type="checkbox" id="maint-enabled"> Publish a holding page instead of every page (drafts and previews are not affected)</label>
         <div class="contact-form__field"><label for="maint-title">Title</label><input id="maint-title" type="text" maxlength="120" placeholder="Back soon"></div>
@@ -1250,6 +1252,13 @@ $user = Auth::user();
         <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Save</button></div>
         <p class="contact-form__status hidden" id="site-tools-status" role="status"></p>
       </form>
+    </section>
+    <section class="card card--flat" id="external-links" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Outbound links</h3>
+      <p class="muted">Checks the https links on your pages that lead to other sites and lists the ones that no longer answer. It runs from here only, never when someone visits the site or when you publish. Results are kept for a day and appear in the check before Publish all.</p>
+      <div class="contact-form__actions"><button type="button" class="btn btn--ghost" id="btn-external-links">Check outbound links</button></div>
+      <p class="muted" id="external-links-summary" aria-live="polite"></p>
+      <ul id="external-links-list" class="server-rules__warnings"></ul>
     </section>
     <section class="card card--flat site-files" id="site-files" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Search engines &amp; AI</h3>

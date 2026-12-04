@@ -34,7 +34,7 @@ final class Deployer
             $paths[] = Compiler::outputPath((string) $slug);
         }
         array_push($paths, 'sitemap.xml', 'robots.txt', 'llms.txt', '404.html', SiteSearch::FILE);
-        array_push($paths, ...DiscoveryFiles::paths(), ...SiteIcon::paths(), ...SecurityHeaders::paths());
+        array_push($paths, ...DiscoveryFiles::paths(), ...SiteIcon::paths(), ...SecurityHeaders::paths(), ...SharedAssets::paths());
         $uploads = $root . '/' . Config::uploadDir();
         if (is_dir($uploads)) {
             $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploads, FilesystemIterator::SKIP_DOTS));
