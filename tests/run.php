@@ -4510,6 +4510,10 @@ expect('form external trap', $ctx['f_trap'], '_gotcha');
 expectContains('form captcha widget', $ctx['f_captcha_html'], 'cf-turnstile');
 expect('form bad external url flagged', FormBlock::context(['destination' => 'External URL', 'endpoint' => 'javascript:alert(1)'])['f_action'], '');
 expectContains('form sneeze action', FormBlock::context([])['f_action'], 'api/forms/submit');
+$prevHost = $_SERVER['HTTP_HOST'] ?? null; $prevProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
+$_SERVER['HTTP_HOST'] = 'example.test'; $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+expectContains('form action uses https behind a proxy', FormBlock::context([])['f_action'], 'https://example.test/');
+foreach (['HTTP_HOST' => $prevHost, 'HTTP_X_FORWARDED_PROTO' => $prevProto] as $k => $v) { if ($v === null) { unset($_SERVER[$k]); } else { $_SERVER[$k] = $v; } }
 
 $formHtml = (new Compiler())->compilePage((int) $home['id'], false, [
     'blocks' => [[
