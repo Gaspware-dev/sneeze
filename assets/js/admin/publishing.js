@@ -6,7 +6,7 @@ import { closeCompare, showHistoryTab, syncHistoryActions } from './history-libr
 import { emitStudio } from '../plugins.js';
 import { findBlock, flushSave, isAdmin, isArchivedPage, isHomePage, scheduleSave, setSaveState, snapPage, syncPageActions, syncSocialForm } from './shell.js';
 import { flushUndoables, toast as pushToast, undoable } from '../toasts.js';
-import { loadGlobals, refreshPreview, renderWrite, updateGlobalPages } from './canvas.js';
+import { loadGlobals, locateIssue, refreshPreview, renderWrite, updateGlobalPages } from './canvas.js';
 import { loadPages, openNextActive, openPage } from './studio.js';
 import { refKey } from '../globals.js';
 import { renderOutline } from './blocks.js';
@@ -278,8 +278,8 @@ export async function confirmLinks(url, kind = 'links') {
   const list = document.getElementById('link-check-list');
   list.innerHTML = pages.map((p) => `
     <h3 class="media-detail__heading">${escapeHtml(p.title)}</h3>
-    <ul class="media-detail__usage">${p.issues.map((i) =>
-      `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span></li>`
+    <ul class="media-detail__usage">${p.issues.map((i, n) =>
+      `<li><strong>${labels[i.type] ?? 'Issue'}</strong> <code>${escapeHtml(i.url ?? i.target ?? '')}</code> <span class="muted">${escapeHtml(i.message)}</span>${a11y && i.block ? ` <button type="button" class="btn btn--ghost btn--sm" data-locate="${p.page_id}:${n}">Show me</button>` : ''}</li>`
     ).join('')}</ul>`).join('');
   const dialog = document.getElementById('modal-link-check');
   return new Promise((resolve) => {
@@ -288,9 +288,21 @@ export async function confirmLinks(url, kind = 'links') {
     const cancel = document.getElementById('btn-link-check-cancel');
     const onPublish = () => { go = true; dialog.close(); };
     const onCancel = () => dialog.close();
+    // "Show me" closes the dialog (publishing is cancelled) and jumps to the element so it can be fixed.
+    const onLocate = (e) => {
+      const btn = e.target.closest?.('[data-locate]');
+      if (!btn) return;
+      const [pageId, n] = btn.dataset.locate.split(':').map(Number);
+      const issue = pages.find((p) => p.page_id === pageId)?.issues[n];
+      if (pageId !== state.page?.id || !issue) return;
+      dialog.close();
+      locateIssue(issue);
+    };
+    list.addEventListener('click', onLocate);
     publish.addEventListener('click', onPublish);
     cancel.addEventListener('click', onCancel);
     dialog.addEventListener('close', () => {
+      list.removeEventListener('click', onLocate);
       publish.removeEventListener('click', onPublish);
       cancel.removeEventListener('click', onCancel);
       resolve(go);
