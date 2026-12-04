@@ -30,6 +30,16 @@ function expectContains(string $label, string $haystack, string $needle): void
 }
 
 /** The studio API's source: Api.php plus the route groups it hands over to (ApiPages.php, ApiMedia.php, ...). */
+function adminJsSource(): string
+{
+    $dir = dirname(__DIR__) . '/assets/js';
+    $out = '';
+    foreach (array_merge([$dir . '/admin.js'], glob($dir . '/admin/*.js') ?: []) as $file) {
+        $out .= (string) file_get_contents($file) . "\n";
+    }
+    return (string) preg_replace('/^export /m', '', $out);
+}
+
 function apiSource(): string
 {
     $out = '';
@@ -5294,7 +5304,7 @@ expect('plugin notices are rate limited', $i < 30, true);
 expect('notify is in the api catalog', in_array('notify', array_column(PluginApi::reference(), 'method'), true), true);
 
 // Studio front end: save guard, undo toasts, notification center
-$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+$adminJs = adminJsSource();
 expectContains('studio: unsaved edits trigger the browser leave prompt', $adminJs, "window.addEventListener('beforeunload'");
 expectContains('studio: guard covers saves still in flight', $adminJs, '(!state.dirty && !state.saving)');
 expectContains('studio: hidden tab flushes the draft', $adminJs, 'if (document.hidden && state.dirty && !state.saving) saveDraft(true);');
@@ -6185,7 +6195,7 @@ $apiSrc = apiSource();
 foreach (["'/api/auth/profile'", "/profile\$#", "/permissions\$#"] as $route) {
     expectContains('route ' . $route, $apiSrc, $route);
 }
-expectContains('profile dialog is bound', (string) file_get_contents(__DIR__ . '/../assets/js/admin.js'), 'bindProfile(toast');
+expectContains('profile dialog is bound', adminJsSource(), 'bindProfile(toast');
 expectContains('bridge exposes can()', (string) file_get_contents(__DIR__ . '/../assets/js/plugins.js'), 'can(permission)');
 expectContains('profile dialog is in the page', (string) file_get_contents(__DIR__ . '/../views/admin.php'), 'id="modal-profile"');
 
@@ -7632,7 +7642,7 @@ $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
 // Studio: edits must survive preview refreshes and saves (regression: only the first word stuck).
-$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+$adminJs = adminJsSource();
 expectContains('studio: inline edits skip the iframe reload', $adminJs, 'markDirty({ preview: false });');
 expectContains('studio: inspector writes to the live block, not a stale closure', $adminJs, 'const live = findBlock(nodeId);');
 expectContains('studio: save keeps edits made while it was in flight', $adminJs, 'const editedMeanwhile = (state.rev || 0) !== revAtStart;');
