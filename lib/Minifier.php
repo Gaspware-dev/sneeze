@@ -216,6 +216,37 @@ class Minifier
         return trim($out);
     }
 
+    /** Block-level and structural tags: white space next to them never shows. */
+    private const HTML_BLOCK = 'html|head|body|meta|link|title|base|script|style|noscript|template|header|footer|nav|main|section|article|aside|div|p|h[1-6]|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col|form|fieldset|legend|figure|figcaption|blockquote|hr|br|details|summary|option|optgroup|select|address|hgroup|menu|dialog';
+
+    /**
+     * Smaller HTML for publishing: removes comments (not conditional comments) and collapses runs of white space
+     * to one space, dropping it next to block-level tags where it never shows. The contents of pre, textarea,
+     * script, style and the tags themselves are kept exactly as they are, so the page looks the same.
+     */
+    public static function html(string $html): string
+    {
+        $keep = [];
+        $protect = static function (array $m) use (&$keep): string {
+            $keep[] = $m[0];
+            return "\x01" . (count($keep) - 1) . "\x02";
+        };
+        // Whole tags first (attribute values may hold ">" or line breaks), then the verbatim elements.
+        $html = (string) preg_replace_callback('#<(pre|textarea|script|style)\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>.*?</\1\s*>#is', $protect, $html);
+        $html = (string) preg_replace('#<!--(?!\[if|<!)(?!\s*sneeze:).*?-->#s', '', $html);
+        $html = (string) preg_replace_callback('#<[a-zA-Z/!](?:"[^"]*"|\'[^\']*\'|[^>"\'])*>#', $protect, $html);
+        $html = (string) preg_replace('/\s+/', ' ', $html);
+        // White space next to a block-level tag (now a placeholder) never shows.
+        $block = self::HTML_BLOCK;
+        $html = (string) preg_replace_callback('/ ?\x01(\d+)\x02 ?/', static function (array $m) use (&$keep, $block): string {
+            $tag = $keep[(int) $m[1]];
+            $isBlock = preg_match('#^<(?:/)?(?:' . $block . ')(?=[\s/>])#i', $tag) === 1 || str_starts_with($tag, '<!');
+            return $isBlock ? "\x01" . $m[1] . "\x02" : $m[0];
+        }, $html);
+        $html = (string) preg_replace_callback('/\x01(\d+)\x02/', static fn (array $m): string => $keep[(int) $m[1]], $html);
+        return trim($html) . "\n";
+    }
+
     public static function escapeInline(string $code, string $tag): string
     {
         return str_ireplace('</' . $tag, '<\\/' . $tag, $code);

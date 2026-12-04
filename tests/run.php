@@ -29,6 +29,26 @@ function expectContains(string $label, string $haystack, string $needle): void
     echo "ok  {$label}\n";
 }
 
+/** The studio API's source: Api.php plus the route groups it hands over to (ApiPages.php, ApiMedia.php, ...). */
+function adminJsSource(): string
+{
+    $dir = dirname(__DIR__) . '/assets/js';
+    $out = '';
+    foreach (array_merge([$dir . '/admin.js'], glob($dir . '/admin/*.js') ?: []) as $file) {
+        $out .= (string) file_get_contents($file) . "\n";
+    }
+    return (string) preg_replace('/^export /m', '', $out);
+}
+
+function apiSource(): string
+{
+    $out = '';
+    foreach (glob(dirname(__DIR__) . '/lib/Api*.php') ?: [] as $file) {
+        $out .= (string) file_get_contents($file) . "\n";
+    }
+    return $out;
+}
+
 $installDir = sys_get_temp_dir() . '/sneeze-test-' . bin2hex(random_bytes(4));
 mkdir($installDir, 0755, true);
 mkdir($installDir . '/lib', 0755, true);
@@ -1045,7 +1065,7 @@ expect('reset password allows new login', Auth::user()['username'] ?? null, 'pw-
 $_SESSION = [];
 Database::pdo()->exec('DELETE FROM login_attempts');
 
-$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+$apiSource = apiSource();
 foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset_password'] as $route => $action) {
     $start = strpos($apiSource, $route);
     $chunk = $start === false ? '' : substr($apiSource, $start, 700);
@@ -1164,7 +1184,7 @@ $withTok = ApiTokens::create($tfUser, 'again', ['read'], null);
 Auth::resetPassword((int) $tfAdmin['id'], (int) $tfUser['id'], 'tf-pass-456');
 expect('admin password reset revokes tokens', ApiTokens::authenticate($withTok['secret']), null);
 
-$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+$apiSource = apiSource();
 foreach (['/api/auth/2fa/setup', '/api/auth/2fa/enable', '/api/auth/2fa/disable', '/api/auth/2fa/recovery'] as $route) {
     $chunk = substr($apiSource, (int) strpos($apiSource, "'{$route}'"), 160);
     expectContains("2fa route {$route} checks csrf", $chunk, 'Auth::verifyCsrf();');
@@ -5284,7 +5304,7 @@ expect('plugin notices are rate limited', $i < 30, true);
 expect('notify is in the api catalog', in_array('notify', array_column(PluginApi::reference(), 'method'), true), true);
 
 // Studio front end: save guard, undo toasts, notification center
-$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+$adminJs = adminJsSource();
 expectContains('studio: unsaved edits trigger the browser leave prompt', $adminJs, "window.addEventListener('beforeunload'");
 expectContains('studio: guard covers saves still in flight', $adminJs, '(!state.dirty && !state.saving)');
 expectContains('studio: hidden tab flushes the draft', $adminJs, 'if (document.hidden && state.dirty && !state.saving) saveDraft(true);');
@@ -6030,7 +6050,7 @@ expect('last chunk stores the file', [$last['complete'], $last['item']['mime'] ?
 expect('chunk upload applies tags', $last['item']['tags'] ?? [], ['pieces']);
 expect('chunk upload leaves no temp files', glob(Config::dataDir() . '/tmp/media-chunks/' . $chunkId . '/*') ?: [], []);
 expectContains('media upload limits reach the studio', (string) file_get_contents(__DIR__ . '/../assets/js/media.js'), 'api/media/chunk');
-expectContains('chunk route exists', (string) file_get_contents(__DIR__ . '/../lib/Api.php'), "'/api/media/chunk'");
+expectContains('chunk route exists', apiSource(), "'/api/media/chunk'");
 
 // Studio editor and shell
 $tApi->dashboardPanel(['id' => 'late', 'label' => 'Late', 'entry' => 'panel.js', 'order' => 5000]);
@@ -6040,7 +6060,7 @@ expect('dashboard panels registered', array_column($panels, 'id'), ['late', 'ear
 expect('dashboard panel order is clamped', $panels[0]['order'], 1000);
 PluginHooks::listen(PluginHooks::DASHBOARD_COUNTS, static fn (array $c): array => $c + ['posts' => 7, 'drafty' => ['label' => 'Drafty', 'value' => 3, 'hint' => 'h'], 'bad' => ['label' => 'Bad', 'value' => ['x']], 'pages' => 999], 10, 'dash-d', 'filter');
 $bUser = ['id' => 1, 'role' => 'admin'];
-$dashM = new ReflectionMethod(Api::class, 'dashboard');
+$dashM = new ReflectionMethod(ApiPages::class, 'dashboard');
 $dashM->setAccessible(true);
 $dashPlug = $dashM->invoke(null, $bUser);
 $dashBase = $dashM->invoke(null, $bUser);
@@ -6171,11 +6191,11 @@ Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
 expect('user meta goes with the user', (int) Database::pdo()->query('SELECT COUNT(*) FROM user_meta WHERE user_id = ' . $goneId)->fetchColumn(), 0);
 UserPermissions::forget('tissue2');
 expect('forgotten permissions are gone', UserPermissions::declared(), []);
-$apiSrc = (string) file_get_contents(__DIR__ . '/../lib/Api.php');
+$apiSrc = apiSource();
 foreach (["'/api/auth/profile'", "/profile\$#", "/permissions\$#"] as $route) {
     expectContains('route ' . $route, $apiSrc, $route);
 }
-expectContains('profile dialog is bound', (string) file_get_contents(__DIR__ . '/../assets/js/admin.js'), 'bindProfile(toast');
+expectContains('profile dialog is bound', adminJsSource(), 'bindProfile(toast');
 expectContains('bridge exposes can()', (string) file_get_contents(__DIR__ . '/../assets/js/plugins.js'), 'can(permission)');
 expectContains('profile dialog is in the page', (string) file_get_contents(__DIR__ . '/../views/admin.php'), 'id="modal-profile"');
 
@@ -6614,7 +6634,7 @@ expect('empty folder clears it', PageRepository::get((int) $fPage['id'], false)[
 $fRecent = PageRepository::recent(3);
 expect('recent is limited', count($fRecent) <= 3, true);
 expect('recent excludes archived', in_array((int) $archivedLink['id'], array_column($fRecent, 'id'), true), false);
-$bulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bulk = new ReflectionMethod(ApiPages::class, 'bulkPages');
 $bulk->setAccessible(true);
 $bUser = ['id' => 1, 'role' => 'admin'];
 $b1 = PageRepository::create(['title' => 'Bulk one', 'slug' => 'bulk-one']);
@@ -6633,7 +6653,7 @@ if ($home) {
     $homeTry = $bulk->invoke(null, ['action' => 'archive', 'ids' => [$home]], $bUser);
     expect('bulk archive keeps home', array_column($homeTry['skipped'], 'reason'), ['The home page cannot be archived']);
 }
-$dash = new ReflectionMethod(Api::class, 'dashboard');
+$dash = new ReflectionMethod(ApiPages::class, 'dashboard');
 $dash->setAccessible(true);
 $dashData = $dash->invoke(null, $bUser);
 expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts', 'privacy']);
@@ -7199,7 +7219,7 @@ expect('step texts have defaults', [SiteTexts::get('form_next'), SiteTexts::get(
 
 // Speed: speculation rules, preconnect, page tokens, server rules, sitemap images
 Config::set('speed', []);
-expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false, 'shared' => false]);
+expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false, 'shared' => false, 'minify_html' => false]);
 $spHtml = '<html><head><link rel="stylesheet" href="https://cdn.one.test/a.css"></head><body><script src="https://cdn.one.test/b.js"></script><img src="https://img.two.test/x.png"><img src="https://img.two.test/y.png"><img src="https://img.two.test/z.png"><script src="https://third.test/c.js"></script><link rel="preconnect" href="https://third.test"></body></html>';
 $spTags = implode("\n", SiteSpeed::headTags($spHtml, false));
 expectContains('preconnect to the busiest origin', $spTags, '<link rel="preconnect" href="https://img.two.test">');
@@ -7258,7 +7278,7 @@ expectContains('sitemap lastmod is the publish day, not the draft edit day', (st
 
 // Bulk page actions and outbound link check
 $bkUser = Database::pdo()->query("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetch();
-$bkBulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bkBulk = new ReflectionMethod(ApiPages::class, 'bulkPages');
 $bkA = PageRepository::create(['title' => 'Bulk A', 'slug' => 'bulk-a', 'status' => 'published']);
 $bkB = PageRepository::create(['title' => 'Bulk B', 'slug' => 'bulk-b']);
 (new Publisher())->publishPage((int) $bkA['id']);
@@ -7334,6 +7354,25 @@ SiteSpeed::save(['shared' => false]);
 (new Publisher())->publishPage((int) $shPage['id']);
 expect('switching it off brings the CSS back inline', str_contains((string) file_get_contents($siteRoot . '/shared-files.html'), 'sz-assets/'), false);
 (new Publisher())->unpublishPage(PageRepository::get((int) $shPage['id'], false));
+
+// Smaller HTML
+$mhIn = "<!DOCTYPE html>\n<html>\n  <head>\n    <title>T</title>\n    <!-- a comment -->\n    <style>\n      a  {  color: red;  }\n    </style>\n  </head>\n  <body>\n    <div class=\"a   b\" data-x=\"1 > 0\">\n      <p>Hello   <b>big</b>  <i>world</i> and\n         more</p>\n      <pre>  keep\n   this  </pre>\n      <textarea>  x\n  y </textarea>\n      <!--[if IE]><p>ie</p><![endif]-->\n    </div>\n    <script>\n      var a = 1;\n      var b = 2;\n    </script>\n  </body>\n</html>\n";
+$mhOut = Minifier::html($mhIn);
+expect('html minify drops comments but keeps conditional ones', [str_contains($mhOut, 'a comment'), str_contains($mhOut, '<!--[if IE]>')], [false, true]);
+expectContains('html minify keeps pre exactly', $mhOut, "<pre>  keep\n   this  </pre>");
+expectContains('html minify keeps textarea exactly', $mhOut, "<textarea>  x\n  y </textarea>");
+expectContains('html minify keeps style and script exactly', $mhOut, "<style>\n      a  {  color: red;  }\n    </style>");
+expectContains('html minify keeps attribute values as written', $mhOut, '<div class="a   b" data-x="1 > 0">');
+expectContains('html minify keeps one space between inline elements', $mhOut, '<p>Hello <b>big</b> <i>world</i> and more</p>');
+expect('html minify removes white space between block tags', str_contains($mhOut, "</p>\n"), false);
+expect('html minify is smaller and ends with one newline', [strlen($mhOut) < strlen($mhIn), substr($mhOut, -8)], [true, "</html>\n"]);
+expect('html minify is stable', Minifier::html($mhOut), $mhOut);
+$mhHome = PageRepository::create(['title' => 'Minify page', 'slug' => 'minify-page', 'status' => 'published']);
+SiteSpeed::save(['minify_html' => true]);
+$mhPage = (new Compiler())->compilePage((int) $mhHome['id'], false);
+expect('published pages are minified when switched on', substr_count($mhPage, "\n") < 8, true);
+expect('the preview is not minified', substr_count((new Compiler())->compilePage((int) $mhHome['id'], true), "\n") > 8, true);
+SiteSpeed::save(['minify_html' => false]);
 
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
@@ -7587,7 +7626,7 @@ PageRepository::update((int) $arLinker['id'], ['blocks' => [['block_type_id' => 
 $arInbound = (new LinkChecker())->inbound((int) $arTarget['id']);
 expect('inbound links name the page and count only site links', array_map(static fn (array $l): array => [$l['slug'], $l['count']], $arInbound), [['links-to-offer', 2]]);
 expect('a page nobody links to has none', (new LinkChecker())->inbound((int) $arLinker['id']), []);
-$arCandidates = new ReflectionMethod(Api::class, 'redirectTargets');
+$arCandidates = new ReflectionMethod(ApiPages::class, 'redirectTargets');
 $arCandidates->setAccessible(true);
 expect('home is the first redirect target', $arCandidates->invoke(null, (int) $arTarget['id'], 'old-offer')[0]['label'], 'Home page');
 Redirects::upsert(Compiler::pageUrl('old-offer'), 'index.html', 301, 'page-removed');
@@ -7603,7 +7642,7 @@ $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
 // Studio: edits must survive preview refreshes and saves (regression: only the first word stuck).
-$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+$adminJs = adminJsSource();
 expectContains('studio: inline edits skip the iframe reload', $adminJs, 'markDirty({ preview: false });');
 expectContains('studio: inspector writes to the live block, not a stale closure', $adminJs, 'const live = findBlock(nodeId);');
 expectContains('studio: save keeps edits made while it was in flight', $adminJs, 'const editedMeanwhile = (state.rev || 0) !== revAtStart;');

@@ -1326,7 +1326,8 @@ class Compiler
             $html = $this->injectPreviewChrome($html);
         }
         $next = PluginHooks::filter(PluginHooks::COMPILE_HTML, $html, $base);
-        return is_string($next) ? $next : $html;
+        $html = is_string($next) ? $next : $html;
+        return !$preview && SiteSpeed::stored()['minify_html'] ? Minifier::html($html) : $html;
     }
 
     /** Set the lang attribute on <html> to the page's language. */
