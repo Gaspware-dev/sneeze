@@ -771,6 +771,15 @@ CSS;
             $pdo->prepare('UPDATE block_types SET schema_json = ?, html = ?, css = ?, js = ?, updated_at = ? WHERE id = ?')
                 ->execute([Json::encode($type['schema']), $type['html'], $type['css'], $type['js'] ?? '', date('Y-m-d H:i:s'), $row['id']]);
         }
+        // Cookie consent script from before window.sneeze.consent (API 7): refresh it when nobody edited it.
+        $consent = $pdo->query("SELECT id, js FROM block_types WHERE is_system = 1 AND slug = 'cookie-consent'")->fetch();
+        if ($consent && md5(trim((string) $consent['js'])) === 'e54d49991238ddecfc2a5e22d2e2d69e') {
+            foreach (CoreBlocks::types() as $type) {
+                if ($type['slug'] === 'cookie-consent') {
+                    $pdo->prepare('UPDATE block_types SET js = ?, updated_at = ? WHERE id = ?')->execute([$type['js'] ?? '', date('Y-m-d H:i:s'), $consent['id']]);
+                }
+            }
+        }
     }
 
     /**

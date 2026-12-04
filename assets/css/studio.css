@@ -2419,6 +2419,8 @@ body.studio-focus .plugin-slot:not(.plugin-slot--focus) {
 body[data-workspace]:not([data-workspace="studio"]):not([data-workspace="all-pages"]) [data-page-only],
 body[data-workspace]:not([data-workspace="studio"]) [data-studio-only] { display: none !important; }
 .studio-top__page { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.btn--danger, .btn--danger:hover { background: #8a1c1c; border-color: #8a1c1c; color: #fff; }
+.btn--danger:hover { background: #721616; border-color: #721616; }
 .studio-top .btn--primary {
   background: var(--color-white); color: var(--color-brand-red-deep); border-color: var(--color-white); font-weight: 700;
 }

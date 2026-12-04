@@ -1,4 +1,5 @@
 import { api, apiUrl, stream } from './api.js';
+import { clearPluginWorkspaces, registerPluginWorkspace } from './routes.js';
 import { clearPluginCommands, registerPluginCommand } from './palette.js';
 import { codeEditor, editorsAvailable, registerEditorFormat, registerEditorProvider, resetEditorProviders, richEditorId, richEditorProviders, richTextEditor } from './editors.js';
 
@@ -105,7 +106,7 @@ function dialogButton(label, className, onClick) {
   return button;
 }
 
-/** sneeze.studio.confirm(message, {title, confirmLabel, cancelLabel}) -> Promise<boolean> */
+/** sneeze.studio.confirm(message, {title, confirmLabel, cancelLabel, danger}) -> Promise<boolean> */
 function bridgeConfirm(message, options = {}) {
   return bridgeDialog({
     title: String(options.title || 'Please confirm'),
@@ -117,12 +118,12 @@ function bridgeConfirm(message, options = {}) {
     },
     actions: (finish) => [
       dialogButton(String(options.cancelLabel || 'Cancel'), 'btn--ghost', () => finish(false)),
-      dialogButton(String(options.confirmLabel || 'OK'), 'btn--primary', () => finish(true)),
+      dialogButton(String(options.confirmLabel || 'OK'), options.danger ? 'btn--primary btn--danger' : 'btn--primary', () => finish(true)),
     ],
   });
 }
 
-/** sneeze.studio.prompt(message, {title, value, placeholder, multiline, confirmLabel}) -> Promise<string|null> */
+/** sneeze.studio.prompt(message, {title, value, placeholder, multiline, confirmLabel, cancelLabel}) -> Promise<string|null> */
 function bridgePrompt(message, options = {}) {
   let field;
   return bridgeDialog({
@@ -150,7 +151,7 @@ function bridgePrompt(message, options = {}) {
       return wrap;
     },
     actions: (finish) => [
-      dialogButton('Cancel', 'btn--ghost', () => finish(null)),
+      dialogButton(String(options.cancelLabel || 'Cancel'), 'btn--ghost', () => finish(null)),
       dialogButton(String(options.confirmLabel || 'OK'), 'btn--primary', () => finish(field.value)),
     ],
   });
@@ -316,8 +317,12 @@ function studioBridge(host) {
     openSideTab(name) {
       return host.openSideTab(name);
     },
-    openWorkspace(name) {
-      return host.openWorkspace(name);
+    openWorkspace(name, options) {
+      const params = options?.params && typeof options.params === 'object' ? { ...options.params } : {};
+      return host.openWorkspace(name, params);
+    },
+    params() {
+      return host.workspaceParams();
     },
     pushCheckpoint() {
       return host.pushCheckpoint();
@@ -392,6 +397,11 @@ async function bootScript(contribution, studio) {
         plugin: { id: pluginId, name: contribution.plugin_name },
         studio: {
           ...studio,
+          // A plugin names its own workspaces by their id; a full "plugin-<plugin id>-<id>" name still works.
+          openWorkspace(id, options) {
+            const own = `plugin-${pluginId}-${id}`;
+            return studio.openWorkspace(document.querySelector(`#workspace-nav [data-workspace="${CSS.escape(own)}"]`) ? own : id, options);
+          },
           registerCommand(cmd) {
             return registerPluginCommand(pluginId, contribution.plugin_name, cmd, (error) => {
               console.error(error);
@@ -420,6 +430,7 @@ async function bootScript(contribution, studio) {
 
 export async function mountPlugins(host) {
   resetStudioEvents();
+  clearPluginWorkspaces();
   clearPluginUi();
   fieldActionHandlers.clear();
   resetEditorProviders();
@@ -483,6 +494,7 @@ export async function mountPlugins(host) {
 
 function mountWorkspace(workspace) {
   const name = `plugin-${workspace.plugin_id}-${workspace.id}`;
+  registerPluginWorkspace(name, workspace.plugin_id, workspace.id);
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'studio-workspaces__btn';

@@ -88,8 +88,13 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.openWorkspace',
-                'summary' => 'Show a studio workspace: studio, library, design, media, users, plugins, settings, or a plugin workspace id.',
-                'signature' => '(name: string): boolean',
+                'summary' => 'Show a studio workspace: studio, library, design, media, users, plugins, settings, or a workspace of this plugin by the id it registered (plugin-<plugin id>-<id> also works). options.params (an object of strings and numbers, API 7) is handed to the workspace: its script hears sneeze.studio.on("route") with {name, workspace, plugin_id, params}, sneeze.studio.params() returns it while the workspace is open, and the address bar becomes /plugin/<plugin id>/<workspace id>?key=value, which opens the same workspace again on reload. Returns false when there is no such workspace (or the person may not see it).',
+                'signature' => '(name: string, options?: { params?: Record<string, string | number | boolean> }): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.params',
+                'summary' => 'API 7. The params of the open plugin workspace, as a fresh object: what openWorkspace(id, {params}) was given, or the query of the studio link that opened it (values are strings). {} when the workspace was opened without params or a core panel is open. Read it when the workspace script boots and listen to sneeze.studio.on("route") for later changes.',
+                'signature' => '(): Record<string, string | number | boolean>',
             ],
             [
                 'name' => 'sneeze.studio.pushCheckpoint',
@@ -100,6 +105,26 @@ class PluginClient
                 'name' => 'sneeze.studio.undoCheckpoint',
                 'summary' => 'Restore the previous open-page snapshot, refresh the preview, and mark the draft unsaved.',
                 'signature' => '(): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.toast',
+                'summary' => 'API 7. Show a toast in the studio. options.error: true draws it as an error. notify(message, isError) does the same. Returns nothing; the toast closes itself.',
+                'signature' => '(message: string, options?: { error?: boolean }): void',
+            ],
+            [
+                'name' => 'sneeze.studio.confirm',
+                'summary' => 'API 7. Ask the person to confirm with the studio dialog (a modal; Escape closes it). message is shown as text. options: title (default "Please confirm"), confirmLabel (default "OK"), cancelLabel (default "Cancel"), danger (true draws the confirm button in the danger style, for deletes). Resolves true when the person presses the confirm button and false on Cancel, Escape or closing the dialog. It never rejects.',
+                'signature' => '(message: string, options?: { title?: string, confirmLabel?: string, cancelLabel?: string, danger?: boolean }): Promise<boolean>',
+            ],
+            [
+                'name' => 'sneeze.studio.prompt',
+                'summary' => 'API 7. Ask the person for one text value with the studio dialog. message is the label of the field. options: title (default "Enter a value"), value (the default text in the field), placeholder, multiline (a textarea instead of a one-line input; Enter submits only the one-line input), confirmLabel (default "OK"), cancelLabel (default "Cancel"). Resolves the entered string (possibly empty) when the person confirms or presses Enter, and null on Cancel, Escape or closing the dialog, so check for null, not for a falsy value. It never rejects.',
+                'signature' => '(message: string, options?: { title?: string, value?: string, placeholder?: string, multiline?: boolean, confirmLabel?: string, cancelLabel?: string }): Promise<string | null>',
+            ],
+            [
+                'name' => 'sneeze.studio.proposeChange',
+                'summary' => 'API 7. Show the person a review of changes a plugin wants to make to the open page and apply them only when accepted. proposal: summary (one line, shown above the list and in the undo bar), source (who proposes, shown as "Proposed by ..."), title (dialog title, default "Review proposed changes") and changes (at most 50; extra entries are ignored): {type: "page", partial} (the keys of applyPage), {type: "block.update", id, data} (patchBlockData), {type: "block.insert", spec} (insertBlock) or {type: "block.remove", id}, each with an optional label and before and after (text shown as the diff). An empty changes list resolves {accepted: false} without a dialog. When accepted, all changes are applied as one undoable step and the person sees an Undo bar for 15 seconds; resolves {accepted: true, undo}, where undo() restores the page before the proposal and resolves true (false when already undone). Resolves {accepted: false} when the person rejects or closes the dialog. If applying a change throws, everything is rolled back and the promise rejects with that error.',
+                'signature' => '(proposal: { summary?: string, source?: string, title?: string, changes: object[] }): Promise<{ accepted: boolean, undo?: () => Promise<boolean> }>',
             ],
             [
                 'name' => 'sneeze.studio.notify',
@@ -153,7 +178,7 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.on',
-                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode), device receives "desktop", "tablet" or "phone" when the canvas preview width changes, route receives the workspace name when the person switches workspace, focus receives true or false when focus mode changes. Returns an unsubscribe function.',
+                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode), device receives "desktop", "tablet" or "phone" when the canvas preview width changes, route receives {name, workspace, plugin_id, params} when a plugin workspace is opened with openWorkspace(id, {params}) or by a studio link (API 7), and {workspace, fragment, page_id, page_kind} when a page of a plugin kind opens in its workspace editor, focus receives true or false when focus mode changes. Returns an unsubscribe function.',
                 'signature' => '(event: "page" | "selection" | "saved" | "publish" | "mode" | "device" | "route" | "focus", fn: (payload: any) => void): () => void',
             ],
             [

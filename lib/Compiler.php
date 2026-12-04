@@ -1171,10 +1171,11 @@ class Compiler
         }
 
         $seenTypes = [];
+        $assetLinks = ['css' => [], 'js' => []];
         $optionCss = [];
         $usesAnim = false;
         $use = ['sections' => $this->onePageSections, 'share' => false, 'sched' => false, 'video' => false, 'titles' => false, 'bgm' => false];
-        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim, &$use): void {
+        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim, &$use, &$assetLinks, $preview): void {
             foreach ($nodes as $block) {
                 $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : [], $this->extrasFor($block['id'] ?? 0));
                 if ($wrap !== null) {
@@ -1189,6 +1190,17 @@ class Compiler
                     $id = (int) ($type['id'] ?? 0);
                     if ($id && !isset($seenTypes[$id])) {
                         $seenTypes[$id] = true;
+                        if (!empty($type['schema']['assets'])) {
+                            $files = PluginBlockTypes::assetsFor($type, $preview);
+                            array_push($assetLinks['css'], ...$files['css']);
+                            array_push($assetLinks['js'], ...$files['js']);
+                            if ($files['inline_css'] !== '') {
+                                $cssParts[] = "/* block: {$type['slug']} (file) */\n" . $files['inline_css'];
+                            }
+                            if ($files['inline_js'] !== '') {
+                                $jsFoot[] = "/* block: {$type['slug']} (file) */\n" . $files['inline_js'];
+                            }
+                        }
                         if (trim((string) ($type['css'] ?? '')) !== '') {
                             $cssParts[] = "/* block: {$type['slug']} */\n" . $type['css'];
                         }
@@ -1245,6 +1257,7 @@ class Compiler
             'css' => implode("\n\n", array_filter($cssParts)),
             'jsHead' => implode("\n\n", $jsHead),
             'jsFoot' => implode("\n\n", $jsFoot),
+            'links' => $assetLinks,
         ];
     }
 
@@ -1310,9 +1323,9 @@ class Compiler
             && is_string($nextAssets['jsHead'])
             && is_string($nextAssets['jsFoot'])
         ) {
-            $assets = $nextAssets;
+            $assets = array_merge($assets, $nextAssets);
         }
-        $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview);
+        $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview, is_array($assets['links'] ?? null) ? $assets['links'] : []);
         $html = MediaStore::applyToDocument($html, $preview, (string) ($page['slug'] ?? 'index'));
         if ($forceLang !== '') {
             $html = $this->setHtmlLang($html, $forceLang);
@@ -1502,7 +1515,8 @@ class Compiler
         return $assets;
     }
 
-    private function inject(string $html, string $css, string $jsHead, string $jsFoot, bool $preview): string
+    /** @param array{css?: list<string>, js?: list<string>} $links files that pages link instead of inlining (plugin block type assets) */
+    private function inject(string $html, string $css, string $jsHead, string $jsFoot, bool $preview, array $links = []): string
     {
         $html = str_replace(['<!-- sneeze:css -->', '<!-- sneeze:js -->'], '', $html);
 
@@ -1545,6 +1559,12 @@ class Compiler
             }
         }
 
+        foreach (array_unique($links['css'] ?? []) as $href) {
+            $cssLink .= '<link rel="stylesheet" href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        foreach (array_unique($links['js'] ?? []) as $src) {
+            $jsLink .= '<script src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8') . '" defer></script>';
+        }
         if ($css !== '' || $cssLink !== '') {
             $style = $cssLink . ($css !== '' ? '<style>' . Minifier::escapeInline($css, 'style') . '</style>' : '');
             if (preg_match('/<\/head>/i', $html)) {

@@ -322,15 +322,26 @@ CSS,
       btn.addEventListener('click', function () {
         write(btn.dataset.consent);
         sync();
-        document.dispatchEvent(new CustomEvent('sneeze:consent', { detail: { choice: btn.dataset.consent } }));
+        changed();
       });
     });
   });
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href="#cookie-settings"]');
-    if (a) { e.preventDefault(); write(null); sync(); }
+    if (a) { e.preventDefault(); write(null); sync(); changed(); }
   });
-  window.sneezeConsent = { get: read, reset: function () { write(null); sync(); } };
+  var CATEGORIES = ['necessary', 'preferences', 'statistics', 'marketing', 'embed'];
+  function has(category) {
+    if (category === 'necessary') { return true; }
+    return CATEGORIES.indexOf(category) > 0 && read() === 'accepted';
+  }
+  function changed() {
+    var choice = read();
+    document.dispatchEvent(new CustomEvent('sneeze:consent', { detail: { choice: choice, accepted: choice === 'accepted' } }));
+  }
+  window.sneeze = window.sneeze || {};
+  window.sneeze.consent = { has: has, get: read };
+  window.sneezeConsent = { get: read, reset: function () { write(null); sync(); changed(); } };
   sync();
 })();
 JS),

@@ -202,7 +202,7 @@ class PluginApi
             self::method('site.write', 'saveScript', 'Create or update a global script. placement is head or footer.', 'data: array', 'array', 'site.write'),
             self::method('site.write', 'deleteScript', 'Delete a global script.', 'id: int', 'void', 'site.write'),
             self::method('site.write', 'importMedia', 'Copy a file from this plugin directory into the studio media library. options may set folder_id, tags, title, alt, caption, and dedupe (reuse an identical file already in the library).', 'relativePath: string, options?: array', 'array', 'site.write'),
-            self::method('site.write', 'rendition', 'A resized copy of a library image, written into the published media folder (uploads/renditions/) so it survives deleting the studio. options: w and/or h (1 to 4096), fit (cover crops to exactly w by h around the focal point, contain fits inside w by h on a background, inside keeps the ratio and never enlarges; default cover with both sides, else inside), format (jpg, png or webp; default the source format, png for GIF), quality (1 to 100, default 82), background (#rgb, #rrggbb or transparent), and from (a page slug: adds "relative", the path from that page). The same options on the same file return the same file. Returns {media_id, path, url, width, height, mime, size, relative?}. The file is not in the library; it is removed when the item is deleted or replaced.', 'id: int, options: array', 'array', 'site.write'),
+            self::method('site.write', 'rendition', 'A resized copy of a library image, written into the published media folder (uploads/renditions/) so it survives deleting the studio. options: w and/or h (1 to 4096), fit (cover crops to exactly w by h around the focal point, contain fits inside w by h on a background, inside keeps the ratio and never enlarges; default cover with both sides, else inside), format (jpg, png or webp; default the source format, png for GIF), quality (1 to 100, default 82), background (#rgb, #rrggbb or transparent), from (a page slug: adds "relative", the path from that page), and create (API 7, default true). The same options on the same file return the same file. Returns {media_id, path, url, width, height, mime, size, relative?}. The file is not in the library; it is removed when the item is deleted or replaced. It writes a file, so it throws "cannot be called from a compile hook" in compile hooks and in a registerBlockType() render() callback. From compile code pass create: false (API 7): it returns the rendition when the file already exists and null when it does not, and never writes.', 'id: int, options: array', 'array|null', 'site.write'),
             self::method('site.write', 'setMediaReferences', 'Record the library files something this plugin owns uses, for example "podcast.episode:7" using a cover and an audio file. ref must start with this plugin id followed by "." or ":". The list replaces the one stored for the ref; an empty list clears it. mediaUsage() then reports the ref (id 0, "ref" and "plugin_id" set, title from label) and deleteMedia() refuses without force while it exists. Pages need no reference: their usage is read from the page.', 'ref: string, ids: list<int>, label?: string', 'void', 'site.write'),
             self::method('site.write', 'importMediaBytes', 'Store file bytes in the media library. Same size (10 MB, audio up to the audio limit) and file-type limits as an upload. options as for importMedia().', 'filename: string, contents: string, options?: array', 'array', 'site.write'),
             self::method('site.write', 'importMediaFromUrl', 'Download an http or https URL into the media library. Same size (10 MB, audio up to the audio limit) and file-type limits as an upload. options as for importMedia().', 'url: string, filename?: string, options?: array', 'array', 'site.write'),
@@ -274,17 +274,18 @@ class PluginApi
             self::method('notifications', 'notify', 'Post a notice to the studio notification center (the bell in the header). opts: body, link (a studio route such as "pages/about" or "settings/plugins", or an https URL), level ("info" default, "success" or "error"), audience ("all" default, "admins", or "user" with user_id), dedupe_key (an equal notice posted in the last 24 hours is not added again). A plugin may post 30 notices an hour. Returns the id, or null for a duplicate. Added in API 5.', 'title: string, opts?: {body?: string, link?: string, level?: string, audience?: string, user_id?: int, dedupe_key?: string}', 'int|null', null),
             self::method('usage', 'recordUsage', 'Add to a usage counter of this plugin, such as "tokens" or "requests". Counters are summed per UTC day.', 'metric: string, amount?: float', 'void', null),
             self::method('usage', 'usage', 'Usage totals {metric: total} for "day", "month" (default) or "all", in UTC. Compare with a plan limit to enforce a quota.', 'period?: string', 'array<string, int|float>', null),
-            self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3.', 'path?: string', 'string', null),
+            self::method('studio', 'studioUrl', 'URL path of a studio route (for example "api/plugin/{id}/export"), correct under a sub-folder install and when the server has no URL rewriting. Use it for links a plugin writes into HTML; the studio client has sneeze.url() for the same job. API 3. API 7: a link to a plugin workspace is "plugin/<workspace id>" (one of this plugin\'s workspaces; the full form is plugin/<plugin id>/<workspace id>). Query parameters, given in the path or as params, reach the workspace script as sneeze.studio.params() and as the params of sneeze.studio.on("route"). Values are scalars (strings in the address). Example: studioUrl("plugin/sliders", {slider: 12}) gives /sneeze/plugin/wipe/sliders?slider=12.', 'path?: string, params?: array', 'string', null),
 
             self::method('site.write', 'generatedPages', 'API 7. Hand over static pages the plugin generates that have no page row (a blog index, tag and archive pages, paginated lists). provider is called on every publish and every scheduler run and returns a list of documents {slug, title, html, description?, lang?, noindex?, weight?, lastmod?, priority?, changefreq?, alternates?: [{hreflang, slug}], publish_at?, unpublish_at?, text?}. Sneeze writes each one as <slug>.html, adds it to sitemap.xml (with hreflang alternates), search-index.json, llms.txt, the Publish all check and deploys, and removes the files of documents the provider stops returning. A slug that is a page address is skipped. Call it from boot(). The generated.html filter lets a theme or another plugin change the layout.', 'provider: callable(): list<array>', 'void', 'site.write'),
             self::method('site.read', 'paginate', 'API 7. Split items into pages for a generated list. Page 1 is at base, the others at base/page/2 and so on. Returns one entry per page: {number, total, slug, path, items, prev, next, first, last}; slug goes into generatedPages(), path (as served) into links and rel="prev"/"next".', 'items: list, per_page: int, base: string', 'list<array>', 'site.read'),
             self::method('site.write', 'declareOutput', 'API 7. Say that a file under the site root belongs to this plugin. Declared files are added to deploys, are known to cleanups that look for unused files, and are deleted when the plugin is uninstalled. Returns false when another plugin owns the path. Files written for generatedPages() are declared by Sneeze.', 'path: string', 'bool', 'site.write'),
             self::method('site.read', 'outputs', 'API 7. The files declared with declareOutput() (and the generated pages written for this plugin), as paths relative to the site root.', '', 'list<string>', 'site.read'),
-            self::method('site.write', 'registerBlockType', 'API 7. A block type shipped in code. spec: slug (stored as "<plugin id>-<slug>"), name, category, icon, schema (the same fields and slots as a block type made in the studio), css, js and render(data, context): string, which returns the block HTML at publish time (context: {preview, page, block}). The type is read-only in the studio and is removed on uninstall when no page uses it. Call it from boot().', 'spec: {slug: string, name: string, category?: string, icon?: string, schema?: array, css?: string, js?: string, render: callable}', 'array', 'site.write'),
+            self::method('site.write', 'registerBlockType', 'API 7. A block type shipped in code. spec: slug (stored as "<plugin id>-<slug>"), name, category, icon, schema (the same fields and slots as a block type made in the studio; see "Block schema fields (API 7)" in the notes), css, js, assets and render(data, context): string, which returns the block HTML at publish time (context: {preview, page, block}). render() runs during compile, so it cannot call responsiveImage() or rendition() unless it passes create: false. css and js are added to a page only when the page contains a block of this type, once per page, inlined in the page. assets: {css?: "path", js?: "path"} names files in the plugin folder instead: Sneeze copies each to plugin-assets/<plugin id>/<slug>.css or .js in the site folder (again only when the file changed), declares it with declareOutput() (so it is deployed, kept across publishes and removed on uninstall) and links it from every page that uses the type with <link rel="stylesheet"> and <script defer src>, with a ?v= hash so browsers fetch a changed file. In the studio preview the file content is inlined. css/js and assets can be used together. The type is read-only in the studio and is removed on uninstall when no page uses it. Call it from boot().', 'spec: {slug: string, name: string, category?: string, icon?: string, schema?: array, css?: string, js?: string, assets?: {css?: string, js?: string}, render: callable}', 'array', 'site.write'),
+            self::method('site.read', 'blockUsage', 'API 7. The pages that contain a block of a type. slug is the full block type slug or, for a type this plugin registered, the short slug given to registerBlockType(). filter {key, value} keeps blocks whose data[key] equals value (compared as strings, so 12 matches "12"). Returns [{page_id, slug, title, status, block_ids, via_global?, archived?}], one entry per page, ordered by page id. Blocks inside a Global section count for every page that places the section; via_global is then the section id and block_ids are the ids inside the section. The saved draft is searched, not the published HTML. Only ordinary pages are listed (not the pages that hold global sections), and a page in the trash is not.', 'slug: string, filter?: {key: string, value: scalar}', 'list<array>', 'site.read'),
             self::method('site.read', 'publishPlan', 'API 7. A dry run of publishing: compile the pages (all active pages, or the ids given) and report what would change on disk, without writing anything or touching history. Each entry is {page_id, slug, path, status: "new"|"changed"|"unchanged"|"error"}. Generated pages are listed with page_id 0.', 'ids?: list<int>', 'list<array>', 'site.read'),
             self::method('site.write', 'taxonomy', 'API 7. Tags, categories or any grouping of pages, stored in two tables the plugin owns. The object has addTerm(), term(), terms() (with counts), removeTerm(), assign(pageId, terms), termsFor(pageId) and pagesFor(slug). Pages get {{page.terms.<id>}} in templates (a list of {slug, name, parent, data}). id is lowercase letters, digits and _.', 'id: string', 'PluginTaxonomy', 'site.write'),
             self::method('studio', 'pageListColumn', 'API 7. A column or badge on the studio Pages list. spec: id, label, key (a page meta key of this plugin to show), badges ({value: {label, tone: neutral|good|warn|bad}} to draw values as badges) and order. Values for computed columns come from the pages.column_values filter.', 'spec: {id: string, label: string, key?: string, badges?: array, order?: int}', 'array', 'studio'),
-            self::method('site.write', 'responsiveImage', 'API 7. Static picture markup for a library image: renditions at several widths as srcset (and WebP sources where the server can write them), width and height set, lazy loading. spec: widths (default 480, 960, 1600; never above the original), sizes, alt, class, loading, webp, from (the page slug the markup goes on, for relative paths), width, height. The files are ordinary files in the media folder.', 'media_id: int, spec?: array', 'string', 'site.write'),
+            self::method('site.write', 'responsiveImage', 'API 7. Static picture markup for a library image: renditions at several widths as srcset (and WebP sources where the server can write them), width and height set, lazy loading. spec: widths (default 480, 960, 1600; never above the original), sizes, alt, class, loading, webp, from (the page slug the markup goes on, for relative paths), width, height, create. The files are ordinary files in the media folder. It writes renditions, so it throws "cannot be called from a compile hook" in compile hooks, in filters that run during compile and in a registerBlockType() render() callback. For compile code pass create: false: the markup then uses only renditions that already exist (make them earlier, for example when the item is chosen in the studio, with a call from a route or an action) and falls back to the original file without srcset; nothing is written.', 'media_id: int, spec?: array', 'string', 'site.write'),
             self::method('html', 'jsonLd', 'API 7. A schema.org node for structured data: Article, BlogPosting and NewsArticle (title, url, published, modified, author, image, description, publisher), BreadcrumbList (items: [{name, url}]), FAQPage (items: [{q, a}]), or any other type with its properties. Returns the array; with as_tag it returns the <script type="application/ld+json"> tag for the head.tags or structured.data filters.', 'type: string, data: array, as_tag?: bool', 'array|string', null),
             self::method('identity', 'healthCheck', 'API 7. A callback the Plugins screen runs to show the plugin\'s own status (a missing key, an unreachable service). Return true or null for ok, false for a problem, a string for a note, or {status: ok|warn|error, message}. A throw shows as an error. Keep it quick (no slow network calls). Call it from boot().', 'check: callable', 'void', null),
             self::method('identity', 'log', 'API 7. Write a line to Settings → Activity under this plugin\'s name, for what happened that an admin may need to see. level is info, warning or error.', 'level: string, message: string, context?: array', 'void', null),
@@ -1620,11 +1621,11 @@ class PluginApi
      * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
-    public function rendition(int $id, array $options): array
+    public function rendition(int $id, array $options): ?array
     {
         $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('rendition() cannot be called from a compile hook');
+        if (Compiler::isCompiling() && ($options['create'] ?? true) !== false) {
+            throw new PluginException('rendition() cannot be called from a compile hook; pass create: false to look up an existing rendition');
         }
         $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
         $stmt->execute([$id]);
@@ -2380,10 +2381,26 @@ class PluginApi
         return $result;
     }
 
-    /** URL path of a studio route. */
-    public function studioUrl(string $path = ''): string
+    /**
+     * URL path of a studio route. "plugin/<workspace id>" (one of this plugin's workspaces) opens that workspace;
+     * params become its query string and reach the workspace script as sneeze.studio.params().
+     *
+     * @param array<string, scalar|null> $params
+     */
+    public function studioUrl(string $path = '', array $params = []): string
     {
-        return Config::routeUrl($path);
+        $path = ltrim($path, '/');
+        $query = '';
+        if (($cut = strpos($path, '?')) !== false) {
+            $query = substr($path, $cut + 1);
+            $path = substr($path, 0, $cut);
+        }
+        if (preg_match('#^plugin/[^/]+$#', $path) === 1) {
+            $path = 'plugin/' . $this->pluginId . '/' . substr($path, 7);
+        }
+        $extra = http_build_query(array_filter($params, static fn (mixed $v): bool => $v !== null && is_scalar($v)));
+        $query = implode('&', array_filter([$query, $extra], static fn (string $q): bool => $q !== ''));
+        return Config::routeUrl($path) . ($query !== '' ? '?' . $query : '');
     }
 
     /**
@@ -2428,7 +2445,36 @@ class PluginApi
     public function registerBlockType(array $spec): array
     {
         $this->requireCapability('site.write');
-        return PluginBlockTypes::register($this->pluginId, $spec);
+        $sources = [];
+        if (array_key_exists('assets', $spec)) {
+            if (!is_array($spec['assets'])) {
+                throw new PluginException('registerBlockType() assets must be {css?: path, js?: path}');
+            }
+            foreach ($spec['assets'] as $kind => $relative) {
+                if (!in_array($kind, ['css', 'js'], true) || !is_string($relative) || $relative === '') {
+                    throw new PluginException('registerBlockType() assets takes css and js, each a file in the plugin folder');
+                }
+                $full = $this->path($relative);
+                if (!is_file($full) || strtolower(pathinfo($full, PATHINFO_EXTENSION)) !== $kind) {
+                    throw new PluginException('registerBlockType() assets.' . $kind . ' must be an existing .' . $kind . ' file in the plugin folder');
+                }
+                $sources[$kind] = $full;
+            }
+        }
+        return PluginBlockTypes::register($this->pluginId, $spec, $sources);
+    }
+
+    /**
+     * @param array{key: string, value: mixed}|null $filter
+     * @return list<array<string, mixed>>
+     */
+    public function blockUsage(string $slug, ?array $filter = null): array
+    {
+        $this->requireCapability('site.read');
+        $own = TemplateRepository::slug($this->pluginId . '-' . $slug);
+        $exists = Database::pdo()->prepare('SELECT 1 FROM block_types WHERE slug = ?');
+        $exists->execute([$own]);
+        return BlockUsage::find($exists->fetchColumn() !== false ? $own : $slug, $filter);
     }
 
     /**
@@ -2505,8 +2551,8 @@ class PluginApi
     public function responsiveImage(int $mediaId, array $spec = []): string
     {
         $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('responsiveImage() cannot be called from a compile hook');
+        if (Compiler::isCompiling() && ($spec['create'] ?? true) !== false) {
+            throw new PluginException('responsiveImage() cannot be called from a compile hook; pass create: false to use only existing renditions');
         }
         return ResponsiveImage::html($mediaId, $spec);
     }

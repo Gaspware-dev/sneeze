@@ -141,7 +141,10 @@ export async function init() {
     notifications = createNotifications({
       api,
       toast: pushToast,
-      navigate: (path) => applyRoute(parseRoute(apiUrl(path)), true).catch((error) => showStatus(toast, error.message, true)),
+      navigate: (path) => {
+        const to = new URL(apiUrl(path), window.location.origin);
+        return applyRoute(parseRoute(to.pathname, to.search), true).catch((error) => showStatus(toast, error.message, true));
+      },
     });
     bindStudio();
     bindGlobals();
@@ -188,7 +191,7 @@ export async function init() {
       mountPlugins(pluginHost()).catch((error) => showStatus(toast, error.message, true)),
     ]);
     route.replace = true;
-    const target = parseRoute(window.location.pathname);
+    const target = parseRoute(window.location.pathname, window.location.search);
     if (target) {
       await applyRoute(target, true);
     } else if (state.pages[0]) {
