@@ -26,6 +26,7 @@ function draw(data) {
   $('speed-preconnect').checked = !!data.speed.preconnect;
   $('speed-server').checked = !!data.speed.server;
   $('speed-shared').checked = !!data.speed.shared;
+  $('speed-minify').checked = !!data.speed.minify_html;
   $('maint-enabled').checked = !!data.maintenance.enabled;
   $('maint-title').value = data.maintenance.title === 'Back soon' ? '' : data.maintenance.title;
   $('maint-message').value = data.maintenance.message.startsWith('We are making some changes') ? '' : data.maintenance.message;
@@ -45,7 +46,7 @@ export function bindSiteTools() {
     const body = {
       icon: { media_id: Number($('site-icon-media').value), theme_color: $('site-icon-color').value, short_name: $('site-icon-short').value },
       security: { enabled: $('sec-enabled').checked, csp: $('sec-csp').value, hsts: $('sec-hsts').checked, security_txt: $('sec-txt').checked },
-      speed: { speculation: $('speed-speculation').checked, preconnect: $('speed-preconnect').checked, server: $('speed-server').checked, shared: $('speed-shared').checked },
+      speed: { speculation: $('speed-speculation').checked, preconnect: $('speed-preconnect').checked, server: $('speed-server').checked, shared: $('speed-shared').checked, minify_html: $('speed-minify').checked },
       maintenance: { enabled: $('maint-enabled').checked, title: $('maint-title').value, message: $('maint-message').value },
     };
     try {

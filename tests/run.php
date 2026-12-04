@@ -7199,7 +7199,7 @@ expect('step texts have defaults', [SiteTexts::get('form_next'), SiteTexts::get(
 
 // Speed: speculation rules, preconnect, page tokens, server rules, sitemap images
 Config::set('speed', []);
-expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false, 'shared' => false]);
+expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false, 'shared' => false, 'minify_html' => false]);
 $spHtml = '<html><head><link rel="stylesheet" href="https://cdn.one.test/a.css"></head><body><script src="https://cdn.one.test/b.js"></script><img src="https://img.two.test/x.png"><img src="https://img.two.test/y.png"><img src="https://img.two.test/z.png"><script src="https://third.test/c.js"></script><link rel="preconnect" href="https://third.test"></body></html>';
 $spTags = implode("\n", SiteSpeed::headTags($spHtml, false));
 expectContains('preconnect to the busiest origin', $spTags, '<link rel="preconnect" href="https://img.two.test">');
@@ -7334,6 +7334,25 @@ SiteSpeed::save(['shared' => false]);
 (new Publisher())->publishPage((int) $shPage['id']);
 expect('switching it off brings the CSS back inline', str_contains((string) file_get_contents($siteRoot . '/shared-files.html'), 'sz-assets/'), false);
 (new Publisher())->unpublishPage(PageRepository::get((int) $shPage['id'], false));
+
+// Smaller HTML
+$mhIn = "<!DOCTYPE html>\n<html>\n  <head>\n    <title>T</title>\n    <!-- a comment -->\n    <style>\n      a  {  color: red;  }\n    </style>\n  </head>\n  <body>\n    <div class=\"a   b\" data-x=\"1 > 0\">\n      <p>Hello   <b>big</b>  <i>world</i> and\n         more</p>\n      <pre>  keep\n   this  </pre>\n      <textarea>  x\n  y </textarea>\n      <!--[if IE]><p>ie</p><![endif]-->\n    </div>\n    <script>\n      var a = 1;\n      var b = 2;\n    </script>\n  </body>\n</html>\n";
+$mhOut = Minifier::html($mhIn);
+expect('html minify drops comments but keeps conditional ones', [str_contains($mhOut, 'a comment'), str_contains($mhOut, '<!--[if IE]>')], [false, true]);
+expectContains('html minify keeps pre exactly', $mhOut, "<pre>  keep\n   this  </pre>");
+expectContains('html minify keeps textarea exactly', $mhOut, "<textarea>  x\n  y </textarea>");
+expectContains('html minify keeps style and script exactly', $mhOut, "<style>\n      a  {  color: red;  }\n    </style>");
+expectContains('html minify keeps attribute values as written', $mhOut, '<div class="a   b" data-x="1 > 0">');
+expectContains('html minify keeps one space between inline elements', $mhOut, '<p>Hello <b>big</b> <i>world</i> and more</p>');
+expect('html minify removes white space between block tags', str_contains($mhOut, "</p>\n"), false);
+expect('html minify is smaller and ends with one newline', [strlen($mhOut) < strlen($mhIn), substr($mhOut, -8)], [true, "</html>\n"]);
+expect('html minify is stable', Minifier::html($mhOut), $mhOut);
+$mhHome = PageRepository::create(['title' => 'Minify page', 'slug' => 'minify-page', 'status' => 'published']);
+SiteSpeed::save(['minify_html' => true]);
+$mhPage = (new Compiler())->compilePage((int) $mhHome['id'], false);
+expect('published pages are minified when switched on', substr_count($mhPage, "\n") < 8, true);
+expect('the preview is not minified', substr_count((new Compiler())->compilePage((int) $mhHome['id'], true), "\n") > 8, true);
+SiteSpeed::save(['minify_html' => false]);
 
 // Flexible blocks and design options
 $flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
