@@ -19,12 +19,14 @@ final class MediaRenditions
 
     /**
      * @param array<string, mixed> $row media row
-     * @param array<string, mixed> $options w, h, fit (cover, contain, inside), format (jpg, png, webp), quality, background, from
-     * @return array{media_id: int, path: string, url: string, width: int, height: int, mime: string, size: int, relative?: string}
+     * @param array<string, mixed> $options w, h, fit (cover, contain, inside), format (jpg, png, webp), quality, background, from,
+     *        create (default true; false only looks for a rendition that already exists and returns null when there is none)
+     * @return array{media_id: int, path: string, url: string, width: int, height: int, mime: string, size: int, relative?: string}|null
      */
-    public static function make(array $row, array $options): array
+    public static function make(array $row, array $options): ?array
     {
-        if (!ImageOptimizer::support()['gd']) {
+        $create = ($options['create'] ?? true) !== false;
+        if ($create && !ImageOptimizer::support()['gd']) {
             throw new PluginException('Renditions need the GD extension');
         }
         $id = (int) $row['id'];
@@ -65,7 +67,7 @@ final class MediaRenditions
         if (!isset(self::FORMATS[$format])) {
             throw new PluginException('format must be jpg, png or webp');
         }
-        if ($format === 'webp' && !ImageOptimizer::support()['webp']) {
+        if ($create && $format === 'webp' && !ImageOptimizer::support()['webp']) {
             throw new PluginException('This server cannot write WebP');
         }
         $quality = max(1, min(100, (int) ($options['quality'] ?? 82)));
@@ -76,6 +78,9 @@ final class MediaRenditions
         $dest = MediaStore::publishedAbs($key);
 
         if (!is_file($dest)) {
+            if (!$create) {
+                return null;
+            }
             self::render($src, $mime, $dest, $format, $quality, $w, $h, $fit, $background, $row);
         }
         $info = @getimagesize($dest);

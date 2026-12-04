@@ -8,7 +8,7 @@ import { duplicateBlock, moveBlock, refreshPreview, removeBlock, renderWrite, se
 import { emitStudio, getPageFields, runFieldAction } from '../plugins.js';
 import { flushUndoables } from '../toasts.js';
 import { loadForms, loadPlugins, loadUsers, openImportSiteModal, saveFormsSettings } from './settings.js';
-import { parseRoute, writeRoute } from '../routes.js';
+import { pluginWorkspaceInfo, parseRoute, writeRoute } from '../routes.js';
 import { renderOutline } from './blocks.js';
 import { renderPageFields } from '../page-fields.js';
 import { renderPageLanguage } from '../languages.js';
@@ -251,7 +251,7 @@ export function bindShell() {
     switchWorkspace(btn.dataset.workspace, btn.dataset.sub || null);
   });
   window.addEventListener('popstate', () => {
-    applyRoute(parseRoute(window.location.pathname), false).catch((error) => showStatus(toast, error.message, true));
+    applyRoute(parseRoute(window.location.pathname, window.location.search), false).catch((error) => showStatus(toast, error.message, true));
   });
 
   document.getElementById('page-select').addEventListener('change', (e) => {
@@ -310,7 +310,7 @@ export function bindShell() {
 
 /** Reflect the open panel (and page) in the address bar. */
 export function syncRoute() {
-  writeRoute({ workspace: route.workspace, sub: route.sub, slug: state.page?.slug }, route.replace);
+  writeRoute({ workspace: route.workspace, sub: route.sub, slug: state.page?.slug, params: route.params }, route.replace);
 }
 
 /** Open the panel an address names; unknown or not-allowed panels fall back to the studio. */
@@ -324,15 +324,21 @@ export async function applyRoute(target, push) {
       || state.pages[0];
     if (page && page.id !== state.page?.id) await openPage(page.id, { silent: !push });
   }
-  switchWorkspace(workspace, ['settings', 'design'].includes(workspace) ? (target?.sub || null) : null, { push });
+  const isPlugin = !!pluginWorkspaceInfo(workspace);
+  switchWorkspace(workspace, ['settings', 'design'].includes(workspace) ? (target?.sub || null) : null, { push, params: isPlugin ? (target?.params || {}) : undefined });
 }
 
-export function switchWorkspace(name, sub = null, { push = true } = {}) {
+/**
+ * params: the parameters a plugin workspace was opened with (sneeze.studio.openWorkspace(id, {params}) or the
+ * query of a studio link). When given, the plugin hears it as sneeze.studio.on("route") with {name, params}.
+ */
+export function switchWorkspace(name, sub = null, { push = true, params } = {}) {
   const groups = SUB_GROUPS[name];
   if (name === 'settings' && (sub === 'activity' || sub === 'updates')) sub = 'backup';
   const group = groups ? (groups.includes(sub) ? sub : groups[0]) : null;
   route.workspace = name;
   route.sub = group;
+  route.params = params;
   document.body.dataset.workspace = name;
   document.querySelectorAll('.studio-workspaces__btn').forEach((b) => {
     const subOk = !group || b.dataset.workspace !== name || !b.dataset.sub || b.dataset.sub === group || b.dataset.navParent === name;
@@ -354,6 +360,8 @@ export function switchWorkspace(name, sub = null, { push = true } = {}) {
   if (name === 'design') designNav.refresh();
   if (push || route.replace) syncRoute();
   route.replace = false;
+  const plugin = params !== undefined ? pluginWorkspaceInfo(name) : null;
+  if (plugin) emitStudio('route', { name: plugin.id, workspace: plugin.id, plugin_id: plugin.pluginId, params: { ...params } });
   if (name === 'library') renderLibrary();
   if (name === 'design') loadDesign();
   if (name === 'dashboard') dashboard.load();
@@ -393,7 +401,8 @@ export function pluginHost() {
     setFocusMode: (on) => setFocusMode(on),
     isFocusMode: () => document.body.classList.contains('studio-focus'),
     openSideTab: (name) => openPluginSideTab(name),
-    openWorkspace: (name) => openPluginWorkspace(name),
+    openWorkspace: (name, params) => openPluginWorkspace(name, params),
+    workspaceParams: () => ({ ...(route.params || {}) }),
     pushCheckpoint: () => pushCheckpoint(),
     undoCheckpoint: () => undoCheckpoint(),
     notify: (message, isError) => showStatus(toast, message, !!isError),

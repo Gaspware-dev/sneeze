@@ -193,10 +193,10 @@ export function bindFocusEscape() {
   });
 }
 
-export function openPluginWorkspace(name) {
+export function openPluginWorkspace(name, params) {
   const btn = document.querySelector(`#workspace-nav [data-workspace="${cssAttr(name)}"]`);
   if (!btn) return false;
-  switchWorkspace(name);
+  switchWorkspace(name, null, { params });
   return true;
 }
 

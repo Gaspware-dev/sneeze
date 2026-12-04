@@ -1,3 +1,4 @@
+import { api } from './api.js';
 import { bindCodeTextarea, codeMode, richTextEditor } from './editors.js';
 
 export function defaultData(schema) {
@@ -97,6 +98,73 @@ function actionButtons(wrap, label, field, data, helpers) {
   label.appendChild(bar);
 }
 
+/** Select options as {value, label}: plain strings and {value, label} pairs both work. */
+export function normalizeOptions(options) {
+  return (Array.isArray(options) ? options : []).map((opt) => (
+    opt && typeof opt === 'object'
+      ? { value: String(opt.value ?? ''), label: String(opt.label ?? opt.value ?? '') }
+      : { value: String(opt ?? ''), label: String(opt ?? '') }
+  ));
+}
+
+function fillSelect(el, options, value) {
+  el.innerHTML = '';
+  let found = false;
+  for (const opt of options) {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    if (opt.value === String(value)) {
+      o.selected = true;
+      found = true;
+    }
+    el.appendChild(o);
+  }
+  if (value !== '' && value != null && !found) {
+    // The stored value is not in the list any more (a deleted record): keep it visible instead of silently changing it.
+    const o = document.createElement('option');
+    o.value = String(value);
+    o.textContent = `${value} (not found)`;
+    o.selected = true;
+    el.appendChild(o);
+  }
+}
+
+/** Select whose options come from a plugin route (GET api/plugin/<id>/<path> returning [{value, label}]). */
+function routeSelect(el, field, pluginId, value, wrap) {
+  const note = document.createElement('p');
+  note.className = 'muted field-note';
+  note.setAttribute('role', 'status');
+  wrap.appendChild(note);
+  const load = async () => {
+    el.disabled = true;
+    note.textContent = 'Loading options…';
+    fillSelect(el, [{ value: String(value ?? ''), label: value ? String(value) : 'Loading…' }], value);
+    try {
+      const list = await api(`api/plugin/${encodeURIComponent(pluginId)}/${String(field.options_route).replace(/^\/+/, '')}`);
+      const rows = Array.isArray(list) ? list : list?.options;
+      if (!Array.isArray(rows)) throw new Error('Unexpected answer');
+      const options = normalizeOptions(rows);
+      fillSelect(el, [{ value: '', label: '' }, ...options], value);
+      note.textContent = options.length ? '' : 'Nothing to choose from yet.';
+      el.disabled = false;
+    } catch (error) {
+      note.textContent = '';
+      const message = document.createElement('span');
+      message.textContent = `Could not load the options${error?.message ? ` (${error.message})` : ''}. `;
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn--ghost btn--sm';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', load);
+      note.append(message, retry);
+      // The saved value stays selectable, so a failing route never clears the field.
+      el.disabled = false;
+    }
+  };
+  load();
+}
+
 export function renderFields(container, schema, data, onChange, helpers) {
   activeField = null;
   container.innerHTML = '';
@@ -108,6 +176,8 @@ export function renderFields(container, schema, data, onChange, helpers) {
 
   let more = null;
   for (const field of fields) {
+    // hidden: stored in the block data, set by a plugin panel with sneeze.studio.setField(); never drawn.
+    if (field.hidden) continue;
     const wrap = document.createElement('div');
     wrap.className = 'contact-form__field';
     const label = document.createElement('label');
@@ -131,15 +201,14 @@ export function renderFields(container, schema, data, onChange, helpers) {
       trackField(field.name, type, editor.kind === 'textarea' ? editor.native : null, editor.kind === 'textarea' ? null : editor, host);
     } else if (type === 'select') {
       const el = document.createElement('select');
-      for (const opt of field.options || []) {
-        const o = document.createElement('option');
-        o.value = opt;
-        o.textContent = opt;
-        if (String(opt) === String(value)) o.selected = true;
-        el.appendChild(o);
-      }
       el.addEventListener('change', () => onChange(field.name, el.value));
       wrap.appendChild(el);
+      const pluginId = field.plugin || schema?.plugin || '';
+      if (field.options_route && pluginId) {
+        routeSelect(el, field, pluginId, value, wrap);
+      } else {
+        fillSelect(el, normalizeOptions(field.options), value);
+      }
     } else if (type === 'image') {
       const row = document.createElement('div');
       row.className = 'image-field';
