@@ -29,6 +29,16 @@ function expectContains(string $label, string $haystack, string $needle): void
     echo "ok  {$label}\n";
 }
 
+/** The studio API's source: Api.php plus the route groups it hands over to (ApiPages.php, ApiMedia.php, ...). */
+function apiSource(): string
+{
+    $out = '';
+    foreach (glob(dirname(__DIR__) . '/lib/Api*.php') ?: [] as $file) {
+        $out .= (string) file_get_contents($file) . "\n";
+    }
+    return $out;
+}
+
 $installDir = sys_get_temp_dir() . '/sneeze-test-' . bin2hex(random_bytes(4));
 mkdir($installDir, 0755, true);
 mkdir($installDir . '/lib', 0755, true);
@@ -1045,7 +1055,7 @@ expect('reset password allows new login', Auth::user()['username'] ?? null, 'pw-
 $_SESSION = [];
 Database::pdo()->exec('DELETE FROM login_attempts');
 
-$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+$apiSource = apiSource();
 foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset_password'] as $route => $action) {
     $start = strpos($apiSource, $route);
     $chunk = $start === false ? '' : substr($apiSource, $start, 700);
@@ -1164,7 +1174,7 @@ $withTok = ApiTokens::create($tfUser, 'again', ['read'], null);
 Auth::resetPassword((int) $tfAdmin['id'], (int) $tfUser['id'], 'tf-pass-456');
 expect('admin password reset revokes tokens', ApiTokens::authenticate($withTok['secret']), null);
 
-$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+$apiSource = apiSource();
 foreach (['/api/auth/2fa/setup', '/api/auth/2fa/enable', '/api/auth/2fa/disable', '/api/auth/2fa/recovery'] as $route) {
     $chunk = substr($apiSource, (int) strpos($apiSource, "'{$route}'"), 160);
     expectContains("2fa route {$route} checks csrf", $chunk, 'Auth::verifyCsrf();');
@@ -6030,7 +6040,7 @@ expect('last chunk stores the file', [$last['complete'], $last['item']['mime'] ?
 expect('chunk upload applies tags', $last['item']['tags'] ?? [], ['pieces']);
 expect('chunk upload leaves no temp files', glob(Config::dataDir() . '/tmp/media-chunks/' . $chunkId . '/*') ?: [], []);
 expectContains('media upload limits reach the studio', (string) file_get_contents(__DIR__ . '/../assets/js/media.js'), 'api/media/chunk');
-expectContains('chunk route exists', (string) file_get_contents(__DIR__ . '/../lib/Api.php'), "'/api/media/chunk'");
+expectContains('chunk route exists', apiSource(), "'/api/media/chunk'");
 
 // Studio editor and shell
 $tApi->dashboardPanel(['id' => 'late', 'label' => 'Late', 'entry' => 'panel.js', 'order' => 5000]);
@@ -6040,7 +6050,7 @@ expect('dashboard panels registered', array_column($panels, 'id'), ['late', 'ear
 expect('dashboard panel order is clamped', $panels[0]['order'], 1000);
 PluginHooks::listen(PluginHooks::DASHBOARD_COUNTS, static fn (array $c): array => $c + ['posts' => 7, 'drafty' => ['label' => 'Drafty', 'value' => 3, 'hint' => 'h'], 'bad' => ['label' => 'Bad', 'value' => ['x']], 'pages' => 999], 10, 'dash-d', 'filter');
 $bUser = ['id' => 1, 'role' => 'admin'];
-$dashM = new ReflectionMethod(Api::class, 'dashboard');
+$dashM = new ReflectionMethod(ApiPages::class, 'dashboard');
 $dashM->setAccessible(true);
 $dashPlug = $dashM->invoke(null, $bUser);
 $dashBase = $dashM->invoke(null, $bUser);
@@ -6171,7 +6181,7 @@ Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
 expect('user meta goes with the user', (int) Database::pdo()->query('SELECT COUNT(*) FROM user_meta WHERE user_id = ' . $goneId)->fetchColumn(), 0);
 UserPermissions::forget('tissue2');
 expect('forgotten permissions are gone', UserPermissions::declared(), []);
-$apiSrc = (string) file_get_contents(__DIR__ . '/../lib/Api.php');
+$apiSrc = apiSource();
 foreach (["'/api/auth/profile'", "/profile\$#", "/permissions\$#"] as $route) {
     expectContains('route ' . $route, $apiSrc, $route);
 }
@@ -6614,7 +6624,7 @@ expect('empty folder clears it', PageRepository::get((int) $fPage['id'], false)[
 $fRecent = PageRepository::recent(3);
 expect('recent is limited', count($fRecent) <= 3, true);
 expect('recent excludes archived', in_array((int) $archivedLink['id'], array_column($fRecent, 'id'), true), false);
-$bulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bulk = new ReflectionMethod(ApiPages::class, 'bulkPages');
 $bulk->setAccessible(true);
 $bUser = ['id' => 1, 'role' => 'admin'];
 $b1 = PageRepository::create(['title' => 'Bulk one', 'slug' => 'bulk-one']);
@@ -6633,7 +6643,7 @@ if ($home) {
     $homeTry = $bulk->invoke(null, ['action' => 'archive', 'ids' => [$home]], $bUser);
     expect('bulk archive keeps home', array_column($homeTry['skipped'], 'reason'), ['The home page cannot be archived']);
 }
-$dash = new ReflectionMethod(Api::class, 'dashboard');
+$dash = new ReflectionMethod(ApiPages::class, 'dashboard');
 $dash->setAccessible(true);
 $dashData = $dash->invoke(null, $bUser);
 expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts', 'privacy']);
@@ -7258,7 +7268,7 @@ expectContains('sitemap lastmod is the publish day, not the draft edit day', (st
 
 // Bulk page actions and outbound link check
 $bkUser = Database::pdo()->query("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetch();
-$bkBulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bkBulk = new ReflectionMethod(ApiPages::class, 'bulkPages');
 $bkA = PageRepository::create(['title' => 'Bulk A', 'slug' => 'bulk-a', 'status' => 'published']);
 $bkB = PageRepository::create(['title' => 'Bulk B', 'slug' => 'bulk-b']);
 (new Publisher())->publishPage((int) $bkA['id']);
@@ -7606,7 +7616,7 @@ PageRepository::update((int) $arLinker['id'], ['blocks' => [['block_type_id' => 
 $arInbound = (new LinkChecker())->inbound((int) $arTarget['id']);
 expect('inbound links name the page and count only site links', array_map(static fn (array $l): array => [$l['slug'], $l['count']], $arInbound), [['links-to-offer', 2]]);
 expect('a page nobody links to has none', (new LinkChecker())->inbound((int) $arLinker['id']), []);
-$arCandidates = new ReflectionMethod(Api::class, 'redirectTargets');
+$arCandidates = new ReflectionMethod(ApiPages::class, 'redirectTargets');
 $arCandidates->setAccessible(true);
 expect('home is the first redirect target', $arCandidates->invoke(null, (int) $arTarget['id'], 'old-offer')[0]['label'], 'Home page');
 Redirects::upsert(Compiler::pageUrl('old-offer'), 'index.html', 301, 'page-removed');
