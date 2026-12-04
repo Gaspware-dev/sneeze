@@ -227,8 +227,11 @@ class Config
         if ($host === '') {
             return '';
         }
+        // Behind a proxy or CDN the request reaches PHP as plain http; a form action baked in as http:// would be
+        // blocked as mixed content on the https site and the visitor would only see "Network error".
         $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443';
+            || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443'
+            || strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0])) === 'https';
         return ($https ? 'https' : 'http') . '://' . $host;
     }
 

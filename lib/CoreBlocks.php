@@ -611,7 +611,9 @@ CSS,
       var data = new FormData(form);
       if (form.dataset.mode === 'sneeze') data.append('_elapsed', String(elapsed));
       btn.disabled = true;
-      fetch(form.action, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
+      var target = form.action;
+      if (location.protocol === 'https:' && target.indexOf('http://') === 0) { target = 'https://' + target.slice(7); }
+      fetch(target, { method: 'POST', body: data, headers: { Accept: 'application/json' } })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && !j.error, j: j }; }); })
         .then(function (res) {
           if (res.ok) { form.reset(); set(res.j.message || form.dataset.success, 'is-ok'); if (res.j.redirect) { window.location.href = res.j.redirect; } }
