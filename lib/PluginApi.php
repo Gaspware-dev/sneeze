@@ -164,7 +164,7 @@ class PluginApi
             self::method('site.read', 'publicPath', 'Public URL for a path relative to the site root.', 'relative: string', 'string', 'site.read'),
             self::method('site.read', 'pagePath', 'Public URL for a page slug. The index slug is index.html.', 'slug: string', 'string', 'site.read'),
             self::method('site.read', 'media', 'Studio media library, newest first. With a filter, only matching items: folder_id (omit for all, 0 for no folder, or an id), recursive, tag (string or list, all must match), type (image, video, audio, document, font), q (text search over name, title, alt text, caption, and tags), ids, sort (newest, oldest, name, size), limit (1 to 500), offset. Each item has id, filename, path, storage_key, mime, type, ext, size, width, height, title, alt, caption, folder_id, tags, focal ({x, y} in percent, or null), crops (breakpoint sm or md => {x, y, w, h} in percent of the image), url, published, thumb, created_at, and updated_at.', 'filter?: array', 'list', 'site.read'),
-            self::method('site.read', 'mediaItem', 'One media item. Same shape as an item in media(). Throws when the id does not exist.', 'id: int', 'array', 'site.read'),
+            self::method('site.read', 'mediaItem', 'One media item. Same shape as an item in media(). Throws PluginException ("Media not found") when the id does not exist.', 'id: int', 'array', 'site.read'),
             self::method('site.read', 'mediaFolders', 'Every media folder with id, name, parent_id, path ("Photos / 2026"), depth, and its direct item count, sorted by path.', '', 'list', 'site.read'),
             self::method('site.read', 'mediaTags', 'Every media tag in use with how many items carry it, most used first.', '', 'list<{tag: string, count: int}>', 'site.read'),
             self::method('site.read', 'mediaUsage', 'Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it). Rows for things a plugin recorded with setMediaReferences() come after them with id 0, an empty slug, and ref and plugin_id set.', 'id: int', 'list', 'site.read'),
@@ -1578,7 +1578,11 @@ class PluginApi
     public function mediaItem(int $id): array
     {
         $this->requireCapability('site.read');
-        return (new MediaStore())->get($id);
+        $store = new MediaStore();
+        if ($store->list(['ids' => [$id]]) === []) {
+            throw new PluginException('Media not found');
+        }
+        return $this->failAsException(static fn (): array => $store->get($id));
     }
 
     /** @return list<array<string, mixed>> */
@@ -2197,11 +2201,34 @@ class PluginApi
     /**
      * @return array<string, mixed>
      */
+    /**
+     * Run code that reports errors with Response::error() so that an error becomes a
+     * PluginException (same message) instead of an HTTP response that ends the request.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function failAsException(callable $fn): mixed
+    {
+        $before = Response::$throw;
+        Response::$throw = true;
+        try {
+            return $fn();
+        } catch (PluginException $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            throw new PluginException($e->getMessage(), 0, $e);
+        } finally {
+            Response::$throw = $before;
+        }
+    }
+
     private function ingestFile(string $path, string $filename, array $options = []): array
     {
         $user = Auth::user();
         $meta = array_intersect_key($options, array_flip(['folder_id', 'tags', 'title', 'alt', 'caption', 'dedupe']));
-        $item = (new MediaStore())->ingest($path, $filename, $user ? (int) $user['id'] : 0, true, $meta);
+        $item = $this->failAsException(static fn (): ?array => (new MediaStore())->ingest($path, $filename, $user ? (int) $user['id'] : 0, true, $meta));
         if ($item === null) {
             throw new PluginException('Could not import media');
         }
@@ -2290,11 +2317,11 @@ class PluginApi
             throw new PluginException('publish() cannot be called from a compile hook');
         }
         $user = Auth::user();
-        return (new Publisher())->publishPage(
+        return $this->failAsException(static fn (): array => (new Publisher())->publishPage(
             $pageId,
             $user ? (int) $user['id'] : null,
             Publisher::oldSlugAction($oldSlugAction)
-        );
+        ));
     }
 
     /** Contents of a file under the site root, or null when it is not there. */

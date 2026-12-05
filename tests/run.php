@@ -951,6 +951,12 @@ expect('seeded about', $about['slug'] ?? null, 'about');
 (new Publisher())->publishPage((int) $about['id']);
 expect('about file published', is_file($siteRoot . '/about.html'), true);
 $archivedAbout = $hostApi->archivePage((int) $about['id']);
+try {
+    $hostApi->publish((int) $about['id']);
+    expect('publish archived page throws', false, true);
+} catch (PluginException $e) {
+    expect('publish archived page message', $e->getMessage(), 'Restore this page before publishing');
+}
 expect('archive sets draft', $archivedAbout['status'], 'draft');
 expect('archive sets timestamp', is_string($archivedAbout['archived_at'] ?? null) && $archivedAbout['archived_at'] !== '', true);
 expect('archive removes html', is_file($siteRoot . '/about.html'), false);
@@ -2848,6 +2854,28 @@ expect('import options set the folder', $apiItem['folder_id'] ?? null, $apiFolde
 expect('import options set tags', $apiItem['tags'] ?? [], ['api', 'imported']);
 expect('import options set alt', $apiItem['alt'] ?? '', 'one pixel');
 expect('import ignores unknown options', array_key_exists('uploaded_by', $writer->importMediaBytes('other.png', $png . "\1", ['uploaded_by' => 99])), true);
+// PluginApi calls that used to end the request now throw PluginException.
+foreach ([
+    'mediaItem missing id' => [static fn () => PluginApi::forPlugin(['id' => 'mreader2', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read']], $installDir)->mediaItem(99999999), 'Media not found'],
+    'importMediaBytes bad type' => [static fn () => $writer->importMediaBytes('evil.exe', 'MZ not allowed'), 'File type not allowed'],
+] as $label => [$call, $msg]) {
+    try {
+        $call();
+        expect("$label throws", false, true);
+    } catch (PluginException $e) {
+        expect("$label throws PluginException", $e->getMessage(), $msg);
+    }
+}
+expect('Response::$throw restored', Response::$throw, false);
+foreach ([
+    'plugin/wipe/sliders?slider=12' => 'plugin/wipe/sliders?slider=12',
+    'plugin/wipe/sliders?a=1&b=x%20y' => 'plugin/wipe/sliders?a=1&b=x%20y',
+    'pages/about?x=<b>' => '',
+    'pages/../x?a=1' => '',
+    '/pages?a=1' => '',
+] as $in => $out) {
+    expect("notice link $in", Notifications::cleanLink($in), $out);
+}
 $apiReader = PluginApi::forPlugin(['id' => 'mreader', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
 expect('reader finds media by tag', array_column($apiReader->media(['tag' => 'api']), 'id'), [$apiItem['id']]);
 expect('reader gets one item', $apiReader->mediaItem($apiItem['id'])['title'], 'Tagged');
@@ -4986,6 +5014,13 @@ expect('renamed', GlobalSections::rename($gSection['id'], 'Sale banner')['name']
 Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$gCssSection['id']]);
 expectContains('missing section shown in preview', (new Compiler())->compilePage((int) $gPageA['id'], true), 'Global section not found');
 expect('missing section left out of published page', str_contains((new Compiler())->compilePage((int) $gPageA['id'], false), 'gtest'), false);
+try {
+    $apiWriter = PluginApi::forPlugin(['id' => 'gpub', 'name' => 'G', 'version' => '1', 'capabilities' => ['site.write', 'site.read']], $installDir);
+    $apiWriter->publish((int) $gSection['id']);
+    expect('publish global section throws', false, true);
+} catch (PluginException $e) {
+    expect('publish global section message', $e->getMessage(), 'A global section is published through the pages that use it');
+}
 expect('plugin api lists sections', array_column($apiReader->globalSections(), 'name'), ['Sale banner']);
 expect('plugin api section has blocks', count($apiReader->globalSection($gSection['id'])['blocks']), 1);
 foreach ([$gPageA, $gPageB] as $gPage) {
