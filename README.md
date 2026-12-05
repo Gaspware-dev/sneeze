@@ -55,7 +55,7 @@ Extend Sneeze with plugins: studio panels, block types, deploy targets, hooks an
 
 ## Quick start
 
-Requirements: PHP 8.2+ with `pdo_sqlite`, DOM, JSON and fileinfo; Apache (or nginx, or PHP's built-in server for development). Optional: `zip` for one-click updates, `gd` for image optimization and thumbnails.
+Requirements: PHP 8.2+ with `pdo_sqlite`, DOM, JSON and fileinfo; Apache (or nginx, or PHP's built-in server for development). Optional: `zip` for backups, one-click updates and the tests, `gd` for image optimization and thumbnails.
 
 1. Copy the `sneeze/` folder into your site, next to where `index.html` will be published.
 2. Open `https://yoursite.example/sneeze/`.
@@ -80,7 +80,7 @@ Details for Docker, Coolify, nginx, cron and updates are in the reference below 
 
 ## Versioning
 
-The product version lives in the root `VERSION` file (currently **2.1.0-rc.1**), formatted `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`. Tags and the updater show it with a `v` prefix. The Plugin API version is separate (currently 7).
+The product version lives in the root `VERSION` file (currently **2.1.0**), formatted `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`. Tags and the updater show it with a `v` prefix. The Plugin API version is separate (currently 7).
 
 ## Tests
 
@@ -95,7 +95,7 @@ php tests/run.php
 ### Requirements
 
 - PHP 8.2+ with **PDO SQLite** (`php-sqlite3` / `pdo_sqlite`), DOM, JSON, fileinfo
-- Optional for self-update: **zip** (`php-zip` / `ZipArchive`) — required only when using **Update Sneeze**
+- Optional: **zip** (`php-zip` / `ZipArchive`) — needed for backups and restore, **Update Sneeze**, plugin zips and running the tests
 - Apache (`mod_rewrite` recommended; without it the studio still works at `/sneeze/index.php/...` addresses), nginx equivalent, or PHP built-in server for local dev
 - PHP write access to the folder where published HTML should land (and the published asset folder)
 
@@ -241,7 +241,7 @@ Sneeze downloads the tag's source zip from `api.github.com` and applies it the s
 3. Sneeze extracts the package (including GitHub’s nested `owner-repo-sha/` folder), overlays app files, and leaves `sneeze/data/` alone (config, SQLite, uploads, backups).
 4. Downgrades are refused when the package `VERSION` is older than the installed version.
 
-Current version is shown in Settings (this release: **v2.1.0-rc.1**).
+Current version is shown in Settings (this release: **v2.1.0**).
 
 ### Publish pipeline
 

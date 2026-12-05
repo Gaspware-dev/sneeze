@@ -162,10 +162,19 @@ class Config
         return self::dataDir() . '/uploads';
     }
 
+    /**
+     * Directory of the running script as a URL path with forward slashes.
+     * On Windows dirname('/index.php') returns '\', so the result is normalised again.
+     */
+    public static function scriptDir(string $default = '/sneeze/index.php'): string
+    {
+        $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? $default));
+        return str_replace('\\', '/', dirname($script));
+    }
+
     public static function sneezeBasePath(): string
     {
-        $script = $_SERVER['SCRIPT_NAME'] ?? '/sneeze/index.php';
-        $dir = dirname(str_replace('\\', '/', $script));
+        $dir = self::scriptDir();
         if ($dir === '/' || $dir === '.' || $dir === '') {
             return '';
         }
@@ -317,9 +326,7 @@ class Config
 
     public static function detectWebBase(): string
     {
-        $script = $_SERVER['SCRIPT_NAME'] ?? '/sneeze/index.php';
-        $dir = dirname(str_replace('\\', '/', $script));
-        $dir = rtrim($dir, '/');
+        $dir = rtrim(self::scriptDir(), '/');
         if (str_ends_with($dir, '/sneeze')) {
             $base = substr($dir, 0, -strlen('/sneeze'));
         } else {

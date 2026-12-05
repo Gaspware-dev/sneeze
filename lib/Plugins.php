@@ -42,7 +42,7 @@ class Plugins
         $scriptName = str_replace('\\', '/', $scriptName);
         $basePath = '';
         if (str_ends_with($scriptName, '/index.php') || str_ends_with($scriptName, '/router.php')) {
-            $basePath = rtrim(dirname($scriptName), '/');
+            $basePath = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
         }
         if ($basePath !== '' && $basePath !== '/' && str_starts_with($uri, $basePath)) {
             $uri = substr($uri, strlen($basePath)) ?: '/';

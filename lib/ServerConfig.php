@@ -578,7 +578,8 @@ class ServerConfig
 
     private static function nginx(array $parsed, string $host): string
     {
-        $root = Config::siteRoot();
+        // nginx wants forward slashes, also on Windows.
+        $root = str_replace(DIRECTORY_SEPARATOR, '/', Config::siteRoot());
         $studio = self::studioPath();
         $base = Config::siteWebBase();
         $speed = rtrim(SiteSpeed::nginxRules(), "\n") . "\n";

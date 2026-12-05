@@ -1,0 +1,37 @@
+# Changelog
+
+## 2.1.0
+
+### One-page sites and content blocks
+- One-page starters (including an association starter), home page section menu, section backgrounds and widths, scheduling and a contact section.
+- New landing blocks: stats, testimonials, steps, logos, pricing, map, events, before/after, newsletter, countdown, "On this page", section heading, code, cards, callout and Contact link with opening hours.
+- Overhauled blocks with shared `--sz` tokens, style hooks, more variants and accessibility improvements.
+- Announcement bar, light/dark switch, gallery lightbox, print styles, menu groups, dropdown buttons and social icons.
+
+### Forms
+- Multi-step forms, conditional fields, form pop-up, `sz:form` links and a floating contact button.
+
+### SEO, privacy and speed
+- Site details, structured data, discovery files, share cards, image sitemap and site icon.
+- Privacy check, privacy summary on the dashboard and a site-wide consent banner switch.
+- Speed settings, page-speed findings, optional smaller HTML and shared CSS/JS files.
+- Google Fonts download, uploaded fonts and a font usage report.
+- Security headers, maintenance mode, archive redirects and more embed providers.
+
+### Studio
+- Calmer layout across top bar, rail, dashboard, settings and palette.
+- Bulk unpublish, duplicate and template actions; outbound link check.
+- Accessibility findings can be clicked to locate them.
+- Language choice in setup.
+
+### Plugins
+- Plugin API 7: generated pages, block types in code, forms, scheduler hooks, taxonomies, menu destinations, page-check findings and a rich text provider hook.
+- Quill and CodeMirror are now served locally instead of from a CDN.
+
+### Fixes
+- Contact form "Network error" behind a proxy.
+- Publish failing before the link check opened.
+- Preview and inspector staying in sync after saving new blocks.
+- Windows: admin addresses and login cookie when Sneeze is installed at the web root.
+- Windows: restoring a site backup after a Publish all in the same process.
+- Windows: nginx configuration now uses forward slashes in `root`.

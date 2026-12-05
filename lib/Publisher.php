@@ -94,8 +94,14 @@ class Publisher
         // commits what was published, matching the files already on disk.
         $pdo = Database::pdo();
         $batch = !$pdo->inTransaction() && $pdo->beginTransaction();
-        $commit = static function () use ($pdo, &$batch): void {
-            if ($batch && $pdo->inTransaction()) {
+        // The shutdown hook must not keep the connection alive for the rest of the process:
+        // a strong reference stops Database::disconnect() from closing the file, and Windows
+        // then cannot swap sneeze.db (site restore).
+        $pdoRef = WeakReference::create($pdo);
+        unset($pdo);
+        $commit = static function () use ($pdoRef, &$batch): void {
+            $pdo = $pdoRef->get();
+            if ($batch && $pdo !== null && $pdo->inTransaction()) {
                 $pdo->commit();
             }
             $batch = false;

@@ -50,9 +50,8 @@ class Auth
 
     private static function cookiePath(): string
     {
-        $script = $_SERVER['SCRIPT_NAME'] ?? '/index.php';
-        $dir = dirname(str_replace('\\', '/', $script));
-        if ($dir === '/' || $dir === '.') {
+        $dir = Config::scriptDir('/index.php');
+        if ($dir === '/' || $dir === '.' || $dir === '') {
             return '/';
         }
         return rtrim($dir, '/') . '/';

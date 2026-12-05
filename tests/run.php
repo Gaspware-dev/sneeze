@@ -2,6 +2,12 @@
 
 declare(strict_types=1);
 
+if (!class_exists('ZipArchive')) {
+    fwrite(STDERR, "These tests need the PHP zip extension (try: php -d extension=zip tests/run.php).
+");
+    exit(1);
+}
+
 $failed = 0;
 $passed = 0;
 
@@ -161,7 +167,7 @@ expect('fragment not document', $frag['is_document'], false);
 expectContains('fragment body', $frag['content'], 'Fragment');
 
 Config::init(dirname(__DIR__));
-expect('version current tree', Version::current(), '2.1.0-rc.1');
+expect('version current tree', Version::current(), '2.1.0');
 
 file_put_contents($installDir . '/VERSION', "2.0.0-alpha1\n");
 file_put_contents($installDir . '/index.php', "<?php\n// sneeze stub\n");
@@ -3127,6 +3133,7 @@ Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['A
 @unlink(MediaStore::draftAbs($backupMedia['storage_key']));
 file_put_contents(Config::draftUploadDir() . '/stray.txt', 'stray');
 
+unset($pdoRestore, $legacyPdo, $oldMatch, $auditStmt, $bound);
 $restored = SiteBackup::restore($backupZip);
 expect('restore brings back page title', $homeTitle(), 'Before backup');
 expect('restore brings back upload', (string) @file_get_contents(MediaStore::draftAbs($backupMedia['storage_key'])), 'backup-bytes');
@@ -3473,7 +3480,7 @@ expectContains('nginx 404', $rules['nginx'], 'error_page 404 /404.html;');
 expectContains('nginx redirect', $rules['nginx'], 'location ~ ^/old-page(/.*)?$ { return 301 /new-page$1; }');
 expectContains('nginx gone', $rules['nginx'], '{ return 410; }');
 expectContains('nginx host', $rules['nginx'], 'server_name shop.test;');
-expectContains('nginx root', $rules['nginx'], 'root ' . realpath($serverRoot) . ';');
+expectContains('nginx root', $rules['nginx'], 'root ' . str_replace(DIRECTORY_SEPARATOR, '/', realpath($serverRoot)) . ';');
 expectContains('nginx clean urls', $rules['nginx'], 'try_files $uri $uri.html $uri/ =404;');
 expectContains('caddy redirect', $rules['caddy'], 'redir @r1 /new-page{re.r1.1} 301');
 expectContains('caddy 404', $rules['caddy'], 'rewrite * /404.html');
@@ -3913,7 +3920,11 @@ $awsSig = S3DeployTarget::sign(
 expect('sigv4 matches the AWS documentation example', $awsSig['signature'], 'f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
 
 expect('secrets round trip', DeploySecrets::open(DeploySecrets::seal(['password' => 'pässword', 'token' => 'abc'])), ['password' => 'pässword', 'token' => 'abc']);
-expect('secrets key file is private', substr(sprintf('%o', fileperms(Config::dataDir() . '/deploy.key')), -3), '600');
+// Windows has no POSIX file modes (chmod only toggles read-only), so modes are checked elsewhere.
+$posixModes = DIRECTORY_SEPARATOR === '/';
+if ($posixModes) {
+    expect('secrets key file is private', substr(sprintf('%o', fileperms(Config::dataDir() . '/deploy.key')), -3), '600');
+}
 expect('tampered secrets open as empty', DeploySecrets::open(substr(DeploySecrets::seal(['a' => 'b']), 0, -3) . 'AAA'), []);
 
 /** @var list<array<string, mixed>> $deployCalls */
@@ -4227,7 +4238,10 @@ $sftpTarget = Deploy::instance($sftp['id']);
 $sftpTarget->test();
 expect('sftp lists the home-relative folder', $deployCalls[0]['url'], 'sftp://example.com:2222/~/www/');
 $keyFile = $deployCalls[0]['curl']['CURLOPT_SSH_PRIVATE_KEYFILE'];
-expect('sftp key goes to a private temp file', [is_file($keyFile), substr(sprintf('%o', fileperms($keyFile)), -3)], [true, '600']);
+expect('sftp key goes to a temp file', is_file($keyFile), true);
+if ($posixModes) {
+    expect('sftp key temp file is private', substr(sprintf('%o', fileperms($keyFile)), -3), '600');
+}
 unset($sftpTarget);
 expect('sftp key file is removed afterwards', is_file($keyFile), false);
 Deploy::remove($sftp['id']);
