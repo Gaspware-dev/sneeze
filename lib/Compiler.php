@@ -12,6 +12,14 @@ class Compiler
     /** @var list<string> Preset header/footer JS used by the page being compiled. */
     private array $chromeJs = [];
 
+    /** @var array<int|string, array<string, mixed>> One-page options per top-level section block id (alt, anim, share, title). */
+    private array $sectionExtras = [];
+
+    /** @var list<array{a: string, l: string}> Same-page menu sections of the page being compiled (dot navigation). */
+    private array $onePageSections = [];
+
+    private bool $curPreview = false;
+
     /** @var array<string, mixed> Page being compiled, passed to the block.data hook. */
     private array $currentPage = [];
 
@@ -76,7 +84,7 @@ class Compiler
                 'title', 'slug', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
                 'header_mode', 'footer_mode', 'header_html', 'footer_html',
                 'disabled_stylesheet_ids', 'disabled_script_ids',
-                'og_title', 'og_image', 'canonical_url', 'noindex', 'lang',
+                'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex', 'lang', 'schema_json',
             ] as $key) {
                 if (array_key_exists($key, $draft)) {
                     $page[$key] = $draft[$key];
@@ -97,16 +105,17 @@ class Compiler
             $template = array_merge($template, $draft['template']);
         }
         $blocks = $this->filterBlocks($this->expandGlobals($page['blocks'] ?? [], $preview), $page, $preview);
+        $this->planSections($blocks, $preview);
 
-        $context = $this->filterContext($this->siteContext($page), $page, $preview);
+        $context = $this->withFaq($this->filterContext($this->siteContext($page), $page, $preview), $blocks);
         $slotHtml = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
         ];
         $context['_slots'] = $slotHtml;
 
         $html = $this->interpolator->render($template['html'], $context);
-        $html = $this->injectChrome($html, $page, $context);
-        $assets = $this->collectAssets($template, $blocks, $page);
+        $html = $this->injectChrome($html, $page, $context, $preview);
+        $assets = $this->collectAssets($template, $blocks, $page, $preview);
         $assets = $this->compileLanguages($html, $assets);
 
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
@@ -122,13 +131,14 @@ class Compiler
         $page['blocks'] = $blocks;
         $page = $this->normalizePageAssetFields($page);
         $blocks = $this->filterBlocks($this->expandGlobals($blocks, $preview), $page, $preview);
-        $context = $this->filterContext($this->siteContext($page), $page, $preview);
+        $this->planSections($blocks, $preview);
+        $context = $this->withFaq($this->filterContext($this->siteContext($page), $page, $preview), $blocks);
         $context['_slots'] = [
             'content' => $this->renderBlocks($blocks, 'content', $preview),
         ];
         $html = $this->interpolator->render($template['html'], $context);
-        $html = $this->injectChrome($html, $page, $context);
-        $assets = $this->collectAssets($template, $blocks, $page);
+        $html = $this->injectChrome($html, $page, $context, $preview);
+        $assets = $this->collectAssets($template, $blocks, $page, $preview);
         $assets = $this->compileLanguages($html, $assets);
         return $this->sealDocument($html, $page, $assets, $preview, $preview, $context['page']);
     }
@@ -268,7 +278,7 @@ class Compiler
         if (!isset($context['page']) || !is_array($context['page'])) {
             $context['page'] = [];
         }
-        foreach (['robots', 'canonical', 'og_image', 'json_ld', 'og_type'] as $key) {
+        foreach (['robots', 'canonical', 'og_image', 'og_image_alt', 'json_ld', 'og_type'] as $key) {
             if (array_key_exists($key, $pageSpec) && is_scalar($pageSpec[$key])) {
                 $context['page'][$key] = (string) $pageSpec[$key];
             }
@@ -299,8 +309,8 @@ class Compiler
             'content' => (string) ($spec['content'] ?? ''),
         ];
         $html = $this->interpolator->render((string) ($template['html'] ?? ''), $context);
-        $html = $this->injectChrome($html, $page, $context);
-        $assets = $this->collectAssets($template, [], $page);
+        $html = $this->injectChrome($html, $page, $context, $preview);
+        $assets = $this->collectAssets($template, [], $page, $preview);
         $extra = (string) ($spec['extra_css'] ?? '');
         if (trim($extra) !== '') {
             $assets['css'] .= ($assets['css'] !== '' ? "\n\n" : '') . $extra;
@@ -359,10 +369,12 @@ class Compiler
     /**
      * @param array<string, mixed> $context
      */
-    private function injectChrome(string $html, array $page, array $context): string
+    private function injectChrome(string $html, array $page, array $context, bool $preview = false): string
     {
         $this->chromeCss = [];
         $this->chromeJs = [];
+        $this->curPreview = $preview;
+        $this->onePageSections = OnePage::sectionsFromNav(is_array($context['nav'] ?? null) ? $context['nav'] : []);
         $hasHeader = str_contains($html, '<!-- sneeze:header -->');
         $hasFooter = str_contains($html, '<!-- sneeze:footer -->');
         if (!$hasHeader && !$hasFooter) {
@@ -382,12 +394,31 @@ class Compiler
         );
 
         $inherits = static fn (string $mode): bool => PageRepository::normalizeMode($mode) === 'inherit';
+        foreach ($context['nav'] ?? [] as $navItem) {
+            if (!empty($navItem['section'])) {
+                $this->chromeCss[] = "/* section menu */\n" . ChromeLayouts::sectionCss();
+                $this->chromeJs[] = "/* section menu */\n" . ChromeLayouts::sectionJs();
+                break;
+            }
+        }
         if ($hasHeader) {
             $rendered = $header !== '' ? $this->interpolator->render($header, $context) : '';
+            if (str_contains($rendered, 'sz-skip')) {
+                // The skip link needs a target: give <main> an id, or point the link at the one it has.
+                if (preg_match('/<main\b([^>]*)>/i', $html, $m)) {
+                    if (preg_match('/\bid=["\']([^"\']+)["\']/i', $m[1], $idm)) {
+                        $rendered = str_replace('href="#main"', 'href="#' . $idm[1] . '"', $rendered);
+                    } else {
+                        $html = preg_replace('/<main\b/i', '<main id="main" tabindex="-1"', $html, 1) ?? $html;
+                    }
+                } else {
+                    $rendered = preg_replace('/<a class="sz-skip"[^>]*>.*?<\/a>\s*/s', '', $rendered, 1) ?? $rendered;
+                }
+            }
             $html = str_replace('<!-- sneeze:header -->', $rendered, $html);
             if ($rendered !== '' && $chrome['header_preset'] && $inherits((string) ($page['header_mode'] ?? 'inherit'))) {
                 $this->chromeCss[] = "/* header preset */\n" . ChromeLayouts::headerCss();
-                if (str_contains($rendered, 'sz-hd__toggle')) {
+                if (str_contains($rendered, 'sz-hd__toggle') || str_contains($rendered, 'sz-nav__group')) {
                     $this->chromeJs[] = "/* header preset */\n" . ChromeLayouts::headerJs();
                 }
             }
@@ -400,6 +431,54 @@ class Compiler
             }
         }
         return $html;
+    }
+
+    /**
+     * One-page options for the page's "Show in menu" sections (top-level blocks): alternating colors, a
+     * reveal animation, share buttons and titles that follow the section. Does nothing for pages without
+     * menu sections, or while every switch is off.
+     *
+     * @param list<array<string, mixed>> $blocks
+     */
+    private function planSections(array $blocks, bool $preview): void
+    {
+        $this->sectionExtras = [];
+        $this->curPreview = $preview;
+        $one = OnePage::settings();
+        $index = 0;
+        foreach ($blocks as $block) {
+            if (($block['slot'] ?? 'content') !== 'content') {
+                continue;
+            }
+            $data = is_array($block['data'] ?? null) ? $block['data'] : [];
+            $settings = BlockOptions::cleanSettings($data['_settings'] ?? null);
+            if (empty($settings['menu'])) {
+                continue;
+            }
+            $extra = [];
+            if (!empty($one['alternate']) && $index % 2 === 1) {
+                $extra['alt'] = true;
+            }
+            if (!empty($one['reveal'])) {
+                $extra['anim'] = $one['reveal'];
+            }
+            if (!empty($one['share_links'])) {
+                $extra['share'] = true;
+            }
+            if (!empty($one['hash_title'])) {
+                $extra['title'] = ($settings['menu_label'] ?? '') !== '' ? $settings['menu_label'] : (string) ($block['block_type']['name'] ?? '');
+            }
+            if ($extra !== []) {
+                $this->sectionExtras[$block['id'] ?? 0] = $extra;
+            }
+            $index++;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function extrasFor(int|string $blockId): array
+    {
+        return ($this->sectionExtras[$blockId] ?? []) + ['preview' => $this->curPreview];
     }
 
     private function resolveChromePiece(string $mode, string $custom, string $sitewide): string
@@ -478,6 +557,23 @@ class Compiler
         return $walk($tree);
     }
 
+    /**
+     * Question and answer pairs from the page's Accordion items, as {{#each page.faq}} with question and
+     * answer. They become the FAQPage structured data (see StructuredData).
+     *
+     * @param array<string, mixed> $context
+     * @param array<int, mixed> $blocks
+     * @return array<string, mixed>
+     */
+    private function withFaq(array $context, array $blocks): array
+    {
+        if (isset($context['page']) && is_array($context['page'])) {
+            $context['page']['faq'] = StructuredData::faqFromTree($blocks);
+            $context['page']['events'] = ContentBlocks::eventsFromTree($blocks);
+        }
+        return $context;
+    }
+
     private function siteContext(array $page): array
     {
         $webBase = Config::siteWebBase();
@@ -517,7 +613,7 @@ class Compiler
                 'home_url' => $home,
                 'web_base' => $webBase,
                 'year' => date('Y'),
-            ],
+            ] + SiteDetails::tokens(),
             'page' => [
                 'id' => $page['id'] ?? null,
                 'title' => $title,
@@ -527,12 +623,15 @@ class Compiler
                 'url' => self::pageUrl((string) ($page['slug'] ?? 'index'), $webBase),
                 'og_title' => $ogTitle,
                 'og_image' => trim((string) ($page['og_image'] ?? '')),
+                'og_image_alt' => trim((string) ($page['og_image_alt'] ?? '')),
+                'site_name' => $siteTitle,
                 'canonical' => PageRepository::canonicalUrl($page['canonical_url'] ?? ''),
+                'schema_json' => (string) ($page['schema_json'] ?? ''),
                 'noindex' => $noindex,
                 'robots' => $noindex ? 'noindex' : '',
                 'meta' => is_array($page['meta'] ?? null) ? $page['meta'] : [],
                 'alternates' => $multilingual && !empty($page['id']) ? Languages::alternates($page) : [],
-            ],
+            ] + SiteSpeed::pageTokens($page, $lang),
             'lang' => [
                 'code' => $lang,
                 'label' => $multilingual ? Languages::label($lang) : '',
@@ -608,6 +707,10 @@ class Compiler
                 $hasAlternates = true;
             }
             $extra = '';
+            foreach (array_slice(array_filter(is_array($entry['images'] ?? null) ? $entry['images'] : [], 'is_string'), 0, SiteSpeed::MAX_SITEMAP_IMAGES) as $img) {
+                $extra .= '<image:image><image:loc>' . htmlspecialchars($img, ENT_QUOTES, 'UTF-8') . '</image:loc></image:image>';
+                $hasImages = true;
+            }
             $changefreq = $entry['changefreq'] ?? null;
             if (is_string($changefreq) && in_array($changefreq, ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'], true)) {
                 $extra .= "<changefreq>{$changefreq}</changefreq>";
@@ -616,9 +719,15 @@ class Compiler
             if ((is_int($priority) || is_float($priority) || (is_string($priority) && is_numeric($priority))) && $priority >= 0 && $priority <= 1) {
                 $extra .= '<priority>' . number_format((float) $priority, 1, '.', '') . '</priority>';
             }
-            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$extra}{$links}</url>\n";
+            $note = '';
+            if (is_array($entry['anchors'] ?? null) && $entry['anchors'] !== []) {
+                $names = array_map(static fn ($a): string => '#' . trim((string) preg_replace('/-{2,}/', '-', (string) $a), '-'), $entry['anchors']);
+                $note = '<!-- sections: ' . str_replace(['<', '>'], '', implode(' ', $names)) . ' -->';
+            }
+            $body .= "<url><loc>{$loc}</loc><lastmod>{$last}</lastmod>{$extra}{$links}</url>{$note}\n";
         }
-        $xhtml = !empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
+        $xhtml = (!empty($hasAlternates) ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '')
+            . (!empty($hasImages) ? ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"' : '');
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             . "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"{$xhtml}>\n"
             . $body
@@ -732,7 +841,7 @@ class Compiler
         if (is_string($filteredInner)) {
             $inner = $filteredInner;
         }
-        $wrap = BlockOptions::wrapper($blockId, $data);
+        $wrap = BlockOptions::wrapper($blockId, $data, $this->extrasFor($blockId));
         if ($wrap !== null) {
             $inner = $wrap['open'] . $inner . '</div>';
         }
@@ -779,7 +888,7 @@ class Compiler
             $inner .= $this->renderBlock($child, false, 0, 'content', $i);
         }
         $data = is_array($block['data'] ?? null) ? $block['data'] : [];
-        $wrap = BlockOptions::wrapper($blockId, $data);
+        $wrap = BlockOptions::wrapper($blockId, $data, $this->extrasFor($blockId));
         if ($wrap !== null) {
             $inner = $wrap['open'] . $inner . '</div>';
         }
@@ -840,6 +949,19 @@ class Compiler
 
     private function prepareData(array $type, array $data, bool $preview = false): array
     {
+        // Site details as text: {{site.email}} typed into a field is replaced when the page is published, and a
+        // block's own HTML can use {{site.email}}, {{site.phone}} and so on. The studio preview keeps the tokens
+        // as typed so inline editing never saves a replaced value.
+        if (!$preview) {
+            $data = $this->expandSiteTokens($type, $data);
+        }
+        if (str_contains((string) ($type['html'] ?? ''), 'site.')) {
+            $data['site'] = [
+                'title' => (string) Config::get('site_title', 'Sneeze'),
+                'web_base' => Config::siteWebBase(),
+                'year' => date('Y'),
+            ] + SiteDetails::tokens();
+        }
         if (($type['slug'] ?? '') === 'heading') {
             $level = strtolower((string) ($data['level'] ?? 'h2'));
             if (!in_array($level, ['h1', 'h2', 'h3', 'h4'], true)) {
@@ -855,10 +977,19 @@ class Compiler
             }
             $data['heading_html'] = '<' . $level . '>' . $text . '</' . $level . '>';
         }
-        if (($type['slug'] ?? '') === 'form') {
-            $data = array_merge($data, FormBlock::context($data));
+        if (in_array($type['slug'] ?? '', ['form', 'contact'], true)) {
+            $data = array_merge($data, FormBlock::context($data, $preview));
         }
         $data = array_merge($data, CoreBlocks::context((string) ($type['slug'] ?? ''), $data));
+        if (($type['slug'] ?? '') === 'contact' && !$preview) {
+            // A Contact section with no details of its own shows the ones set once in Site details.
+            $details = SiteDetails::tokens();
+            foreach (['email', 'phone', 'address'] as $key) {
+                if (trim((string) ($data[$key] ?? '')) === '') {
+                    $data[$key] = (string) $details[$key];
+                }
+            }
+        }
         if (($type['slug'] ?? '') === 'spacer' && empty($data['height'])) {
             $data['height'] = 48;
         }
@@ -867,6 +998,25 @@ class Compiler
             $data = $this->wrapEditableFields($type, $data);
         }
         return $this->applyFieldColors($type, $data, $plainText, $preview);
+    }
+
+    /**
+     * Replace {{site.*}} tokens in a block's text fields. Rich text and HTML fields get the value escaped.
+     *
+     * @param array<string, mixed> $type
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function expandSiteTokens(array $type, array $data): array
+    {
+        foreach ($type['schema']['fields'] ?? [] as $field) {
+            $name = is_array($field) ? (string) ($field['name'] ?? '') : '';
+            if ($name === '' || !is_string($data[$name] ?? null) || !str_contains($data[$name], '{{site.')) {
+                continue;
+            }
+            $data[$name] = SiteDetails::expand($data[$name], in_array($field['type'] ?? 'text', ['richtext', 'html'], true));
+        }
+        return $data;
     }
 
     /** Wraps fields that have a color (data._design.fields) so each can be colored on its own. */
@@ -965,12 +1115,22 @@ class Compiler
         return $html;
     }
 
-    private function collectAssets(array $template, array $blocks, array $page): array
+    private string $sharedCssPrefix = '';
+    private string $sharedJsPrefix = '';
+
+    private function collectAssets(array $template, array $blocks, array $page, bool $preview = false): array
     {
         $disabledSheets = array_fill_keys(PageRepository::idList($page['disabled_stylesheet_ids'] ?? []), true);
         $disabledScripts = array_fill_keys(PageRepository::idList($page['disabled_script_ids'] ?? []), true);
 
-        $cssParts = [DesignRepository::tokensToCss(DesignRepository::tokens())];
+        $cssParts = [DesignRepository::tokensToCss(Fonts::applyToTokens(DesignRepository::tokens()))];
+        if ($blocks !== []) {
+            $cssParts[] = "/* block tokens */\n" . BlockStyle::tokensCss() . "\n" . BlockStyle::baseCss();
+        }
+        $fontFaces = Fonts::css($preview);
+        if ($fontFaces !== '') {
+            array_unshift($cssParts, $fontFaces);
+        }
         foreach (DesignRepository::stylesheets() as $sheet) {
             $id = (int) ($sheet['id'] ?? 0);
             if (isset($disabledSheets[$id])) {
@@ -980,6 +1140,8 @@ class Compiler
                 $cssParts[] = "/* {$sheet['name']} */\n" . $sheet['css'];
             }
         }
+        // What every page gets from the design alone: the part "Shared files" can move to a file of its own.
+        $this->sharedCssPrefix = implode("\n\n", array_filter($cssParts));
         if (trim((string) $template['css']) !== '') {
             $cssParts[] = "/* template */\n" . $template['css'];
         }
@@ -1001,25 +1163,44 @@ class Compiler
                 $jsFoot[] = $chunk;
             }
         }
+        $sharedHead = trim(implode("\n\n", $jsHead));
+        $sharedFoot = implode("\n\n", $jsFoot);
+        $this->sharedJsPrefix = $sharedHead !== '' && trim($sharedFoot) !== '' ? $sharedHead . "\n" . $sharedFoot : $sharedHead . $sharedFoot;
         if (trim((string) $template['js']) !== '') {
             $jsFoot[] = "/* template */\n" . $template['js'];
         }
 
         $seenTypes = [];
+        $assetLinks = ['css' => [], 'js' => []];
         $optionCss = [];
         $usesAnim = false;
-        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim): void {
+        $use = ['sections' => $this->onePageSections, 'share' => false, 'sched' => false, 'video' => false, 'titles' => false, 'bgm' => false];
+        $walk = function (array $nodes) use (&$walk, &$seenTypes, &$cssParts, &$jsFoot, &$optionCss, &$usesAnim, &$use, &$assetLinks, $preview): void {
             foreach ($nodes as $block) {
-                $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : []);
+                $wrap = BlockOptions::wrapper($block['id'] ?? 0, is_array($block['data'] ?? null) ? $block['data'] : [], $this->extrasFor($block['id'] ?? 0));
                 if ($wrap !== null) {
                     $optionCss[] = $wrap['css'];
                     $usesAnim = $usesAnim || $wrap['anim'];
+                    foreach (['share', 'sched', 'video', 'titles' => 'title', 'bgm'] as $to => $from) {
+                        $use[is_int($to) ? $from : $to] = $use[is_int($to) ? $from : $to] || $wrap[$from];
+                    }
                 }
                 $type = $block['block_type'] ?? null;
                 if ($type) {
                     $id = (int) ($type['id'] ?? 0);
                     if ($id && !isset($seenTypes[$id])) {
                         $seenTypes[$id] = true;
+                        if (!empty($type['schema']['assets'])) {
+                            $files = PluginBlockTypes::assetsFor($type, $preview);
+                            array_push($assetLinks['css'], ...$files['css']);
+                            array_push($assetLinks['js'], ...$files['js']);
+                            if ($files['inline_css'] !== '') {
+                                $cssParts[] = "/* block: {$type['slug']} (file) */\n" . $files['inline_css'];
+                            }
+                            if ($files['inline_js'] !== '') {
+                                $jsFoot[] = "/* block: {$type['slug']} (file) */\n" . $files['inline_js'];
+                            }
+                        }
                         if (trim((string) ($type['css'] ?? '')) !== '') {
                             $cssParts[] = "/* block: {$type['slug']} */\n" . $type['css'];
                         }
@@ -1041,6 +1222,25 @@ class Compiler
             }
         }
 
+        $one = OnePage::settings();
+        $scripted = !$this->curPreview;
+        $use['titles'] = $use['titles'] && !empty($one['hash_title']);
+        $onePageCss = OnePage::css($one, $scripted);
+        if ($use['share'] || $use['bgm'] || $use['sched']) {
+            $onePageCss .= OnePage::blockCss();
+        }
+        if ($onePageCss !== '') {
+            $cssParts[] = "/* one-page extras */\n" . $onePageCss;
+        }
+        if ($scripted) {
+            $any = array_filter([
+                !empty($one['back_to_top']), !empty($one['progress_bar']), !empty($one['shrink_header']),
+                !empty($one['dot_nav']) && $use['sections'] !== [], $use['share'], $use['sched'], $use['video'], $use['titles'],
+            ]);
+            if ($any !== []) {
+                $jsFoot[] = "/* one-page extras */\n" . OnePage::js($one, $use);
+            }
+        }
         // Preset header/footer styles go after template and block CSS so
         // page CSS can still override them.
         array_push($cssParts, ...$this->chromeCss);
@@ -1057,6 +1257,7 @@ class Compiler
             'css' => implode("\n\n", array_filter($cssParts)),
             'jsHead' => implode("\n\n", $jsHead),
             'jsFoot' => implode("\n\n", $jsFoot),
+            'links' => $assetLinks,
         ];
     }
 
@@ -1108,6 +1309,11 @@ class Compiler
         string $forceLang = '',
         bool $coreHeadTags = true
     ): string {
+        $html = Toc::apply($html, $preview);
+        [$html, $assets] = FormModal::apply($html, $assets, $preview, OnePage::settings());
+        [$html, $assets] = PrintStyles::apply($html, $assets, $preview);
+        [$html, $assets] = SiteExtras::apply($html, $assets, $preview, OnePage::settings());
+        $html = Maintenance::apply($html, $preview);
         $base = ['page' => $page, 'preview' => $preview];
         $nextAssets = PluginHooks::filter(PluginHooks::COMPILE_ASSETS, $assets, $base + ['html' => $html]);
         if (
@@ -1117,9 +1323,9 @@ class Compiler
             && is_string($nextAssets['jsHead'])
             && is_string($nextAssets['jsFoot'])
         ) {
-            $assets = $nextAssets;
+            $assets = array_merge($assets, $nextAssets);
         }
-        $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview);
+        $html = $this->inject($html, $assets['css'], $assets['jsHead'], $assets['jsFoot'], $preview, is_array($assets['links'] ?? null) ? $assets['links'] : []);
         $html = MediaStore::applyToDocument($html, $preview, (string) ($page['slug'] ?? 'index'));
         if ($forceLang !== '') {
             $html = $this->setHtmlLang($html, $forceLang);
@@ -1133,7 +1339,8 @@ class Compiler
             $html = $this->injectPreviewChrome($html);
         }
         $next = PluginHooks::filter(PluginHooks::COMPILE_HTML, $html, $base);
-        return is_string($next) ? $next : $html;
+        $html = is_string($next) ? $next : $html;
+        return !$preview && SiteSpeed::stored()['minify_html'] ? Minifier::html($html) : $html;
     }
 
     /** Set the lang attribute on <html> to the page's language. */
@@ -1147,6 +1354,25 @@ class Compiler
             ? preg_replace('/\blang\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', 'lang="' . $lang . '"', $tag, 1)
             : preg_replace('/<html\b/i', '<html lang="' . $lang . '"', $tag, 1);
         return $new === null ? $html : substr_replace($html, $new, (int) strpos($html, $tag), strlen($tag));
+    }
+
+    /** og:locale from a language code: "nb" -> nb_NO, "en-gb" -> en_GB. Codes with no known region are left out. */
+    public static function ogLocale(string $lang): string
+    {
+        $lang = strtolower(str_replace('_', '-', trim($lang)));
+        if (preg_match('/^([a-z]{2,3})-([a-z]{2})$/', $lang, $m)) {
+            return $m[1] . '_' . strtoupper($m[2]);
+        }
+        $regions = [
+            'en' => 'US', 'nb' => 'NO', 'no' => 'NO', 'nn' => 'NO', 'sv' => 'SE', 'da' => 'DK', 'fi' => 'FI', 'de' => 'DE',
+            'fr' => 'FR', 'es' => 'ES', 'it' => 'IT', 'nl' => 'NL', 'pt' => 'PT', 'pl' => 'PL', 'is' => 'IS', 'cs' => 'CZ',
+            'ja' => 'JP', 'zh' => 'CN', 'ko' => 'KR', 'ru' => 'RU', 'ar' => 'AR', 'tr' => 'TR', 'el' => 'GR', 'hu' => 'HU',
+        ];
+        $base = explode('-', $lang)[0];
+        if ($base === 'no') {
+            $base = 'nb';
+        }
+        return isset($regions[$base]) ? $base . '_' . $regions[$lang === 'no' ? 'nb' : $base] : '';
     }
 
     /**
@@ -1171,13 +1397,29 @@ class Compiler
         $title = (string) ($meta['og_title'] ?? '');
         $description = trim((string) ($meta['seo_description'] ?? ''));
         $image = MediaStore::shareUrl((string) ($meta['og_image'] ?? ''), $preview, $origin);
+        $size = $image !== '' ? MediaStore::shareSize((string) ($meta['og_image'] ?? '')) : null;
+        $imageAlt = $image !== '' ? trim((string) ($meta['og_image_alt'] ?? '')) : '';
+        if ($image === '' && !$preview && $core) {
+            // No sharing image of its own: use the card made at publish time (OgCard), when there is one.
+            $card = OgCard::url((string) ($meta['slug'] ?? ''), $origin !== '' ? $origin : SiteFiles::siteUrl());
+            if ($card !== '') {
+                $image = $card;
+                $size = ['width' => OgCard::W, 'height' => OgCard::H];
+                $imageAlt = $title;
+            }
+        }
+        $siteName = trim((string) ($meta['site_name'] ?? ''));
+        $htmlLang = preg_match('/<html\b[^>]*\blang\s*=\s*["\']?([A-Za-z0-9-]+)/i', $html, $lm) ? $lm[1] : '';
+        $locale = $htmlLang !== '' ? self::ogLocale($htmlLang) : '';
+        $lang = $htmlLang;
 
         $tags = [];
         if (!$core) {
             // Only the head.tags filter below adds tags.
             $canonical = '';
             $meta['alternates'] = [];
-            $title = $description = $image = '';
+            $title = $description = $image = $imageAlt = $siteName = $locale = '';
+            $size = null;
             $meta['noindex'] = false;
         }
         if (!empty($meta['noindex']) && !$has('name', 'robots')) {
@@ -1201,6 +1443,11 @@ class Compiler
             'og:description' => $description,
             'og:url' => $canonical,
             'og:image' => $image,
+            'og:image:width' => $size !== null ? (string) $size['width'] : '',
+            'og:image:height' => $size !== null ? (string) $size['height'] : '',
+            'og:image:alt' => $imageAlt,
+            'og:site_name' => $siteName,
+            'og:locale' => $locale,
         ];
         if (!$core) {
             $og = [];
@@ -1215,6 +1462,7 @@ class Compiler
             'twitter:title' => $title,
             'twitter:description' => $description,
             'twitter:image' => $image,
+            'twitter:image:alt' => $imageAlt,
         ];
         if (!$core) {
             $twitter = [];
@@ -1222,6 +1470,12 @@ class Compiler
         foreach ($twitter as $name => $value) {
             if ($value !== '' && !$has('name', $name)) {
                 $tags[] = '<meta name="' . $name . '" content="' . $esc($value) . '">';
+            }
+        }
+        if ($core) {
+            $tags = array_merge($tags, Fonts::preloadTags($preview), DiscoveryFiles::headTags($meta, $preview), SiteIcon::headTags($preview), SiteSpeed::headTags($html, $preview));
+            if (!$preview) {
+                $tags = array_merge($tags, StructuredData::tags(StructuredData::nodes($meta, $lang, $image, $html)));
             }
         }
         $filteredTags = PluginHooks::filter(PluginHooks::HEAD_TAGS, $tags, ['preview' => $preview, 'meta' => $meta]);
@@ -1261,7 +1515,8 @@ class Compiler
         return $assets;
     }
 
-    private function inject(string $html, string $css, string $jsHead, string $jsFoot, bool $preview): string
+    /** @param array{css?: list<string>, js?: list<string>} $links files that pages link instead of inlining (plugin block type assets) */
+    private function inject(string $html, string $css, string $jsHead, string $jsFoot, bool $preview, array $links = []): string
     {
         $html = str_replace(['<!-- sneeze:css -->', '<!-- sneeze:js -->'], '', $html);
 
@@ -1276,6 +1531,25 @@ class Compiler
             $js = $foot;
         }
 
+        // "Shared files": the design's part of the CSS and JS goes to files every page links to.
+        $cssLink = '';
+        $jsLink = '';
+        if (!$preview && SharedAssets::enabled()) {
+            try {
+                if ($css !== '' && ($split = SharedAssets::split($css, $this->sharedCssPrefix)) !== null) {
+                    $cssLink = '<link rel="stylesheet" href="' . htmlspecialchars(Compiler::absoluteUrl(SharedAssets::store('css', Minifier::css($split['shared']))), ENT_QUOTES, 'UTF-8') . '">';
+                    $css = $split['rest'];
+                }
+                if ($js !== '' && ($split = SharedAssets::split($js, $this->sharedJsPrefix)) !== null) {
+                    $jsLink = '<script src="' . htmlspecialchars(Compiler::absoluteUrl(SharedAssets::store('js', Minifier::js($split['shared']))), ENT_QUOTES, 'UTF-8') . '"></script>';
+                    $js = $split['rest'];
+                }
+            } catch (RuntimeException) {
+                // The folder is not writable: keep everything inline.
+                $cssLink = $jsLink = '';
+            }
+        }
+
         if (!$preview) {
             if ($css !== '') {
                 $css = Minifier::css($css);
@@ -1285,9 +1559,14 @@ class Compiler
             }
         }
 
-        if ($css !== '') {
-            $css = Minifier::escapeInline($css, 'style');
-            $style = '<style>' . $css . '</style>';
+        foreach (array_unique($links['css'] ?? []) as $href) {
+            $cssLink .= '<link rel="stylesheet" href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        foreach (array_unique($links['js'] ?? []) as $src) {
+            $jsLink .= '<script src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8') . '" defer></script>';
+        }
+        if ($css !== '' || $cssLink !== '') {
+            $style = $cssLink . ($css !== '' ? '<style>' . Minifier::escapeInline($css, 'style') . '</style>' : '');
             if (preg_match('/<\/head>/i', $html)) {
                 $html = preg_replace('/<\/head>/i', $style . "\n</head>", $html, 1) ?? ($html . $style);
             } else {
@@ -1295,9 +1574,8 @@ class Compiler
             }
         }
 
-        if ($js !== '') {
-            $js = Minifier::escapeInline($js, 'script');
-            $script = '<script>' . $js . '</script>';
+        if ($js !== '' || $jsLink !== '') {
+            $script = $jsLink . ($js !== '' ? '<script>' . Minifier::escapeInline($js, 'script') . '</script>' : '');
             if (preg_match('/<\/body>/i', $html)) {
                 $html = preg_replace('/<\/body>/i', $script . "\n</body>", $html, 1) ?? ($html . $script);
             } else {
@@ -1336,6 +1614,7 @@ class Compiler
 .sneeze-block { position: relative; outline: 1px solid transparent; cursor: grab; min-height: 1.75rem; }
 .sneeze-block.is-hover { outline: 1px dashed #d04c4c; outline-offset: 2px; }
 .sneeze-block.is-selected { outline: 2px solid #d04c4c; outline-offset: 2px; }
+.sneeze-a11y-hit { outline: 3px solid #f5a623 !important; outline-offset: 3px; box-shadow: 0 0 0 6px rgba(245,166,35,.35); transition: box-shadow .3s; }
 .sneeze-block.is-hover::after, .sneeze-block.is-selected::after {
   content: attr(data-sneeze-name); position: absolute; left: 0; top: 0; z-index: 45; transform: translateY(-100%);
   padding: 1px 7px; border-radius: 4px 4px 0 0; background: #d04c4c; color: #fff; pointer-events: none;
@@ -1376,6 +1655,16 @@ class Compiler
   color: #8f3333;
   font-size: 12px;
 }
+/* While a block is dragged, every drop zone opens up so valid targets are obvious (opaque chips read on light and dark pages). */
+.sneeze-dragging .sneeze-dropzone {
+  display: block; box-sizing: border-box; min-height: 40px; padding: .55rem; margin: .35rem 0;
+  border: 2px dashed #d04c4c; border-radius: 10px; background: #fff1f1; color: #8f3333;
+  font: 600 12px/1.4 system-ui, sans-serif; text-align: center;
+}
+.sneeze-dragging .sneeze-dropzone--slim::before { top: -18px; bottom: -18px; }
+.sneeze-dragging .sneeze-dropzone.is-over { background: #d04c4c; border-style: solid; color: #fff; min-height: 52px; }
+.sneeze-dragging .sneeze-add { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .sneeze-dropzone { transition: none !important; } }
 .sneeze-editable {
   outline: 1px dashed transparent;
   border-radius: 2px;
@@ -1403,10 +1692,16 @@ class Compiler
 }
 .sneeze-bar select option { color: #2a2438; }
 .sneeze-bar select { max-width: 11rem; text-overflow: ellipsis; }
+.sneeze-bar__styles { display: none; gap: 4px; flex-wrap: wrap; }
+.sneeze-bar.is-open .sneeze-bar__styles { display: flex; flex-basis: 100%; }
 .sneeze-bar button { white-space: nowrap; }
 .sneeze-file-over { outline: 3px dashed #d04c4c !important; outline-offset: -3px; background-image: linear-gradient(rgba(208,76,76,.12), rgba(208,76,76,.12)); }
 .sneeze-bar button:hover, .sneeze-bar select:hover { background: rgba(255,255,255,.24); }
 .sneeze-dropzone--slim { position: relative; }
+/* Inside a grid or flex slot a slim zone would take a cell / flex slot and shift the real blocks, so it leaves the flow; the wide empty-slot zone spans all columns. */
+.sneeze-dropzone--out { position: absolute; width: 0; height: 0; min-height: 0; padding: 0; overflow: visible; }
+.sneeze-dropzone:not(.sneeze-dropzone--slim) { grid-column: 1 / -1; }
+.sneeze-dragging .sneeze-dropzone--out { position: relative; width: auto; height: auto; grid-column: 1 / -1; }
 .sneeze-dropzone--slim::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
 .sneeze-add {
   display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60;
@@ -1490,6 +1785,8 @@ class Compiler
     bar = document.createElement("div");
     bar.className = "sneeze-bar";
     bar.setAttribute("contenteditable", "false");
+    var styles = document.createElement("span");
+    styles.className = "sneeze-bar__styles";
     (tools.variants || []).forEach(function (group) {
       var sel = document.createElement("select");
       sel.title = group.label;
@@ -1504,8 +1801,21 @@ class Compiler
       sel.addEventListener("change", function () {
         post({ type: "sneeze:variant", id: id, name: group.name, value: sel.value });
       });
-      bar.appendChild(sel);
+      styles.appendChild(sel);
     });
+    if ((tools.variants || []).length) {
+      var styleBtn = document.createElement("button");
+      styleBtn.type = "button";
+      styleBtn.textContent = "Style";
+      styleBtn.title = "Show style options for this block";
+      styleBtn.setAttribute("aria-label", "Style options");
+      styleBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        bar.classList.toggle("is-open");
+      });
+      bar.appendChild(styleBtn);
+      bar.appendChild(styles);
+    }
     var outer = block.parentElement && block.parentElement.closest("[data-sneeze-block]");
     if (outer) {
       var up = document.createElement("button");
@@ -1525,7 +1835,6 @@ class Compiler
       ["\u2191", "up", "Move up"],
       ["\u2193", "down", "Move down"],
       ["\u29C9", "duplicate", "Duplicate"],
-      ["Copy", "copy", "Copy block (Ctrl+C), paste on any page with Ctrl+V"],
       ["\u2715", "remove", "Remove"]
     ].forEach(function (def) {
       if (!def) return;
@@ -1575,6 +1884,10 @@ class Compiler
       });
     });
     zone.appendChild(btn);
+    if (zone.classList.contains("sneeze-dropzone--slim") && zone.parentElement) {
+      var pd = getComputedStyle(zone.parentElement).display;
+      if (pd.indexOf("grid") > -1 || pd.indexOf("flex") > -1) zone.classList.add("sneeze-dropzone--out");
+    }
   });
   var wasSelected = false;
   document.addEventListener("mousedown", function (e) {
@@ -1789,23 +2102,54 @@ class Compiler
     document.querySelectorAll(".sneeze-block.is-dragging").forEach(function (el) {
       el.classList.remove("is-dragging");
     });
-    clearOver();
+    setDragging(false);
     dragId = null;
   }, true);
+  var activeZone = null;
+  function isBlockDrag(e) {
+    var t = e.dataTransfer && e.dataTransfer.types;
+    if (!t) return false;
+    return Array.prototype.indexOf.call(t, "application/x-sneeze-type") >= 0 ||
+      Array.prototype.indexOf.call(t, "application/x-sneeze-block") >= 0;
+  }
+  function setDragging(on) {
+    document.documentElement.classList.toggle("sneeze-dragging", on);
+    if (!on) { clearOver(); activeZone = null; }
+  }
+  /* Generous hit area: the zone under the pointer, else the nearest one within 56px vertically. */
+  function nearestZone(e) {
+    var direct = e.target.closest && e.target.closest(".sneeze-dropzone");
+    if (direct) return direct;
+    var best = null, bestD = 56;
+    document.querySelectorAll(".sneeze-dropzone").forEach(function (z) {
+      var r = z.getBoundingClientRect();
+      var d = e.clientY < r.top ? r.top - e.clientY : (e.clientY > r.bottom ? e.clientY - r.bottom : 0);
+      if (d < bestD) { bestD = d; best = z; }
+    });
+    return best;
+  }
+  document.addEventListener("dragenter", function (e) {
+    if (isBlockDrag(e)) setDragging(true);
+  }, true);
   document.addEventListener("dragover", function (e) {
-    var zone = e.target.closest(".sneeze-dropzone");
-    if (!zone) return;
+    if (!isBlockDrag(e) && !e.target.closest(".sneeze-dropzone")) return;
+    setDragging(true);
+    var zone = nearestZone(e);
+    if (!zone) { clearOver(); activeZone = null; return; }
     e.preventDefault();
     e.dataTransfer.dropEffect = e.dataTransfer.types.indexOf("application/x-sneeze-type") >= 0 ? "copy" : "move";
-    clearOver();
-    zone.classList.add("is-over");
+    if (zone !== activeZone) {
+      clearOver();
+      zone.classList.add("is-over");
+      activeZone = zone;
+    }
   }, true);
   document.addEventListener("dragleave", function (e) {
-    var zone = e.target.closest(".sneeze-dropzone");
-    if (zone) zone.classList.remove("is-over");
+    if (!e.relatedTarget) setDragging(false);
   }, true);
   document.addEventListener("drop", function (e) {
-    var zone = e.target.closest(".sneeze-dropzone");
+    var zone = activeZone || e.target.closest(".sneeze-dropzone");
+    setDragging(false);
     if (!zone) return;
     e.preventDefault();
     clearOver();
@@ -1833,6 +2177,22 @@ class Compiler
       index: index
     }, "*");
   }, true);
+  var flashed = null;
+  window.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "sneeze:locate") return;
+    var block = document.querySelector('[data-sneeze-block="' + String(e.data.id || "") + '"]');
+    if (!block) return;
+    var parts = String(e.data.locator || "").split(":");
+    var el = parts[0] ? Array.prototype.filter.call(block.getElementsByTagName(parts[0]), function (n) {
+      return !n.closest(".sneeze-bar, .sneeze-pad");
+    })[parseInt(parts[1], 10) || 0] : null;
+    el = el || block;
+    if (flashed) flashed.classList.remove("sneeze-a11y-hit");
+    flashed = el;
+    el.classList.add("sneeze-a11y-hit");
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    setTimeout(function () { el.classList.remove("sneeze-a11y-hit"); }, 4000);
+  });
   window.addEventListener("message", function (e) {
     if (!e.data || e.data.type !== "sneeze:highlight") return;
     select(String(e.data.id || ""));

@@ -28,8 +28,8 @@ $user = Auth::user();
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/studio.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/palette.css">
   <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/css/dark.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/codemirror.min.css">
+  <link rel="stylesheet" href="<?= htmlspecialchars($assetBase) ?>/vendor/quill/quill.snow.css">
 </head>
 <body class="studio-app">
   <a class="skip-link" href="#studio-main">Skip to content</a>
@@ -50,34 +50,21 @@ $user = Auth::user();
         <div class="studio-nav-section" data-nav-section="site">
           <p class="studio-nav-section__label">Site</p>
           <div class="studio-nav-section__links">
-            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Design</p>
-            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="design-subnav" aria-label="Design sections">
-              <p class="studio-nav-sub__label">Look</p>
+            <button type="button" class="studio-workspaces__btn studio-nav-parent admin-only hidden" data-workspace="design" data-sub="brand" data-nav-parent="design">Design</button>
+            <div class="studio-nav-sub admin-only hidden" id="design-subnav" aria-label="Design sections">
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="brand">Colors &amp; fonts</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="layout">Header, footer &amp; menu</button>
-              <p class="studio-nav-sub__label">Code</p>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="code">Styles &amp; scripts</button>
-              <p class="studio-nav-sub__label">Share</p>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub pro-only" data-workspace="design" data-sub="code">Styles &amp; scripts</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="design" data-sub="themes">Themes</button>
             </div>
-          </div>
-        </div>
-        <div class="studio-nav-section" data-nav-section="system">
-          <p class="studio-nav-section__label">System</p>
-          <div class="studio-nav-section__links">
             <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="users">Users</button>
-            <p class="studio-nav-section__label studio-nav-section__label--sub admin-only hidden">Settings</p>
-            <div class="studio-nav-sub studio-nav-sub--grouped admin-only hidden" id="settings-subnav" aria-label="Settings sections">
-              <p class="studio-nav-sub__label">Site</p>
+            <button type="button" class="studio-workspaces__btn studio-nav-parent admin-only hidden" data-workspace="settings" data-sub="general" data-nav-parent="settings">Settings</button>
+            <div class="studio-nav-sub admin-only hidden" id="settings-subnav" aria-label="Settings sections">
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="general">General</button>
               <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="publishing">Publishing</button>
-              <p class="studio-nav-sub__label">Maintenance</p>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Backup &amp; rollback</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="updates">Updates &amp; system</button>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="activity">Activity</button>
-              <p class="studio-nav-sub__label">Extend</p>
-              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="plugins">Plugins</button>
+              <button type="button" class="studio-workspaces__btn studio-workspaces__btn--sub" data-workspace="settings" data-sub="backup">Maintenance</button>
             </div>
+            <button type="button" class="studio-workspaces__btn admin-only hidden" data-workspace="plugins">Plugins</button>
           </div>
         </div>
         <div class="studio-nav-section hidden" data-nav-section="plugins">
@@ -163,10 +150,11 @@ $user = Auth::user();
     <div class="menu" data-menu>
       <button type="button" class="btn btn--header btn--sm" id="btn-account-menu" data-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-panel" title="Account"><span id="user-label"><?= htmlspecialchars($user['username'] ?? '') ?></span> &#9662;</button>
       <div class="menu__panel" id="account-menu-panel" role="menu" hidden>
-        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-palette">Search</button>
-        <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#btn-appearance">Switch theme</button>
+        <button type="button" class="menu__item" role="menuitem" data-click="#btn-palette">Search <kbd>Ctrl K</kbd></button>
+        <button type="button" class="menu__item" role="menuitem" data-click="#btn-appearance">Switch theme</button>
         <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#mode-switch [data-mode=simple]">Simple mode</button>
         <button type="button" class="menu__item menu__item--mobile" role="menuitem" data-click="#mode-switch [data-mode=pro]">Pro mode</button>
+        <button type="button" class="menu__item" role="menuitem" data-click="#dashboard-tour">Take the tour</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-profile">Profile</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-security">Security</button>
         <button type="button" class="menu__item" role="menuitem" id="btn-change-password">Change password</button>
@@ -187,7 +175,7 @@ $user = Auth::user();
         <button type="button" data-drawer="comments" id="drawer-tab-comments">Comments</button>
       </div>
       <div class="drawer__body is-active" id="drawer-sections">
-        <p class="muted palette-hint">Click a section to add it to the page, or drag it onto the preview.</p>
+        <input type="search" id="palette-search" class="palette-search" placeholder="Find a section…" aria-label="Find a section" autocomplete="off">
         <div class="palette palette--sections" id="block-palette"></div>
         <div class="outline-head"><strong>Global sections</strong></div>
         <div class="global-list" id="global-list"></div>
@@ -348,8 +336,22 @@ $user = Auth::user();
             </div>
           </div>
           <div class="contact-form__field">
+            <label for="page-og-image-alt">Social image description</label>
+            <input type="text" id="page-og-image-alt" maxlength="420" placeholder="What the image shows, for people who cannot see it">
+          </div>
+          <div class="contact-form__field">
             <label for="page-canonical">Canonical URL</label>
             <input type="url" id="page-canonical" placeholder="https://example.com/page.html">
+          </div>
+          <div class="contact-form__field">
+            <label for="page-schema">Structured data (JSON-LD)</label>
+            <select id="page-schema-example" aria-label="Insert a structured data example">
+              <option value="">Insert an example…</option>
+              <option>Article</option><option>Product</option><option>SoftwareApplication</option>
+              <option>Service</option><option>Event</option><option>LocalBusiness</option>
+            </select>
+            <textarea id="page-schema" class="code-textarea" rows="6" spellcheck="false" placeholder='{"@type": "Product", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}'></textarea>
+            <p class="muted" style="margin-top:0.5rem">Optional schema.org data for search engines, as a JSON object or a list of them. The page's name, description, address and image are added when you leave them out. Questions in Accordion blocks and the site's organization are added automatically (Settings → Search engines &amp; AI).</p>
           </div>
           <label class="toolchain-check" for="page-noindex">
             <input type="checkbox" id="page-noindex">
@@ -431,8 +433,7 @@ $user = Auth::user();
         <p class="muted">Pick up where you left off.</p>
       </div>
       <div class="ws-head__actions">
-        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-tour">Take the tour</button>
-        <button type="button" class="btn btn--ghost btn--sm" id="dashboard-all">All pages</button>
+        <button type="button" class="hidden" id="dashboard-tour" tabindex="-1" aria-hidden="true">Take the tour</button>
         <button type="button" class="btn btn--primary btn--sm" id="dashboard-new">New page</button>
       </div>
     </div>
@@ -448,8 +449,13 @@ $user = Auth::user();
         <p class="muted">Search, group into folders, and publish or archive several pages at once.</p>
       </div>
       <div class="ws-head__actions">
-        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-find>Find &amp; replace</button>
-        <button type="button" class="btn btn--ghost btn--sm admin-only hidden" data-open-trash>Trash</button>
+        <details class="row-menu admin-only hidden">
+          <summary>More</summary>
+          <div class="row-menu__panel">
+            <button type="button" class="btn btn--ghost btn--sm" data-open-find>Find &amp; replace</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-open-trash>Trash</button>
+          </div>
+        </details>
         <button type="button" class="btn btn--primary btn--sm" id="pages-new">New page</button>
       </div>
     </div>
@@ -475,6 +481,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-archive">Archive</button>
         <button type="button" class="btn btn--ghost btn--sm hidden" id="pages-bulk-restore">Restore</button>
         <select id="pages-bulk-move" aria-label="Move selected pages to a folder"></select>
+        <select id="pages-bulk-more" aria-label="More actions for the selected pages"></select>
         <button type="button" class="btn btn--ghost btn--sm" id="pages-bulk-clear">Clear</button>
       </div>
     </div>
@@ -483,6 +490,7 @@ $user = Auth::user();
 
   <!-- Library -->
   <div class="workspace workspace--scroll" id="workspace-library">
+    <p class="muted library-intro">Templates set a page's layout; block types are the building blocks you add in Studio. Most sites never need to change these.</p>
     <div class="library-layout">
       <aside class="card card--flat library-sidebar" aria-label="Templates and block types">
         <div class="panel-head">
@@ -543,6 +551,35 @@ $user = Auth::user();
             <div id="design-shape"></div>
             <h4>Fonts</h4>
             <div class="brand-fonts" id="design-fonts"></div>
+            <details class="acc">
+            <summary>Your own fonts</summary>
+            <p class="muted">Upload <code>.woff2</code> files, give each a family name and weight, then pick the family for headings and body text. Sneeze writes the <code>@font-face</code> rules and preloads these fonts when you publish.</p>
+            <div id="fonts-files"></div>
+            <div class="contact-form__field">
+              <label for="fonts-google">Download from Google Fonts (visitors then load it from your own site)</label>
+              <input type="text" id="fonts-google" maxlength="60" placeholder="Inter, Playfair Display, …">
+              <label class="check"><input type="checkbox" id="fonts-google-italic"> Include italics</label>
+              <button type="button" class="btn btn--ghost" id="btn-fonts-google">Download weights 400 and 700</button>
+            </div>
+            <div class="contact-form__field">
+              <label for="fonts-upload">Add a font file</label>
+              <input type="file" id="fonts-upload" accept=".woff2,font/woff2" multiple>
+            </div>
+            <div class="contact-form__field">
+              <label for="fonts-display">Headings font</label>
+              <select id="fonts-display"></select>
+            </div>
+            <div class="contact-form__field">
+              <label for="fonts-body">Body font</label>
+              <select id="fonts-body"></select>
+            </div>
+            <div class="contact-form__actions">
+              <button type="button" class="btn btn--primary" id="btn-save-fonts">Save fonts</button>
+              <button type="button" class="btn btn--ghost" id="btn-fonts-usage">Check which files pages use</button>
+            </div>
+            <div id="fonts-usage" class="muted" aria-live="polite"></div>
+            <p class="contact-form__status hidden" id="fonts-status" role="status"></p>
+            </details>
           </div>
           <div class="brand-preview brand-preview--sticky" id="design-preview" aria-label="Preview of where each color is used"></div>
         </div>
@@ -597,6 +634,8 @@ $user = Auth::user();
           </div>
         </div>
 
+        <div class="chrome-editor__part" id="chrome-onepage"></div>
+
         <div class="contact-form__actions">
           <button type="button" class="btn btn--primary" id="btn-save-chrome">Save header &amp; footer</button>
         </div>
@@ -615,17 +654,34 @@ $user = Auth::user();
             <input type="radio" name="nav-mode" id="nav-mode-custom" value="custom">
             Choose pages, custom links, labels and subitems
           </label>
+          <label class="toolchain-check" for="nav-mode-sections">
+            <input type="radio" name="nav-mode" id="nav-mode-sections" value="sections">
+            One-page site: menu of the home page's sections (blocks set to “Show in menu”), plus any pages and links you add
+          </label>
         </fieldset>
         <p class="contact-form__status contact-form__status--error hidden" id="nav-header-warning">The site header does not show the menu, so these settings will not appear on the site. In Design → Header &amp; footer, pick a header layout with the menu turned on, or loop over <code>{{#each nav}}</code> in custom HTML.</p>
         <div class="nav-editor hidden" id="nav-editor">
           <ul class="nav-editor__list" id="nav-items"></ul>
           <p class="muted hidden" id="nav-empty">The menu is empty. Add a page below.</p>
-          <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. Use → to make an item a subitem of the one above it.</p>
+          <p class="muted">Leave a page label empty to use the page title. Custom links can point to another site, an email (mailto:), a phone number (tel:), a #section or a site path. A group is a heading with no link that opens a dropdown of its subitems. Use → to make an item a subitem of the one above it, including a group.</p>
+          <div class="nav-editor__add">
+            <button type="button" class="btn btn--ghost btn--sm" id="nav-add-sections">Add home page sections</button>
+          </div>
+          <div class="nav-editor__add hidden" id="nav-add-dest-row">
+            <label class="sr-only" for="nav-add-dest">Plugin link to add</label>
+            <select id="nav-add-dest"></select>
+            <button type="button" class="btn btn--ghost btn--sm" id="nav-add-dest-btn">Add plugin link</button>
+          </div>
           <div class="nav-editor__add">
             <label class="sr-only" for="nav-add-page">Page to add</label>
             <select id="nav-add-page"></select>
             <button type="button" class="btn btn--ghost btn--sm" id="nav-add-btn">Add to menu</button>
           </div>
+          <form class="nav-editor__add" id="nav-add-group-form">
+            <label class="sr-only" for="nav-group-label">Group label</label>
+            <input type="text" id="nav-group-label" placeholder="Group label, e.g. About us" maxlength="200">
+            <button type="submit" class="btn btn--ghost btn--sm">Add group</button>
+          </form>
           <form class="nav-editor__add" id="nav-add-link-form">
             <label class="sr-only" for="nav-link-label">Custom link label</label>
             <input type="text" id="nav-link-label" placeholder="Custom link label" maxlength="200">
@@ -712,7 +768,9 @@ $user = Auth::user();
           </label>
         </div>
       </div>
-      <p class="muted">Drop files anywhere on this page, paste an image, or use Upload files. Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p>
+      <p class="muted">Drop files anywhere on this page, paste an image, or use Upload files.</p>
+      <details class="acc"><summary>How media is stored and published</summary>
+      <p class="muted">Files stay in the studio (<code>sneeze/data/uploads</code>) until you publish. Images at or under the inline limit (8 KB by default, change in Settings) are embedded in the HTML. Larger files are copied into the site asset folder and referenced by relative path.</p></details>
       <div class="media-uploads hidden" id="media-uploads" aria-live="polite"></div>
       <div class="media-layout">
         <aside class="media-side" aria-label="Folders and tags">
@@ -822,7 +880,8 @@ $user = Auth::user();
         <thead><tr><th>Username</th><th>Role</th><th>Email</th><th>Created</th><th></th></tr></thead>
         <tbody id="users-tbody"></tbody>
       </table>
-      <h3 style="margin-top:2rem">Add user</h3>
+      <details class="acc" style="margin-top:1.5rem">
+      <summary>Add user</summary>
       <form id="add-user-form">
         <div class="contact-form__field">
           <label for="new-username">Username</label>
@@ -847,6 +906,7 @@ $user = Auth::user();
           <button type="submit" class="btn btn--primary">Add user</button>
         </div>
       </form>
+      </details>
     </section>
   </div>
 
@@ -855,19 +915,22 @@ $user = Auth::user();
     <section class="card card--flat">
       <h3>Plugins</h3>
       <p class="muted" id="plugins-api">Plugin API</p>
-      <p class="muted">Drop a folder in <code>data/plugins/{id}</code> or upload a zip. Installed plugins survive Update Sneeze. Enable a plugin to load it.</p>
-      <div class="contact-form__field">
-        <label for="plugin-zip">Plugin zip</label>
-        <input type="file" id="plugin-zip" accept=".zip,application/zip">
-      </div>
-      <div class="contact-form__actions">
-        <button type="button" class="btn btn--primary btn--sm" id="btn-install-plugin">Install</button>
-      </div>
       <div id="plugin-list" class="plugin-list"></div>
+      <details class="acc">
+        <summary>Install from a zip</summary>
+        <p class="muted">Drop a folder in <code>data/plugins/{id}</code> or upload a zip. Installed plugins survive Update Sneeze. Enable a plugin to load it.</p>
+        <div class="contact-form__field">
+          <label for="plugin-zip">Plugin zip</label>
+          <input type="file" id="plugin-zip" accept=".zip,application/zip">
+        </div>
+        <div class="contact-form__actions">
+          <button type="button" class="btn btn--primary btn--sm" id="btn-install-plugin">Install</button>
+        </div>
+      </details>
     </section>
     <section class="card card--flat">
       <h3>Marketplace</h3>
-      <p class="muted" id="marketplace-source">Install plugins from a GitHub-hosted list. Each plugin installs from its newest stable release and stays disabled until you enable it. Plugins are trusted PHP: only install ones you trust.</p>
+      <p class="muted" id="marketplace-source">Plugins install from their newest stable release and stay disabled until you enable them. Plugins are trusted PHP: only install ones you trust.</p>
       <div class="contact-form__actions">
         <button type="button" class="btn btn--primary btn--sm" id="btn-marketplace-browse">Browse marketplace</button>
       </div>
@@ -930,7 +993,12 @@ $user = Auth::user();
             <input type="checkbox" id="settings-visual-editors" checked>
             Visual editors
           </label>
-          <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes.</p>
+          <p class="muted">Quill for rich text and multi-line prose. CodeMirror for HTML, CSS, and JavaScript. Turn off to use plain text boxes. Both ship with Sneeze and work offline.</p>
+          <div class="contact-form__field hidden" id="settings-rich-editor-row">
+            <label for="settings-rich-editor">Rich text editor</label>
+            <select id="settings-rich-editor"></select>
+            <p class="muted">Which editor writes rich text fields. Plugins can add more. The saved HTML is the same either way.</p>
+          </div>
         </div>
         <div class="settings-section" id="settings-sec-images" data-toc="Images" data-search="images optimize optimise webp avif lazy loading srcset inline kb size width resize backup retention advanced">
           <h4 class="settings-section__title">Images</h4>
@@ -968,13 +1036,19 @@ $user = Auth::user();
         </div>
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save settings</button>
-          <button type="button" class="btn btn--ghost" id="btn-publish-all">Publish all pages</button>
-          <label class="muted" style="display:inline-flex;gap:.35rem;align-items:center" title="Normally pages that have not changed since their last publish are skipped"><input type="checkbox" id="publish-all-full"> Rebuild every page</label>
-          <progress id="publish-all-progress" class="hidden" max="1" value="0" aria-label="Publishing progress" style="width:10rem"></progress>
-          <span class="muted hidden" id="publish-all-status" role="status"></span>
           <span class="settings-dirty hidden" id="settings-dirty" role="status">Unsaved changes</span>
         </div>
       </form>
+    </section>
+    <section class="card card--flat" id="publish-all-settings" data-settings-group="publishing">
+      <h3>Publish everything</h3>
+      <p class="muted">Publishes every page. Pages that have not changed since their last publish are skipped unless you rebuild them all.</p>
+      <div class="contact-form__actions">
+        <button type="button" class="btn btn--primary" id="btn-publish-all">Publish all pages</button>
+        <label class="muted" style="display:inline-flex;gap:.35rem;align-items:center"><input type="checkbox" id="publish-all-full"> Rebuild every page</label>
+        <progress id="publish-all-progress" class="hidden" max="1" value="0" aria-label="Publishing progress" style="width:10rem"></progress>
+        <span class="muted hidden" id="publish-all-status" role="status"></span>
+      </div>
     </section>
     <section class="card card--flat" id="schedule-settings" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Scheduled publishing</h3>
@@ -1008,7 +1082,7 @@ $user = Auth::user();
       <p class="contact-form__status hidden" id="site-rollback-status" role="status" aria-live="polite"></p>
       <ul id="site-rollback-plan" style="padding-left:1.25rem"></ul>
     </section>
-    <section class="card card--flat" id="activity-settings" data-settings-group="activity" style="margin-top:1.5rem">
+    <section class="card card--flat" id="activity-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Activity</h3>
       <p class="muted">Who changed what, and when: page edits, publishing, media, design, settings, plugins, users and sign-ins. Plugins can add their own entries.</p>
       <div class="activity__filters">
@@ -1115,6 +1189,78 @@ $user = Auth::user();
         <p class="contact-form__status hidden" id="languages-status" role="status"></p>
       </form>
     </section>
+    <section class="card card--flat" id="site-texts-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Site texts</h3>
+      <p class="muted">The words the published site says on its own: form messages, “Back to top”, “Link copied” and the menu button label. The studio itself stays in English. Pick a language, then change any text you like; an empty box uses the language's text. Publish all pages to update the site.</p>
+      <form id="site-texts-form">
+        <div class="contact-form__field">
+          <label for="site-texts-preset">Language</label>
+          <select id="site-texts-preset"></select>
+        </div>
+        <div id="site-texts-fields"></div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save site texts</button>
+        </div>
+        <p class="contact-form__status hidden" id="site-texts-status" role="status"></p>
+      </form>
+    </section>
+    <section class="card card--flat" id="site-details-settings" data-settings-group="general" style="margin-top:1.5rem">
+      <h3>Site details</h3>
+      <p class="muted">Who runs the site, entered once. Use them anywhere as <code>{{site.email}}</code>, <code>{{site.phone}}</code>, <code>{{site.org_number}}</code>, <code>{{site.address}}</code> and <code>{{site.legal_name}}</code>: in templates, the header and footer, and in the text of any block. The Contact section uses them when its own fields are empty, the Privacy notice block is written from them, and search engines get them as the site's organization. Publish all pages to update the site.</p>
+      <form id="site-details-form">
+        <div id="site-details-fields"></div>
+        <div class="contact-form__field">
+          <label for="site-details-social">Social profiles (one per line: Label | https://…)</label>
+          <textarea id="site-details-social" rows="4" spellcheck="false" placeholder="Facebook | https://facebook.com/yourpage&#10;https://www.linkedin.com/company/yourcompany"></textarea>
+          <p class="muted" style="margin-top:0.5rem">Loop over them in a template with <code>{{#each site.social}}&lt;a href="{{url}}"&gt;{{label}}&lt;/a&gt;{{/each}}</code>.</p>
+        </div>
+        <div class="contact-form__actions">
+          <button type="submit" class="btn btn--primary">Save site details</button>
+        </div>
+        <p class="contact-form__status hidden" id="site-details-status" role="status"></p>
+      </form>
+    </section>
+    <section class="card card--flat" id="site-tools" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Site icon, security, speed &amp; maintenance</h3>
+      <p class="muted">Static files and tags only: nothing here runs PHP for visitors. Publish all pages after saving to update the site.</p>
+      <form id="site-tools-form">
+        <h4>Site icon</h4>
+        <p class="muted">One image becomes favicon.ico, the phone home-screen icons and <code>site.webmanifest</code>. Square images work best (at least 512 px).</p>
+        <div class="contact-form__field"><label for="site-icon-media">Image from the media library</label><select id="site-icon-media"></select></div>
+        <div class="contact-form__field"><label for="site-icon-color">Browser colour (like #1a73e8, optional)</label><input id="site-icon-color" type="text" maxlength="7" placeholder="#1a73e8"></div>
+        <div class="contact-form__field"><label for="site-icon-short">Short name under the home-screen icon (optional)</label><input id="site-icon-short" type="text" maxlength="30"></div>
+        <h4>Security headers</h4>
+        <label class="check"><input type="checkbox" id="sec-enabled"> Write security headers (<code>_headers</code> for Netlify and Cloudflare Pages, and rules to paste for Apache, nginx and Caddy)</label>
+        <div class="contact-form__field"><label for="sec-csp">Content Security Policy</label>
+          <select id="sec-csp"><option value="off">Off</option><option value="report">Report only (the browser console lists what it would block)</option><option value="enforce">Enforce</option></select></div>
+        <label class="check"><input type="checkbox" id="sec-hsts"> Force HTTPS for a year (Strict-Transport-Security). Only when the whole site is served over HTTPS.</label>
+        <label class="check"><input type="checkbox" id="sec-txt"> Publish <code>.well-known/security.txt</code> with the email from Site details</label>
+        <details><summary>Rules to paste for your web server</summary>
+          <p class="muted">Apache (<code>.htaccess</code>)</p><pre id="sec-apache" class="muted" style="white-space:pre-wrap"></pre>
+          <p class="muted">nginx (inside <code>server {}</code>)</p><pre id="sec-nginx" class="muted" style="white-space:pre-wrap"></pre>
+          <p class="muted">Caddy</p><pre id="sec-caddy" class="muted" style="white-space:pre-wrap"></pre>
+        </details>
+        <h4>Speed</h4>
+        <label class="check"><input type="checkbox" id="speed-speculation"> Instant page loads: browsers prefetch a page when a visitor hovers its link</label>
+        <label class="check"><input type="checkbox" id="speed-preconnect"> Connect early to outside sites a page loads from</label>
+        <label class="check"><input type="checkbox" id="speed-server"> Compression and browser caching rules (adds a marked block to the site's <code>.htaccess</code>; also shown in the nginx and Caddy rules)</label>
+        <label class="check"><input type="checkbox" id="speed-minify"> Smaller HTML: remove comments and extra white space from published pages (code, pre and textarea blocks are untouched). Check your pages after turning it on: layouts that rely on white space between inline-block items may shift.</label>
+        <label class="check"><input type="checkbox" id="speed-shared"> Shared files for big sites: write the design's CSS and JS once (<code>sz-assets/</code>) instead of inside every page, so visitors' browsers reuse it. Pages are no longer fully self-contained. Leave off for single-page and small sites.</label>
+        <h4>Maintenance mode</h4>
+        <label class="check"><input type="checkbox" id="maint-enabled"> Publish a holding page instead of every page (drafts and previews are not affected)</label>
+        <div class="contact-form__field"><label for="maint-title">Title</label><input id="maint-title" type="text" maxlength="120" placeholder="Back soon"></div>
+        <div class="contact-form__field"><label for="maint-message">Message</label><textarea id="maint-message" rows="2" maxlength="600" placeholder="We are making some changes. Please check back in a little while."></textarea></div>
+        <div class="contact-form__actions"><button type="submit" class="btn btn--primary">Save</button></div>
+        <p class="contact-form__status hidden" id="site-tools-status" role="status"></p>
+      </form>
+    </section>
+    <section class="card card--flat" id="external-links" data-settings-group="publishing" style="margin-top:1.5rem">
+      <h3>Outbound links</h3>
+      <p class="muted">Checks the https links on your pages that lead to other sites and lists the ones that no longer answer. It runs from here only, never when someone visits the site or when you publish. Results are kept for a day and appear in the check before Publish all.</p>
+      <div class="contact-form__actions"><button type="button" class="btn btn--ghost" id="btn-external-links">Check outbound links</button></div>
+      <p class="muted" id="external-links-summary" aria-live="polite"></p>
+      <ul id="external-links-list" class="server-rules__warnings"></ul>
+    </section>
     <section class="card card--flat site-files" id="site-files" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Search engines &amp; AI</h3>
       <p class="muted">Sneeze writes <code>robots.txt</code>, an optional <code>llms.txt</code> and your 404 page to the publish folder when you save here and every time you publish.</p>
@@ -1169,6 +1315,46 @@ $user = Auth::user();
           <label for="llms-summary">Short site summary</label>
           <textarea id="llms-summary" rows="3" maxlength="2000"></textarea>
         </div>
+        <h4>More for AI assistants and people</h4>
+        <label class="toolchain-check" for="markdown-pages">
+          <input type="checkbox" id="markdown-pages">
+          Publish a Markdown copy of every page (<code>about.html</code> also as <code>about.md</code>) and link it from the page
+        </label>
+        <label class="toolchain-check" for="llms-full-enabled">
+          <input type="checkbox" id="llms-full-enabled">
+          Publish <code>llms-full.txt</code>: the summary, contact details and the full text of every page in one file
+        </label>
+        <label class="toolchain-check" for="humans-enabled">
+          <input type="checkbox" id="humans-enabled">
+          Publish <code>humans.txt</code> from Site details and link it from every page
+        </label>
+        <label class="toolchain-check" for="describedby-link">
+          <input type="checkbox" id="describedby-link">
+          Add a <code>describedby</code> link to llms.txt (or llms-full.txt) in the head of every page
+        </label>
+        <p class="muted">Pages marked noindex and the 404 page are left out. Publish all pages to add the links to existing pages.</p>
+        <h4>Structured data</h4>
+        <p class="muted">Search engines and AI assistants read this from the head of each page. Add more per page in the page's SEO settings.</p>
+        <label class="toolchain-check" for="jsonld-website">
+          <input type="checkbox" id="jsonld-website">
+          WebSite on the home page (name and address)
+        </label>
+        <label class="toolchain-check" for="jsonld-organization">
+          <input type="checkbox" id="jsonld-organization">
+          Organization on the home page, from Site details (contact, address, organization number, social profiles)
+        </label>
+        <label class="toolchain-check" for="jsonld-faq">
+          <input type="checkbox" id="jsonld-faq">
+          FAQ on every page with Accordion items (each item becomes a question and answer)
+        </label>
+        <label class="toolchain-check" for="print-css">
+          <input type="checkbox" id="print-css">
+          Print stylesheet on every page (no header, footer or banners, link addresses after links). A button or link set to <code>sz:print</code> opens the print dialog, which offers Save as PDF
+        </label>
+        <label class="toolchain-check" for="og-cards">
+          <input type="checkbox" id="og-cards">
+          Share cards: pages without a sharing image get a 1200×630 picture with their title and the site name (needs the site address and PHP's GD with FreeType)
+        </label>
         <details class="site-files__preview">
           <summary>Preview robots.txt</summary>
           <pre id="robots-preview"></pre>
@@ -1176,6 +1362,10 @@ $user = Auth::user();
         <details class="site-files__preview">
           <summary>Preview llms.txt</summary>
           <pre id="llms-preview"></pre>
+        </details>
+        <details class="site-files__preview">
+          <summary>Preview humans.txt</summary>
+          <pre id="humans-preview"></pre>
         </details>
         <div class="contact-form__actions">
           <button type="submit" class="btn btn--primary">Save and write files</button>
@@ -1283,7 +1473,7 @@ $user = Auth::user();
     </section>
     <section class="card card--flat deploy" id="deploy" data-settings-group="publishing" style="margin-top:1.5rem">
       <h3>Deploy</h3>
-      <p class="muted">Push the published site to a server or host after you publish. Only files that changed are sent, and files you unpublish are removed. Passwords and tokens are stored encrypted. They are not included in site backups, so enter them again after a restore.</p>
+      <p class="muted">Push the published site to a server or host after you publish. Only changed files are sent. Passwords and tokens are stored encrypted and are not in backups.</p>
       <ul class="deploy__targets" id="deploy-targets"></ul>
       <p class="muted hidden" id="deploy-empty">No deploy targets yet.</p>
       <div class="server-rules__row">
@@ -1312,11 +1502,13 @@ $user = Auth::user();
         </div>
       </form>
       <p class="contact-form__status hidden" id="deploy-status" role="status"></p>
-      <h4>Deploy log</h4>
-      <ul class="deploy__log" id="deploy-log"></ul>
-      <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
+      <details class="acc">
+        <summary>Deploy log</summary>
+        <ul class="deploy__log" id="deploy-log"></ul>
+        <pre class="code-textarea hidden" id="deploy-log-detail"></pre>
+      </details>
     </section>
-    <section class="card card--flat" data-settings-group="updates" style="margin-top:1.5rem">
+    <section class="card card--flat" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>Update Sneeze</h3>
       <h4>From GitHub</h4>
       <p class="muted">Check GitHub for a newer version and install it here. Nothing installs until you press Install. Runtime data (<code>data/</code>) is preserved.</p>
@@ -1348,7 +1540,7 @@ $user = Auth::user();
         <button type="button" class="btn btn--primary" id="btn-update-sneeze">Install update</button>
       </div>
     </section>
-    <section class="card card--flat" id="system-settings" data-settings-group="updates" style="margin-top:1.5rem">
+    <section class="card card--flat" id="system-settings" data-settings-group="backup" style="margin-top:1.5rem">
       <h3>System</h3>
       <p class="health-summary" id="system-summary" role="status" aria-live="polite"></p>
       <div class="contact-form__actions">
@@ -1913,12 +2105,12 @@ $user = Auth::user();
     </div>
   </div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/codemirror.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/xml.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/htmlmixed.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/css.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/codemirror/javascript.min.js"></script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/vendor/quill/quill.js"></script>
   <script type="module" src="<?= htmlspecialchars($assetBase) ?>/js/admin.js"></script>
 </body>
 </html>

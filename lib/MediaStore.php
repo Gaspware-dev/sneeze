@@ -1319,6 +1319,34 @@ class MediaStore
     }
 
     /**
+     * Width and height of a library image, for og:image:width and og:image:height. Null for an address outside
+     * the library, a file that is not an image, or a row with no stored size.
+     *
+     * @return array{width: int, height: int}|null
+     */
+    public static function shareSize(string $ref): ?array
+    {
+        $ref = trim($ref);
+        if ($ref === '' || preg_match('#^(https?:)?//#i', $ref) || str_starts_with($ref, 'data:')) {
+            return null;
+        }
+        $path = ltrim(str_replace('\\', '/', $ref), '/');
+        $web = trim(Config::siteWebBase(), '/');
+        if ($web !== '' && str_starts_with($path, $web . '/')) {
+            $path = substr($path, strlen($web) + 1);
+        }
+        $fileId = preg_match('#api/media/file/(\d+)$#', $path, $m) ? (int) $m[1] : 0;
+        $key = self::storageKey($path);
+        $stmt = Database::pdo()->prepare('SELECT width, height FROM media WHERE id = ? OR path = ? OR path = ? LIMIT 1');
+        $stmt->execute([$fileId, $key, Config::uploadDir() . '/' . $key]);
+        $row = $stmt->fetch();
+        if (!$row || (int) $row['width'] < 1 || (int) $row['height'] < 1) {
+            return null;
+        }
+        return ['width' => (int) $row['width'], 'height' => (int) $row['height']];
+    }
+
+    /**
      * Small images become a data URI. Non-images and anything over the
      * configured threshold stay as files in the published asset folder.
      * Returns null when the file should be copied instead of inlined.

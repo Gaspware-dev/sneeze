@@ -42,7 +42,7 @@ class Plugins
         $scriptName = str_replace('\\', '/', $scriptName);
         $basePath = '';
         if (str_ends_with($scriptName, '/index.php') || str_ends_with($scriptName, '/router.php')) {
-            $basePath = rtrim(dirname($scriptName), '/');
+            $basePath = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
         }
         if ($basePath !== '' && $basePath !== '/' && str_starts_with($uri, $basePath)) {
             $uri = substr($uri, strlen($basePath)) ?: '/';
@@ -78,8 +78,13 @@ class Plugins
         UserPermissions::reset();
         PluginJobs::reset();
         self::$licenseVerifiers = [];
+        self::$healthChecks = [];
         PageRepository::forgetPrefixes();
         PageKinds::reset();
+        NavDestinations::reset();
+        GeneratedPages::reset();
+        PluginBlockTypes::reset();
+        PluginListColumns::reset();
         self::boot();
     }
 
@@ -95,6 +100,10 @@ class Plugins
         PluginJobs::reset();
         PageRepository::forgetPrefixes();
         PageKinds::reset();
+        NavDestinations::reset();
+        GeneratedPages::reset();
+        PluginBlockTypes::reset();
+        PluginListColumns::reset();
     }
 
     /**
@@ -333,7 +342,19 @@ class Plugins
                 'Plugin routes are /api/plugin/{id}/{path}. They require a signed-in user. Requests that are not GET require the studio CSRF header. The handler receives the JSON body, the query, and $_FILES.',
                 'A JSON plugin route ends when PHP max_execution_time does, often 30 seconds. sneeze.api has no client timeout. A route with stream: true answers text/event-stream, lifts that limit for the request, and holds one PHP worker until the generator finishes. A reverse proxy can still close the connection. Read it with sneeze.stream.',
                 'GET /api/plugins/reference returns this document. Render it for Plugin API documentation.',
-                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; API 5 adds listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks (and fixes preview images that repeated the studio address); API 6 adds page kinds, compile and render calls, site services, studio editors, media and images, people and the outside world (each described below and in the method list); every API 1 to 5 plugin keeps working unchanged.',
+                'Sneeze loads plugins written for API ' . PluginApi::MIN_VERSION . ' through ' . PluginApi::VERSION . '. API 2 adds the optional SneezePluginLifecycle interface (onEnable, onDisable, onUninstall). A plugin that implements it should declare "api": 2. API 3 adds the Media Manager (media filters, folders, tags, metadata, replace and delete on PluginApi, the media.updated and media.replaced hooks, sneeze.studio.pickMedia and sneeze.studio.uploadMedia) plus readSiteFile, removeSiteFile, audit, studioUrl, the oldSlugAction argument of publish(), and sneeze.url() in the studio bridge; API 4 adds deployTarget() and the deploy capability for plugins that add a deploy target type; API 5 adds listSiteFiles(), refreshSiteFiles() and the search.entries, llms.entries and scheduler.run hooks (and fixes preview images that repeated the studio address); API 6 adds page kinds, compile and render calls, site services, studio editors, media and images, people and the outside world (each described below and in the method list); API 7 adds generated pages, code-registered block types, form fields and validation, redirect rules, scheduler hooks, a publish dry run, taxonomies, page list columns, responsive images, JSON-LD, plugin health, logging and requirements, studio dialogs and change proposals, rich text editor providers, and what slider style plugins need (select options from a route, block type asset files, block usage, consent, workspace deep links; see the API 7 notes below); every API 1 to 6 plugin keeps working unchanged.',
+                'Generated pages (API 7): generatedPages(provider) hands over static pages that have no page row, such as a blog index, tag and archive pages or a paginated list (paginate(items, per_page, base) splits the items; page 1 is at base, the rest at base/page/2). The provider runs on every publish and every scheduler run and returns documents {slug, title, html, description?, lang?, noindex?, weight?, lastmod?, priority?, changefreq?, alternates?, publish_at?, unpublish_at?}. Sneeze writes each one as <slug>.html and adds it to sitemap.xml (with hreflang alternates), search-index.json, llms.txt, the Publish all check and deploys. A document whose publish_at is still ahead stays out, one whose unpublish_at has passed is removed, and the scheduler notices without a page publish. Files of documents the provider stops returning are deleted, only while that plugin is loaded. A slug that is the address of a page is skipped. declareOutput(path) marks any other file a plugin writes with writeSiteFile() as its own: it is deployed, kept out of unused-file cleanups and deleted on uninstall. The result is plain HTML: visitors never load PHP for any of it.',
+                'Blocks and forms (API 7): registerBlockType({slug, name, category, icon, schema, css, js, render}) ships a block type in code. It is stored read-only as "<plugin id>-<slug>", render(data, {preview, page, block}) returns its HTML at publish time, and the row is removed on uninstall when no page uses it. The Form block takes extra field types from the forms.fields filter ({type: {html, label?, wrap?}}), checks submissions with forms.validate (messages that stop the submission with status 422) and lets forms.respond add a message and a redirect to the answer. These run inside the public request to /api/forms/submit, the one place a published site may call PHP.',
+                'Block schema fields (API 7): a block type schema is {fields: [...], slots: [...]}; each field is {name, label, type, ...}. A select field takes options as plain strings (value and label are the same) or as {value, label} pairs (values are stored as strings). options_route: "<path>" makes the Write tab load the options from the plugin route GET /api/plugin/<plugin id>/<path>, which returns [{value, label}] (strings work too; {options: [...]} is accepted); the tab shows "Loading options…" while it waits, "Nothing to choose from yet." for an empty list, and a message with a Try again button when the route fails, and a stored value that is no longer in the list stays selected as "<value> (not found)" so a failing or changed route never clears the field. The plugin id is the registering plugin (the schema.plugin that registerBlockType() sets); a block type made in the studio names it with a plugin key on the field, for example {name: "slider", type: "select", plugin: "wipe", options_route: "sliders"}. The route is a normal plugin route and must be registered with GET. hidden: true on any field stores the field in the block data but does not draw it, so a plugin panel can set it with sneeze.studio.setField(). These apply to registerBlockType() schemas and to block types made in the studio alike.',
+                'Block data (API 7): when a page is saved, from the studio or through saveBlocks(), block data keeps only the keys of the block type schema fields plus Sneeze\'s own _design, _settings, _variants and _cms keys. Any other key is dropped, and a schema field that is missing from the data is stored empty (text and select as "", number as 0). Values are cleaned by field type: text, select and other scalar fields are stored as strings (an array or object becomes ""), number as a number, url and image refuse javascript: addresses, richtext and textarea are sanitized. A plugin that needs to keep a value with a block declares a field for it, hidden: true when the person should not see it.',
+                'Block type assets (API 7): the css and js of a registerBlockType() type are added to a page only when the page contains a block of that type, once however many blocks it holds, and are inlined in the page (the studio preview too). assets: {css?: "path", js?: "path"} (files in the plugin folder, with a .css or .js extension) moves them to files: Sneeze writes them to plugin-assets/<plugin id>/<slug>.css and .js in the site folder when the plugin boots (only when the content changed), declares them with declareOutput() so they are deployed and removed on uninstall, and every page that uses the type links them with <link rel="stylesheet" href="..."> in the head and <script src="..." defer> before the end of the body, with a ?v=<hash> that changes with the file so browsers cache it and still pick up a new version. The studio preview inlines the file. Pages that do not use the type do not link the files. The files stay across publishes. Deferred scripts run after the inline scripts of the page, in order.',
+                'Responsive images in compile code (API 7): responsiveImage() and rendition() write files, so they throw "cannot be called from a compile hook" in compile hooks (the compile.* hooks and filters, and a registerBlockType() render() callback, which runs during compile). Pass create: false (responsiveImage(id, {create: false}), rendition(id, {..., create: false})) to use them there: they never write, responsiveImage() builds the picture from renditions that already exist (a width that has no file yet is left out of srcset, and with none at all the markup is a plain img of the original file) and rendition() returns null when the file is not there. Make the renditions beforehand, for example in the route a block panel calls when the person picks an image.',
+                'Consent on published pages (API 7): a published page that has the consent banner (the Cookie consent block, or the site banner under Design → Header & footer → Consent and privacy) defines window.sneeze.consent = {has(category), get()}. has(category) returns true when the visitor may be given that category: category is one of necessary (always true), preferences, statistics, marketing and embed (true only after the visitor chose Accept; Reject and no choice yet give false; an unknown category gives false). get() returns "accepted", "rejected" or null (not chosen yet). The choice is kept in localStorage under sneeze-consent. When the choice changes (Accept, Reject, or the visitor reopens the banner from a #cookie-settings link) the page fires a sneeze:consent event on document with detail {choice: "accepted"|"rejected"|null, accepted: boolean}. On a page without the banner (no banner block, site banner off) window.sneeze and window.sneeze.consent may be undefined: check for them before use and fall back, for example to click-to-load for embeds. The script runs at the end of the body, so read has() after DOMContentLoaded or listen for the event. Scripts that must wait for consent can also be written as <script type="text/plain" data-sneeze-consent src="...">. Nothing here calls PHP.',
+                'Deep links into plugin workspaces (API 7): sneeze.studio.openWorkspace(id, {params}) opens a workspace of the calling plugin by its id (the full name plugin-<plugin id>-<id> also works) and hands params to it: the workspace script hears sneeze.studio.on("route", fn) with {name: <workspace id>, workspace: <workspace id>, plugin_id, params} and can read sneeze.studio.params() at any time (the params of the open workspace, a copy; {} when none). The studio address of a workspace is /plugin/<plugin id>/<workspace id>?k=v (the short form /plugin/<workspace id> finds the first workspace with that id); opening such a link, reloading it or using the back button opens the workspace and delivers the query as params, whose values are strings. PluginApi::studioUrl("plugin/<workspace id>", params) builds the link. The route event also fires for a plugin page kind\'s workspace editor, as before, with {workspace, fragment, page_id, page_kind}.',
+                'Errors that used to end the request (API 7): mediaItem() with an id that does not exist throws PluginException "Media not found"; publish() on an archived page ("Restore this page before publishing") or a global section ("A global section is published through the pages that use it") throws PluginException; importMedia(), importMediaBytes() and importMediaFromUrl() with a file type that is not allowed throw PluginException "File type not allowed". Before, these sent an HTTP error and exited, so a plugin could not catch them inside a hook, a job, a render() or a batch loop. The studio\'s own endpoints answer as before. notify() links may carry a query string after a studio route ("plugin/wipe/sliders?slider=12"; letters, digits, _ - . % = & only).',
+                'Publishing (API 7): publish.finished carries files_changed and files_removed (site-relative paths written or deleted since the last publish finished). publishPlan(ids?) compiles pages without writing and says which would be new, changed or unchanged. The scheduler fires scheduler.published and scheduler.unpublished for every page it takes live or down. redirects.rules adds redirects without rows. The Publish all check takes severity (error, warning, info) and fix_url on findings, and preflight.groups adds groups. search.entries entries may carry w, a score multiplier from 0.1 to 10; the filter sees the core entries too, so a plugin can drop or replace them.',
+                'Studio (API 7): pageListColumn({id, label, key, badges, order}) adds a column or badge to the Pages list, from a page meta key or from the pages.column_values filter. sneeze.studio.proposeChange({summary, source, changes}) shows a review of what a plugin wants to change (changes: {type: "page", partial}, {type: "block.update", id, data}, {type: "block.insert", spec}, {type: "block.remove", id}, each with label, before and after), applies the accepted changes as one undoable step and answers {accepted, undo}. sneeze.studio.confirm(message, options), prompt(message, options) and toast(message, {error}) are the studio dialogs. The route option http_hosts limits http() inside one route to some of the plugin\'s hosts. sneeze.editors.registerProvider({id, label, mount, registerFormat?, available?}) adds a rich text editor next to Quill (see the editor adapter below); when one is added, Settings shows a "Rich text editor" choice (config rich_editor) and every rich text field in the studio, plugin richText() editors included, mounts it. sneeze.editors.registerFormat(name, definition, providerId?) is no longer tied to Quill. Quill and CodeMirror ship with Sneeze in assets/vendor/ (no CDN), so the studio works offline.',
+                'Helpers (API 7): taxonomy(id) keeps tags or categories in two plugin tables (addTerm, term, terms, removeTerm, assign, termsFor, pagesFor) and gives templates {{page.terms.<id>}}. responsiveImage(media_id, spec) returns static picture markup with srcset renditions. jsonLd(type, data, as_tag) builds Article, BreadcrumbList and FAQPage nodes. healthCheck(callable) shows a status on the Plugins screen, log(level, message) writes to Settings → Activity (a failing listener is logged there too), and the option.saved hook fires after any plugin option is saved. plugin.json requires ({"cms": "1.2.0"}) keeps a plugin from booting until the plugin it needs is installed, enabled and new enough. export.entries adds plugin files to site backups (plugin-data/<plugin id>/ in the zip) and restore.entries hands them back after a restore.',
                 'Studio shell (API 6): dashboardPanel() adds a panel under the dashboard, ordered by its order field. The dashboard.counts filter adds count tiles (an int, or {label, value, hint}) that GET /api/dashboard returns as extra_counts. sneeze.editors gives plugins the studio rich text and code editors, sneeze.studio.setFocusMode hides the studio chrome, and registerCommand with bind: true runs the command on its shortcut.',
                 'Media HTTP routes, for studio scripts through sneeze.api (all need a signed-in user; writes need the CSRF header sneeze.api already sends): GET api/media?folder=&tag=&type=&q=&sort=&limit=&offset= (folder is all, none, or an id; add recursive=1 for subfolders) answers {items, total}. GET api/media/library answers {folders, tags, limits, counts}. POST api/media (multipart: file, optional folder_id, tags, title, alt, allow_duplicate=1) answers {item, duplicate}. PUT api/media/{id} updates metadata. POST api/media/{id}/replace (multipart file). DELETE api/media/{id} takes {force}. GET api/media/{id}/usage. POST api/media/bulk takes {action: move|tag|untag|delete, ids, folder_id|tags|force}. GET/POST api/media/folders and PUT/DELETE api/media/folders/{id}. GET api/media/tags. POST api/media/chunk (multipart: upload_id of 16 to 64 hex characters, index, total, size of the whole file, name, the piece as chunk, and the folder_id, tags, title and alt of a normal upload) sends a file that is larger than one request can carry. GET api/media/library limits give max_bytes (one request), type_max_bytes (total size per type, audio is the media_audio_max_mb setting), chunk_bytes and extension_types; sneeze.studio.uploadMedia switches to pieces by itself.',
                 'Pages workspace routes (signed-in user, writes need the CSRF header): GET /api/dashboard returns page counts, recently edited pages and pages waiting for review. POST /api/pages/bulk takes {action: "publish"|"archive"|"restore"|"move", ids: [int] (200 at most), folder?: string} and answers {done: [int], skipped: [{id, title, reason}]}. Page rows from GET /api/pages and PluginApi::pages() carry an additive folder string (a Studio-only label that never changes the URL); PUT /api/pages/{id} accepts folder.',
@@ -617,6 +638,9 @@ class Plugins
     /** @var array<string, callable> plugin id => license verifier registered with PluginApi::licenseVerifier() */
     public static array $licenseVerifiers = [];
 
+    /** @var array<string, callable> plugin id => health check (API 7, PluginApi::healthCheck()) */
+    public static array $healthChecks = [];
+
     /**
      * @return array<string, mixed>
      */
@@ -650,11 +674,43 @@ class Plugins
             'premium' => !empty($manifest['premium']),
             'license' => $enabled && $booted && !empty($manifest['premium']) ? self::licenseFor($id, $manifest) : null,
             'contributions' => $contributions,
+            'requires' => $manifest['requires'] ?? [],
+            'health' => $enabled && $booted ? self::healthFor($id) : null,
         ];
         if ($includeSettings) {
             $item['settings'] = is_array($manifest['settings'] ?? null) ? self::settingsFor($manifest) : [];
         }
         return $item;
+    }
+
+    /**
+     * What the plugin's healthCheck() says: {status: ok|warn|error, message}. Null when it has none. A check that
+     * throws reports an error.
+     *
+     * @return array{status: string, message: string}|null
+     */
+    private static function healthFor(string $id): ?array
+    {
+        $check = self::$healthChecks[$id] ?? null;
+        if ($check === null) {
+            return null;
+        }
+        try {
+            $result = $check();
+        } catch (Throwable $e) {
+            return ['status' => 'error', 'message' => mb_substr($e->getMessage(), 0, 300)];
+        }
+        if ($result === true || $result === null) {
+            return ['status' => 'ok', 'message' => ''];
+        }
+        if ($result === false) {
+            return ['status' => 'error', 'message' => 'The plugin reports a problem'];
+        }
+        $result = is_array($result) ? $result : ['status' => 'warn', 'message' => (string) $result];
+        return [
+            'status' => in_array($result['status'] ?? '', ['ok', 'warn', 'error'], true) ? $result['status'] : 'warn',
+            'message' => mb_substr(trim((string) ($result['message'] ?? '')), 0, 300),
+        ];
     }
 
     /**
@@ -763,6 +819,42 @@ class Plugins
         return $found;
     }
 
+    /**
+     * Why a plugin cannot boot: a plugin it requires (plugin.json requires, API 7) is missing, off or too old.
+     *
+     * @param array<string, mixed> $manifest
+     */
+    public static function requirementError(array $manifest): ?string
+    {
+        foreach ((array) ($manifest['requires'] ?? []) as $reqId => $minimum) {
+            $reqId = (string) $reqId;
+            $dir = null;
+            foreach ([self::userDir() . '/' . $reqId, Config::installDir() . '/plugins/' . $reqId] as $candidate) {
+                if (is_file($candidate . '/plugin.json')) {
+                    $dir = $candidate;
+                    break;
+                }
+            }
+            if ($dir === null) {
+                return 'Requires the plugin "' . $reqId . '", which is not installed';
+            }
+            if (!self::isEnabled($reqId)) {
+                return 'Requires the plugin "' . $reqId . '" to be enabled';
+            }
+            if ($minimum !== '*') {
+                try {
+                    $have = (string) PluginManifest::parse($dir)['version'];
+                } catch (Throwable) {
+                    return 'Requires the plugin "' . $reqId . '", which has an invalid plugin.json';
+                }
+                if (version_compare($have, (string) $minimum, '<')) {
+                    return 'Requires the plugin "' . $reqId . '" ' . $minimum . ' or newer (' . $have . ' is installed)';
+                }
+            }
+        }
+        return null;
+    }
+
     private static function bootOne(string $id, string $directory, string $origin): void
     {
         $record = [
@@ -789,6 +881,12 @@ class Plugins
                 self::$records[$id] = $record;
                 return;
             }
+            $missing = self::requirementError($manifest);
+            if ($missing !== null) {
+                $record['error'] = $missing;
+                self::$records[$id] = $record;
+                return;
+            }
             $instance = self::loadInstance($manifest, $directory);
             $api = PluginApi::forPlugin($manifest, $directory);
             $instance->boot($api);
@@ -801,9 +899,11 @@ class Plugins
             UserProfiles::forget($id);
             UserPermissions::forget($id);
             PluginJobs::forget($id);
-            unset(self::$licenseVerifiers[$id]);
+            unset(self::$licenseVerifiers[$id], self::$healthChecks[$id]);
+            PluginListColumns::forget($id);
             PageRepository::forgetPrefixes($id);
             PageKinds::forget($id);
+            NavDestinations::forget($id);
             Deploy::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
@@ -849,6 +949,8 @@ class Plugins
                 $cleanup = 'failed';
             }
         }
+        PluginOutputs::purge($id);
+        PluginBlockTypes::purge($id);
         PluginHooks::forget($id);
         Deploy::forgetPlugin($id);
         self::forgetRoutes($id);

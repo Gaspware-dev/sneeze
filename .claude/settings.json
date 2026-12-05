@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "shell": "powershell",
+            "command": "$f = ($input | ConvertFrom-Json).tool_input.file_path; if ($f -like '*.php') { php -l $f 2>&1 | Select-Object -Last 5; if ($LASTEXITCODE -ne 0) { exit 2 } }" }
+        ]
+      }
+    ]
+  }
+}

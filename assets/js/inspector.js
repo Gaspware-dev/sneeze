@@ -2,9 +2,11 @@
 
 const BG = [['', 'Default'], ['surface', 'Surface'], ['brand', 'Brand'], ['dark', 'Dark']];
 const SPACE = [['', 'Normal'], ['compact', 'Compact'], ['spacious', 'Spacious']];
+const WIDTH = [['', 'Normal'], ['narrow', 'Narrow'], ['wide', 'Wide']];
 const ALIGN = [['', 'Default'], ['left', 'Left'], ['center', 'Center']];
 const BREAKPOINTS = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']];
-const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up']];
+const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['slide', 'Slide up'], ['zoom', 'Zoom in']];
+const BG_TYPES = [['', 'None'], ['image', 'Image'], ['video', 'Video'], ['gradient', 'Gradient'], ['glow', 'Glow'], ['pattern', 'Pattern']];
 
 let breakpoint = 'desktop';
 
@@ -122,8 +124,130 @@ function renderStyle(root, node, { changed, rerender, colors }) {
   );
 }
 
+/** Per-block style hooks (schema.hooks): CSS custom properties the block exposes, stored in data._design.vars. */
+function renderHooks(root, node, { changed, rerender, colors }) {
+  const hooks = node.block_type?.schema?.hooks || [];
+  if (!hooks.length) return;
+  const vars = node.data._design?.vars || {};
+  const setVar = (name, v) => {
+    const next = { ...(node.data._design?.vars || {}) };
+    if (v) next[name] = v; else delete next[name];
+    const design = { ...(node.data._design || {}) };
+    if (Object.keys(next).length) design.vars = next; else delete design.vars;
+    node.data._design = design;
+    changed();
+    rerender();
+  };
+  root.append(el('p', { class: 'block-settings__title', text: 'Block style' }));
+  hooks.forEach((h) => {
+    if (h.type === 'length') {
+      const input = el('input', { type: 'text', value: vars[h.name] || '', placeholder: 'e.g. 12px or 1.5rem', 'aria-label': h.label, onchange: (e) => setVar(h.name, e.target.value.trim()) });
+      root.append(el('div', { class: 'contact-form__field' }, el('label', { text: h.label }), input));
+    } else {
+      root.append(colorField(h.label, vars[h.name], colors, (v) => setVar(h.name, v)));
+    }
+  });
+}
+
+/** Section background: image, looping video or gradient, with a dark overlay and light text. */
+function renderBackground(root, node, { changed, rerender, pickMedia }) {
+  const bgm = node.data._design?.bgm || {};
+  const set = (patch, redraw = false) => {
+    const next = { ...(node.data._design?.bgm || {}), ...patch };
+    Object.keys(next).forEach((k) => { if (next[k] === '' || next[k] == null) delete next[k]; });
+    const design = { ...(node.data._design || {}) };
+    if (next.type) design.bgm = next; else delete design.bgm;
+    node.data._design = design;
+    changed();
+    if (redraw) rerender();
+  };
+  root.append(el('p', { class: 'block-settings__title', text: 'Section background' }));
+  root.append(pills('Background media', BG_TYPES, bgm.type, (v) => set({ type: v, ...(v === 'glow' && !bgm.glows ? { glows: [{ c: '#d04c4c', x: 50, y: 0, s: 60 }] } : {}), ...(v === 'gradient' && !bgm.stops && !bgm.from ? { from: '#2a2438', to: '#d04c4c' } : {}) }, true)));
+  if (!bgm.type) return;
+  const media = (key, label) => {
+    const input = el('input', { type: 'text', value: bgm[key] || '', placeholder: 'uploads/photo.jpg or https://…', oninput: (e) => set({ [key]: e.target.value.trim() }) });
+    const row = el('div', { class: 'image-field' }, input);
+    if (pickMedia) {
+      row.append(el('button', { type: 'button', class: 'btn btn--ghost btn--sm', text: 'Choose…', onclick: () => pickMedia((url) => { input.value = url; set({ [key]: url }); }) }));
+    }
+    return field(label, row);
+  };
+  const hex = (v, fallback) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : fallback);
+  const colorIn = (value, fallback, onInput) => el('input', { type: 'color', value: hex(value, fallback), oninput: (e) => onInput(e.target.value) });
+  const num = (value, min, max, onInput) => el('input', { type: 'number', min: String(min), max: String(max), value: String(value), oninput: (e) => onInput(Number(e.target.value) || 0) });
+  // A list of rows (color stops or glows) with add and remove, kept in bgm[key].
+  const rows = (key, label, max, blank, cells, shown) => {
+    const list = shown || (Array.isArray(bgm[key]) ? bgm[key] : []);
+    const box = el('div', { class: 'contact-form__field' }, el('label', { text: label }));
+    list.forEach((item, i) => {
+      const upd = (patch) => { const next = list.map((x, j) => (j === i ? { ...x, ...patch } : x)); set({ [key]: next, ...(key === 'stops' ? { from: '', to: '' } : {}) }); };
+      const row = el('div', { class: 'image-field' }, ...cells(item, upd));
+      row.append(el('button', { type: 'button', class: 'btn btn--ghost btn--sm', 'aria-label': 'Remove', text: '×', onclick: () => set({ [key]: list.filter((_, j) => j !== i) }, true) }));
+      box.append(row);
+    });
+    if (list.length < max) box.append(el('button', { type: 'button', class: 'btn btn--ghost btn--sm', text: 'Add', onclick: () => set({ [key]: [...list, blank(list.length)] }, true) }));
+    return box;
+  };
+  if (bgm.type === 'gradient') {
+    const stops = bgm.stops || [{ c: hex(bgm.from, '#2a2438'), p: 0 }, { c: hex(bgm.to, '#d04c4c'), p: 100 }];
+    const radial = bgm.shape === 'radial';
+    root.append(
+      pills('Shape', [['', 'Linear'], ['radial', 'Radial']], bgm.shape, (v) => set({ shape: v }, true)),
+      rows('stops', 'Color stops (2–6)', 6, (n) => ({ c: '#ffffff', p: Math.min(100, n * 25) }), (item, upd) => [
+        colorIn(item.c, '#ffffff', (c) => upd({ c })), num(item.p ?? 0, 0, 100, (p) => upd({ p })),
+      ], stops),
+    );
+    if (radial) {
+      root.append(field('Center across (%)', num(bgm.x ?? 50, 0, 100, (x) => set({ x }))), field('Center down (%)', num(bgm.y ?? 50, 0, 100, (y) => set({ y }))));
+    } else {
+      root.append(field('Angle (degrees)', num(bgm.angle ?? 135, 0, 360, (angle) => set({ angle }))));
+    }
+  } else if (bgm.type === 'glow') {
+    root.append(
+      field('Base color', colorIn(bgm.base, '#2a2438', (base) => set({ base }))),
+      rows('glows', 'Glows (up to 4)', 4, (n) => ({ c: '#d04c4c', x: 20 + n * 30, y: 0, s: 60 }), (item, upd) => [
+        colorIn(item.c, '#d04c4c', (c) => upd({ c })),
+        el('span', { class: 'muted', text: 'x' }), num(item.x ?? 50, 0, 100, (x) => upd({ x })),
+        el('span', { class: 'muted', text: 'y' }), num(item.y ?? 0, 0, 100, (y) => upd({ y })),
+        el('span', { class: 'muted', text: 'size' }), num(item.s ?? 60, 10, 100, (s) => upd({ s })),
+      ]),
+    );
+  } else if (bgm.type === 'pattern') {
+    root.append(field('Base color', colorIn(bgm.base, '#2a2438', (base) => set({ base }))));
+  } else {
+    root.append(media('src', bgm.type === 'video' ? 'Video file (mp4 or webm)' : 'Image'));
+    if (bgm.type === 'video') {
+      root.append(media('poster', 'Poster image (shown while loading and with reduced motion)'),
+        el('p', { class: 'muted', text: 'The video is muted and loops. It stays paused for visitors who ask for reduced motion.' }));
+    }
+  }
+  // Grid or dot pattern over any background except video.
+  if (bgm.type !== 'video') {
+    const pat = bgm.pattern || {};
+    const setPat = (patch, redraw = false) => {
+      const next = { ...(bgm.pattern || {}), ...patch };
+      Object.keys(next).forEach((k) => { if (next[k] === '' || next[k] == null) delete next[k]; });
+      set({ pattern: next.kind ? next : '' }, redraw);
+    };
+    root.append(pills('Pattern', [['', 'None'], ['grid', 'Grid'], ['dots', 'Dots']], pat.kind || (bgm.type === 'pattern' ? 'grid' : ''), (v) => setPat({ kind: v }, true)));
+    if (pat.kind || bgm.type === 'pattern') {
+      root.append(
+        field('Pattern color', colorIn(pat.color, '#808080', (color) => setPat({ color }))),
+        field('Pattern size (px)', num(pat.size ?? 40, 8, 120, (size) => setPat({ size }))),
+        el('label', { class: 'toolchain-check' }, el('input', { type: 'checkbox', checked: !!pat.fade, onchange: (e) => setPat({ fade: e.target.checked }) }), ' Fade out toward the edges'),
+      );
+    }
+  }
+  root.append(
+    field('Dark overlay (0–80%)', el('input', { type: 'number', min: '0', max: '80', value: String(bgm.overlay ?? 0), oninput: (e) => set({ overlay: Number(e.target.value) || '' }) })),
+    el('label', { class: 'toolchain-check' },
+      el('input', { type: 'checkbox', checked: !!bgm.light, onchange: (e) => set({ light: e.target.checked }) }),
+      ' Light text on this background'),
+  );
+}
+
 /** Design tab: presets for everyone, a Custom toggle with raw values and breakpoints in Pro. */
-export function renderDesign(root, node, { changed, rerender, colors = {} }) {
+export function renderDesign(root, node, { changed, rerender, colors = {}, pickMedia = null }) {
   if (!node) return empty(root, 'Select a block to style it.');
   root.innerHTML = '';
   node.data = node.data || {};
@@ -137,8 +261,11 @@ export function renderDesign(root, node, { changed, rerender, colors = {} }) {
     pills('Background', BG, design.bg, (v) => set({ bg: v })),
     pills('Space around', SPACE, design.space, (v) => set({ space: v })),
     pills('Alignment', ALIGN, design.align, (v) => set({ align: v })),
+    pills('Width', WIDTH, design.width, (v) => set({ width: v })),
   );
   renderStyle(root, node, { changed, rerender, colors });
+  renderHooks(root, node, { changed, rerender, colors });
+  renderBackground(root, node, { changed, rerender, pickMedia });
 
   const cur = () => node.data._design?.custom || {};
   const custom = cur();
@@ -214,6 +341,27 @@ export function renderBlockSettings(root, node, { changed }) {
         oninput: (e) => patch({ anchor: e.target.value.trim() }),
       })),
       el('p', { class: 'muted', text: 'Link to this section with #anchor. Letters, digits, - and _.' })),
+    accordion('Site menu',
+      check('Show in menu', 'menu'),
+      field('Menu label', el('input', {
+        type: 'text', value: settings.menu_label || '', placeholder: node.block_type?.name || 'Section', maxlength: '100',
+        oninput: (e) => patch({ menu_label: e.target.value }),
+      })),
+      el('p', { class: 'muted', text: 'Top-level blocks on the home page. Needs Settings → Navigation set to the one-page menu, or an “Add home page sections” item. Without an anchor ID, one is made from the label.' })),
+    accordion('Share & search',
+      check('Show a “copy link” button on this section', 'share'),
+      field('Title for this section', el('input', {
+        type: 'text', value: settings.seo_title || '', maxlength: '120', placeholder: settings.menu_label || 'Page title is used',
+        oninput: (e) => patch({ seo_title: e.target.value }),
+      })),
+      field('Description for this section', el('textarea', {
+        rows: 2, maxlength: '300', oninput: (e) => patch({ seo_desc: e.target.value }),
+      }, document.createTextNode(settings.seo_desc || ''))),
+      el('p', { class: 'muted', text: 'With “Page title follows the section” on in Design → Header & footer, the tab title and sharing details change as visitors scroll. Search engines that do not run scripts still see the page’s own title.' })),
+    accordion('Schedule',
+      field('Show from', el('input', { type: 'datetime-local', value: settings.show_from || '', onchange: (e) => patch({ show_from: e.target.value }) })),
+      field('Show until', el('input', { type: 'datetime-local', value: settings.show_until || '', onchange: (e) => patch({ show_until: e.target.value }) })),
+      el('p', { class: 'muted', text: 'Outside these times the section and its menu link are hidden. Times follow the server’s time zone. The hidden text is still in the page source.' })),
     accordion('Layout lock',
       el('label', { class: 'toolchain-check' },
         el('input', {
@@ -239,7 +387,7 @@ export function renderBlockSettings(root, node, { changed }) {
         },
       })));
       return row;
-    })()),
+    })(), check('Reveal child items one after another (staggered)', 'stagger')),
   );
   const proBox = accordion('CSS class & attributes',
     field('Extra CSS classes', el('input', {

@@ -49,7 +49,7 @@ class PluginClient
             [
                 'name' => 'sneeze.studio.applyPage',
                 'summary' => 'Merge a partial into the open draft, refresh the preview immediately, and mark the draft unsaved. The studio autosave writes it. Pushes an undo checkpoint unless options.checkpoint is false.',
-                'signature' => '(partial: { title?: string, slug?: string, seo_title?: string, seo_description?: string, template_id?: number, custom_css?: string, custom_js?: string, header_mode?: string, footer_mode?: string, header_html?: string, footer_html?: string, og_title?: string, og_image?: string, canonical_url?: string, noindex?: boolean, disabled_stylesheet_ids?: number[], disabled_script_ids?: number[], blocks?: object[] }, options?: { checkpoint?: boolean }): boolean',
+                'signature' => '(partial: { title?: string, slug?: string, seo_title?: string, seo_description?: string, template_id?: number, custom_css?: string, custom_js?: string, header_mode?: string, footer_mode?: string, header_html?: string, footer_html?: string, og_title?: string, og_image?: string, og_image_alt?: string, canonical_url?: string, noindex?: boolean, disabled_stylesheet_ids?: number[], disabled_script_ids?: number[], blocks?: object[] }, options?: { checkpoint?: boolean }): boolean',
             ],
             [
                 'name' => 'sneeze.studio.insertBlock',
@@ -88,8 +88,13 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.openWorkspace',
-                'summary' => 'Show a studio workspace: studio, library, design, media, users, plugins, settings, or a plugin workspace id.',
-                'signature' => '(name: string): boolean',
+                'summary' => 'Show a studio workspace: studio, library, design, media, users, plugins, settings, or a workspace of this plugin by the id it registered (plugin-<plugin id>-<id> also works). options.params (an object of strings and numbers, API 7) is handed to the workspace: its script hears sneeze.studio.on("route") with {name, workspace, plugin_id, params}, sneeze.studio.params() returns it while the workspace is open, and the address bar becomes /plugin/<plugin id>/<workspace id>?key=value, which opens the same workspace again on reload. Returns false when there is no such workspace (or the person may not see it).',
+                'signature' => '(name: string, options?: { params?: Record<string, string | number | boolean> }): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.params',
+                'summary' => 'API 7. The params of the open plugin workspace, as a fresh object: what openWorkspace(id, {params}) was given, or the query of the studio link that opened it (values are strings). {} when the workspace was opened without params or a core panel is open. Read it when the workspace script boots and listen to sneeze.studio.on("route") for later changes.',
+                'signature' => '(): Record<string, string | number | boolean>',
             ],
             [
                 'name' => 'sneeze.studio.pushCheckpoint',
@@ -100,6 +105,26 @@ class PluginClient
                 'name' => 'sneeze.studio.undoCheckpoint',
                 'summary' => 'Restore the previous open-page snapshot, refresh the preview, and mark the draft unsaved.',
                 'signature' => '(): boolean',
+            ],
+            [
+                'name' => 'sneeze.studio.toast',
+                'summary' => 'API 7. Show a toast in the studio. options.error: true draws it as an error. notify(message, isError) does the same. Returns nothing; the toast closes itself.',
+                'signature' => '(message: string, options?: { error?: boolean }): void',
+            ],
+            [
+                'name' => 'sneeze.studio.confirm',
+                'summary' => 'API 7. Ask the person to confirm with the studio dialog (a modal; Escape closes it). message is shown as text. options: title (default "Please confirm"), confirmLabel (default "OK"), cancelLabel (default "Cancel"), danger (true draws the confirm button in the danger style, for deletes). Resolves true when the person presses the confirm button and false on Cancel, Escape or closing the dialog. It never rejects.',
+                'signature' => '(message: string, options?: { title?: string, confirmLabel?: string, cancelLabel?: string, danger?: boolean }): Promise<boolean>',
+            ],
+            [
+                'name' => 'sneeze.studio.prompt',
+                'summary' => 'API 7. Ask the person for one text value with the studio dialog. message is the label of the field. options: title (default "Enter a value"), value (the default text in the field), placeholder, multiline (a textarea instead of a one-line input; Enter submits only the one-line input), confirmLabel (default "OK"), cancelLabel (default "Cancel"). Resolves the entered string (possibly empty) when the person confirms or presses Enter, and null on Cancel, Escape or closing the dialog, so check for null, not for a falsy value. It never rejects.',
+                'signature' => '(message: string, options?: { title?: string, value?: string, placeholder?: string, multiline?: boolean, confirmLabel?: string, cancelLabel?: string }): Promise<string | null>',
+            ],
+            [
+                'name' => 'sneeze.studio.proposeChange',
+                'summary' => 'API 7. Show the person a review of changes a plugin wants to make to the open page and apply them only when accepted. proposal: summary (one line, shown above the list and in the undo bar), source (who proposes, shown as "Proposed by ..."), title (dialog title, default "Review proposed changes") and changes (at most 50; extra entries are ignored): {type: "page", partial} (the keys of applyPage), {type: "block.update", id, data} (patchBlockData), {type: "block.insert", spec} (insertBlock) or {type: "block.remove", id}, each with an optional label and before and after (text shown as the diff). An empty changes list resolves {accepted: false} without a dialog. When accepted, all changes are applied as one undoable step and the person sees an Undo bar for 15 seconds; resolves {accepted: true, undo}, where undo() restores the page before the proposal and resolves true (false when already undone). Resolves {accepted: false} when the person rejects or closes the dialog. If applying a change throws, everything is rolled back and the promise rejects with that error.',
+                'signature' => '(proposal: { summary?: string, source?: string, title?: string, changes: object[] }): Promise<{ accepted: boolean, undo?: () => Promise<boolean> }>',
             ],
             [
                 'name' => 'sneeze.studio.notify',
@@ -153,7 +178,7 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.on',
-                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode), device receives "desktop", "tablet" or "phone" when the canvas preview width changes, route receives the workspace name when the person switches workspace, focus receives true or false when focus mode changes. Returns an unsubscribe function.',
+                'summary' => 'Subscribe to studio events. page receives the opened page, selection receives {id, block}, saved receives the page after a draft save, publish receives {page, path, url} after the person publishes the open page, mode receives "simple" or "pro" when the Studio mode changes (the current mode is also in document.body.dataset.mode), device receives "desktop", "tablet" or "phone" when the canvas preview width changes, route receives {name, workspace, plugin_id, params} when a plugin workspace is opened with openWorkspace(id, {params}) or by a studio link (API 7), and {workspace, fragment, page_id, page_kind} when a page of a plugin kind opens in its workspace editor, focus receives true or false when focus mode changes. Returns an unsubscribe function.',
                 'signature' => '(event: "page" | "selection" | "saved" | "publish" | "mode" | "device" | "route" | "focus", fn: (payload: any) => void): () => void',
             ],
             [
@@ -193,13 +218,28 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.editors.richText',
-                'summary' => 'Mount the studio rich text editor (Quill) in an element. Returns {kind: "quill" | "textarea", quill, getHtml, setHtml, focus, destroy}. Falls back to a textarea when visual editors are off or Quill did not load. options: html, formats, toolbar, placeholder, onChange(html), pickImage(): Promise<{url, alt}|null>.',
-                'signature' => '(el: HTMLElement, options?: { html?: string, formats?: string[], toolbar?: any, placeholder?: string, onChange?: (html: string) => void, pickImage?: () => Promise<object | null> }): object',
+                'summary' => 'Mount the studio rich text editor in an element: the provider chosen in Settings (Quill, or one added with registerProvider), falling back to Quill, then to a plain HTML textarea when visual editors are off or nothing could mount. Returns the editor adapter: {kind, getHtml(), setHtml(html), getText(), getSelection(): {start, end} | null (offsets into getText()), replaceText(start, end, text), onSelection(fn): unsubscribe, focus(), destroy(), native}; quill is also set when kind is "quill". options: html, formats, toolbar (a Quill toolbar array; other providers may ignore it), placeholder, rows (textarea fallback), provider (an id, default is the setting), onChange(html), pickImage(callback): the callback gets the chosen url.',
+                'signature' => '(el: HTMLElement, options?: { html?: string, formats?: string[], toolbar?: any, placeholder?: string, rows?: number, provider?: string, onChange?: (html: string) => void, pickImage?: (done: (url: string) => void) => void }): object',
             ],
             [
                 'name' => 'sneeze.editors.registerFormat',
-                'summary' => 'Register a custom Quill blot or format for richText(). The name is lowercase letters, digits and dashes (2 to 31 characters). Returns false when Quill is not available.',
-                'signature' => '(name: string, blot: any): boolean',
+                'summary' => 'Register a custom format for rich text editors, for example a callout or a footnote. definition is what the provider needs: a Quill blot class for Quill (the default provider, whose blotName is used when name is empty), or whatever a provider\'s registerFormat() takes (a Tiptap extension). The name is lowercase letters, digits and dashes (2 to 31 characters). A format for a provider that is not registered yet is kept and handed over when it arrives. Returns false when refused or when the provider (Quill) is not loaded.',
+                'signature' => '(name: string, definition: any, providerId?: string): boolean',
+            ],
+            [
+                'name' => 'sneeze.editors.registerProvider',
+                'summary' => 'API 7. Add a rich text editor. provider: {id (lowercase letters, digits and dashes, 2 to 31 characters; "quill" is taken), label (shown in Settings), mount(el, ctx), registerFormat?(name, definition), available?()}. mount() builds the editor in el and returns the adapter described under richText(); ctx is {html, placeholder, toolbar, formats (names incl. registered ones), definitions, onChange(html), pickImage(done), rows}. Once a second provider exists, Settings shows a "Rich text editor" choice (config rich_editor) and every rich text field in the studio (inspector Write fields, plugin richText() editors) mounts it, falling back to Quill when mount() throws. Providers are cleared when the studio re-reads its plugins, so call it from your plugin script every time. Returns false when refused. Editors only run in the studio: the stored and published HTML is the same whichever editor wrote it, and visitors never load them.',
+                'signature' => '(provider: { id: string, label: string, mount: (el: HTMLElement, ctx: object) => object, registerFormat?: (name: string, definition: any) => boolean | void, available?: () => boolean }): boolean',
+            ],
+            [
+                'name' => 'sneeze.editors.providers',
+                'summary' => 'API 7. The rich text editors that can mount now, Quill first.',
+                'signature' => '(): { id: string, label: string }[]',
+            ],
+            [
+                'name' => 'sneeze.editors.active',
+                'summary' => 'API 7. The id of the rich text editor chosen in Settings (it may not be loaded; richText() falls back to Quill then).',
+                'signature' => '(): string',
             ],
             [
                 'name' => 'sneeze.editors.code',
@@ -208,8 +248,8 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.editors.available',
-                'summary' => 'What the studio can mount: {visual: boolean (visual editors are on), quill: boolean, code: boolean (CodeMirror loaded)}.',
-                'signature' => '(): { visual: boolean, quill: boolean, code: boolean }',
+                'summary' => 'What the studio can mount: {visual: boolean (visual editors are on), quill: boolean, code: boolean (CodeMirror loaded), rich: string (API 7, the chosen rich text editor id), providers: string[] (API 7, ids that can mount)}.',
+                'signature' => '(): { visual: boolean, quill: boolean, code: boolean, rich: string, providers: string[] }',
             ],
         ];
     }

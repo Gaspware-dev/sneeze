@@ -23,7 +23,7 @@ function blocks(root) {
 }
 
 const SETTINGS_LABELS = {
-  general: 'General', publishing: 'Publishing', backup: 'Backup & rollback',
+  general: 'General', publishing: 'Publishing', backup: 'Maintenance',
   activity: 'Activity', updates: 'Updates & system',
 };
 
@@ -40,6 +40,7 @@ export function createSettingsNav({ root, openGroup, prefix = 'settings', labels
     const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - (tools?.offsetHeight || 0) - 8;
     box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     el.classList.add('is-found');
+    el.classList.remove('is-collapsed');
     const details = el.closest('details') || el.querySelector('details');
     if (details) details.open = true;
     setTimeout(() => el.classList.remove('is-found'), 1600);
@@ -122,4 +123,21 @@ export function createSettingsNav({ root, openGroup, prefix = 'settings', labels
   });
 
   return { refresh };
+}
+
+/** Settings cards fold under their heading; only the first section of each page starts open. */
+export function collapseSettingsSections(root) {
+  root.querySelectorAll('#settings-form > .settings-section').forEach((sec, i) => {
+    const title = sec.querySelector('.settings-section__title');
+    if (!title || title.dataset.collapsible) return;
+    title.dataset.collapsible = '1';
+    title.tabIndex = 0;
+    title.setAttribute('role', 'button');
+    const sync = () => title.setAttribute('aria-expanded', String(!sec.classList.contains('is-collapsed')));
+    const toggle = () => { sec.classList.toggle('is-collapsed'); sync(); };
+    title.addEventListener('click', toggle);
+    title.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    if (i > 0) sec.classList.add('is-collapsed');
+    sync();
+  });
 }

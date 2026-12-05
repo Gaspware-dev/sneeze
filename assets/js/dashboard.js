@@ -84,25 +84,52 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     root.appendChild(card);
   }
 
+  /** Advisory privacy findings from the last publish of each page. Quiet when there is nothing to say. */
+  function privacyWarning(root, privacy) {
+    if (!privacy || (!privacy.count && !privacy.unchecked)) return;
+    const card = el('section', 'card card--flat dash-card');
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', 'Privacy check');
+    if (privacy.count) {
+      card.appendChild(el('h3', '', `Privacy: ${privacy.count} thing${privacy.count === 1 ? '' : 's'} to look at`));
+      const list = el('ul', 'dash-list');
+      privacy.items.forEach((item) => {
+        const row = el('li', 'dash-item');
+        const open = el('button', 'dash-item__title', item.title);
+        open.type = 'button';
+        open.addEventListener('click', () => openPage(item.page_id));
+        row.append(open, el('span', 'muted', item.detail));
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+      if (privacy.more) card.appendChild(el('p', 'muted', `and ${privacy.more} more. Publish all lists everything.`));
+    } else {
+      card.appendChild(el('h3', '', 'Privacy check'));
+    }
+    if (privacy.unchecked) {
+      card.appendChild(el('p', 'muted', `${privacy.unchecked} page${privacy.unchecked === 1 ? ' has' : 's have'} not been published since the check started, so ${privacy.unchecked === 1 ? 'it is' : 'they are'} not covered yet.`));
+    }
+    card.appendChild(el('p', 'muted', `Advisory, not legal advice. Based on: ${privacy.regimes.join('; ')}.`));
+    root.appendChild(card);
+  }
+
   function render(data) {
     const root = document.getElementById('dashboard-body');
     root.innerHTML = '';
 
-    const stats = el('div', 'dash-stats');
-    [['Pages', data.counts.pages], ['Published', data.counts.published], ['Drafts', data.counts.drafts], ['Archived', data.counts.archived]]
-      .forEach(([name, n]) => {
-        const tile = el('div', 'dash-stat');
-        tile.append(el('strong', 'dash-stat__n', String(n)), el('span', 'muted', name));
-        stats.appendChild(tile);
-      });
-    // Tiles plugins add through the dashboard.counts filter.
+    // One quiet status line instead of four tiles; plugin counts (dashboard.counts filter) join it.
+    const parts = [
+      `${data.counts.pages} ${data.counts.pages === 1 ? 'page' : 'pages'}`,
+      `${data.counts.published} published`,
+      `${data.counts.drafts} ${data.counts.drafts === 1 ? 'draft' : 'drafts'}`,
+    ];
+    if (data.counts.archived) parts.push(`${data.counts.archived} archived`);
     (data.extra_counts || []).forEach((extra) => {
-      const tile = el('div', 'dash-stat');
-      tile.append(el('strong', 'dash-stat__n', String(extra.value)), el('span', 'muted', extra.hint ? `${extra.label} · ${extra.hint}` : extra.label));
-      stats.appendChild(tile);
+      parts.push(`${extra.value} ${extra.label}${extra.hint ? ` (${extra.hint})` : ''}`);
     });
-    root.appendChild(stats);
+    root.appendChild(el('p', 'dash-status muted', parts.join(' · ')));
     gettingStarted(root, data);
+    privacyWarning(root, data.privacy);
 
     const recent = el('section', 'card card--flat dash-card');
     recent.appendChild(el('h3', '', 'Recently edited'));
@@ -140,17 +167,9 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
         });
         waiting.appendChild(list);
       }
-    } else {
-      waiting.appendChild(el('h3', '', 'Drafts not yet published'));
-      if (!data.drafts.length) {
-        waiting.appendChild(emptyState({ title: 'All caught up', text: 'Every recently edited page is published.' }));
-      } else {
-        const list = el('ul', 'dash-list');
-        data.drafts.forEach((page) => list.appendChild(pageItem(page)));
-        waiting.appendChild(list);
-      }
     }
-    root.appendChild(waiting);
+    // Without review mode, drafts already show in "Recently edited" with a status chip.
+    if (data.review_mode) root.appendChild(waiting);
   }
 
   async function load() {
@@ -167,7 +186,7 @@ export function createDashboard({ openPage, newPage, goTo, startTour, getUser })
     if (bound) return;
     bound = true;
     document.getElementById('dashboard-new').addEventListener('click', newPage);
-    document.getElementById('dashboard-all').addEventListener('click', () => goTo('all-pages'));
+    document.getElementById('dashboard-all')?.addEventListener('click', () => goTo('all-pages'));
     document.getElementById('dashboard-tour').addEventListener('click', startTour);
   }
 

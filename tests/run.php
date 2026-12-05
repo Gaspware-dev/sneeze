@@ -2,6 +2,12 @@
 
 declare(strict_types=1);
 
+if (!class_exists('ZipArchive')) {
+    fwrite(STDERR, "These tests need the PHP zip extension (try: php -d extension=zip tests/run.php).
+");
+    exit(1);
+}
+
 $failed = 0;
 $passed = 0;
 
@@ -27,6 +33,26 @@ function expectContains(string $label, string $haystack, string $needle): void
     }
     $passed++;
     echo "ok  {$label}\n";
+}
+
+/** The studio API's source: Api.php plus the route groups it hands over to (ApiPages.php, ApiMedia.php, ...). */
+function adminJsSource(): string
+{
+    $dir = dirname(__DIR__) . '/assets/js';
+    $out = '';
+    foreach (array_merge([$dir . '/admin.js'], glob($dir . '/admin/*.js') ?: []) as $file) {
+        $out .= (string) file_get_contents($file) . "\n";
+    }
+    return (string) preg_replace('/^export /m', '', $out);
+}
+
+function apiSource(): string
+{
+    $out = '';
+    foreach (glob(dirname(__DIR__) . '/lib/Api*.php') ?: [] as $file) {
+        $out .= (string) file_get_contents($file) . "\n";
+    }
+    return $out;
 }
 
 $installDir = sys_get_temp_dir() . '/sneeze-test-' . bin2hex(random_bytes(4));
@@ -141,7 +167,7 @@ expect('fragment not document', $frag['is_document'], false);
 expectContains('fragment body', $frag['content'], 'Fragment');
 
 Config::init(dirname(__DIR__));
-expect('version current tree', Version::current(), '2.0.0');
+expect('version current tree', Version::current(), '2.1.0');
 
 file_put_contents($installDir . '/VERSION', "2.0.0-alpha1\n");
 file_put_contents($installDir . '/index.php', "<?php\n// sneeze stub\n");
@@ -155,6 +181,14 @@ if (!is_dir($dataDir)) {
 file_put_contents($dataDir . '/config.json', json_encode(['setup_complete' => false]));
 Config::init($installDir);
 expect('visual editors missing key stays on', Config::get('visual_editors'), true);
+expect('rich editor defaults to quill', Config::get('rich_editor'), 'quill');
+foreach (['quill/quill.js', 'quill/quill.snow.css', 'codemirror/codemirror.min.js', 'codemirror/codemirror.min.css', 'codemirror/xml.min.js', 'codemirror/htmlmixed.min.js', 'codemirror/css.min.js', 'codemirror/javascript.min.js'] as $vendored) {
+    expect("vendored editor asset {$vendored}", is_file(__DIR__ . '/../assets/vendor/' . $vendored), true);
+}
+$adminView = (string) file_get_contents(__DIR__ . '/../views/admin.php');
+expect('studio loads no editor from a CDN', str_contains($adminView, 'cdnjs.cloudflare.com'), false);
+$editorApi = array_column(PluginClient::reference(), 'name');
+expect('editor provider API is listed', array_values(array_intersect(['sneeze.editors.registerProvider', 'sneeze.editors.providers', 'sneeze.editors.active'], $editorApi)), ['sneeze.editors.registerProvider', 'sneeze.editors.providers', 'sneeze.editors.active']);
 Database::connect(Config::dataDir());
 
 $home = PageRepository::all()[0] ?? null;
@@ -177,10 +211,10 @@ expectContains('style in head', $html, '</style>' . "\n</head>");
 expectContains('minified css', $html, ':root{');
 expect('no empty class', str_contains($html, 'class=""'), false);
 expectContains('seeded header is a preset', $html, 'class="sz-hd sz-hd--classic sz-hd--dark"');
-expect('only the menu script', substr_count($html, '<script'), 1);
+expect('only the menu script', substr_count($html, '<script>'), 1);
 expectContains('menu toggle script', $html, 'sz-hd--js');
 expect('no css comments', str_contains($html, '/* Theme'), false);
-expectContains('quote figure', $html, '<figure class="quote wrap">');
+expectContains('quote figure', $html, '<figure class="quote sz-quote wrap v-align-center v-style-plain">');
 expectContains('seeded quote html', $html, 'The live site is just files.');
 $quoteType = null;
 foreach (BlockTypeRepository::all() as $type) {
@@ -250,6 +284,286 @@ expect('nav hides archived parent', str_contains($liftedNav, '>About</a>'), fals
 expectContains('nav lifts children of archived parent', $liftedNav, '>Our &lt;team&gt;</a>');
 expect('nav lifted child is top level', str_contains($liftedNav, '<ul class="sz-nav__sub">'), false);
 PageRepository::restore($navAboutId);
+
+// Section menu (one-page sites)
+$secHeading = 0;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'heading') {
+        $secHeading = (int) $bt['id'];
+    }
+}
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'A', '_settings' => ['menu' => true, 'menu_label' => 'Our  Story!', 'anchor' => 'story']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'B', '_settings' => ['menu' => true, 'menu_label' => 'Pricing']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'C', '_settings' => ['menu' => true]]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'D', '_settings' => ['menu_label' => 'Hidden']]]);
+$secs = BlockOptions::menuSections(PageRepository::tree((int) $home['id']));
+expect('menu sections anchors', array_column($secs, 'anchor'), ['story', 'pricing', 'section-' . ($secs[2]['anchor'] === '' ? 0 : (int) substr($secs[2]['anchor'], 8))]);
+expect('menu sections labels', array_slice(array_column($secs, 'label'), 0, 2), ['Our Story!', 'Pricing']);
+expect('menu flag needs menu setting', count($secs), 3);
+NavRepository::save(['mode' => 'sections', 'items' => []]);
+expect('nav sections mode kept', NavRepository::settings()['mode'], 'sections');
+$secHome = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('section link on home', $secHome, 'href="#story"');
+expectContains('section target id', $secHome, 'id="pricing"');
+expectContains('section script added', $secHome, 'aria-current');
+expect('section mode hides pages', str_contains($secHome, '>Secret</a>'), false);
+$secAbout = (new Compiler())->compilePage($navAboutId, false);
+expectContains('section link from other page', $secAbout, 'href="index.html#story"');
+NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => $navAboutId],
+    ['type' => 'sections'],
+    ['type' => 'sections'],
+]]);
+expect('nav sections item kept once', array_column(NavRepository::settings()['items'], 'type'), ['page', 'sections']);
+$secMixed = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('custom menu expands sections', $secMixed, 'href="#pricing"');
+expectContains('custom menu keeps pages', $secMixed, '>About</a>');
+Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['id'] . " AND data_json LIKE '%_settings%'");
+$noSecHome = (new Compiler())->compilePage((int) $home['id'], false);
+expect('no section script without sections', str_contains($noSecHome, 'aria-current="location"'), false);
+
+// Menu groups and social icons
+$grpChromeBefore = DesignRepository::chrome()['layout'];
+$grpSaved = NavRepository::save(['mode' => 'custom', 'items' => [
+    ['page_id' => (int) $home['id'], 'label' => 'Start'],
+    ['type' => 'group', 'label' => ' About us ', 'url' => 'https://ignored.test', 'page_id' => 5, 'children' => [
+        ['page_id' => $navAboutId],
+        ['type' => 'link', 'label' => 'Shop', 'url' => 'https://shop.example'],
+        ['type' => 'group', 'label' => 'Too nested', 'children' => [['page_id' => (int) $navTeam['id']]]],
+    ]],
+    ['type' => 'group', 'label' => '', 'children' => [['page_id' => $navAboutId]]],
+    ['type' => 'group', 'label' => 'Empty group'],
+]]);
+expect('group types saved', array_column($grpSaved['items'], 'type'), ['page', 'group', 'group']);
+expect('group has no url or page', array_diff_key($grpSaved['items'][1], array_flip(['type', 'label', 'children'])), []);
+expect('group label trimmed', $grpSaved['items'][1]['label'], 'About us');
+expect('group nesting lifts one level', array_column($grpSaved['items'][1]['children'], 'type'), ['page', 'link', 'group', 'page']);
+$grpNav = NavRepository::build(PageRepository::get((int) $home['id'], false));
+expect('empty group left out of the menu', array_column($grpNav, 'title'), ['Start', 'About us']);
+expect('group item flags', [$grpNav[1]['group'], $grpNav[1]['url'], $grpNav[1]['has_children'], $grpNav[0]['group']], [true, '', true, false]);
+expect('group item keeps every key', array_keys($grpNav[1]), array_keys($grpNav[0]));
+expect('link item has group key', $grpNav[1]['children'][1]['group'], false);
+
+$grpLayout = $grpChromeBefore;
+$grpLayout['header']['layout'] = 'classic';
+$grpLayout['header']['show_menu'] = true;
+$grpLayout['header']['social'] = [
+    ['network' => 'facebook', 'url' => 'https://facebook.com/example'],
+    ['network' => 'myspace', 'url' => 'https://myspace.com/x'],
+    ['network' => 'x', 'url' => 'javascript:alert(1)'],
+    ['network' => 'tiktok', 'url' => 'https://www.tiktok.com/@example?a=1&b=2'],
+];
+$grpLayout['footer']['social'] = [['network' => 'youtube', 'url' => 'https://youtube.com/@example'], 'junk'];
+DesignRepository::saveChrome(['layout' => $grpLayout]);
+$grpSavedLayout = DesignRepository::chrome()['layout'];
+expect('social keeps known https profiles', array_column($grpSavedLayout['header']['social'], 'network'), ['facebook', 'tiktok']);
+expect('footer social cleaned', array_column($grpSavedLayout['footer']['social'], 'network'), ['youtube']);
+expect('social off by default', ChromeLayouts::defaults()['header']['social'], []);
+$grpHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('group is a button', $grpHtml, '<button type="button" class="sz-nav__group" aria-expanded="false" aria-haspopup="true">About us');
+expect('group has no empty link', str_contains($grpHtml, 'href=""'), false);
+expectContains('group children listed', $grpHtml, '>Shop</a>');
+expectContains('group script added', $grpHtml, 'sz-nav__item--group');
+expectContains('header social icon', $grpHtml, 'aria-label="Facebook"');
+expectContains('header social link escaped', $grpHtml, 'href="https://www.tiktok.com/@example?a=1&amp;b=2"');
+expectContains('footer social icon', $grpHtml, 'aria-label="YouTube"');
+expect('social icons hide from screen readers', str_contains($grpHtml, '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"'), true);
+expect('header social sits after the menu', strpos($grpHtml, 'sz-hd__social') > strpos($grpHtml, 'id="sz-menu"'), true);
+$grpFooterMenu = $grpLayout;
+$grpFooterMenu['footer']['show_menu'] = true;
+expectContains('footer menu shows group heading', ChromeLayouts::renderFooter($grpFooterMenu['footer']), '<span class="sz-nav__label">{{title}}</span>');
+$grpNoSocial = $grpLayout;
+$grpNoSocial['header']['social'] = [];
+$grpNoSocial['footer']['social'] = [];
+expect('no social list when empty', str_contains(ChromeLayouts::renderHeader($grpNoSocial['header']) . ChromeLayouts::renderFooter($grpNoSocial['footer']), 'sz-social'), false);
+DesignRepository::saveChrome(['layout' => $grpChromeBefore]);
+NavRepository::save(['mode' => 'auto', 'items' => []]);
+
+// One-page extras
+$navBefore = NavRepository::settings();
+NavRepository::save(['mode' => 'sections', 'items' => []]);
+$opA = PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'A', '_settings' => ['menu' => true, 'menu_label' => 'Intro', 'anchor' => 'intro', 'seo_title' => 'Start here', 'seo_desc' => 'About us'], '_design' => ['bgm' => ['type' => 'image', 'src' => 'uploads/bg.jpg', 'overlay' => 40, 'light' => true]]]]);
+$opB = PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'B', '_settings' => ['menu' => true, 'menu_label' => 'Offer', 'share' => true, 'show_until' => '2000-01-01'], '_design' => ['bgm' => ['type' => 'gradient', 'from' => '#112233', 'to' => 'token:brand', 'angle' => 90]]]]);
+$opC = PageRepository::addBlock((int) $home['id'], ['block_type_id' => $secHeading, 'data' => ['text' => 'C', '_settings' => ['menu' => true, 'menu_label' => 'Intro', 'anchor' => 'Intro', 'show_from' => '2999-01-01T10:00'], '_design' => ['bgm' => ['type' => 'video', 'src' => 'uploads/bg.mp4']]]]);
+$opHome = (new Compiler())->compilePage((int) $home['id'], false);
+expect('one-page off: no extras script', str_contains($opHome, 'one-page extras'), false);
+expect('one-page off: no progress bar', str_contains($opHome, '.sz-progress{'), false);
+expect('one-page off: only the scheduler runs', str_contains($opHome, 'sz-top'), false);
+expectContains('section image background', $opHome, '<img class="sz-bgm__media" src="uploads/bg.jpg"');
+expectContains('section overlay css', $opHome, '::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,0.4)}');
+expectContains('section gradient css', $opHome, 'linear-gradient(90deg,#112233,var(--color-brand))');
+expectContains('section video background', $opHome, '<video class="sz-bgm__media" src="uploads/bg.mp4"');
+expectContains('share button', $opHome, 'data-sz-share="offer"');
+expectContains('past schedule hides section', $opHome, 'data-sz-sched data-sz-until="2000-01-01T23:59:59');
+expectContains('scheduler script loaded', $opHome, '[data-sz-sched]');
+expect('hidden attribute on expired section', (bool) preg_match('/data-sz-until="[^"]+" hidden>/', $opHome), true);
+expect('future section hidden', (bool) preg_match('/data-sz-from="2999-01-01T10:00:00[^"]*" hidden>/', $opHome), true);
+expect('titles off by default', str_contains($opHome, 'data-sz-title'), true); // seo_title is always emitted, the script is gated
+expect('title script off by default', str_contains($opHome, 'baseOgText'), false);
+expect('progress script off by default', str_contains($opHome, 'sz-progress'), false);
+$opPreview = (new Compiler())->compilePage((int) $home['id'], true);
+expect('schedule never hides in preview', (bool) preg_match('/data-sz-sched[^>]* hidden>/', $opPreview), false);
+expect('no extras script in preview', str_contains($opPreview, 'baseOgText'), false);
+expect('block settings: bad date refused', isset(BlockOptions::cleanSettings(['show_from' => 'tomorrow'])['show_from']), false);
+expect('block design: media url refuses javascript', BlockOptions::cleanBackground(['type' => 'image', 'src' => 'javascript:alert(1)']), []);
+expect('block design: media url refuses quotes', BlockOptions::cleanBackground(['type' => 'image', 'src' => 'a.jpg" onerror="x']), []);
+expect('block design: overlay capped', BlockOptions::cleanBackground(['type' => 'image', 'src' => 'a.jpg', 'overlay' => 99])['overlay'], 80);
+
+$layout = DesignRepository::chrome()['layout'];
+$layout['onepage'] = ['back_to_top' => true, 'progress_bar' => true, 'shrink_header' => true, 'dot_nav' => true, 'alternate' => true, 'share_links' => true, 'hash_title' => true, 'reveal' => 'zoom', 'bogus' => true];
+DesignRepository::saveChrome(['layout' => $layout]);
+expect('one-page settings saved', OnePage::settings()['reveal'], 'zoom');
+expect('one-page settings drop unknown keys', isset(OnePage::settings()['bogus']), false);
+expect('one-page reveal refuses unknown', OnePage::normalize(['reveal' => 'spin'])['reveal'], '');
+$opOn = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('back to top script', $opOn, 'sz-top');
+expectContains('progress bar css', $opOn, '.sz-progress{');
+expectContains('dot nav sections', $opOn, '"dots":[{"a":"intro","l":"Intro"}');
+expectContains('shrink header css', $opOn, '[data-sz-header].is-shrunk');
+expectContains('alternate class on second section', $opOn, 'class="sz-b sz-alt');
+expectContains('reveal class on sections', $opOn, 'sz-anim-zoom');
+expectContains('zoom animation css', $opOn, '.sz-js .sz-anim-zoom{transform:scale(.94)}');
+expectContains('reduced motion respected', $opOn, 'prefers-reduced-motion');
+expectContains('title script on when enabled', $opOn, 'baseOgText');
+expectContains('menu label becomes section title', $opOn, 'data-sz-title="Offer"');
+expectContains('seo title wins over label', $opOn, 'data-sz-title="Start here" data-sz-desc="About us"');
+expect('no extras script in preview with all on', str_contains((new Compiler())->compilePage((int) $home['id'], true), 'baseOgText'), false);
+expect('duplicate anchors found case-insensitively', OnePage::duplicateAnchors(PageRepository::tree((int) $home['id'])), ['Intro']);
+$pre = (new PublishPreflight())->run();
+expect('preflight reports duplicate anchors', ($pre['counts']['anchors'] ?? 0) >= 1, true);
+$sitemap = (new Compiler())->compileSitemap([['loc' => 'https://x.test/', 'anchors' => ['intro', 'a--b', 'offer']]]);
+expectContains('sitemap lists section anchors', $sitemap, '<!-- sections: #intro #a-b #offer -->');
+$dots = OnePage::sectionsFromNav([['section' => true, 'url' => '#a', 'label' => 'A'], ['section' => true, 'url' => 'index.html#b', 'label' => 'B'], ['section' => false, 'url' => '#c', 'label' => 'C']]);
+expect('dot nav only uses same-page sections', $dots, [['a' => 'a', 'l' => 'A']]);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
+Database::pdo()->exec("DELETE FROM page_blocks WHERE page_id = " . (int) $home['id'] . " AND data_json LIKE '%_settings%'");
+
+// Contact section block and one-page starters
+$contactType = null;
+foreach (BlockTypeRepository::all() as $bt) {
+    if ($bt['slug'] === 'contact') {
+        $contactType = $bt;
+    }
+}
+expect('contact block type exists', $contactType !== null, true);
+$contactHtml = (new Compiler())->blockPreview('contact', ['heading' => 'Hi', 'email' => 'a@b.test', 'fields' => "Name | text | required\nMessage | textarea", 'destination' => 'Sneeze', 'form_id' => 'contact']);
+expectContains('contact block form posts to the inbox', $contactHtml, 'api/forms/submit');
+expectContains('contact block shows email', $contactHtml, 'mailto:a@b.test');
+expectContains('contact block names the form', $contactHtml, 'name="form_id" value="contact"');
+expect('one-page starters listed', array_column(Starter::onePageTemplates(), 'id'), ['landing', 'portfolio', 'event', 'restaurant', 'association']);
+$homeBlocksBefore = Database::pdo()->query('SELECT * FROM page_blocks WHERE page_id = ' . (int) $home['id'])->fetchAll(PDO::FETCH_ASSOC);
+foreach (array_column(Starter::onePageTemplates(), 'id') as $tplId) {
+    Starter::applyOnePage($tplId);
+    $tplTree = PageRepository::tree((int) $home['id']);
+    $tplSections = BlockOptions::menuSections($tplTree);
+    expect("starter {$tplId} has a menu of sections", count($tplSections) >= 4, true);
+    expect("starter {$tplId} has no duplicate anchors", OnePage::duplicateAnchors($tplTree), []);
+    expect("starter {$tplId} ends with the contact form", end($tplSections)['anchor'] === 'contact' || in_array(end($tplSections)['anchor'], ['rsvp', 'book'], true), true);
+    $tplHtml = (new Compiler())->compilePage((int) $home['id'], false);
+    expectContains("starter {$tplId} compiles the form", $tplHtml, 'sz-contact__form');
+    if ($tplId === 'restaurant') {
+        expect('starter sets the section menu', NavRepository::settings()['mode'], 'sections');
+        expect('starter turns extras on', OnePage::settings()['shrink_header'], true);
+    }
+}
+// Association starter: grouped menu, logo tab, floating button, privacy link, brand theme, Bokmål
+expect('association uses a custom menu', NavRepository::settings()['mode'], 'custom');
+expect('association menu has groups', array_column(NavRepository::settings()['items'], 'type'), ['group', 'group', 'link', 'link']);
+$assocLayout = DesignRepository::chrome()['layout'];
+expect('association header is the logo tab', $assocLayout['header']['layout'], 'logotab');
+expect('association has a floating contact button', $assocLayout['onepage']['contact_button'], 'Contact us');
+expect('association footer links to privacy', $assocLayout['footer']['links'][0]['url'], '#privacy');
+expect('association brand colour', DesignRepository::tokens()['color']['brand'], '#b5252f');
+expect('association chooses the bundled fonts', [Fonts::stored()['display'], Fonts::stored()['body']], ['Playfair Display', 'Source Sans 3']);
+expectContains('association font faces use a weight range', Fonts::css(true), 'font-weight: 600 700');
+$assocHtml = (new Compiler())->compilePage((int) $home['id'], false);
+foreach (['sz-hd--logotab', 'sz-cards', 'sz-table', 'sz-callout', 'sz-privacy', 'id="privacy"', 'href="#about"'] as $needle) {
+    expectContains("association page has {$needle}", $assocHtml, $needle);
+}
+Starter::applyLanguage('nb');
+Starter::applyOnePage('association', 'nb');
+expect('language sets the site texts', SiteTexts::stored()['preset'], 'nb');
+expect('base template says nb', str_contains((string) Database::pdo()->query("SELECT html FROM templates WHERE slug = 'base'")->fetchColumn(), 'lang="nb"'), true);
+$nbHtml = (new Compiler())->compilePage((int) $home['id'], false);
+expectContains('Bokmål starter text', $nbHtml, 'Foreningens navn');
+expectContains('Bokmål privacy text', $nbHtml, 'Personvernerklæring');
+expect('Bokmål menu', NavRepository::settings()['items'][0]['label'], 'Om oss');
+Config::set('site_texts', ['preset' => 'en', 'texts' => []]);
+Database::pdo()->exec("UPDATE templates SET html = replace(html, 'lang=\"nb\"', 'lang=\"en\"')");
+Starter::applyOnePage('restaurant');
+Starter::apply('daylight', false);
+expect('daylight lets go of the bundled fonts', [Fonts::stored()['display'], Fonts::stored()['body']], ['', '']);
+Config::set('fonts', []);
+Starter::applyOnePage('restaurant');
+expect('starter sets the section menu', NavRepository::settings()['mode'], 'sections');
+$threw = false;
+try {
+    Starter::applyOnePage('nope');
+} catch (InvalidArgumentException) {
+    $threw = true;
+}
+expect('unknown starter refused', $threw, true);
+// Form pop-up, sz:form links, floating button and hero extras
+$typeIds = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $typeIds[$bt['slug']] = (int) $bt['id'];
+}
+expect('sz:form url allowed', Sanitizer::safeUrl('sz:form'), true);
+expect('sz:form:id url allowed', Sanitizer::safeUrl('sz:form:contact-us'), true);
+expect('other sz: urls refused', Sanitizer::safeUrl('sz:evil'), false);
+expect('nav keeps sz:form', NavRepository::cleanUrl('sz:form:contact'), 'sz:form:contact');
+expect('nav refuses sz:other', NavRepository::cleanUrl('sz:other'), '');
+expect('contact block has show-as choice', in_array('show', array_column($contactType['schema']['variants'] ?? [], 'name'), true), true);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['contact'], 'data' => ['heading' => 'Write us', 'form_id' => 'ask', 'modal_label' => 'Ask us', '_variants' => ['show' => 'modal']]]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['button'], 'data' => ['label' => 'Open form', 'url' => 'sz:form']]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['button'], 'data' => ['label' => 'Open other', 'url' => 'sz:form:other']]);
+PageRepository::addBlock((int) $home['id'], ['block_type_id' => $typeIds['hero'], 'data' => [
+    'title' => 'Welcome', 'eyebrow' => 'Since 1950', 'note' => 'Free entry', 'button_label' => 'Join', 'button_url' => 'sz:form', 'button_icon' => 'arrow',
+    'button2_label' => 'Facebook', 'button2_url' => 'https://facebook.com/x', 'button2_icon' => 'facebook',
+    'button3_label' => 'Mail us', 'button3_url' => 'mailto:a@b.test', 'button3_icon' => 'mail',
+]]);
+$layout['onepage'] = ['contact_button' => 'Contact us', 'contact_form' => 'Ask Us'];
+DesignRepository::saveChrome(['layout' => $layout]);
+expect('floating button settings saved', [OnePage::settings()['contact_button'], OnePage::settings()['contact_form']], ['Contact us', 'ask-us']);
+$modalHome = (new Compiler())->compilePage((int) $home['id']);
+expectContains('modal: native dialog', $modalHome, '<dialog class="sz-dialog" id="sz-form-ask" aria-label="Ask us">');
+expectContains('modal: open button', $modalHome, 'data-sz-form="ask">Ask us</a>');
+expectContains('modal: close link', $modalHome, 'data-sz-close');
+expectContains('modal: form inside dialog', $modalHome, 'name="form_id" value="ask"');
+expectContains('sz:form button points at first modal form', $modalHome, 'href="#sz-form-ask" data-sz-form="ask">Open form');
+expectContains('sz:form:id button keeps its id', $modalHome, 'href="#sz-form-other" data-sz-form="other">Open other');
+expect('no raw sz:form href left', str_contains($modalHome, 'href="sz:'), false);
+expectContains('hero eyebrow', $modalHome, '<p class="hero__eyebrow sz-eyebrow">Since 1950</p>');
+expectContains('hero note', $modalHome, '<p class="hero__note">Free entry</p>');
+expectContains('hero sz:form button', $modalHome, 'href="#sz-form-ask" data-sz-form="ask"><svg');
+expectContains('hero second button icon', $modalHome, 'hero__btn-alt" href="https://facebook.com/x"><svg');
+expectContains('hero third button', $modalHome, 'href="mailto:a@b.test"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h18');
+expectContains('dialog script loaded', $modalHome, 'showModal');
+expectContains('floating button script config', $modalHome, '"fab":{"label":"Contact us","form":"ask-us"}');
+expectContains('floating button css', $modalHome, '.sz-fab{');
+expectContains('no-script fallback css', $modalHome, '.sz-dialog:target');
+$modalPreview = (new Compiler())->compilePage((int) $home['id'], true);
+expect('preview shows the form inline', str_contains($modalPreview, '<dialog'), false);
+expect('preview has no dialog script', str_contains($modalPreview, 'showModal'), false);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
+$plainHome = (new Compiler())->compilePage((int) $home['id']);
+expect('floating button off: no fab css', str_contains($plainHome, '.sz-fab{'), false);
+$inlineContact = (new Compiler())->blockPreview('contact', ['heading' => 'Hi', 'form_id' => 'contact']);
+expectContains('inline form gets an anchor id', $inlineContact, 'id="sz-form-contact"');
+expect('inline form has no dialog', str_contains($inlineContact, '<dialog'), false);
+expect('hero without extras renders as before', str_contains((new Compiler())->blockPreview('hero', ['title' => 'T', 'button_label' => 'Go', 'button_url' => '/x']), 'hero__eyebrow'), false);
+// Put the home page and menu back as the rest of the tests expect them.
+$pdoRestore = Database::pdo();
+$pdoRestore->prepare('DELETE FROM page_blocks WHERE page_id = ?')->execute([(int) $home['id']]);
+foreach ($homeBlocksBefore as $row) {
+    $cols = array_keys($row);
+    $pdoRestore->prepare('INSERT INTO page_blocks (' . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')')->execute(array_values($row));
+}
+NavRepository::save($navBefore);
+$layout['onepage'] = [];
+DesignRepository::saveChrome(['layout' => $layout]);
 
 // Custom link items
 expect('nav url keeps https', NavRepository::cleanUrl(' https://example.com/shop?a=1 '), 'https://example.com/shop?a=1');
@@ -373,7 +687,7 @@ $noHeader = (new Compiler())->compilePage((int) $home['id'], false, ['header_mod
 expect('header none', str_contains($noHeader, 'data-sz-header'), false);
 expectContains('footer still', $noHeader, '<footer class="sz-ft');
 expect('no header css without header', str_contains($noHeader, '.sz-hd__bar'), false);
-expect('no menu script without header', str_contains($noHeader, '<script'), false);
+expect('no menu script without header', str_contains($noHeader, '<script>'), false);
 $customHeader = (new Compiler())->compilePage((int) $home['id'], false, [
     'header_mode' => 'custom',
     'header_html' => '<header class="custom-only">CustomNav</header>',
@@ -431,7 +745,7 @@ expect('minimal header has no toggle', str_contains($minimalHeader, 'sz-hd__togg
 expectContains('logo image alt is site title', $minimalHeader, 'alt="{{site.title}}"');
 DesignRepository::saveChrome(['layout' => $minimal]);
 $minimalHtml = (new Compiler())->compilePage((int) $home['id'], false);
-expect('no menu script without menu', str_contains($minimalHtml, '<script'), false);
+expect('no menu script without menu', str_contains($minimalHtml, '<script>'), false);
 expect('nav warning for menu-less preset', preg_match('/\{\{\s*#each\s+nav\s*\}\}/', DesignRepository::effectiveChrome()['header_html']), 0);
 
 $customPresetPage = (new Compiler())->compilePage((int) $home['id'], false, [
@@ -542,7 +856,7 @@ expect('wrote file', is_file($siteRoot . '/index.html'), true);
 $written = file_get_contents($siteRoot . '/index.html') ?: '';
 expectContains('written hero', $written, 'How it works');
 expectContains('published minified', $written, ':root{');
-expect('published only menu script', substr_count($written, '<script'), 1);
+expect('published only menu script', substr_count($written, '<script>'), 1);
 expect('sitemap written', is_file($siteRoot . '/sitemap.xml'), true);
 expect('page publish skips feed', is_file($siteRoot . '/feed.xml'), false);
 $sitemap = file_get_contents($siteRoot . '/sitemap.xml') ?: '';
@@ -637,6 +951,12 @@ expect('seeded about', $about['slug'] ?? null, 'about');
 (new Publisher())->publishPage((int) $about['id']);
 expect('about file published', is_file($siteRoot . '/about.html'), true);
 $archivedAbout = $hostApi->archivePage((int) $about['id']);
+try {
+    $hostApi->publish((int) $about['id']);
+    expect('publish archived page throws', false, true);
+} catch (PluginException $e) {
+    expect('publish archived page message', $e->getMessage(), 'Restore this page before publishing');
+}
 expect('archive sets draft', $archivedAbout['status'], 'draft');
 expect('archive sets timestamp', is_string($archivedAbout['archived_at'] ?? null) && $archivedAbout['archived_at'] !== '', true);
 expect('archive removes html', is_file($siteRoot . '/about.html'), false);
@@ -757,7 +1077,7 @@ expect('reset password allows new login', Auth::user()['username'] ?? null, 'pw-
 $_SESSION = [];
 Database::pdo()->exec('DELETE FROM login_attempts');
 
-$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+$apiSource = apiSource();
 foreach (["'/api/auth/password'" => 'change_password', "/password\$#'" => 'reset_password'] as $route => $action) {
     $start = strpos($apiSource, $route);
     $chunk = $start === false ? '' : substr($apiSource, $start, 700);
@@ -876,7 +1196,7 @@ $withTok = ApiTokens::create($tfUser, 'again', ['read'], null);
 Auth::resetPassword((int) $tfAdmin['id'], (int) $tfUser['id'], 'tf-pass-456');
 expect('admin password reset revokes tokens', ApiTokens::authenticate($withTok['secret']), null);
 
-$apiSource = file_get_contents(dirname(__DIR__) . '/lib/Api.php') ?: '';
+$apiSource = apiSource();
 foreach (['/api/auth/2fa/setup', '/api/auth/2fa/enable', '/api/auth/2fa/disable', '/api/auth/2fa/recovery'] as $route) {
     $chunk = substr($apiSource, (int) strpos($apiSource, "'{$route}'"), 160);
     expectContains("2fa route {$route} checks csrf", $chunk, 'Auth::verifyCsrf();');
@@ -1483,7 +1803,7 @@ $withJs = (new Compiler())->compilePage((int) $home['id'], false, [
 ]);
 expectContains('js before body end', $withJs, "</script>\n</body>");
 preg_match('/<head[\s\S]*?<\/head>/i', $withJs, $headMatch);
-expect('js not in head', str_contains(strtolower($headMatch[0] ?? ''), '<script'), false);
+expect('js not in head', str_contains(strtolower($headMatch[0] ?? ''), '<script>'), false);
 expect('ts compiled away', str_contains($withJs, ': string'), false);
 
 $tpl = TemplateRepository::get((int) $home['template_id']);
@@ -1989,7 +2309,7 @@ $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 7 not supported', PluginApi::supports(7), false);
+expect('api 8 not supported', PluginApi::supports(8), false);
 expect('api 6 supported', PluginApi::supports(6), true);
 expect('api 2 still supported', PluginApi::supports(2), true);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);
@@ -2113,6 +2433,21 @@ expect('user copy removed', is_dir($installDir . '/data/plugins/example'), false
 
 $enabled = Plugins::enable('example');
 expect('example enabled', $enabled['enabled'], true);
+$navPlugDir = $installDir . '/plugins/navdest';
+mkdir($navPlugDir, 0755, true);
+file_put_contents($navPlugDir . '/Plugin.php', "<?php\nclass NavDestPlugin implements SneezePlugin { public function boot(PluginApi \$api): void { \$api->navDestination(['id' => 'blog', 'label' => 'Blog', 'url' => 'posts.html']); } }\n");
+file_put_contents($navPlugDir . '/plugin.json', json_encode([
+    'id' => 'navdest', 'name' => 'NavDest', 'version' => '1.0.0', 'description' => 'Nav destination fixture',
+    'api' => 6, 'entry' => 'Plugin.php', 'class' => 'NavDestPlugin', 'capabilities' => ['site.write'],
+]));
+Plugins::reboot();
+$navDestEnabled = Plugins::enable('navdest');
+expect('nav destination plugin enabled', $navDestEnabled['enabled'], true);
+expect('nav destination registered by a real plugin boot', array_keys(NavDestinations::all()), ['navdest.blog']);
+$navPayload = (new ReflectionMethod(Api::class, 'navigationPayload'))->invoke(null);
+expect('navigation payload lists plugin destinations', array_column($navPayload['destinations'], 'id'), ['navdest.blog']);
+Plugins::disable('navdest');
+expect('disabled plugin destination is gone', NavDestinations::all(), []);
 expect('example booted tab', count($enabled['contributions']['side_tabs'] ?? []) === 1, true);
 expect('example write panel', count($enabled['contributions']['write_panels'] ?? []) === 1, true);
 expect('example toolbar item', count($enabled['contributions']['toolbar_items'] ?? []) === 1, true);
@@ -2519,6 +2854,28 @@ expect('import options set the folder', $apiItem['folder_id'] ?? null, $apiFolde
 expect('import options set tags', $apiItem['tags'] ?? [], ['api', 'imported']);
 expect('import options set alt', $apiItem['alt'] ?? '', 'one pixel');
 expect('import ignores unknown options', array_key_exists('uploaded_by', $writer->importMediaBytes('other.png', $png . "\1", ['uploaded_by' => 99])), true);
+// PluginApi calls that used to end the request now throw PluginException.
+foreach ([
+    'mediaItem missing id' => [static fn () => PluginApi::forPlugin(['id' => 'mreader2', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read']], $installDir)->mediaItem(99999999), 'Media not found'],
+    'importMediaBytes bad type' => [static fn () => $writer->importMediaBytes('evil.exe', 'MZ not allowed'), 'File type not allowed'],
+] as $label => [$call, $msg]) {
+    try {
+        $call();
+        expect("$label throws", false, true);
+    } catch (PluginException $e) {
+        expect("$label throws PluginException", $e->getMessage(), $msg);
+    }
+}
+expect('Response::$throw restored', Response::$throw, false);
+foreach ([
+    'plugin/wipe/sliders?slider=12' => 'plugin/wipe/sliders?slider=12',
+    'plugin/wipe/sliders?a=1&b=x%20y' => 'plugin/wipe/sliders?a=1&b=x%20y',
+    'pages/about?x=<b>' => '',
+    'pages/../x?a=1' => '',
+    '/pages?a=1' => '',
+] as $in => $out) {
+    expect("notice link $in", Notifications::cleanLink($in), $out);
+}
 $apiReader = PluginApi::forPlugin(['id' => 'mreader', 'name' => 'R', 'version' => '1', 'capabilities' => ['site.read']], $installDir);
 expect('reader finds media by tag', array_column($apiReader->media(['tag' => 'api']), 'id'), [$apiItem['id']]);
 expect('reader gets one item', $apiReader->mediaItem($apiItem['id'])['title'], 'Tagged');
@@ -2804,6 +3161,7 @@ Database::pdo()->prepare('UPDATE pages SET title = ? WHERE id = ?')->execute(['A
 @unlink(MediaStore::draftAbs($backupMedia['storage_key']));
 file_put_contents(Config::draftUploadDir() . '/stray.txt', 'stray');
 
+unset($pdoRestore, $legacyPdo, $oldMatch, $auditStmt, $bound);
 $restored = SiteBackup::restore($backupZip);
 expect('restore brings back page title', $homeTitle(), 'Before backup');
 expect('restore brings back upload', (string) @file_get_contents(MediaStore::draftAbs($backupMedia['storage_key'])), 'backup-bytes');
@@ -3150,7 +3508,7 @@ expectContains('nginx 404', $rules['nginx'], 'error_page 404 /404.html;');
 expectContains('nginx redirect', $rules['nginx'], 'location ~ ^/old-page(/.*)?$ { return 301 /new-page$1; }');
 expectContains('nginx gone', $rules['nginx'], '{ return 410; }');
 expectContains('nginx host', $rules['nginx'], 'server_name shop.test;');
-expectContains('nginx root', $rules['nginx'], 'root ' . realpath($serverRoot) . ';');
+expectContains('nginx root', $rules['nginx'], 'root ' . str_replace(DIRECTORY_SEPARATOR, '/', realpath($serverRoot)) . ';');
 expectContains('nginx clean urls', $rules['nginx'], 'try_files $uri $uri.html $uri/ =404;');
 expectContains('caddy redirect', $rules['caddy'], 'redir @r1 /new-page{re.r1.1} 301');
 expectContains('caddy 404', $rules['caddy'], 'rewrite * /404.html');
@@ -3433,7 +3791,7 @@ expect('child is inside', $pbRef->invoke($pb, $pbBase . '/parent/studio'), true)
 expect('root itself is inside', $pbRef->invoke($pb, $pbBase . '/parent'), true);
 
 // Plugin API 3
-expect('plugin api version', PluginApi::VERSION, 6);
+expect('plugin api version', PluginApi::VERSION, 7);
 expect('api 6 plugins load', PluginApi::supports(6), true);
 expect('api 5 plugins load', PluginApi::supports(5), true);
 expect('api 4 plugins load', PluginApi::supports(4), true);
@@ -3590,7 +3948,11 @@ $awsSig = S3DeployTarget::sign(
 expect('sigv4 matches the AWS documentation example', $awsSig['signature'], 'f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
 
 expect('secrets round trip', DeploySecrets::open(DeploySecrets::seal(['password' => 'pässword', 'token' => 'abc'])), ['password' => 'pässword', 'token' => 'abc']);
-expect('secrets key file is private', substr(sprintf('%o', fileperms(Config::dataDir() . '/deploy.key')), -3), '600');
+// Windows has no POSIX file modes (chmod only toggles read-only), so modes are checked elsewhere.
+$posixModes = DIRECTORY_SEPARATOR === '/';
+if ($posixModes) {
+    expect('secrets key file is private', substr(sprintf('%o', fileperms(Config::dataDir() . '/deploy.key')), -3), '600');
+}
 expect('tampered secrets open as empty', DeploySecrets::open(substr(DeploySecrets::seal(['a' => 'b']), 0, -3) . 'AAA'), []);
 
 /** @var list<array<string, mixed>> $deployCalls */
@@ -3836,7 +4198,7 @@ expect('buttons never lack a type', preg_match('/<button(?![^>]*\btype=)[^>]*>/'
 expect('images in the studio have alt text', preg_match('/<img(?![^>]*\balt=)[^>]*>/', $adminView), 0);
 
 // Starter themes and the sample site.
-expect('three starter themes', array_column(Starter::themes(), 'id'), ['daylight', 'midnight', 'riso']);
+expect('four starter themes', array_column(Starter::themes(), 'id'), ['daylight', 'midnight', 'riso', 'heritage']);
 expect('one is dark', count(array_filter(Starter::themes(), static fn (array $t): bool => $t['mode'] === 'dark')), 1);
 foreach (Starter::themes() as $theme) {
     expect('starter pack validates: ' . $theme['id'], is_array(ThemePack::validate(Starter::pack($theme['id']))), true);
@@ -3904,7 +4266,10 @@ $sftpTarget = Deploy::instance($sftp['id']);
 $sftpTarget->test();
 expect('sftp lists the home-relative folder', $deployCalls[0]['url'], 'sftp://example.com:2222/~/www/');
 $keyFile = $deployCalls[0]['curl']['CURLOPT_SSH_PRIVATE_KEYFILE'];
-expect('sftp key goes to a private temp file', [is_file($keyFile), substr(sprintf('%o', fileperms($keyFile)), -3)], [true, '600']);
+expect('sftp key goes to a temp file', is_file($keyFile), true);
+if ($posixModes) {
+    expect('sftp key temp file is private', substr(sprintf('%o', fileperms($keyFile)), -3), '600');
+}
 unset($sftpTarget);
 expect('sftp key file is removed afterwards', is_file($keyFile), false);
 Deploy::remove($sftp['id']);
@@ -4007,6 +4372,8 @@ expect('link check page result', $linkCheck->checkPage((int) $linkPage['id'])['s
 
 // Accessibility check
 $a11y = new AccessibilityChecker();
+$located = $a11y->checkHtml('<html lang="en"><body><div data-sneeze-block="7"><img src="a.png"><p>x</p><img src="b.png"></div></body></html>');
+expect('a11y issues name their block and element', [$located[1]['block'] ?? null, $located[1]['locator'] ?? null], ['7', 'img:1']);
 $a11yIssues = $a11y->checkHtml('<html><body><h1>A</h1><h3>Skip</h3><img src="a.png"><img src="b.png" alt="">'
     . '<a href="/x"></a><a href="/y">click here</a><button></button><input name="q">'
     . '<label for="e">E</label><input id="e" name="e"><p style="color:#999;background-color:#fff">low</p>'
@@ -4080,7 +4447,7 @@ foreach (BlockTypeRepository::all() as $bt) {
 }
 
 // Core blocks (CoreBlocks)
-$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text'];
+$coreSlugs = ['button','buttons','group','list','separator','table','video','audio','embed','cover','gallery','accordion','accordion-item','tabs','tab','media-text','cards','card','callout'];
 $haveCore = Database::pdo()->query("SELECT slug FROM block_types")->fetchAll(PDO::FETCH_COLUMN);
 expect('core blocks seeded', array_values(array_diff($coreSlugs, $haveCore)), []);
 Database::pdo()->exec("DELETE FROM block_types WHERE slug IN ('list','tabs')");
@@ -4105,6 +4472,58 @@ expect('embed rejects unknown host', CoreBlocks::embed('https://evil.example/x')
 expect('embed rejects javascript url', CoreBlocks::embed('javascript:alert(1)'), null);
 expectContains('buttons nest button', $cbHtml, 'href="/x">Go</a>');
 expectContains('button primary variant class', $cbHtml, 'class="sz-btn v-style-primary');
+// Cards, callout, section width, logo tab
+$cardsPage = PageRepository::create(['title' => 'Cards', 'slug' => 'cards-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $cardsPage['id'], ['blocks' => [
+    ['block_type_id' => $cbId('cards'), 'data' => ['_variants' => ['columns' => '4', 'style' => 'row'], '_design' => ['width' => 'narrow']], 'children' => [
+        ['block_type_id' => $cbId('card'), 'slot' => 'cards', 'data' => ['icon' => '📅', 'title' => 'Spring <b>meet</b>', 'text' => '<p>Come along</p>', 'url' => '/events', 'link_label' => 'Details']],
+        ['block_type_id' => $cbId('card'), 'slot' => 'cards', 'data' => ['title' => 'No link']],
+    ]],
+    ['block_type_id' => $cbId('callout'), 'data' => ['title' => 'Membership', 'body' => '<p>300 kr</p>', '_variants' => ['tone' => 'price']]],
+]]);
+$cardsHtml = (new Compiler())->compilePage((int) $cardsPage['id'], false);
+expectContains('cards grid class', $cardsHtml, 'sz-cards wrap v-columns-4 v-style-row');
+expectContains('card escapes title', $cardsHtml, 'Spring &lt;b&gt;meet&lt;/b&gt;');
+expectContains('card link label', $cardsHtml, 'href="/events">Details</a>');
+expect('card without url has no link', substr_count($cardsHtml, 'class="sz-card__link"'), 1);
+expectContains('callout tone', $cardsHtml, 'sz-callout wrap v-tone-price');
+expectContains('width class on wrapper', $cardsHtml, 'sz-width-narrow');
+expectContains('width css emitted', $cardsHtml, '.sz-width-narrow{--width-wrap:44rem}');
+expect('width design key kept', BlockOptions::cleanDesign(['width' => 'wide'])['width'] ?? '', 'wide');
+expect('width design key rejects junk', BlockOptions::cleanDesign(['width' => 'huge']), []);
+$logoTab = ChromeLayouts::renderHeader(['layout' => 'logotab']);
+expectContains('logo tab layout class', $logoTab, 'sz-hd--logotab');
+expectContains('logo tab layout has menu', $logoTab, '{{#each nav}}');
+expectContains('logo tab css', ChromeLayouts::headerCss(), '.sz-hd--logotab .sz-hd__logo');
+expect('logo tab layout survives normalize', ChromeLayouts::normalize(['header' => ['layout' => 'logotab']])['header']['layout'], 'logotab');
+// Block styling layer: tokens, no raw colours, style hooks, per-block variables
+expectContains('block tokens emitted', $cardsHtml, '--sz-brand:var(--color-brand');
+expectContains('block base css emitted', $cardsHtml, '.sz-group>.wrap');
+$rawColor = [];
+foreach (BlockStyle::withHooks(CoreBlocks::types()) as $bt) {
+    if (preg_match('/#[0-9a-fA-F]{3,8}\b|rgba?\(/', $bt['css'])) {
+        $rawColor[] = $bt['slug'];
+    }
+}
+expect('core blocks use tokens, not raw colours', $rawColor, []);
+expect('button exposes hooks', array_column(BlockStyle::stockHooks()['button'], 'name'), ['--sz-btn-bg', '--sz-btn-fg', '--sz-btn-radius']);
+expect('hooks rejects bad names', BlockStyle::cleanHooks([['name' => 'color', 'label' => 'x'], ['name' => '--sz-ok', 'label' => 'Ok', 'type' => 'color'], ['name' => '--sz-a', 'type' => 'script']]), [['name' => '--sz-ok', 'label' => 'Ok', 'type' => 'color']]);
+expect('vars keep colours and lengths', BlockOptions::cleanVars(['--sz-btn-bg' => '#112233', '--sz-card-pad' => '2rem', '--sz-x' => 'url(x)', 'color' => '#fff', '--sz-t' => 'token:brand']), ['--sz-btn-bg' => '#112233', '--sz-card-pad' => '2rem', '--sz-t' => 'var(--color-brand)']);
+expect('vars survive cleanDesign', BlockOptions::cleanDesign(['vars' => ['--sz-btn-bg' => '#abc']])['vars'] ?? [], ['--sz-btn-bg' => '#abc']);
+$hookPage = PageRepository::create(['title' => 'Hooks', 'slug' => 'hooks-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $hookPage['id'], ['blocks' => [
+    ['block_type_id' => $cbId('buttons'), 'data' => ['_design' => ['vars' => ['--sz-btn-bg' => '#123456']]], 'children' => [['block_type_id' => $cbId('button'), 'slot' => 'buttons', 'data' => ['label' => 'Hi', 'url' => '/']]]],
+]]);
+expectContains('hook value scoped and forced', (new Compiler())->compilePage((int) $hookPage['id'], false), '--sz-btn-bg:#123456 !important');
+expectContains('hooks reach the Studio via the block type', json_encode(BlockTypeRepository::all()), '--sz-card-pad');
+expect('minifier path keeps object literals', str_contains(TypeScriptCompiler::stripTypes('fetch(u, { method: "P", body: data, headers: { A: 1 } }); var k = { Home: 0, End: n - 1 };'), 'body: data, headers'), true);
+expect('typescript still strips parameter types', TypeScriptCompiler::stripTypes('function g(n: number, m: Map<string, T>) { return n; }'), 'function g(n, m) { return n; }');
+// An untouched pre-overhaul Quote is upgraded; the same one with edited CSS is not
+$oldQuoteHtml = "<figure class=\"quote wrap\">\n  <blockquote>\n    {{{quote}}}\n  </blockquote>\n  {{#if cite}}<figcaption>{{cite}}</figcaption>{{/if}}\n</figure>";
+$oldQuoteCss = ".quote { padding: 2rem 0; margin: 0 auto; max-width: 40rem; text-align: center; border: 0; }\n.quote blockquote { margin: 0; border: 0; padding: 0; }\n.quote p { font-family: var(--font-display); font-size: 1.5rem; color: var(--color-navy); }\n.quote figcaption { color: var(--color-muted); font-style: normal; }";
+Database::pdo()->prepare("UPDATE block_types SET html = ?, css = ?, schema_json = '{\"fields\":[],\"slots\":[]}' WHERE slug = 'quote'")->execute([$oldQuoteHtml, $oldQuoteCss]);
+remigrate();
+expectContains('pre-overhaul quote upgraded', (string) Database::pdo()->query("SELECT html FROM block_types WHERE slug = 'quote'")->fetchColumn(), 'sz-quote');
 // Stock block upgrades and block picker support
 $colType = Database::pdo()->query("SELECT * FROM block_types WHERE slug = 'columns'")->fetch();
 expectContains('columns has layout variant', (string) $colType['schema_json'], '"wide-left"');
@@ -4133,6 +4552,10 @@ expect('form external trap', $ctx['f_trap'], '_gotcha');
 expectContains('form captcha widget', $ctx['f_captcha_html'], 'cf-turnstile');
 expect('form bad external url flagged', FormBlock::context(['destination' => 'External URL', 'endpoint' => 'javascript:alert(1)'])['f_action'], '');
 expectContains('form sneeze action', FormBlock::context([])['f_action'], 'api/forms/submit');
+$prevHost = $_SERVER['HTTP_HOST'] ?? null; $prevProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
+$_SERVER['HTTP_HOST'] = 'example.test'; $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+expectContains('form action uses https behind a proxy', FormBlock::context([])['f_action'], 'https://example.test/');
+foreach (['HTTP_HOST' => $prevHost, 'HTTP_X_FORWARDED_PROTO' => $prevProto] as $k => $v) { if ($v === null) { unset($_SERVER[$k]); } else { $_SERVER[$k] = $v; } }
 
 $formHtml = (new Compiler())->compilePage((int) $home['id'], false, [
     'blocks' => [[
@@ -4425,8 +4848,8 @@ foreach ($vStored['blocks'] as $vNode) {
         $vHero = $vNode;
     }
 }
-expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 2);
-expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-light v-align-centered"');
+expect('stock hero offers variants', count($vHero['block_type']['schema']['variants'] ?? []), 4);
+expectContains('hero default variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero sz-hero v-style-light v-align-centered v-overlay-default v-eyebrow-plain"');
 $vBlocks = $vStored['blocks'];
 foreach ($vBlocks as $vi => $vNode) {
     if (($vNode['block_type']['slug'] ?? '') === 'hero') {
@@ -4440,8 +4863,8 @@ foreach (PageRepository::get((int) $home['id'])['blocks'] as $vNode) {
         $vSaved = $vNode['data']['_variants'] ?? null;
     }
 }
-expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered']);
-expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero v-style-dark v-align-centered"');
+expect('variants saved, unknown value and group dropped', $vSaved, ['style' => 'dark', 'align' => 'centered', 'overlay' => 'default', 'eyebrow' => 'plain']);
+expectContains('hero dark variant class', (new Compiler())->compilePage((int) $home['id'], false), 'class="hero sz-hero v-style-dark v-align-centered v-overlay-default v-eyebrow-plain"');
 expectContains('preview block carries tools', (new Compiler())->compilePage((int) $home['id'], true), 'data-sneeze-tools=');
 PageRepository::update((int) $home['id'], ['blocks' => $vStored['blocks']]);
 
@@ -4591,6 +5014,13 @@ expect('renamed', GlobalSections::rename($gSection['id'], 'Sale banner')['name']
 Database::pdo()->prepare('DELETE FROM pages WHERE id = ?')->execute([$gCssSection['id']]);
 expectContains('missing section shown in preview', (new Compiler())->compilePage((int) $gPageA['id'], true), 'Global section not found');
 expect('missing section left out of published page', str_contains((new Compiler())->compilePage((int) $gPageA['id'], false), 'gtest'), false);
+try {
+    $apiWriter = PluginApi::forPlugin(['id' => 'gpub', 'name' => 'G', 'version' => '1', 'capabilities' => ['site.write', 'site.read']], $installDir);
+    $apiWriter->publish((int) $gSection['id']);
+    expect('publish global section throws', false, true);
+} catch (PluginException $e) {
+    expect('publish global section message', $e->getMessage(), 'A global section is published through the pages that use it');
+}
 expect('plugin api lists sections', array_column($apiReader->globalSections(), 'name'), ['Sale banner']);
 expect('plugin api section has blocks', count($apiReader->globalSection($gSection['id'])['blocks']), 1);
 foreach ([$gPageA, $gPageB] as $gPage) {
@@ -4929,7 +5359,7 @@ expect('plugin notices are rate limited', $i < 30, true);
 expect('notify is in the api catalog', in_array('notify', array_column(PluginApi::reference(), 'method'), true), true);
 
 // Studio front end: save guard, undo toasts, notification center
-$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+$adminJs = adminJsSource();
 expectContains('studio: unsaved edits trigger the browser leave prompt', $adminJs, "window.addEventListener('beforeunload'");
 expectContains('studio: guard covers saves still in flight', $adminJs, '(!state.dirty && !state.saving)');
 expectContains('studio: hidden tab flushes the draft', $adminJs, 'if (document.hidden && state.dirty && !state.saving) saveDraft(true);');
@@ -5082,6 +5512,46 @@ try {
 } catch (PluginException $e) {
     expectContains('page kind editor validated', $e->getMessage(), 'canvas');
 }
+
+
+// Plugin menu destinations
+$dest = $tApi->navDestination(['id' => 'blog', 'label' => 'Blog', 'url' => 'posts.html']);
+expect('nav destination id is namespaced', $dest['id'], 'tissue2.blog');
+expect('contributions list nav destinations', array_column($tApi->contributions()['nav_destinations'], 'id'), ['tissue2.blog']);
+try {
+    $tApi->navDestination(['id' => 'x', 'label' => 'X', 'url' => 'javascript:alert(1)']);
+    expect('nav destination url validated', false, true);
+} catch (PluginException $e) {
+    expect('nav destination url validated', true, true);
+}
+$navHome = PageRepository::get((int) $home['id'], false);
+$navSaved = NavRepository::save([
+    'mode' => 'sections',
+    'items' => [],
+    'sections_items' => [
+        ['type' => 'sections'],
+        ['type' => 'destination', 'dest' => 'tissue2.blog', 'label' => ''],
+        ['type' => 'destination', 'dest' => 'gone.nothing', 'label' => 'Gone'],
+        ['type' => 'destination', 'dest' => 'Bad Id'],
+        ['type' => 'link', 'url' => '/posts.html', 'label' => 'Posts'],
+    ],
+]);
+expect('one-page menu keeps extra items', array_column($navSaved['sections_items'], 'type'), ['sections', 'destination', 'destination', 'link']);
+$navBuilt = NavRepository::build($navHome);
+expect('one-page menu shows destination and link', array_column($navBuilt, 'label'), array_merge(array_column(BlockOptions::menuSections(PageRepository::tree((int) $navHome['id'])), 'label'), ['Blog', 'Posts']));
+$blogItem = $navBuilt[count($navBuilt) - 2];
+expect('destination url is under the site root', $blogItem['url'], 'posts.html');
+NavRepository::save(['mode' => 'sections', 'items' => [], 'sections_items' => []]);
+expect('one-page menu without extras is sections only', array_column(NavRepository::build($navHome), 'type') === [] || array_unique(array_column(NavRepository::build($navHome), 'type')) === ['section'], true);
+NavRepository::save(['mode' => 'custom', 'items' => [['type' => 'destination', 'dest' => 'tissue2.blog', 'label' => 'Journal']]]);
+expect('custom menu shows destination with label', array_column(NavRepository::build($navHome), 'label'), ['Journal']);
+NavDestinations::forget('tissue2');
+expect('destination of a removed plugin is hidden', NavRepository::build($navHome), []);
+NavRepository::save(['mode' => 'auto']);
+$tApi->navDestination(['id' => 'blog', 'label' => 'Blog', 'url' => 'posts.html', 'auto' => true]);
+expect('auto menu includes auto destinations', in_array('Blog', array_column(NavRepository::build($navHome), 'label'), true), true);
+NavRepository::save(['mode' => 'auto']);
+NavDestinations::forget('tissue2');
 
 $tApi->pageField(['key' => 'series', 'label' => 'Series']);
 $post = $tApi->createPage([
@@ -5635,7 +6105,7 @@ expect('last chunk stores the file', [$last['complete'], $last['item']['mime'] ?
 expect('chunk upload applies tags', $last['item']['tags'] ?? [], ['pieces']);
 expect('chunk upload leaves no temp files', glob(Config::dataDir() . '/tmp/media-chunks/' . $chunkId . '/*') ?: [], []);
 expectContains('media upload limits reach the studio', (string) file_get_contents(__DIR__ . '/../assets/js/media.js'), 'api/media/chunk');
-expectContains('chunk route exists', (string) file_get_contents(__DIR__ . '/../lib/Api.php'), "'/api/media/chunk'");
+expectContains('chunk route exists', apiSource(), "'/api/media/chunk'");
 
 // Studio editor and shell
 $tApi->dashboardPanel(['id' => 'late', 'label' => 'Late', 'entry' => 'panel.js', 'order' => 5000]);
@@ -5645,7 +6115,7 @@ expect('dashboard panels registered', array_column($panels, 'id'), ['late', 'ear
 expect('dashboard panel order is clamped', $panels[0]['order'], 1000);
 PluginHooks::listen(PluginHooks::DASHBOARD_COUNTS, static fn (array $c): array => $c + ['posts' => 7, 'drafty' => ['label' => 'Drafty', 'value' => 3, 'hint' => 'h'], 'bad' => ['label' => 'Bad', 'value' => ['x']], 'pages' => 999], 10, 'dash-d', 'filter');
 $bUser = ['id' => 1, 'role' => 'admin'];
-$dashM = new ReflectionMethod(Api::class, 'dashboard');
+$dashM = new ReflectionMethod(ApiPages::class, 'dashboard');
 $dashM->setAccessible(true);
 $dashPlug = $dashM->invoke(null, $bUser);
 $dashBase = $dashM->invoke(null, $bUser);
@@ -5776,11 +6246,11 @@ Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
 expect('user meta goes with the user', (int) Database::pdo()->query('SELECT COUNT(*) FROM user_meta WHERE user_id = ' . $goneId)->fetchColumn(), 0);
 UserPermissions::forget('tissue2');
 expect('forgotten permissions are gone', UserPermissions::declared(), []);
-$apiSrc = (string) file_get_contents(__DIR__ . '/../lib/Api.php');
+$apiSrc = apiSource();
 foreach (["'/api/auth/profile'", "/profile\$#", "/permissions\$#"] as $route) {
     expectContains('route ' . $route, $apiSrc, $route);
 }
-expectContains('profile dialog is bound', (string) file_get_contents(__DIR__ . '/../assets/js/admin.js'), 'bindProfile(toast');
+expectContains('profile dialog is bound', adminJsSource(), 'bindProfile(toast');
 expectContains('bridge exposes can()', (string) file_get_contents(__DIR__ . '/../assets/js/plugins.js'), 'can(permission)');
 expectContains('profile dialog is in the page', (string) file_get_contents(__DIR__ . '/../views/admin.php'), 'id="modal-profile"');
 
@@ -6219,7 +6689,7 @@ expect('empty folder clears it', PageRepository::get((int) $fPage['id'], false)[
 $fRecent = PageRepository::recent(3);
 expect('recent is limited', count($fRecent) <= 3, true);
 expect('recent excludes archived', in_array((int) $archivedLink['id'], array_column($fRecent, 'id'), true), false);
-$bulk = new ReflectionMethod(Api::class, 'bulkPages');
+$bulk = new ReflectionMethod(ApiPages::class, 'bulkPages');
 $bulk->setAccessible(true);
 $bUser = ['id' => 1, 'role' => 'admin'];
 $b1 = PageRepository::create(['title' => 'Bulk one', 'slug' => 'bulk-one']);
@@ -6238,10 +6708,10 @@ if ($home) {
     $homeTry = $bulk->invoke(null, ['action' => 'archive', 'ids' => [$home]], $bUser);
     expect('bulk archive keeps home', array_column($homeTry['skipped'], 'reason'), ['The home page cannot be archived']);
 }
-$dash = new ReflectionMethod(Api::class, 'dashboard');
+$dash = new ReflectionMethod(ApiPages::class, 'dashboard');
 $dash->setAccessible(true);
 $dashData = $dash->invoke(null, $bUser);
-expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts']);
+expect('dashboard keys', array_keys($dashData), ['counts', 'extra_counts', 'recent', 'reviews', 'review_mode', 'drafts', 'privacy']);
 expect('dashboard recent has rows', count($dashData['recent']) > 0, true);
 $pagesJs = (string) file_get_contents(__DIR__ . '/../assets/js/pages-list.js');
 expectContains('pages list bulk endpoint', $pagesJs, "api('api/pages/bulk'");
@@ -6371,6 +6841,61 @@ expect('preflight flags a page that was never published', array_key_exists('new_
 expect('seo gaps skip noindex pages', PublishPreflight::seoGaps(['noindex' => true, 'seo_title' => '']), []);
 expect('seo gaps list a bare page', count(PublishPreflight::seoGaps(['seo_title' => '', 'seo_description' => '', 'og_image' => '', 'page_kind' => ''])), 3);
 
+// Privacy check in the page ready checker.
+expect('preflight lists the privacy group count', array_key_exists('privacy', $pre['counts']), true);
+expect('preflight names its jurisdictions', count($pre['regimes']) >= 1, true);
+expect('language picks Norway', PrivacyChecker::fromLanguage('nb'), 'no');
+expect('language picks UK', PrivacyChecker::fromLanguage('en-GB'), 'uk');
+expect('language picks US', PrivacyChecker::fromLanguage('en-us'), 'us');
+expect('plain English falls back to EU', PrivacyChecker::fromLanguage('en'), 'eu');
+$pcSite = ['privacy_page' => false, 'controller' => false];
+$pcHtml = '<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><script async src="https://www.googletagmanager.com/gtag/js?id=G-1"></script></head><body>'
+    . '<iframe src="https://www.youtube.com/embed/abc"></iframe><div data-sz-map="https://www.openstreetmap.org/export/embed.html"></div>'
+    . '<form><input type="email" name="email"></form><script>localStorage.setItem("mykey","1");localStorage.getItem("sz-theme")</script></body></html>';
+$pcFacts = PrivacyChecker::scan($pcHtml);
+expect('scan finds an analytics host', isset($pcFacts['trackers']['Google Tag Manager']), true);
+expect('scan finds external fonts', isset($pcFacts['fonts']['Google Fonts']), true);
+expect('scan finds an auto-loading iframe', isset($pcFacts['auto_embeds']['YouTube']), true);
+expect('scan finds the click-to-load map', isset($pcFacts['click_embeds']['OpenStreetMap']), true);
+expect('scan finds a personal-data form', $pcFacts['forms'], true);
+expect('scan separates custom storage from core', array_keys($pcFacts['custom_storage']), ['mykey']);
+$pcNo = PrivacyChecker::evaluate($pcFacts, ['no'], $pcSite);
+$pcText = json_encode($pcNo);
+expect('Norway cites ekomloven', str_contains((string) $pcText, 'ekomloven'), true);
+expect('missing banner is reported', str_contains((string) $pcText, 'consent banner'), true);
+expect('missing notice is reported', str_contains((string) $pcText, 'privacy notice'), true);
+expect('missing controller details are reported', str_contains((string) $pcText, 'controller details'), true);
+$pcFacts['banner'] = true;
+$pcDone = PrivacyChecker::evaluate($pcFacts, ['eu'], ['privacy_page' => true, 'controller' => true]);
+expect('banner, notice and controller silence the findings', $pcDone['actions'], []);
+expect('theme switch is noted as exempt', count($pcDone['notes']) >= 1, true);
+$pcUs = json_encode(PrivacyChecker::evaluate(PrivacyChecker::scan($pcHtml), ['us'], $pcSite));
+expect('US asks for notice and opt-out, not a banner', str_contains((string) $pcUs, 'Do Not Sell') && !str_contains((string) $pcUs, 'consent banner'), true);
+$pcClean = PrivacyChecker::evaluate(PrivacyChecker::scan('<html><body><p>Hello</p></body></html>'), ['eu'], $pcSite);
+expect('plain page needs nothing', $pcClean['actions'], []);
+$pcGated = PrivacyChecker::scan('<html><body><script type="text/plain" data-sneeze-consent src="https://www.googletagmanager.com/gtag/js"></script></body></html>');
+expect('consent-gated scripts are not counted as running', $pcGated['trackers'], []);
+expect('gated scripts without a banner are flagged', count(PrivacyChecker::evaluate($pcGated, ['eu'], $pcSite)['actions']), 1);
+PluginHooks::listen(PluginHooks::PRIVACY_DISCLOSURES, static fn (array $v): array => array_merge($v, [['label' => 'Chat widget', 'category' => 'marketing'], ['label' => ''], 'junk']), 10, 'privacy-test', 'filter');
+$pcPlugin = PrivacyChecker::disclosures(['id' => 1, 'slug' => 'x', 'page_kind' => ''], ['eu']);
+expect('plugin disclosures are cleaned', count($pcPlugin), 1);
+expect('plugin marketing defaults to consent', $pcPlugin[0]['consent'], true);
+expect('privacy_site is off by default', OnePage::defaults()['privacy_site'], false);
+expect('privacy_site normalizes to a bool', OnePage::normalize(['privacy_site' => '1'])['privacy_site'], true);
+$pcInjected = SiteExtras::apply('<html><body><p>x</p></body></html>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false, ['privacy_site' => true]);
+expect('site-wide banner is injected when on', str_contains($pcInjected[0], 'data-consent-key'), true);
+expect('site-wide banner brings its script', str_contains($pcInjected[1]['jsFoot'], 'sneeze-consent'), true);
+expect('banner is counted as present by the checker', PrivacyChecker::scan($pcInjected[0])['banner'], true);
+$pcOff = SiteExtras::apply('<html><body><p>x</p></body></html>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false, ['privacy_site' => false]);
+expect('no banner when off', str_contains($pcOff[0], 'data-consent-key'), false);
+PluginHooks::listen(PluginHooks::PREFLIGHT_DOCUMENTS, static fn (array $v): array => array_merge($v, [['title' => 'Posts', 'slug' => 'posts', 'html' => '<html lang="en"><body><iframe src="https://www.youtube.com/embed/x"></iframe><a href="https://example.com/">x</a></body></html>'], ['html' => '']]), 10, 'privacy-test', 'filter');
+PluginHooks::listen(PluginHooks::PREFLIGHT_FINDINGS, static fn (array $v): array => array_merge($v, [['group' => 'seo', 'title' => 'Posts', 'slug' => 'posts', 'detail' => 'No feed'], ['detail' => '']]), 10, 'privacy-test', 'filter');
+$pcPre = (new PublishPreflight())->run();
+expect('plugin documents get the privacy check', in_array('posts', array_column($pcPre['groups']['privacy']['items'] ?? [], 'slug'), true), true);
+expect('plugin findings join the list', in_array('No feed', array_column($pcPre['groups']['seo']['items'] ?? [], 'detail'), true), true);
+expect('plugin document title is kept', in_array('Posts', array_column($pcPre['groups']['privacy']['items'] ?? [], 'title'), true), true);
+expect('plugin disclosure becomes a finding', count(PrivacyChecker::evaluate(PrivacyChecker::scan(''), ['eu'], $pcSite, $pcPlugin)['actions']), 1);
+
 $shareLink = SharedPreviews::create((int) $incPage['id'], 3600, 'For the client');
 expectContains('share link points at the shared preview route', $shareLink['url'], 'api/shared-preview/' . $incPage['id'] . '?sig=');
 $shareSig = substr($shareLink['url'], strpos($shareLink['url'], 'sig=') + 4);
@@ -6390,11 +6915,789 @@ expect('revoking works', SharedPreviews::revoke($shareLink['id']), true);
 expect('revoked link is dead', SignedLinks::valid('core', SharedPreviews::path((int) $incPage['id']), $shareSig), false);
 expect('revoked link has no proof', SignedLinks::proof('core', SharedPreviews::path((int) $incPage['id']), $shareSig, 'media:7'), null);
 
+// ---- Site texts, share metadata, fonts ----
+expect('site texts default to English', SiteTexts::get('back_to_top'), 'Back to top');
+expect('site texts unknown key returns the key', SiteTexts::get('nope'), 'nope');
+SiteTexts::save(['preset' => 'nb', 'texts' => ['link_copied' => 'Kopiert!', 'back_to_top' => 'Til toppen']]);
+expect('nb preset fills texts', SiteTexts::get('menu_toggle'), 'Meny');
+expect('a text equal to the preset is not stored', array_keys(SiteTexts::stored()['texts']), ['link_copied']);
+expect('override wins over preset', SiteTexts::get('link_copied'), 'Kopiert!');
+expect('every key has English and Norwegian', count(array_filter(SiteTexts::settings()['items'], static fn (array $t): bool => $t['en'] !== '' && $t['nb'] !== '')), count(SiteTexts::keys()));
+expectRejected('unknown preset rejected', $installDir, 'SiteTexts::save(["preset" => "xx"]);', 'Unknown language preset');
+expectRejected('unknown text key rejected', $installDir, 'SiteTexts::save(["preset" => "en", "texts" => ["bogus" => "x"]]);', 'Unknown text');
+$stForm = FormBlock::context(['fields' => 'Name | text | required', 'form_id' => 'c']);
+expect('form default send label follows the preset', $stForm['f_submit'], 'Send');
+expect('form default success follows the preset', $stForm['f_success'], 'Takk, meldingen din er sendt.');
+expectContains('form carries script messages as data attributes', $stForm['f_texts'], 'data-t-network="Nettverksfeil. Prøv igjen."');
+$stJs = OnePage::js(['back_to_top' => true, 'dot_nav' => true], ['sections' => [['a' => 'a', 'l' => 'A']], 'share' => true, 'sched' => false, 'video' => false, 'titles' => false]);
+expectContains('one-page script gets the site texts', $stJs, '"top":"Til toppen"');
+expectContains('one-page script reads texts from config', $stJs, 'C.text.copied');
+expect('menu toggle label follows the preset', str_contains(ChromeLayouts::renderHeader(ChromeLayouts::normalize([])['header']), '>Meny<'), true);
+SiteTexts::save(['preset' => 'en', 'texts' => []]);
+expect('back to English', SiteTexts::get('menu_toggle'), 'Menu');
+
+expect('og locale from a bare code', [Compiler::ogLocale('nb'), Compiler::ogLocale('en'), Compiler::ogLocale('no')], ['nb_NO', 'en_US', 'nb_NO']);
+expect('og locale from a region code', [Compiler::ogLocale('en-gb'), Compiler::ogLocale('pt_br')], ['en_GB', 'pt_BR']);
+expect('og locale unknown language is left out', Compiler::ogLocale('xx'), '');
+
+$ogPage = PageRepository::create(['title' => 'Share test', 'slug' => 'share-test', 'og_image' => 'uploads/x.png', 'og_image_alt' => "  A dot\non a page  "]);
+expect('page stores the share image alt text', $ogPage['og_image_alt'], 'A dot on a page');
+$ogPage = PageRepository::update((int) $ogPage['id'], ['og_image_alt' => str_repeat('a', 500)]);
+expect('share image alt is capped', mb_strlen($ogPage['og_image_alt']), 420);
+$ogPage = PageRepository::update((int) $ogPage['id'], ['title' => 'Share test 2']);
+expect('share image alt survives an update without it', mb_strlen($ogPage['og_image_alt']), 420);
+$ogPage = PageRepository::update((int) $ogPage['id'], ['og_image' => '', 'og_image_alt' => 'Dot']);
+expect('no share image, no alt tag', str_contains((new Compiler())->compilePage((int) $ogPage['id'], false), 'og:image:alt'), false);
+$ogPage = PageRepository::update((int) $ogPage['id'], ['og_image' => $media['path'], 'og_image_alt' => 'A tiny dot']);
+Config::set('site_title', 'Dot Studio');
+$ogHtml = (new Compiler())->compilePage((int) $ogPage['id'], false);
+expectContains('og:site_name is the site title', $ogHtml, '<meta property="og:site_name" content="Dot Studio">');
+expectContains('og:image:alt is written', $ogHtml, '<meta property="og:image:alt" content="A tiny dot">');
+expectContains('twitter:image:alt is written', $ogHtml, '<meta name="twitter:image:alt" content="A tiny dot">');
+expectContains('og:image width comes from the library', $ogHtml, '<meta property="og:image:width" content="1">');
+expectContains('og:image height comes from the library', $ogHtml, '<meta property="og:image:height" content="1">');
+$ogDup = PageRepository::duplicate((int) $ogPage['id']);
+expect('duplicate keeps the share image alt', $ogDup['og_image_alt'] ?? null, 'A tiny dot');
+expect('share size is unknown outside the library', MediaStore::shareSize('https://example.com/a.png'), null);
+$pageCols = array_column(Database::pdo()->query('PRAGMA table_info(pages)')->fetchAll(), 'name');
+expect('migration added pages.og_image_alt', in_array('og_image_alt', $pageCols, true), true);
+
+$fontBytes = 'wOF2' . str_repeat("\0", 60);
+$fontPath = $installDir . '/Inter-Bold.woff2';
+file_put_contents($fontPath, $fontBytes);
+$fontMedia = (new MediaStore())->ingest($fontPath, 'Inter-Bold.woff2', 0);
+$fontMedia2 = (new MediaStore())->ingest($fontPath, 'Inter-Regular.woff2', 0);
+expect('fonts empty by default', Fonts::css(false), '');
+expectRejected('font must be woff2 from the library', $installDir, 'Fonts::save(["files" => [["media_id" => ' . (int) $media['id'] . ', "family" => "Dot"]]]);', 'Fonts must be .woff2');
+expectRejected('font needs a family', $installDir, 'Fonts::save(["files" => [["media_id" => ' . (int) $fontMedia['id'] . ', "family" => "<b>"]]]);', 'family name');
+expectRejected('role must name an uploaded family', $installDir, 'Fonts::save(["files" => [], "display" => "Nope"]);', 'must be one of the uploaded families');
+$fontSaved = Fonts::save([
+    'files' => [
+        ['media_id' => $fontMedia['id'], 'family' => 'Inter', 'weight' => 700, 'style' => 'normal'],
+        ['media_id' => $fontMedia2['id'], 'family' => 'Inter', 'weight' => 430, 'style' => 'normal'],
+    ],
+    'display' => 'Inter',
+    'body' => 'Inter',
+]);
+expect('weight rounds to a hundred', array_column($fontSaved['files'], 'weight'), [700, 400]);
+$fontCss = Fonts::css(false);
+expectContains('font-face written', $fontCss, '@font-face { font-family: "Inter"; font-style: normal; font-weight: 700; font-display: swap;');
+expectContains('font-face points at the published file', $fontCss, '.woff2") format("woff2")');
+expect('font file copied to the site', is_file(MediaStore::publishedAbs($fontMedia['storage_key'])), true);
+$fontTokens = Fonts::applyToTokens(['font' => ['display' => 'Georgia, serif', 'body' => 'system-ui']]);
+expect('font token puts the family first', $fontTokens['font']['display'], '"Inter", Georgia, serif');
+expect('applying twice does not repeat the family', Fonts::applyToTokens($fontTokens)['font']['body'], '"Inter", system-ui');
+expect('stored tokens are untouched', DesignRepository::tokens()['font']['display'] === $fontTokens['font']['display'], false);
+$fontHtml = (new Compiler())->compilePage((int) $home, false);
+expectContains('published page has the font-face', $fontHtml, '@font-face{font-family: "Inter"');
+expectContains('published page preloads the font', $fontHtml, '<link rel="preload" as="font" type="font/woff2" href="');
+expectContains('preload is cross-origin', $fontHtml, '.woff2" crossorigin>');
+expectContains('font token reaches the page', $fontHtml, '--font-display: "Inter"');
+expect('preload only for the two roles', count(Fonts::preloadTags(false)), 2);
+Fonts::save(['files' => [['media_id' => $fontMedia['id'], 'family' => 'Inter', 'weight' => 400]], 'display' => '', 'body' => '']);
+expect('no role chosen, no preload', Fonts::preloadTags(false), []);
+expect('a font with a missing library file is skipped', (function () use ($fontMedia) {
+    (new MediaStore())->delete((int) $fontMedia['id'], true);
+    return Fonts::css(false);
+})(), '');
+Fonts::save(['files' => []]);
+
+// ---- Site details, structured data, discovery files ----
+$sdTypes = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $sdTypes[$bt['slug']] = (int) $bt['id'];
+}
+expect('site details start empty', SiteDetails::any(), false);
+expect('site detail token is empty when unset', SiteDetails::expand('a {{site.email}} b'), 'a  b');
+$sdSaved = SiteDetails::save([
+    'legal_name' => 'Acme AS', 'email' => 'hello@acme.test', 'phone' => '+47 22 33 44 55', 'org_number' => '999 888 777',
+    'address_street' => 'Storgata 1', 'address_postal_code' => '0155', 'address_city' => 'Oslo', 'address_country' => 'Norway',
+    'social' => "https://www.facebook.com/acme\nMastodon | https://mastodon.social/@acme\nhttps://www.facebook.com/acme",
+]);
+expect('site details save drops duplicate social links and guesses labels', array_column($sdSaved['social'], 'label'), ['Facebook', 'Mastodon']);
+$sdTokens = SiteDetails::tokens();
+expect('address token is one line', $sdTokens['address'], 'Storgata 1, 0155 Oslo, Norway');
+expect('phone link token keeps digits and the plus', $sdTokens['phone_link'], '+4722334455');
+expect('expand replaces known tokens', SiteDetails::expand('Mail {{ site.email }} / {{site.org_number}} / {{site.nope}}'), 'Mail hello@acme.test / 999 888 777 / {{site.nope}}');
+expect('expand escapes for html fields', SiteDetails::expand('{{site.legal_name}}', true), 'Acme AS');
+expectRejected('site details refuse a bad email', $installDir, 'SiteDetails::save(["email" => "not-an-email"]);', 'valid email');
+expectRejected('site details refuse a bad social link', $installDir, 'SiteDetails::save(["social" => "ftp://x.test"]);', 'Social links');
+
+$sdHomeId = (int) $home;
+$sdTpl = (int) PageRepository::get($sdHomeId, false)['template_id'];
+$sdPage = PageRepository::create(['title' => 'Details page', 'slug' => 'details-page', 'template_id' => $sdTpl, 'seo_description' => 'About Acme']);
+PageRepository::addBlock((int) $sdPage['id'], ['block_type_id' => $sdTypes['richtext'], 'data' => ['body' => '<p>Write to {{site.email}} or call {{site.phone}}</p>']]);
+PageRepository::addBlock((int) $sdPage['id'], ['block_type_id' => $sdTypes['heading'], 'data' => ['text' => 'Org {{site.org_number}}']]);
+PageRepository::addBlock((int) $sdPage['id'], ['block_type_id' => $sdTypes['contact'], 'data' => ['heading' => 'Reach us']]);
+$sdHtml = (new Compiler())->compilePage((int) $sdPage['id'], false);
+expectContains('tokens in a rich text field are replaced', $sdHtml, 'Write to hello@acme.test or call +47 22 33 44 55');
+expectContains('tokens in a heading are replaced', $sdHtml, 'Org 999 888 777');
+expectContains('contact section falls back to site details', $sdHtml, '<a href="mailto:hello@acme.test">hello@acme.test</a>');
+expectContains('contact section shows the address', $sdHtml, 'Storgata 1, 0155 Oslo, Norway');
+$sdPreview = (new Compiler())->compilePage((int) $sdPage['id'], true);
+expectContains('the studio preview keeps tokens as typed', $sdPreview, '{{site.email}}');
+expect('site tokens work in a template', (new Interpolator())->render('{{site.email}} {{#each site.social}}[{{label}}={{url}}]{{/each}}', ['site' => SiteDetails::tokens()]),
+    'hello@acme.test [Facebook=https://www.facebook.com/acme][Mastodon=https://mastodon.social/@acme]');
+
+// Privacy notice block
+expect('privacy block exists', isset($sdTypes['privacy']), true);
+$sdForm = PageRepository::create(['title' => 'Form page', 'slug' => 'form-page', 'template_id' => $sdTpl]);
+PageRepository::addBlock((int) $sdForm['id'], ['block_type_id' => $sdTypes['contact'], 'data' => ['fields' => "Name | text | required\nPhone | tel\nMessage | textarea"]]);
+$sdPrivacy = PageRepository::create(['title' => 'Privacy', 'slug' => 'privacy-test', 'template_id' => $sdTpl]);
+PageRepository::addBlock((int) $sdPrivacy['id'], ['block_type_id' => $sdTypes['privacy'], 'data' => ['retention' => '12 months']]);
+$sdEn = (new Compiler())->compilePage((int) $sdPrivacy['id'], false);
+expectContains('privacy notice has the default heading', $sdEn, '<h2>Privacy policy</h2>');
+expectContains('privacy notice names the controller', $sdEn, '<strong>Acme AS</strong><br>Organization number: 999 888 777');
+expectContains('privacy notice lists the form fields', $sdEn, 'Name, Email, Message, Phone');
+expectContains('privacy notice uses the retention', $sdEn, 'We keep messages for 12 months');
+expectContains('privacy notice links the email', $sdEn, 'Contact us at hello@acme.test');
+SiteTexts::save(['preset' => 'nb', 'texts' => []]);
+$sdNb = (new Compiler())->compilePage((int) $sdPrivacy['id'], false);
+expectContains('privacy notice follows the site language', $sdNb, '<h2>Personvernerklæring</h2>');
+expectContains('privacy notice in Norwegian names Datatilsynet', $sdNb, 'Datatilsynet');
+expectContains('privacy notice in Norwegian lists the fields', $sdNb, 'Name, Email, Message, Phone');
+SiteTexts::save(['preset' => 'en', 'texts' => []]);
+PageRepository::addBlock((int) $sdPrivacy['id'], ['block_type_id' => $sdTypes['privacy'], 'data' => ['_variants' => ['language' => 'nb'], 'heading' => 'Personvern']]);
+expectContains('privacy block language can be fixed', (new Compiler())->compilePage((int) $sdPrivacy['id'], false), '<h2>Personvern</h2>');
+
+// Structured data
+SiteFiles::save(['site_url' => 'https://example.test'], $sfPublisher);
+$sdHome = (new Compiler())->compilePage($sdHomeId, false);
+expectContains('home page has WebSite data', $sdHome, '"@type":"WebSite"');
+expectContains('home page has Organization data', $sdHome, '"@type":"Organization"');
+expectContains('organization carries the legal name', $sdHome, '"name":"Acme AS"');
+expectContains('organization carries the org number', $sdHome, '"identifier":"999 888 777"');
+expectContains('organization carries the address', $sdHome, '"streetAddress":"Storgata 1"');
+expectContains('organization lists social profiles', $sdHome, '"sameAs":["https://www.facebook.com/acme","https://mastodon.social/@acme"]');
+expect('other pages have no organization data', str_contains($sdHtml, '"@type":"Organization"'), false);
+SiteFiles::save(['jsonld_organization' => false], $sfPublisher);
+expect('organization data can be switched off', str_contains((new Compiler())->compilePage($sdHomeId, false), '"@type":"Organization"'), false);
+SiteFiles::save(['jsonld_organization' => true, 'jsonld_website' => false], $sfPublisher);
+expect('website data can be switched off', str_contains((new Compiler())->compilePage($sdHomeId, false), '"@type":"WebSite"'), false);
+SiteFiles::save(['jsonld_website' => true], $sfPublisher);
+expect('no structured data in the studio preview', str_contains((new Compiler())->compilePage($sdHomeId, true), 'ld+json'), false);
+
+$sdFaq = PageRepository::create(['title' => 'FAQ page', 'slug' => 'faq-page', 'template_id' => $sdTpl]);
+PageRepository::addBlock((int) $sdFaq['id'], ['block_type_id' => $sdTypes['accordion'], 'data' => []]);
+$sdAcc = ['id' => (int) Database::pdo()->query('SELECT MAX(id) FROM page_blocks')->fetchColumn()];
+PageRepository::addBlock((int) $sdFaq['id'], ['block_type_id' => $sdTypes['accordion-item'], 'parent_id' => (int) $sdAcc['id'], 'slot' => 'items', 'data' => ['title' => 'Is it free?', 'body' => '<p>Yes, <strong>free</strong> &amp; open.</p>']]);
+PageRepository::addBlock((int) $sdFaq['id'], ['block_type_id' => $sdTypes['accordion-item'], 'parent_id' => (int) $sdAcc['id'], 'slot' => 'items', 'data' => ['title' => 'Empty answer', 'body' => '']]);
+$sdFaqHtml = (new Compiler())->compilePage((int) $sdFaq['id'], false);
+expectContains('accordion items become FAQPage data', $sdFaqHtml, '"@type":"FAQPage"');
+expectContains('FAQ question and plain-text answer', $sdFaqHtml, '"name":"Is it free?","acceptedAnswer":{"@type":"Answer","text":"Yes, free & open."}');
+expect('an item without an answer is left out', str_contains($sdFaqHtml, 'Empty answer</'), true);
+expect('an item without an answer is not a question', str_contains($sdFaqHtml, '"name":"Empty answer"'), false);
+SiteFiles::save(['jsonld_faq' => false], $sfPublisher);
+expect('FAQ data can be switched off', str_contains((new Compiler())->compilePage((int) $sdFaq['id'], false), 'FAQPage'), false);
+SiteFiles::save(['jsonld_faq' => true], $sfPublisher);
+
+PageRepository::update((int) $sdFaq['id'], ['schema_json' => '{"@type":"SoftwareApplication","applicationCategory":"BusinessApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}', 'seo_description' => 'A tool']);
+$sdApp = (new Compiler())->compilePage((int) $sdFaq['id'], false);
+expectContains('page structured data gets a context', $sdApp, '"@context":"https://schema.org","@type":"SoftwareApplication"');
+expectContains('page structured data keeps its own properties', $sdApp, '"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}');
+expectContains('page structured data gets the page description', $sdApp, '"description":"A tool"');
+expectContains('page structured data gets the page address', $sdApp, '"url":"https://example.test/faq-page.html"');
+expectRejected('page structured data must be valid JSON', $installDir, 'PageRepository::update(' . (int) $sdFaq['id'] . ', ["schema_json" => "{nope"]);', 'valid JSON');
+expectRejected('page structured data needs a type', $installDir, 'PageRepository::update(' . (int) $sdFaq['id'] . ', ["schema_json" => "{\"name\":\"x\"}"]);', '@type');
+PluginHooks::listen(PluginHooks::STRUCTURED_DATA, static function (array $nodes, array $ctx): array {
+    $nodes[] = ['@context' => 'https://schema.org', '@type' => 'BreadcrumbList', 'name' => $ctx['page']['slug']];
+    return $nodes;
+}, 10, 'sd-test', 'filter');
+expectContains('structured.data hook can add objects', (new Compiler())->compilePage((int) $sdFaq['id'], false), '"@type":"BreadcrumbList","name":"faq-page"');
+PluginHooks::forget('sd-test');
+$sdTemplate = StructuredData::nodes(['slug' => 'index', 'site_name' => 'T', 'url' => 'index.html', 'faq' => [['question' => 'Q', 'answer' => 'A']]], '', '', '<script type="application/ld+json">{"@type": "FAQPage"}</script>');
+expect('a type the document already has is not added twice', array_column($sdTemplate, '@type'), ['WebSite', 'Organization']);
+
+// Discovery files
+$sdMd = HtmlToMarkdown::convert('<html><body><header>Menu</header><main><h1>Hello <em>world</em></h1><p>Read <a href="about.html">about</a> &amp; <strong>more</strong>.</p><ul><li>One<ul><li>Sub</li></ul></li><li>Two</li></ul><details><summary>Q?</summary><p>A.</p></details><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><form><input name="x"></form><script>x()</script></main><footer>Foot</footer></body></html>', 'https://example.test/docs/page.html');
+expect('markdown keeps headings, links, lists, details and tables, and leaves out furniture', $sdMd,
+    "# Hello *world*\n\nRead [about](https://example.test/docs/about.html) & **more**.\n\n- One\n  - Sub\n- Two\n\n**Q?**\n\nA.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |");
+expect('markdown path swaps the extension', [DiscoveryFiles::markdownPath('index'), DiscoveryFiles::markdownPath('docs/a')], ['index.md', 'docs/a.md']);
+$sdDefaults = SiteFiles::settings();
+expect('discovery files are off by default', [$sdDefaults['markdown_pages'], $sdDefaults['llms_full_enabled'], $sdDefaults['humans_enabled'], $sdDefaults['describedby_link']], [false, false, false, false]);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('no markdown copy while it is off', is_file($siteRoot . '/faq-page.md'), false);
+expect('no markdown link while it is off', str_contains((string) file_get_contents($siteRoot . '/faq-page.html'), 'text/markdown'), false);
+$sdReport = SiteFiles::save(['markdown_pages' => true, 'llms_full_enabled' => true, 'humans_enabled' => true, 'describedby_link' => true, 'llms_enabled' => true, 'llms_summary' => 'Acme makes things.'], $sfPublisher);
+expect('markdown copies written', is_file($siteRoot . '/faq-page.md'), true);
+$sdMdFile = (string) file_get_contents($siteRoot . '/faq-page.md');
+expect('markdown copy starts with the title', str_starts_with($sdMdFile, "# FAQ page\n\n> A tool\n\n"), true);
+expectContains('markdown copy has the page text', $sdMdFile, '**Is it free?**');
+expect('save reports the markdown copies', str_contains($sdReport['Markdown pages'], 'written'), true);
+$sdFull = (string) file_get_contents($siteRoot . '/llms-full.txt');
+expect('llms-full starts like llms.txt', str_starts_with($sdFull, '# ' . Config::get('site_title') . "\n\n> Acme makes things.\n"), true);
+expectContains('llms-full has contact details', $sdFull, "## Contact\n\n- Email: hello@acme.test\n- Phone: +47 22 33 44 55\n- Address: Storgata 1, 0155 Oslo, Norway\n- Organization number: 999 888 777\n- Facebook: https://www.facebook.com/acme");
+expectContains('llms-full has page text with its source', $sdFull, "Source: https://example.test/faq-page.html\n\n# FAQ page");
+$sdHumans = (string) file_get_contents($siteRoot . '/humans.txt');
+expectContains('humans.txt has the team', $sdHumans, "/* TEAM */\n    Name: Acme AS\n    Site: https://example.test\n    Contact: hello@acme.test");
+expectContains('humans.txt names the software', $sdHumans, '    Software: Sneeze ' . Version::current());
+(new Publisher())->publishPage((int) $sdFaq['id']);
+$sdLinked = (string) file_get_contents($siteRoot . '/faq-page.html');
+expectContains('page links its markdown copy', $sdLinked, '<link rel="alternate" type="text/markdown" href="https://example.test/faq-page.md">');
+expectContains('page has a describedby link', $sdLinked, '<link rel="describedby" type="text/plain" href="https://example.test/llms.txt" title="llms.txt">');
+expectContains('page links humans.txt', $sdLinked, '<link rel="author" type="text/plain" href="https://example.test/humans.txt">');
+expect('discovery files are deployed', in_array('faq-page.md', array_keys(Deployer::fileSet()), true) && isset(Deployer::fileSet()['humans.txt']) && isset(Deployer::fileSet()['llms-full.txt']), true);
+file_put_contents($siteRoot . '/own.md', 'mine');
+PageRepository::update((int) $sdFaq['id'], ['noindex' => true]);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('a noindex page loses its markdown copy', is_file($siteRoot . '/faq-page.md'), false);
+expect('a file Sneeze did not write is left alone', is_file($siteRoot . '/own.md'), true);
+PageRepository::update((int) $sdFaq['id'], ['noindex' => false]);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('markdown copy returns with the page', is_file($siteRoot . '/faq-page.md'), true);
+SiteFiles::save(['markdown_pages' => false, 'llms_full_enabled' => false, 'humans_enabled' => false, 'describedby_link' => false, 'llms_enabled' => false], $sfPublisher);
+expect('switching off removes the markdown copies', is_file($siteRoot . '/faq-page.md'), false);
+expect('switching off removes llms-full.txt', is_file($siteRoot . '/llms-full.txt'), false);
+expect('switching off removes humans.txt', is_file($siteRoot . '/humans.txt'), false);
+expect('switching off keeps files that are not Sneeze\'s', is_file($siteRoot . '/own.md'), true);
+(new Publisher())->publishPage((int) $sdFaq['id']);
+expect('links are gone once switched off', str_contains((string) file_get_contents($siteRoot . '/faq-page.html'), 'text/markdown'), false);
+unlink($siteRoot . '/own.md');
+SiteDetails::save(['social' => []]);
+
+// Site icon, security headers, maintenance mode, more embeds
+$iconImg = imagecreatetruecolor(600, 400);
+imagefill($iconImg, 0, 0, imagecolorallocate($iconImg, 200, 30, 30));
+$iconPath = sys_get_temp_dir() . '/sz-icon-' . bin2hex(random_bytes(3)) . '.png';
+imagepng($iconImg, $iconPath);
+$iconMedia = (new MediaStore())->ingest($iconPath, 'brand-icon.png', 0);
+expect('no icon tags until one is chosen', SiteIcon::headTags(false), []);
+SiteIcon::save(['media_id' => (int) $iconMedia['id'], 'theme_color' => '#1A73E8', 'short_name' => 'Acme']);
+$iconTags = implode("\n", SiteIcon::headTags(false));
+expectContains('icon tags link the favicon', $iconTags, 'favicon.ico');
+expectContains('icon tags link the manifest', $iconTags, 'site.webmanifest');
+expectContains('theme colour tag is lower case', $iconTags, '<meta name="theme-color" content="#1a73e8">');
+expect('icon tags are left out of the preview', SiteIcon::headTags(true), []);
+$iconReport = SiteIcon::write(new Publisher());
+expect('icon files are written', [$iconReport['favicon.ico'], $iconReport['icon-512.png'], $iconReport['site.webmanifest']], ['written', 'written', 'written']);
+$icon512 = getimagesize($siteRoot . '/icon-512.png');
+expect('icon is resized to a square', [$icon512[0], $icon512[1]], [512, 512]);
+expect('favicon.ico has the ICO header', substr((string) file_get_contents($siteRoot . '/favicon.ico'), 0, 4), "\0\0\1\0");
+$iconManifest = json_decode((string) file_get_contents($siteRoot . '/site.webmanifest'), true);
+expect('manifest carries the short name and colour', [$iconManifest['short_name'], $iconManifest['theme_color']], ['Acme', '#1a73e8']);
+expect('icon files are deployed', isset(Deployer::fileSet()['favicon.ico']) && isset(Deployer::fileSet()['site.webmanifest']), true);
+SiteIcon::save(['media_id' => 0, 'theme_color' => '', 'short_name' => '']);
+SiteIcon::write(new Publisher());
+expect('clearing the icon removes its files', [is_file($siteRoot . '/favicon.ico'), is_file($siteRoot . '/site.webmanifest')], [false, false]);
+(new MediaStore())->delete((int) $iconMedia['id'], true);
+
+Config::set('security', []);
+expect('security headers are off by default', SecurityHeaders::stored()['enabled'], false);
+SecurityHeaders::save(['enabled' => true, 'csp' => 'report', 'hsts' => true, 'security_txt' => true]);
+$secHeaders = SecurityHeaders::headers(new Publisher());
+expect('report only mode uses the report only header', isset($secHeaders['Content-Security-Policy-Report-Only']) && !isset($secHeaders['Content-Security-Policy']), true);
+expectContains('csp blocks plugins and framing', $secHeaders['Content-Security-Policy-Report-Only'], "object-src 'none'");
+expect('hsts is on when asked', isset($secHeaders['Strict-Transport-Security']), true);
+SecurityHeaders::save(['enabled' => true, 'csp' => 'enforce', 'hsts' => false, 'security_txt' => true]);
+expect('enforce mode uses the enforcing header', isset(SecurityHeaders::headers(new Publisher())['Content-Security-Policy']), true);
+SiteFiles::writeTextFiles(new Publisher());
+expectContains('_headers is written', (string) file_get_contents($siteRoot . '/_headers'), 'X-Content-Type-Options: nosniff');
+expect('security.txt needs an email', is_file($siteRoot . '/.well-known/security.txt'), false);
+SiteDetails::save(['email' => 'security@acme.test', 'social' => []]);
+SiteFiles::writeTextFiles(new Publisher());
+expectContains('security.txt names the contact', (string) file_get_contents($siteRoot . '/.well-known/security.txt'), 'Contact: mailto:security@acme.test');
+expect('security files are deployed', isset(Deployer::fileSet()['_headers']) && isset(Deployer::fileSet()['.well-known/security.txt']), true);
+$secSnip = SecurityHeaders::snippets(new Publisher());
+expectContains('apache snippet sets the header', $secSnip['apache'], 'Header always set X-Content-Type-Options "nosniff"');
+$secOrigins = ['script' => [], 'style' => [], 'img' => [], 'font' => [], 'frame' => [], 'connect' => [], 'media' => [], 'form' => []];
+(new ReflectionMethod(SecurityHeaders::class, 'collect'))->invokeArgs(null, ['<script src="https://cdn.example/x.js"></script><img src="/a.png"><iframe src="https://www.youtube-nocookie.com/embed/x"></iframe><form action="https://forms.example/s">', &$secOrigins]);
+expect('csp collects script and frame origins', [array_keys($secOrigins['script']), array_keys($secOrigins['frame']), array_keys($secOrigins['form'])], [['https://cdn.example'], ['https://www.youtube-nocookie.com'], ['https://forms.example']]);
+SecurityHeaders::save(['enabled' => false]);
+SiteDetails::save(['social' => []]);
+SiteFiles::writeTextFiles(new Publisher());
+expect('switching security off removes its files', [is_file($siteRoot . '/_headers'), is_file($siteRoot . '/.well-known/security.txt')], [false, false]);
+
+$maintHtml = '<!doctype html><html><head><title>x</title><meta name="robots" content="index"></head><body><h1>Secret</h1></body></html>';
+expect('maintenance is off by default', Maintenance::apply($maintHtml, false), $maintHtml);
+Maintenance::save(['enabled' => true, 'title' => 'Closed <now>', 'message' => 'Back at nine']);
+$maintOut = Maintenance::apply($maintHtml, false);
+expect('maintenance hides the page content', str_contains($maintOut, 'Secret'), false);
+expectContains('maintenance shows the escaped title', $maintOut, 'Closed &lt;now&gt;');
+expectContains('maintenance page is not indexed', $maintOut, '<meta name="robots" content="noindex">');
+expect('maintenance leaves the preview alone', Maintenance::apply($maintHtml, true), $maintHtml);
+Maintenance::save(['enabled' => false]);
+
+expect('embed google maps from a search link', CoreBlocks::embed('https://www.google.com/maps?q=Oslo+Norway')['provider'] ?? '', 'Google Maps');
+expect('embed rejects a maps link without a place', CoreBlocks::embed('https://www.google.com/maps'), null);
+expect('embed openstreetmap export', CoreBlocks::embed('https://www.openstreetmap.org/export/embed.html?bbox=10.7,59.9,10.8,59.95&marker=59.91,10.75')['provider'] ?? '', 'OpenStreetMap');
+expectContains('embed calendly link', CoreBlocks::embed('https://calendly.com/acme/intro')['src'] ?? '', 'https://calendly.com/acme/intro');
+
+$speedHtml = '<html><head><script src="/a.js"></script><script src="/b.js" defer></script><link rel="stylesheet" href="https://x.test/1.css"><link rel="stylesheet" href="https://x.test/2.css"><link rel="stylesheet" href="https://x.test/3.css"></head><body>'
+    . str_repeat('<img src="/i.png" alt="">', 5) . '</body></html>';
+$speed = implode("\n", SpeedBudget::check($speedHtml));
+expectContains('speed check flags a blocking script', $speed, '1 script in the head blocks rendering');
+expectContains('speed check flags external stylesheets', $speed, '3 external stylesheets');
+expectContains('speed check flags images without size', $speed, '5 images have no width and height');
+expectContains('speed check flags images that are not lazy', $speed, '3 images below the first two');
+expect('a lean page has no speed findings', SpeedBudget::check('<html><head><script src="/a.js" defer></script></head><body><img src="/i.png" width="1" height="1" alt="" loading="lazy"></body></html>'), []);
+expectContains('speed check flags a heavy page', implode(' ', SpeedBudget::check('<html><body>' . str_repeat('x', 500 * 1024) . '</body></html>')), 'over the 400 KB budget');
+
+expect('contact link builds a tel link', CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '+47 22 33 44 55'])['cl_href'], 'tel:+4722334455');
+expect('contact link builds a WhatsApp link', CoreBlocks::contactLink(['kind' => 'WhatsApp', 'value' => '+47 900 11 222'])['cl_href'], 'https://wa.me/4790011222');
+expect('contact link rejects a bad email', CoreBlocks::contactLink(['kind' => 'Email', 'value' => 'nope'])['cl_href'], '');
+expect('contact link builds a map search', str_starts_with(CoreBlocks::contactLink(['kind' => 'Map', 'value' => 'Karl Johans gate 1, Oslo'])['cl_href'], 'https://www.google.com/maps/search/?api=1&query=Karl%20Johans'), true);
+expect('hours parse a weekday range', CoreBlocks::hoursRules("Mon-Fri 09:00-17:00\nnonsense\nSat 10:00-14:30"), [['d' => [1, 2, 3, 4, 5], 'f' => 540, 't' => 1020], ['d' => [6], 'f' => 600, 't' => 870]]);
+expect('hours range can wrap past Sunday', CoreBlocks::hoursRules('Fri-Mon 08:00-12:00')[0]['d'], [5, 6, 0, 1]);
+expect('time zone must be a real one', [CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '12345', 'hours' => 'Mon 09:00-10:00', 'timezone' => 'Europe/Oslo'])['cl_tz'], CoreBlocks::contactLink(['kind' => 'Phone', 'value' => '12345', 'hours' => 'Mon 09:00-10:00', 'timezone' => 'Mars/Base'])['cl_tz']], ['Europe/Oslo', '']);
+expect('contact link block type is seeded', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'contact-link'")->fetchColumn(), 1);
+
+Fonts::$fetcher = static function (string $url): string {
+    if (str_contains($url, 'fonts.googleapis.com')) {
+        return "/* cyrillic */\n@font-face {\n  font-family: 'Acme Sans';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/acme/c400.woff2) format('woff2');\n}\n/* latin */\n@font-face {\n  font-family: 'Acme Sans';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/acme/l400.woff2) format('woff2');\n}\n/* latin */\n@font-face {\n  font-family: 'Acme Sans';\n  font-style: normal;\n  font-weight: 700;\n  src: url(https://fonts.gstatic.com/s/acme/l700.woff2) format('woff2');\n}\n";
+    }
+    return 'wOF2' . str_repeat($url, 20);
+};
+$gfBefore = count(Fonts::stored()['files']);
+$gf = Fonts::importGoogle('Acme Sans', [400, 700], false, ['latin'], 0);
+expect('google import registers the latin files only', count($gf['files']) - $gfBefore, 2);
+expect('google import keeps family and weights', [$gf['files'][$gfBefore]['family'], $gf['files'][$gfBefore]['weight'], $gf['files'][$gfBefore + 1]['weight']], ['Acme Sans', 400, 700]);
+expect('google import files are woff2 in the library', pathinfo((string) $gf['files'][$gfBefore]['name'], PATHINFO_EXTENSION), 'woff2');
+Fonts::$fetcher = null;
+Fonts::install([], '', '');
+
+$cfFields = FormBlock::parseFields("Topic | select:Sales/Support | required\nBudget | text | | if: Topic = Sales\nMessage | textarea");
+expect('conditional field is parsed', [$cfFields[1]['if'], $cfFields[0]['if'], $cfFields[2]['if']], [['field' => 'topic', 'value' => 'Sales'], null, null]);
+$cfHtml = FormBlock::fieldsHtml($cfFields, 'cf');
+expectContains('conditional field starts hidden', $cfHtml, '<div data-if="topic" data-if-value="Sales" hidden class="sneeze-form__field">');
+expectContains('conditional forms get the small script', $cfHtml, 'data-if');
+expect('forms without conditions carry no script', str_contains(FormBlock::fieldsHtml(FormBlock::parseFields(''), 'x'), '<script'), false);
+
+$msFields = FormBlock::parseFields("Name | text | required\n--- Your project\nTopic | select:Sales/Support\nBudget | text | | if: Topic = Sales\n--- Contact\nEmail | email | required");
+expect('steps are numbered and titled', array_map(static fn ($f) => [$f['name'], $f['step'], $f['step_title']], $msFields), [['name', 0, ''], ['topic', 1, 'Your project'], ['budget', 1, 'Your project'], ['email', 2, 'Contact']]);
+$msHtml = FormBlock::fieldsHtml($msFields, 'ms');
+expect('three steps make three fieldsets', substr_count($msHtml, '<fieldset'), 3);
+expect('fieldsets are closed', substr_count($msHtml, '</fieldset>'), 3);
+expectContains('a step shows its title as a legend', $msHtml, '<legend>Your project</legend>');
+expectContains('the step script is added', $msHtml, 'sneeze-form__progress');
+expect('a form without step lines has no fieldset', str_contains(FormBlock::fieldsHtml(FormBlock::parseFields("Name | text\nEmail | email"), 'x'), '<fieldset'), false);
+expect('step texts have defaults', [SiteTexts::get('form_next'), SiteTexts::get('form_step')], ['Next', 'Step {n} of {total}']);
+
+// Speed: speculation rules, preconnect, page tokens, server rules, sitemap images
+Config::set('speed', []);
+expect('speed defaults', SiteSpeed::stored(), ['speculation' => true, 'preconnect' => true, 'server' => false, 'shared' => false, 'minify_html' => false]);
+$spHtml = '<html><head><link rel="stylesheet" href="https://cdn.one.test/a.css"></head><body><script src="https://cdn.one.test/b.js"></script><img src="https://img.two.test/x.png"><img src="https://img.two.test/y.png"><img src="https://img.two.test/z.png"><script src="https://third.test/c.js"></script><link rel="preconnect" href="https://third.test"></body></html>';
+$spTags = implode("\n", SiteSpeed::headTags($spHtml, false));
+expectContains('preconnect to the busiest origin', $spTags, '<link rel="preconnect" href="https://img.two.test">');
+expectContains('preconnect to a second origin', $spTags, '<link rel="preconnect" href="https://cdn.one.test">');
+expect('no second hint for an origin the page already hints', str_contains($spTags, 'href="https://third.test"'), false);
+expectContains('speculation rules are added', $spTags, '<script type="speculationrules">');
+expectContains('speculation rules skip the studio', SiteSpeed::speculationJson(), '"not":{"href_matches"');
+expect('no hints in the preview', SiteSpeed::headTags($spHtml, true), []);
+SiteSpeed::save(['speculation' => false, 'preconnect' => false]);
+expect('both hints can be switched off', SiteSpeed::headTags($spHtml, false), []);
+SiteSpeed::save(['speculation' => true, 'preconnect' => true]);
+expectContains('the CSP allows inline speculation rules', SecurityHeaders::csp(new Publisher()), "'inline-speculation-rules'");
+
+$spTokens = SiteSpeed::pageTokens(['id' => 0], 'en');
+expect('updated token is an ISO date', preg_match('/^\d{4}-\d{2}-\d{2}$/', $spTokens['updated']), 1);
+expect('reading time is at least one minute', SiteSpeed::readingMinutes([]), 1);
+expect('reading time follows the words', SiteSpeed::readingMinutes([['data' => ['text' => str_repeat('word ', 650), 'url' => 'https://x.test/a b c', 'variant_x' => 'one two'], 'children' => [['data' => ['body' => '<p>' . str_repeat('more ', 100) . '</p>'], 'children' => []]]]]), 4);
+
+expect('server rules are off by default', [SiteSpeed::htaccessBlock(), SiteSpeed::nginxRules()], ['', '']);
+Config::set('speed', ['server' => true]);
+expectContains('server block compresses', SiteSpeed::htaccessBlock(), 'AddOutputFilterByType DEFLATE');
+expectContains('server block caches fonts for a year', SiteSpeed::htaccessBlock(), 'ExpiresByType font/woff2 "access plus 1 year"');
+$spMerged = SiteSpeed::mergeBlock("RewriteEngine On\n", SiteSpeed::htaccessBlock());
+expect('merging twice changes nothing', SiteSpeed::mergeBlock($spMerged, SiteSpeed::htaccessBlock()), $spMerged);
+expect('an empty block removes it', str_contains(SiteSpeed::mergeBlock($spMerged, ''), 'Sneeze speed'), false);
+ServerConfig::$fetcher = static fn (string $url, array $h): ?array => ['status' => 200, 'body' => ''];
+$spHt = $siteRoot . '/.htaccess';
+$spHtBefore = is_file($spHt) ? (string) file_get_contents($spHt) : null;
+expect('sync writes the block', SiteSpeed::sync()['ok'] && str_contains((string) file_get_contents($spHt), SiteSpeed::BEGIN), true);
+expectContains('nginx rules carry the cache lines', ServerConfig::rules()['nginx'], 'gzip on;');
+expectContains('caddy rules carry the cache lines', ServerConfig::rules()['caddy'], 'Cache-Control "public, max-age=31536000"');
+Config::set('speed', ['server' => false]);
+expect('switching off removes the block', SiteSpeed::sync()['ok'] && !str_contains((string) file_get_contents($spHt), 'Sneeze speed'), true);
+if ($spHtBefore === null) {
+    @unlink($spHt);
+} else {
+    file_put_contents($spHt, $spHtBefore);
+}
+ServerConfig::$fetcher = null;
+Config::set('speed', []);
+
+file_put_contents($siteRoot . '/sp-img.html', '<html><body><img src="uploads/a.png"><img src="/uploads/b.png?x=1"><img src="data:image/png;base64,AAAA"><img src="https://elsewhere.test/c.png"></body></html>');
+SiteFiles::save(['site_url' => 'https://example.test'], new Publisher());
+expect('sitemap images are the site\'s own, resolved to full URLs', SiteSpeed::sitemapImages(new Publisher(), 'sp-img'), ['https://example.test/uploads/a.png', 'https://example.test/uploads/b.png']);
+$spMap = (new Compiler())->compileSitemap([['loc' => 'https://example.test/sp-img.html', 'lastmod' => '2026-01-02', 'images' => ['https://example.test/uploads/a.png']]]);
+expectContains('sitemap lists images', $spMap, '<image:image><image:loc>https://example.test/uploads/a.png</image:loc></image:image>');
+expectContains('sitemap declares the image namespace', $spMap, 'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"');
+unlink($siteRoot . '/sp-img.html');
+
+$lmPage = PageRepository::create(['title' => 'Lastmod page', 'slug' => 'lastmod-page', 'status' => 'published']);
+(new Publisher())->publishPage((int) $lmPage['id']);
+Database::pdo()->prepare("UPDATE pages SET published_at = '2020-05-06 10:00:00', updated_at = '2026-11-11 10:00:00' WHERE id = ?")->execute([(int) $lmPage['id']]);
+(new ReflectionMethod(Publisher::class, 'writeSitemap'))->invoke(new Publisher(), 'test');
+expectContains('sitemap lastmod is the publish day, not the draft edit day', (string) file_get_contents($siteRoot . '/sitemap.xml'), '/lastmod-page.html</loc><lastmod>2020-05-06</lastmod>');
+(new Publisher())->unpublishPage(PageRepository::get((int) $lmPage["id"], false));
+
+// Bulk page actions and outbound link check
+$bkUser = Database::pdo()->query("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetch();
+$bkBulk = new ReflectionMethod(ApiPages::class, 'bulkPages');
+$bkA = PageRepository::create(['title' => 'Bulk A', 'slug' => 'bulk-a', 'status' => 'published']);
+$bkB = PageRepository::create(['title' => 'Bulk B', 'slug' => 'bulk-b']);
+(new Publisher())->publishPage((int) $bkA['id']);
+$bkRes = $bkBulk->invoke(null, ['action' => 'unpublish', 'ids' => [(int) $bkA['id'], (int) $bkB['id']]], $bkUser);
+expect('bulk unpublish: published page done, draft skipped', [$bkRes['done'], array_column($bkRes['skipped'], 'reason')], [[(int) $bkA['id']], ['Not published']]);
+expect('bulk unpublish removes the live file and goes back to draft', [is_file($siteRoot . '/bulk-a.html'), PageRepository::get((int) $bkA['id'], false)['status']], [false, 'draft']);
+$bkPagesBefore = count(PageRepository::all());
+$bkRes = $bkBulk->invoke(null, ['action' => 'duplicate', 'ids' => [(int) $bkA['id'], (int) $bkB['id']]], $bkUser);
+expect('bulk duplicate adds one copy per page', [count($bkRes['done']), count(PageRepository::all()) - $bkPagesBefore], [2, 2]);
+$bkTemplates = TemplateRepository::all();
+$bkOther = null;
+foreach ($bkTemplates as $tpl) {
+    if ((int) $tpl['id'] !== (int) PageRepository::get((int) $bkB['id'], false)['template_id']) {
+        $bkOther = (int) $tpl['id'];
+        break;
+    }
+}
+if ($bkOther !== null) {
+    $bkRes = $bkBulk->invoke(null, ['action' => 'template', 'ids' => [(int) $bkB['id']], 'template_id' => $bkOther], $bkUser);
+    expect('bulk template changes the page template', [$bkRes['done'], (int) PageRepository::get((int) $bkB['id'], false)['template_id']], [[(int) $bkB['id']], $bkOther]);
+    $bkRes = $bkBulk->invoke(null, ['action' => 'template', 'ids' => [(int) $bkB['id']], 'template_id' => $bkOther], $bkUser);
+    expect('bulk template skips pages that already use it', array_column($bkRes['skipped'], 'reason'), ['Already uses that template']);
+}
+
+expect('outbound link addresses lose their fragment', ExternalLinks::normalize('https://example.org/a?b=1#top'), 'https://example.org/a?b=1');
+expect('plain http links are not checked', ExternalLinks::normalize('http://example.org/'), '');
+ExternalLinks::$fetcher = static function (string $method, string $url): array {
+    return match (true) {
+        str_contains($url, '/gone') => ['status' => 404, 'location' => ''],
+        str_contains($url, '/nohead') => $method === 'HEAD' ? ['status' => 405, 'location' => ''] : ['status' => 200, 'location' => ''],
+        str_contains($url, '/moved') => ['status' => 301, 'location' => '/new'],
+        str_contains($url, '/loop') => ['status' => 302, 'location' => 'https://loop.example/loop'],
+        str_contains($url, '/bot') => ['status' => 403, 'location' => ''],
+        default => ['status' => 200, 'location' => ''],
+    };
+};
+expect('a dead link is reported', ExternalLinks::check('https://a.example/gone'), ['status' => 404, 'error' => '']);
+expect('a server that dislikes HEAD is asked again with GET', ExternalLinks::check('https://a.example/nohead')['status'], 200);
+expect('a redirect is followed', ExternalLinks::check('https://a.example/moved')['status'], 200);
+expect('a redirect loop gives up', ExternalLinks::check('https://a.example/loop')['error'], 'Too many redirects');
+expect('403 is not counted as broken, 404 and no answer are', [ExternalLinks::broken(['status' => 403, 'error' => '', 'checked_at' => 0]), ExternalLinks::broken(['status' => 404, 'error' => '', 'checked_at' => 0]), ExternalLinks::broken(['status' => 0, 'error' => 'x', 'checked_at' => 0])], [false, true, true]);
+$elCache = ['https://a.example/gone' => ['status' => 404, 'error' => '', 'checked_at' => time()], 'https://a.example/fine' => ['status' => 200, 'error' => '', 'checked_at' => time()]];
+expect('the publish check names broken outbound links on a page', ExternalLinks::brokenIn('<a href="https://a.example/gone#x">x</a><a href="https://a.example/fine">y</a>', $elCache), ['Outbound link answers 404: https://a.example/gone']);
+ExternalLinks::$fetcher = null;
+
+// Shared CSS and JS files (opt-in)
+$shPage = PageRepository::create(['title' => 'Shared files', 'slug' => 'shared-files', 'status' => 'published']);
+(new Publisher())->publishPage((int) $shPage['id']);
+$shInline = (string) file_get_contents($siteRoot . '/shared-files.html');
+expect('shared files are off by default: no link, no folder', [str_contains($shInline, 'sz-assets/'), is_dir($siteRoot . '/sz-assets')], [false, false]);
+expect('by default the design CSS is inline', str_contains($shInline, ':root'), true);
+SiteSpeed::save(['shared' => true]);
+(new Publisher())->publishPage((int) $shPage['id']);
+$shHtml = (string) file_get_contents($siteRoot . '/shared-files.html');
+preg_match('#href="[^"]*(sz-assets/site-[0-9a-f]{10}\.css)"#', $shHtml, $shCss);
+expect('the page links a shared stylesheet', isset($shCss[1]), true);
+expect('the shared stylesheet holds the design tokens', isset($shCss[1]) && str_contains((string) file_get_contents($siteRoot . '/' . $shCss[1]), ':root'), true);
+expect('the design CSS is no longer inline', preg_match('#<style>[^<]*:root#', $shHtml), 0);
+expect('shared files are deployed', isset($shCss[1]) && isset(Deployer::fileSet()[$shCss[1]]), true);
+expect('the preview never uses shared files', str_contains((new Compiler())->compilePage((int) $shPage['id'], true), 'sz-assets/'), false);
+file_put_contents($siteRoot . '/sz-assets/site-0000000000.css', 'old');
+expect('pruning removes only files no page links to', [SharedAssets::prune(), is_file($siteRoot . '/sz-assets/site-0000000000.css'), isset($shCss[1]) && is_file($siteRoot . '/' . $shCss[1])], [1, false, true]);
+$shScript = DesignRepository::saveScript(['name' => 'Shared test script', 'js' => 'window.__szShared = 1;', 'placement' => 'footer', 'enabled' => 1]);
+SiteSpeed::save(['shared' => true]);
+(new Publisher())->publishPage((int) $shPage['id']);
+$shHtml2 = (string) file_get_contents($siteRoot . '/shared-files.html');
+preg_match('#<script src="[^"]*(sz-assets/site-[0-9a-f]{10}\.js)"#', $shHtml2, $shJs);
+expect('the global script moves to a shared file', [isset($shJs[1]) && str_contains((string) file_get_contents($siteRoot . '/' . $shJs[1]), '__szShared'), str_contains(preg_replace('#<script src[^>]*></script>#', '', $shHtml2), '__szShared')], [true, false]);
+DesignRepository::deleteScript((int) $shScript['id']);
+expect('split keeps everything inline when the start differs', SharedAssets::split('b{}a{}', 'a{}'), null);
+expect('split separates the shared start', SharedAssets::split("a{}\n\nb{}", 'a{}'), ['shared' => 'a{}', 'rest' => 'b{}']);
+SiteSpeed::save(['shared' => false]);
+(new Publisher())->publishPage((int) $shPage['id']);
+expect('switching it off brings the CSS back inline', str_contains((string) file_get_contents($siteRoot . '/shared-files.html'), 'sz-assets/'), false);
+(new Publisher())->unpublishPage(PageRepository::get((int) $shPage['id'], false));
+
+// Smaller HTML
+$mhIn = "<!DOCTYPE html>\n<html>\n  <head>\n    <title>T</title>\n    <!-- a comment -->\n    <style>\n      a  {  color: red;  }\n    </style>\n  </head>\n  <body>\n    <div class=\"a   b\" data-x=\"1 > 0\">\n      <p>Hello   <b>big</b>  <i>world</i> and\n         more</p>\n      <pre>  keep\n   this  </pre>\n      <textarea>  x\n  y </textarea>\n      <!--[if IE]><p>ie</p><![endif]-->\n    </div>\n    <script>\n      var a = 1;\n      var b = 2;\n    </script>\n  </body>\n</html>\n";
+$mhOut = Minifier::html($mhIn);
+expect('html minify drops comments but keeps conditional ones', [str_contains($mhOut, 'a comment'), str_contains($mhOut, '<!--[if IE]>')], [false, true]);
+expectContains('html minify keeps pre exactly', $mhOut, "<pre>  keep\n   this  </pre>");
+expectContains('html minify keeps textarea exactly', $mhOut, "<textarea>  x\n  y </textarea>");
+expectContains('html minify keeps style and script exactly', $mhOut, "<style>\n      a  {  color: red;  }\n    </style>");
+expectContains('html minify keeps attribute values as written', $mhOut, '<div class="a   b" data-x="1 > 0">');
+expectContains('html minify keeps one space between inline elements', $mhOut, '<p>Hello <b>big</b> <i>world</i> and more</p>');
+expect('html minify removes white space between block tags', str_contains($mhOut, "</p>\n"), false);
+expect('html minify is smaller and ends with one newline', [strlen($mhOut) < strlen($mhIn), substr($mhOut, -8)], [true, "</html>\n"]);
+expect('html minify is stable', Minifier::html($mhOut), $mhOut);
+$mhHome = PageRepository::create(['title' => 'Minify page', 'slug' => 'minify-page', 'status' => 'published']);
+SiteSpeed::save(['minify_html' => true]);
+$mhPage = (new Compiler())->compilePage((int) $mhHome['id'], false);
+expect('published pages are minified when switched on', substr_count($mhPage, "\n") < 8, true);
+expect('the preview is not minified', substr_count((new Compiler())->compilePage((int) $mhHome['id'], true), "\n") > 8, true);
+SiteSpeed::save(['minify_html' => false]);
+
+// Flexible blocks and design options
+$flexPage = PageRepository::create(['title' => 'Flex blocks', 'slug' => 'flex-blocks', 'status' => 'published']);
+$flexTypes = [];
+foreach (BlockTypeRepository::all() as $bt) {
+    $flexTypes[$bt['slug']] = (int) $bt['id'];
+}
+$flexAdd = static fn(string $slug, array $data) => PageRepository::addBlock((int) $flexPage['id'], ['block_type_id' => $flexTypes[$slug], 'data' => $data]);
+$flexAdd('section-heading', ['eyebrow' => 'Why us', 'heading' => 'Built to last', 'intro' => '<p>Short intro with <code>inline()</code> code.</p>', '_variants' => ['level' => 'h3', 'align' => 'center', 'eyebrow' => 'pill']]);
+$flexAdd('code', ['code' => "<b>x</b>\nline two", 'language' => 'html', '_variants' => ['numbers' => 'on']]);
+$flexAdd('table', ['caption' => 'Plans', 'rows_text' => "Plan|Free|Pro\nSeats|1|10", 'highlight' => 3, '_variants' => ['rowhead' => 'head']]);
+$flexAdd('hero', ['title' => 'Hi', 'image' => 'uploads/a.jpg', '_variants' => ['overlay' => 'strong', 'eyebrow' => 'badge']]);
+$flexAdd('heading', ['text' => 'Staggered', '_settings' => ['anim' => 'slide', 'stagger' => true], '_design' => ['bgm' => ['type' => 'glow', 'base' => 'token:navy', 'glows' => [['c' => '#d04c4c', 'x' => 20, 'y' => 0, 's' => 55], ['c' => 'token:brand', 'x' => 90, 'y' => 100, 's' => 40]], 'pattern' => ['kind' => 'dots', 'size' => 24, 'fade' => true]]]]);
+$flexAdd('heading', ['text' => 'Stops', '_design' => ['bgm' => ['type' => 'gradient', 'shape' => 'radial', 'x' => 30, 'y' => 20, 'stops' => [['c' => '#111111', 'p' => 0], ['c' => 'token:brand', 'p' => 50], ['c' => '#ffffff', 'p' => 100]]]]]);
+$flexAdd('heading', ['text' => 'Grid', '_design' => ['bgm' => ['type' => 'pattern', 'pattern' => ['kind' => 'grid']]]]);
+$flexChromeBefore = DesignRepository::chrome();
+DesignRepository::saveChrome(['layout' => ChromeLayouts::defaults()]);
+$flexHtml = (new Compiler())->compilePage((int) $flexPage['id'], false);
+DesignRepository::saveChrome(['layout' => $flexChromeBefore['layout']]);
+expectContains('section heading tag', $flexHtml, '<h3 class="sz-sh__title">Built to last</h3>');
+expectContains('section heading variants', $flexHtml, 'class="sz-sh wrap v-level-h3 v-align-center v-eyebrow-pill');
+expectContains('section heading eyebrow', $flexHtml, '<p class="sz-eyebrow">Why us</p>');
+expectContains('inline code survives in rich text', $flexHtml, '<code>inline()</code>');
+expectContains('code block escapes code', $flexHtml, '&lt;b&gt;x&lt;/b&gt;');
+expectContains('code block language label', $flexHtml, '<figcaption class="sz-code__lang">html</figcaption>');
+expectContains('code block language class', $flexHtml, '<code class="language-html">');
+expectContains('code block copy button', $flexHtml, 'data-sz-copy');
+expectContains('table scroll region is focusable', $flexHtml, 'role="region" aria-label="Plans" tabindex="0"');
+expectContains('table row headers', $flexHtml, '<th scope="row">Seats</th>');
+expectContains('table highlighted column', $flexHtml, '<td class="is-hl">10</td>');
+expectContains('table highlighted header', $flexHtml, '<th scope="col" class="is-hl">Pro</th>');
+expectContains('hero overlay and eyebrow variants', $flexHtml, 'v-overlay-strong v-eyebrow-badge');
+expectContains('glow background css', $flexHtml, 'radial-gradient(circle at 20% 0%,#d04c4c 0,transparent 55%),radial-gradient(circle at 90% 100%,var(--color-brand) 0,transparent 40%)');
+expectContains('glow base is a token', $flexHtml, 'background-color:var(--color-navy)');
+expectContains('dot pattern with fade', $flexHtml, 'radial-gradient(rgba(127,127,127,.25) 1.5px,transparent 1.5px);background-size:24px 24px;-webkit-mask-image');
+expectContains('multi-stop radial gradient', $flexHtml, 'radial-gradient(circle at 30% 20%,#111111 0%,var(--color-brand) 50%,#ffffff 100%)');
+expectContains('grid pattern background', $flexHtml, 'linear-gradient(rgba(127,127,127,.25) 1px,transparent 1px),linear-gradient(90deg');
+expectContains('stagger class', $flexHtml, 'sz-anim-slide sz-stagger');
+expectContains('stagger script marks items', $flexHtml, 'sz-st');
+expect('glow without glows is dropped', BlockOptions::cleanBackground(['type' => 'glow', 'glows' => []]), []);
+expect('gradient stops capped at six', count(BlockOptions::cleanBackground(['type' => 'gradient', 'stops' => array_fill(0, 9, ['c' => '#fff', 'p' => 5])])['stops']), 6);
+expect('bad color in a stop is dropped', BlockOptions::cleanBackground(['type' => 'gradient', 'stops' => [['c' => 'red;}', 'p' => 1], ['c' => '#fff', 'p' => 2]], 'from' => '#000', 'to' => '#fff'])['from'] ?? null, '#000');
+expectContains('header has skip link', ChromeLayouts::renderHeader([]), '<a class="sz-skip" href="#main">Skip to content</a>');
+foreach (array_keys(ChromeLayouts::HEADER_LAYOUTS) as $flexLayout) {
+    expectContains("skip link in {$flexLayout} header", ChromeLayouts::renderHeader(['layout' => $flexLayout]), 'class="sz-skip"');
+}
+expectContains('published page gives main an id', $flexHtml, '<main id="main" tabindex="-1"');
+expectContains('two-tone logo', ChromeLayouts::renderHeader(['logo_text' => 'Acme', 'logo_suffix' => '.dev']), '<span class="sz-hd__logo-main">Acme</span><span class="sz-hd__logo-suffix">.dev</span>');
+expect('no suffix, plain logo', str_contains(ChromeLayouts::renderHeader(['logo_text' => 'Acme']), 'sz-hd__logo-suffix'), false);
+PageRepository::delete((int) $flexPage['id']);
+
+// Landing blocks, announcement bar and light/dark switch (all static output)
+$lbId = static fn(string $slug): int => (int) Database::pdo()->query("SELECT id FROM block_types WHERE slug = '$slug'")->fetchColumn();
+$lbKid = static fn(string $parent, string $slot, string $slug, array $data): array => ['block_type_id' => $lbId($slug), 'slot' => $slot, 'data' => $data];
+$lbFuture = date('Y-m-d', strtotime('+30 days'));
+$lbPast = date('Y-m-d', strtotime('-30 days'));
+$lbPage = PageRepository::create(['title' => 'Landing blocks', 'slug' => 'landing-blocks', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $lbPage['id'], ['blocks' => [
+    ['block_type_id' => $lbId('stats'), 'data' => [], 'children' => [
+        $lbKid('stats', 'stats', 'stat', ['value' => '1,200+', 'label' => 'Members']),
+        $lbKid('stats', 'stats', 'stat', ['value' => '98%', 'label' => 'Happy']),
+        $lbKid('stats', 'stats', 'stat', ['value' => 'Since 1923', 'label' => 'Old']),
+    ]],
+    ['block_type_id' => $lbId('testimonials'), 'data' => [], 'children' => [$lbKid('t', 'items', 'testimonial', ['quote' => 'Great <b>work</b>', 'name' => 'Kari', 'role' => 'Chair'])]],
+    ['block_type_id' => $lbId('steps'), 'data' => [], 'children' => [$lbKid('s', 'steps', 'step', ['label' => '2024', 'title' => 'Founded', 'text' => '<p>Start</p>'])]],
+    ['block_type_id' => $lbId('logos'), 'data' => ['heading' => 'Partners'], 'children' => [
+        $lbKid('l', 'logos', 'logo', ['image' => 'uploads/a.png', 'alt' => 'Acme', 'url' => 'https://acme.test/']),
+        $lbKid('l', 'logos', 'logo', ['image' => 'uploads/b.png', 'alt' => 'Beta']),
+    ]],
+    ['block_type_id' => $lbId('pricing'), 'data' => [], 'children' => [$lbKid('p', 'plans', 'plan', ['name' => 'Pro', 'price' => '99 kr', 'period' => 'month', 'features_text' => "One\nTwo", 'button_label' => 'Join', 'button_url' => '/join.html', 'badge' => 'Popular', '_variants' => ['featured' => 'yes']])]],
+    ['block_type_id' => $lbId('map'), 'data' => ['heading' => 'Find us', 'address' => "Main St 1\n0150 Oslo", 'lat' => '59.9139', 'lon' => '10.7522', 'hours_text' => "Mon–Fri | 09:00–17:00"], 'children' => []],
+    ['block_type_id' => $lbId('events'), 'data' => ['empty' => 'Nothing planned'], 'children' => [
+        $lbKid('e', 'events', 'event', ['date' => $lbFuture, 'time' => '18:30', 'title' => 'AGM', 'place' => 'Hall', 'url' => '/agm.html']),
+        $lbKid('e', 'events', 'event', ['date' => $lbPast, 'title' => 'Old party']),
+    ]],
+    ['block_type_id' => $lbId('accordion'), 'data' => [], 'children' => [$lbKid('a', 'items', 'accordion-item', ['title' => 'Q?', 'body' => '<p>A.</p>'])]],
+]]);
+$lbBefore = DesignRepository::chrome();
+$lbLayout = ChromeLayouts::defaults();
+$lbLayout['onepage']['announcement'] = 'Spring signup is open';
+$lbLayout['onepage']['announcement_url'] = '/signup.html';
+$lbLayout['onepage']['announcement_until'] = $lbFuture;
+$lbLayout['onepage']['theme_toggle'] = 'auto';
+DesignRepository::saveChrome(['layout' => $lbLayout]);
+$lbHtml = (new Compiler())->compilePage((int) $lbPage['id'], false);
+expectContains('stat counts up from a clean number', $lbHtml, 'data-sz-count="1200" data-sz-sep="," data-sz-pre="" data-sz-post="+">1,200+</div>');
+expectContains('stat percentage', $lbHtml, 'data-sz-count="98" data-sz-sep="" data-sz-pre="" data-sz-post="%">98%</div>');
+expect('stat with text and number counts only when it is a plain number', str_contains($lbHtml, 'Since 1923</div>') && !str_contains($lbHtml, 'data-sz-count="1923"'), false);
+expectContains('stat script ships', $lbHtml, 'data-sz-count');
+expectContains('testimonial quote', $lbHtml, '<blockquote class="sz-testi__quote">Great <b>work</b></blockquote>');
+expectContains('steps use list roles', $lbHtml, 'class="sz-step" role="listitem"');
+expectContains('logo with a link', $lbHtml, '<a class="sz-logo" href="https://acme.test/" rel="noopener">');
+expectContains('logo without a link', $lbHtml, '<span class="sz-logo"><img src="uploads/b.png"');
+expectContains('plan features list', $lbHtml, '<li>One</li><li>Two</li>');
+expectContains('plan highlight variant', $lbHtml, 'sz-plan v-featured-yes');
+expectContains('map loads only on click', $lbHtml, 'data-sz-map="https://www.openstreetmap.org/export/embed.html?bbox=');
+expect('map has no iframe until clicked', str_contains($lbHtml, '<iframe'), false);
+expectContains('map hours', $lbHtml, '<dt>Mon–Fri</dt><dd>09:00–17:00</dd>');
+expectContains('upcoming event kept', $lbHtml, 'AGM');
+expectContains('past event marked at publish', $lbHtml, 'sz-event is-past" data-sz-end="' . $lbPast);
+expectContains('event script rechecks the date in the browser', $lbHtml, 'data-sz-end');
+expectContains('event structured data', $lbHtml, '"@type":"Event"');
+expect('past events are left out of structured data', str_contains($lbHtml, 'Old party","startDate'), false);
+expectContains('faq structured data still there', $lbHtml, '"@type":"FAQPage"');
+expectContains('announcement bar markup', $lbHtml, 'class="sz-announce" data-sz-float role="region"');
+expectContains('announcement bar expiry for the browser', $lbHtml, 'data-sz-until="' . $lbFuture . '"');
+expectContains('announcement link', $lbHtml, '<a href="/signup.html">More info</a>');
+expectContains('theme applied before paint', $lbHtml, 'localStorage.getItem("sz-theme")');
+expectContains('dark tokens', $lbHtml, ':root[data-theme=dark]');
+$lbLayout['onepage']['announcement_until'] = $lbPast;
+$lbLayout['onepage']['theme_toggle'] = '';
+DesignRepository::saveChrome(['layout' => $lbLayout]);
+$lbHtml2 = (new Compiler())->compilePage((int) $lbPage['id'], false);
+expect('an expired announcement is not published', str_contains($lbHtml2, 'class="sz-announce"'), false);
+expect('no theme code when the switch is off', str_contains($lbHtml2, 'sz-theme'), false);
+expect('event date validation', ContentBlocks::isoDate('2026-02-30'), '');
+expect('event date accepts ISO', ContentBlocks::isoDate('2026-12-24'), '2026-12-24');
+expect('announcement link must be safe', OnePage::normalize(['announcement_url' => 'javascript:alert(1)'])['announcement_url'], '');
+DesignRepository::saveChrome(['layout' => $lbBefore['layout']]);
+PageRepository::delete((int) $lbPage['id']);
+
+// Round 2: share cards, privacy status, On this page, countdown
+$r2Page = PageRepository::create(['title' => 'Round two', 'slug' => 'round-two', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $r2Page['id'], ['blocks' => [
+    ['block_type_id' => $lbId('toc'), 'data' => ['_variants' => ['levels' => '23']], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Åpning & tider', 'level' => 'h2'], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Details', 'level' => 'h3'], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Details', 'level' => 'h3'], 'children' => []],
+    ['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Deep', 'level' => 'h4'], 'children' => []],
+    ['block_type_id' => $lbId('countdown'), 'data' => ['heading' => 'Opens soon', 'date' => $lbFuture, 'time' => '18:00', 'done' => 'We are open'], 'children' => []],
+]]);
+$r2Html = (new Compiler())->compilePage((int) $r2Page['id'], false);
+expectContains('toc lists h2', $r2Html, '<li class="sz-toc__l2"><a href="#apning-tider">Åpning &amp; tider</a></li>');
+expectContains('toc lists h3 with a unique id', $r2Html, '<a href="#details-2">Details</a>');
+expectContains('headings get the ids', $r2Html, '<h3 id="details-2"');
+expect('toc leaves out levels it was not asked for', str_contains($r2Html, 'href="#deep"'), false);
+expectContains('toc is plain links', $r2Html, 'class="sz-toc__list"><li');
+expectContains('countdown date for the browser', $r2Html, 'data-sz-until="' . $lbFuture . 'T18:00:00');
+expectContains('countdown done message', $r2Html, 'We are open');
+expectContains('countdown readable without script', $r2Html, 'class="sz-cd__when"');
+$r2Empty = Toc::apply('<main><nav class="sz-toc wrap" data-sz-toc="2"><ol class="sz-toc__list"></ol></nav><p>x</p></main>');
+expect('empty toc is left out of the published page', str_contains($r2Empty, 'sz-toc'), false);
+expectContains('empty toc stays in the preview', Toc::apply('<main><nav class="sz-toc wrap" data-sz-toc="2"><ol class="sz-toc__list"></ol></nav></main>', true), 'sz-toc');
+PageRepository::delete((int) $r2Page['id']);
+
+// Share cards: a page without a sharing image gets og/<slug>.png and the og:image tag
+Config::set('site_url', 'https://example.test');
+$ogPage = PageRepository::create(['title' => 'Share me', 'slug' => 'share-me', 'status' => 'published']);
+(new Publisher())->publishPage((int) $ogPage['id']);
+$ogFile = $siteRoot . '/og/share-me.png';
+if (OgCard::supported()) {
+    expect('share card written', is_file($ogFile), true);
+    expect('share card is 1200x630', is_file($ogFile) ? array_slice(getimagesize($ogFile), 0, 2) : [], [1200, 630]);
+    expectContains('og:image points at the card', (string) file_get_contents($siteRoot . '/share-me.html'), 'https://example.test/og/share-me.png');
+    expectContains('og:image size', (string) file_get_contents($siteRoot . '/share-me.html'), 'og:image:width" content="1200"');
+    Config::set('og_cards', false);
+    (new Publisher())->publishPage((int) $ogPage['id']);
+    expect('switching share cards off removes the card', is_file($ogFile), false);
+    expect('and the tag', str_contains((string) file_get_contents($siteRoot . '/share-me.html'), 'og/share-me.png'), false);
+    Config::set('og_cards', true);
+}
+PageRepository::delete((int) $ogPage['id']);
+
+// Privacy status for the dashboard
+$ps = PrivacyStatus::summary();
+expect('privacy summary shape', array_keys($ps), ['count', 'items', 'more', 'unchecked', 'regimes']);
+$psPage = PageRepository::create(['title' => 'Tracked', 'slug' => 'tracked', 'status' => 'published']);
+PrivacyStatus::record((int) $psPage['id'], $psPage, '<html><body><script src="https://www.googletagmanager.com/gtag/js"></script></body></html>');
+$ps2 = PrivacyStatus::summary();
+expect('a tracker published without consent is flagged', $ps2['count'] > $ps['count'], true);
+PageRepository::delete((int) $psPage['id']);
+expect('a deleted page drops out of the summary', PrivacyStatus::summary()['count'], $ps['count']);
+
+// Round 2 part B: before/after, newsletter, gallery lightbox, print, fonts report, archive redirects, video fallback
+$rbPage = PageRepository::create(['title' => 'Round B', 'slug' => 'round-b', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $rbPage['id'], ['blocks' => [
+    ['block_type_id' => $lbId('compare'), 'data' => ['before' => 'uploads/b.jpg', 'before_alt' => 'Old', 'after' => 'uploads/a.jpg', 'after_alt' => 'New', 'caption' => 'Kitchen'], 'children' => []],
+    ['block_type_id' => $lbId('newsletter'), 'data' => ['heading' => 'Stay in touch', 'action' => 'https://news.example/subscribe', 'email_name' => 'EMAIL', 'hidden_text' => "u=abc\nid=42\nbad name=x", 'consent' => 'I agree'], 'children' => []],
+    ['block_type_id' => $lbId('newsletter'), 'data' => ['heading' => 'No action here', 'action' => 'javascript:alert(1)'], 'children' => []],
+    ['block_type_id' => $lbId('gallery'), 'data' => [], 'children' => [['block_type_id' => $lbId('image'), 'slot' => 'images', 'data' => ['src' => 'uploads/a.jpg', 'alt' => 'A', 'caption' => 'First']]]],
+]]);
+$rbHtml = (new Compiler())->compilePage((int) $rbPage['id'], false);
+expectContains('compare shows both images', $rbHtml, 'class="sz-cmp__img sz-cmp__before" src="uploads/b.jpg" alt="Old"');
+expectContains('compare slider has a label', $rbHtml, 'aria-label="Compare before and after"');
+expectContains('compare start position', $rbHtml, '--sz-cmp-pos:50%');
+expectContains('newsletter posts to the service', $rbHtml, '<form class="sz-news__form" action="https://news.example/subscribe" method="post">');
+expectContains('newsletter uses the field name the service expects', $rbHtml, 'type="email" name="EMAIL"');
+expectContains('newsletter hidden fields', $rbHtml, '<input type="hidden" name="u" value="abc"><input type="hidden" name="id" value="42">');
+expect('newsletter drops invalid hidden field names', str_contains($rbHtml, 'bad name'), false);
+expectContains('newsletter consent checkbox', $rbHtml, 'type="checkbox" required');
+expect('newsletter without a safe https address publishes nothing', str_contains($rbHtml, 'No action here'), false);
+expectContains('gallery lightbox has translated labels', $rbHtml, 'data-t-prev="Previous image"');
+expectContains('lightbox shows captions and a counter', $rbHtml, 'sz-lightbox__count');
+Config::set('print_css', true);
+[$prHtml, $prAssets] = PrintStyles::apply('<a href="sz:print">Print</a>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false);
+expectContains('print stylesheet', $prAssets['css'], '@media print{');
+expectContains('print link becomes a button for the script', $prHtml, 'href="#print" data-sz-print');
+expectContains('print script', $prAssets['jsFoot'], 'window.print()');
+Config::set('print_css', false);
+[, $prOff] = PrintStyles::apply('<p>x</p>', ['css' => '', 'jsHead' => '', 'jsFoot' => ''], false);
+expect('print stylesheet can be switched off', $prOff['css'], '');
+expect('sz:print is an accepted link', FormModal::isOpenUrl('sz:print'), true);
+expect('other sz: links are not', FormModal::isOpenUrl('sz:eval'), false);
+PageRepository::delete((int) $rbPage['id']);
+
+// Font usage report
+$fuMedia = static function (string $name): int {
+    Database::pdo()->prepare("INSERT INTO media (filename, path, mime, size, created_at) VALUES (?, ?, 'font/woff2', 40960, datetime('now'))")->execute([$name, 'uploads/' . $name]);
+    return (int) Database::pdo()->lastInsertId();
+};
+try {
+    $fuRegular = $fuMedia('fu-regular.woff2');
+    $fuBold = $fuMedia('fu-bold.woff2');
+    $fuLight = $fuMedia('fu-light.woff2');
+    $fuItalic = $fuMedia('fu-italic.woff2');
+    Config::set('fonts', ['files' => [
+        ['media_id' => $fuRegular, 'family' => 'Test Sans', 'weight' => 400, 'style' => 'normal'],
+        ['media_id' => $fuBold, 'family' => 'Test Sans', 'weight' => 700, 'style' => 'normal'],
+        ['media_id' => $fuLight, 'family' => 'Test Sans', 'weight' => 300, 'style' => 'normal'],
+        ['media_id' => $fuItalic, 'family' => 'Test Sans', 'weight' => 400, 'style' => 'italic'],
+    ], 'display' => 'Test Sans', 'body' => 'Test Sans']);
+    $fuPage = PageRepository::create(['title' => 'Fonts', 'slug' => 'fonts-usage', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+    PageRepository::update((int) $fuPage['id'], ['blocks' => [['block_type_id' => $lbId('heading'), 'data' => ['text' => 'Hi', 'level' => 'h2'], 'children' => []]]]);
+    $fu = Fonts::usageReport();
+    $fuUsed = [];
+    foreach ($fu['files'] as $f) {
+        $fuUsed[$f['weight'] . $f['style']] = $f['used'];
+    }
+    expect('regular and bold are used', [$fuUsed['400normal'] ?? null, $fuUsed['700normal'] ?? null], [true, true]);
+    expect('italic follows whether any page uses italic text', $fuUsed['400italic'] ?? null, $fu['italic']);
+    expect('unused bytes are summed', $fu['unused_bytes'], array_sum(array_map(static fn (array $f): int => $f['used'] ? 0 : $f['bytes'], $fu['files'])));
+    $fuNear = new ReflectionMethod(Fonts::class, 'nearest');
+    $fuNear->setAccessible(true);
+    $fuSet = [['id' => 'a', 'weight' => 300, 'weight_to' => 300], ['id' => 'b', 'weight' => 400, 'weight_to' => 400], ['id' => 'c', 'weight' => 700, 'weight_to' => 700], ['id' => 'd', 'weight' => 900, 'weight_to' => 900]];
+    expect('exact weight', $fuNear->invoke(null, $fuSet, 700)['id'], 'c');
+    expect('500 prefers 400', $fuNear->invoke(null, $fuSet, 500)['id'], 'b');
+    expect('200 takes the next heavier when nothing is lighter', $fuNear->invoke(null, $fuSet, 200)['id'], 'a');
+    expect('600 takes the next heavier', $fuNear->invoke(null, $fuSet, 600)['id'], 'c');
+    expect('800 takes the next heavier', $fuNear->invoke(null, $fuSet, 800)['id'], 'd');
+    expect('a variable file covers its range', $fuNear->invoke(null, [['id' => 'v', 'weight' => 200, 'weight_to' => 900]], 600)['id'], 'v');
+    PageRepository::delete((int) $fuPage['id']);
+} finally {
+    Config::set('fonts', []);
+    Database::pdo()->exec("DELETE FROM media WHERE filename LIKE 'fu-%'");
+}
+
+// Archiving a page: who links to it, and a redirect for the old address
+$arTarget = PageRepository::create(['title' => 'Old offer', 'slug' => 'old-offer', 'status' => 'published']);
+$arLinker = PageRepository::create(['title' => 'Links to offer', 'slug' => 'links-to-offer', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $arLinker['id'], ['blocks' => [['block_type_id' => $lbId('richtext'), 'data' => ['body' => '<p><a href="old-offer.html">see</a> <a href="https://example.org/old-offer.html">other</a> <a href="/old-offer.html#x">again</a></p>'], 'children' => []]]]);
+$arInbound = (new LinkChecker())->inbound((int) $arTarget['id']);
+expect('inbound links name the page and count only site links', array_map(static fn (array $l): array => [$l['slug'], $l['count']], $arInbound), [['links-to-offer', 2]]);
+expect('a page nobody links to has none', (new LinkChecker())->inbound((int) $arLinker['id']), []);
+$arCandidates = new ReflectionMethod(ApiPages::class, 'redirectTargets');
+$arCandidates->setAccessible(true);
+expect('home is the first redirect target', $arCandidates->invoke(null, (int) $arTarget['id'], 'old-offer')[0]['label'], 'Home page');
+Redirects::upsert(Compiler::pageUrl('old-offer'), 'index.html', 301, 'page-removed');
+expect('a redirect to the home page is accepted', (bool) Redirects::findByFrom(Redirects::normalizeFrom('old-offer.html')), true);
+PageRepository::delete((int) $arLinker['id']);
+PageRepository::delete((int) $arTarget['id']);
+
+// Background video fallbacks
+expectContains('video fallback checks Save-Data', OnePage::js(['back_to_top' => false], ['sections' => [], 'share' => false, 'sched' => false, 'video' => true, 'titles' => false]), 'saveData');
+expectContains('video pauses off screen', OnePage::js(['back_to_top' => false], ['sections' => [], 'share' => false, 'sched' => false, 'video' => true, 'titles' => false]), 'v.pause()');
+
 $errors = w3cErrors($written);
 expect('w3c errors', $errors, []);
 
 // Studio: edits must survive preview refreshes and saves (regression: only the first word stuck).
-$adminJs = (string) file_get_contents(__DIR__ . '/../assets/js/admin.js');
+$adminJs = adminJsSource();
 expectContains('studio: inline edits skip the iframe reload', $adminJs, 'markDirty({ preview: false });');
 expectContains('studio: inspector writes to the live block, not a stale closure', $adminJs, 'const live = findBlock(nodeId);');
 expectContains('studio: save keeps edits made while it was in flight', $adminJs, 'const editedMeanwhile = (state.rev || 0) !== revAtStart;');
@@ -6624,6 +7927,501 @@ ErrorLog::clear();
 expect('error log can be cleared', ErrorLog::recent(), []);
 expectContains('API errors carry a reference', file_get_contents(dirname(__DIR__) . '/lib/Api.php'), "'Internal error (reference ' . \$ref . ')");
 
+// ---- Plugin API 7 ----
+$a7Page = PageRepository::create(['title' => 'API 7 page', 'slug' => 'api7-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+expect('plugin api 7 is current', PluginApi::supports(7) && !PluginApi::supports(8), true);
+$a7Dir = $installDir . '/plugins/api7';
+mkdir($a7Dir, 0755, true);
+file_put_contents($a7Dir . '/Plugin.php', <<<'PHP'
+<?php
+class Api7Plugin implements SneezePlugin
+{
+    public function boot(PluginApi $api): void
+    {
+        $api->generatedPages(function () use ($api): array {
+            $docs = $api->option('docs', []);
+            return is_array($docs) ? $docs : [];
+        });
+        $api->declareOutput('api7-data.json');
+        $api->registerBlockType([
+            'slug' => 'badge', 'name' => 'API 7 badge', 'category' => 'content',
+            'render' => static fn (array $data, array $ctx): string => '<p class="a7-badge">' . htmlspecialchars((string) ($data['text'] ?? 'none')) . '</p>',
+        ]);
+        $api->pageListColumn(['id' => 'state', 'label' => 'State', 'key' => 'state', 'badges' => ['live' => ['label' => 'Live', 'tone' => 'good']]]);
+        $api->healthCheck(static fn () => ['status' => 'warn', 'message' => 'Key missing']);
+        $api->filter('forms.fields', static fn (array $v): array => $v + ['stars' => ['html' => '<input type="number" id="{{id}}" name="{{name}}" {{required}} min="1" max="5">']]);
+        $api->filter('forms.validate', static function (array $problems, array $ctx): array {
+            if (($ctx['fields']['name'] ?? '') === 'Spammer') {
+                $problems[] = 'We do not take that name.';
+            }
+            return $problems;
+        });
+        $api->filter('forms.respond', static fn (array $body): array => $body + ['message' => 'Thanks a lot', 'redirect' => '/thanks.html']);
+        $api->filter('redirects.rules', static fn (array $v): array => array_merge($v, [['from' => '/old-blog', 'to' => '/blog', 'status' => 301]]));
+        $api->filter('preflight.groups', static fn (array $v): array => $v + ['a7' => 'API 7 checks']);
+        $api->filter('preflight.findings', static fn (array $v): array => array_merge($v, [['group' => 'a7', 'severity' => 'error', 'fix_url' => 'pages/about', 'title' => 'T', 'slug' => 's', 'detail' => 'Fix me']]));
+        $api->filter('export.entries', static fn (array $v): array => array_merge($v, [['plugin' => 'api7', 'name' => 'notes/a.txt', 'content' => 'hello']]));
+        $api->on('option.saved', static function (array $ctx) use ($api): void {
+            $api->setOption('seen_key', $ctx['key']);
+        });
+        $api->on('scheduler.published', static function (array $ctx) use ($api): void {
+            $api->setOption('scheduled_slug', $ctx['slug']);
+        });
+        $api->on('publish.finished', static function (array $ctx) use ($api): void {
+            $api->setOption('finished_changed', $ctx['files_changed'] ?? null);
+            $api->setOption('finished_removed', $ctx['files_removed'] ?? null);
+        });
+    }
+}
+PHP);
+file_put_contents($a7Dir . '/plugin.json', json_encode([
+    'id' => 'api7', 'name' => 'API 7', 'version' => '1.0.0', 'description' => 'API 7 fixture',
+    'api' => 7, 'entry' => 'Plugin.php', 'class' => 'Api7Plugin', 'capabilities' => ['site.read', 'site.write', 'studio', 'compile'],
+]));
+Plugins::reboot();
+$a7 = Plugins::enable('api7');
+expect('api 7 plugin boots', [$a7['enabled'], $a7['error'] ?? null], [true, null]);
+expect('api 7 health shows on the plugin', $a7['health'] ?? null, ['status' => 'warn', 'message' => 'Key missing']);
+$a7Api = PluginApi::forPlugin(PluginManifest::parse($a7Dir), $a7Dir);
+
+// Generated pages
+$a7Api->setOption('docs', [
+    ['slug' => 'blog', 'title' => 'Blog', 'html' => '<!DOCTYPE html><html lang="en"><head><title>Blog</title></head><body><h1>Blog</h1><p>Posts about sneezing</p></body></html>', 'weight' => 3, 'priority' => 0.7, 'changefreq' => 'daily', 'alternates' => [['hreflang' => 'nb', 'slug' => 'nb/blog']]],
+    ['slug' => 'blog/page/2', 'title' => 'Blog 2', 'html' => '<!DOCTYPE html><html lang="en"><head><title>Blog 2</title></head><body><h1>Blog 2</h1></body></html>'],
+    ['slug' => 'later', 'title' => 'Later', 'html' => '<p>soon</p>', 'publish_at' => '2999-01-01 00:00:00'],
+    ['slug' => '../evil', 'title' => 'Evil', 'html' => '<p>x</p>'],
+    ['slug' => 'blog', 'title' => 'Dupe', 'html' => '<p>dupe</p>'],
+]);
+GeneratedPages::refresh();
+$a7Live = GeneratedPages::live();
+expect('generated pages: live slugs (future, unsafe and duplicate slugs left out)', array_column($a7Live, 'slug'), ['blog', 'blog/page/2']);
+expect('generated pages carry the plugin id', $a7Live[0]['owner'], 'api7');
+(new Publisher())->publishPage((int) $a7Page['id']);
+expect('generated page is written', is_file($siteRoot . '/blog.html'), true);
+expect('generated page in a folder is written', is_file($siteRoot . '/blog/page/2.html'), true);
+expect('future generated page is not written', is_file($siteRoot . '/later.html'), false);
+expect('generated pages are declared outputs', PluginOutputs::ownerOf('blog.html'), 'generated:api7');
+$a7Sitemap = (string) file_get_contents($siteRoot . '/sitemap.xml');
+expectContains('generated page in sitemap', $a7Sitemap, 'blog.html');
+expectContains('generated page priority in sitemap', $a7Sitemap, '<priority>0.7</priority>');
+expectContains('generated page hreflang in sitemap', $a7Sitemap, 'nb/blog.html');
+$a7Search = json_decode((string) file_get_contents($siteRoot . '/' . SiteSearch::FILE), true);
+$a7Entry = array_values(array_filter($a7Search['pages'], static fn (array $e): bool => $e['t'] === 'Blog'))[0] ?? [];
+expect('generated page in search with weight', [$a7Entry['u'] ?? null, $a7Entry['w'] ?? null], ['blog.html', 3]);
+expect('generated page in llms entries', array_column(GeneratedPages::llmsEntries(), 'url')[0] ?? '', SiteFiles::absolute(Compiler::absoluteUrl('blog.html')));
+expect('publish.finished lists changed files', in_array('blog.html', (array) pluginOption('api7', 'finished_changed'), true), true);
+expect('deploy file set includes generated pages', isset(Deployer::fileSet()['blog.html']), true);
+$a7Plan = $a7Api->publishPlan();
+expect('publishPlan reports generated pages as unchanged', array_values(array_filter($a7Plan, static fn (array $r): bool => $r['slug'] === 'blog'))[0]['status'] ?? '', 'unchanged');
+expect('publishPlan does not write', is_file($siteRoot . '/later.html'), false);
+$a7Api->setOption('docs', [['slug' => 'blog', 'title' => 'Blog', 'html' => '<p>only</p>']]);
+(new Publisher())->publishPage((int) $a7Page['id']);
+expect('stale generated page is removed', is_file($siteRoot . '/blog/page/2.html'), false);
+expect('stale generated page is forgotten', PluginOutputs::ownerOf('blog/page/2.html'), null);
+expect('publish.finished lists removed files', in_array('blog/page/2.html', (array) pluginOption('api7', 'finished_removed'), true), true);
+// A page address wins over a generated page.
+$a7Api->setOption('docs', [['slug' => (string) $a7Page['slug'], 'title' => 'Clash', 'html' => '<p>clash</p>']]);
+GeneratedPages::sync(new Publisher());
+expect('generated page cannot take a page address', count(GeneratedPages::errors()) >= 1, true);
+expect('page file is untouched by a clash', str_contains((string) file_get_contents($siteRoot . '/api7-page.html'), 'clash'), false);
+// Scheduler: a document goes live by its own publish_at.
+$a7Api->setOption('docs', [['slug' => 'soon', 'title' => 'Soon', 'html' => '<p>soon</p>', 'publish_at' => '2030-01-01 00:00:00']]);
+Scheduler::run('test', new DateTimeImmutable('2029-12-31 00:00:00', new DateTimeZone('UTC')));
+expect('generated page waits for its publish_at', is_file($siteRoot . '/soon.html'), false);
+$a7Api->setOption('docs', [['slug' => 'soon', 'title' => 'Soon', 'html' => '<p>soon</p>', 'publish_at' => '2020-01-01 00:00:00']]);
+Scheduler::run('test');
+expect('scheduler writes a generated page that is due', is_file($siteRoot . '/soon.html'), true);
+$a7Api->setOption('docs', []);
+Scheduler::run('test');
+expect('scheduler removes generated pages that are gone', is_file($siteRoot . '/soon.html'), false);
+
+// Pagination
+$a7Pages = $a7Api->paginate(range(1, 25), 10, 'blog');
+expect('paginate splits the items', array_map(static fn (array $p): int => count($p['items']), $a7Pages), [10, 10, 5]);
+expect('paginate slugs and links', [$a7Pages[0]['slug'], $a7Pages[1]['slug'], $a7Pages[0]['prev'], $a7Pages[0]['next'], $a7Pages[2]['next'], $a7Pages[2]['last']], ['blog', 'blog/page/2', null, 'blog/page/2.html', null, 'blog/page/3.html']);
+expect('paginate of nothing is one empty page', count($a7Api->paginate([], 10, 'blog')), 1);
+expectThrows('paginate rejects a bad base', static fn () => $a7Api->paginate([1], 5, '../x'), 'base address');
+
+// Outputs
+expect('declareOutput claims a file', PluginOutputs::ownerOf('api7-data.json'), 'api7');
+expect('outputs lists them', in_array('api7-data.json', $a7Api->outputs(), true), true);
+expect('another plugin cannot claim it', PluginOutputs::declare('api7-data.json', 'someone-else'), false);
+(new Publisher())->writeSiteFile('api7-data.json', '{}');
+expect('declared outputs are deployed', in_array('api7-data.json', array_keys(PluginOutputs::all()), true), true);
+
+// Block types in code
+$a7Type = Database::pdo()->query("SELECT * FROM block_types WHERE slug = 'api7-badge'")->fetch();
+expect('code block type is stored read-only', [(int) ($a7Type['is_system'] ?? 0), $a7Type['html'] ?? ''], [2, '{{{plugin_html}}}']);
+$a7Block = (new ReflectionMethod(Compiler::class, 'filterBlockData'))->invoke(new Compiler(), ['text' => 'Hi <b>'], ['slug' => 'api7-badge'], 1, 'content', false);
+expect('code block type renders through block.data', $a7Block['plugin_html'] ?? '', '<p class="a7-badge">Hi &lt;b&gt;</p>');
+expectRejected('code block type cannot be edited in the studio', $installDir, '$r = BlockTypeRepository::save(["id" => ' . (int) $a7Type['id'] . ', "name" => "x"]);', 'belongs to a plugin');
+
+// Forms
+$a7Fields = FormBlock::parseFields("Name | text | required\nRating | stars");
+expect('custom form field type is accepted', array_column($a7Fields, 'type'), ['text', 'stars']);
+expectContains('custom form field is rendered', FormBlock::fieldsHtml($a7Fields, 'f1'), 'type="number" id="sf-' . substr(md5('f1'), 0, 6) . '-rating" name="rating"');
+expect('unknown field type falls back to text', FormBlock::parseFields('X | nope')[0]['type'], 'text');
+Config::set('form_min_seconds', 0);
+$a7Submit = Forms::submit(['form_id' => 'contact', '_elapsed' => 99999, 'name' => 'Spammer'], '203.0.113.9');
+expect('forms.validate stops a submission', [$a7Submit['status'], $a7Submit['body']['error'] ?? ''], [422, 'We do not take that name.']);
+$a7Ok = Forms::submit(['form_id' => 'contact', '_elapsed' => 99999, 'name' => 'Ada'], '203.0.113.10');
+expect('forms.respond adds a message and a redirect', [$a7Ok['status'], $a7Ok['body']['message'] ?? null, $a7Ok['body']['redirect'] ?? null], [200, 'Thanks a lot', '/thanks.html']);
+
+// Redirect rules
+$a7Rules = Redirects::effective();
+expect('redirects.rules rows are added', array_values(array_filter($a7Rules, static fn (array $r): bool => $r['source'] === 'rule'))[0]['from_path'] ?? '', '/old-blog');
+expectContains('redirect rules reach the server rules', Redirects::htaccessBlock(), 'old-blog');
+Redirects::syncStatic();
+expect('redirect rules get a static page', is_file($siteRoot . '/old-blog.html'), true);
+
+// Publish all check
+$a7Pre = (new PublishPreflight())->run();
+$a7Items = $a7Pre['groups']['a7']['items'] ?? [];
+expect('preflight shows plugin groups and severity', [$a7Pre['groups']['a7']['label'] ?? '', $a7Items[0]['severity'] ?? '', $a7Items[0]['fix_url'] ?? ''], ['API 7 checks', 'error', 'pages/about']);
+
+// Search weight is clamped
+expect('search weight is kept in range', array_values(array_filter(SiteSearch::entries(), static fn (array $e): bool => ($e['w'] ?? 1) > 10)), []);
+
+// Page list columns
+$a7Cols = PluginListColumns::all();
+expect('page list column is declared', array_column($a7Cols, 'id'), ['api7.state']);
+$a7Api->setPageMeta((int) $a7Page['id'], 'state', 'live');
+$a7Vals = PluginListColumns::values([['id' => (int) $a7Page['id']]]);
+expect('page list column values come from page meta', $a7Vals['api7.state'][(int) $a7Page['id']] ?? null, 'live');
+
+// Taxonomy
+$a7Tax = $a7Api->taxonomy('tag');
+$a7Tax->assign((int) $a7Page['id'], ['PHP', 'Static sites']);
+expect('taxonomy assigns terms to a page', array_column($a7Tax->termsFor((int) $a7Page['id']), 'slug'), ['php', 'static-sites']);
+expect('taxonomy counts pages per term', array_column($a7Tax->terms(), 'count', 'slug'), ['php' => 1, 'static-sites' => 1]);
+expect('taxonomy finds pages by term', $a7Tax->pagesFor('PHP'), [(int) $a7Page['id']]);
+$a7Ctx = PluginHooks::filter(PluginHooks::COMPILE_CONTEXT, ['page' => ['id' => (int) $a7Page['id']]]);
+expect('taxonomy terms reach templates', array_column($a7Ctx['page']['terms']['tag'] ?? [], 'name'), ['PHP', 'Static sites']);
+$a7Tax->removeTerm('php');
+expect('removing a term removes its assignments', array_column($a7Tax->termsFor((int) $a7Page['id']), 'slug'), ['static-sites']);
+
+// jsonLd
+$a7Ld = $a7Api->jsonLd('BlogPosting', ['title' => 'Hello', 'url' => 'blog/hello.html', 'author' => 'Ada', 'published' => '2026-12-01']);
+expect('jsonLd builds an article', [$a7Ld['@type'], $a7Ld['headline'], $a7Ld['author']['name']], ['BlogPosting', 'Hello', 'Ada']);
+expect('jsonLd builds breadcrumbs', count($a7Api->jsonLd('BreadcrumbList', ['items' => [['name' => 'Home', 'url' => 'index.html'], ['name' => 'Blog']]])['itemListElement']), 2);
+expect('jsonLd builds an FAQ', $a7Api->jsonLd('FAQPage', ['items' => [['q' => 'Why?', 'a' => 'Because.']]])['mainEntity'][0]['acceptedAnswer']['text'], 'Because.');
+expectContains('jsonLd can return the script tag', (string) $a7Api->jsonLd('FAQPage', ['items' => []], true), '<script type="application/ld+json">');
+
+// Option hook, log, health
+$a7Api->setOption('anything', 1);
+expect('option.saved fires (and a listener that sets options does not loop)', pluginOption('api7', 'seen_key'), 'anything');
+$a7Api->log('warning', 'Something odd', ['x' => 1]);
+expect('plugin log lands in the activity log', count(array_filter(ActivityLog::query(['limit' => 20])['entries'], static fn (array $e): bool => ($e['action'] ?? '') === 'api7.log')) >= 1, true);
+
+// Requirements
+$a7ReqDir = $installDir . '/plugins/api7req';
+mkdir($a7ReqDir, 0755, true);
+file_put_contents($a7ReqDir . '/Plugin.php', "<?php\nclass Api7ReqPlugin implements SneezePlugin { public function boot(PluginApi \$api): void {} }\n");
+file_put_contents($a7ReqDir . '/plugin.json', json_encode([
+    'id' => 'api7req', 'name' => 'Needs things', 'version' => '1.0.0', 'description' => '', 'api' => 7, 'entry' => 'Plugin.php', 'class' => 'Api7ReqPlugin',
+    'capabilities' => ['site.read'], 'requires' => ['api7' => '2.0.0'],
+]));
+Plugins::reboot();
+$a7Req = pluginById(Plugins::enable('api7req') ? Plugins::listPayload(false)['plugins'] : [], 'api7req');
+expectContains('a plugin with a too-old requirement does not boot', (string) ($a7Req['error'] ?? ''), 'api7" 2.0.0 or newer');
+file_put_contents($a7ReqDir . '/plugin.json', json_encode([
+    'id' => 'api7req', 'name' => 'Needs things', 'version' => '1.0.0', 'description' => '', 'api' => 7, 'entry' => 'Plugin.php', 'class' => 'Api7ReqPlugin',
+    'capabilities' => ['site.read'], 'requires' => ['api7' => '1.0.0'],
+]));
+Plugins::reboot();
+$a7Req = pluginById(Plugins::listPayload(false)['plugins'], 'api7req');
+expect('a plugin whose requirement is met boots', $a7Req['error'] ?? null, null);
+expect('requires is part of the payload', $a7Req['requires'] ?? null, ['api7' => '1.0.0']);
+file_put_contents($a7ReqDir . '/plugin.json', json_encode(['id' => 'api7req', 'name' => 'n', 'version' => '1', 'description' => '', 'api' => 7, 'entry' => 'Plugin.php', 'class' => 'Api7ReqPlugin', 'capabilities' => ['site.read'], 'requires' => ['a', 'b']]));
+expectThrows('requires must be an object', static fn () => PluginManifest::parse($a7ReqDir), 'requires');
+file_put_contents($a7ReqDir . '/plugin.json', json_encode(['id' => 'api7req', 'name' => 'n', 'version' => '1', 'description' => '', 'api' => 7, 'entry' => 'Plugin.php', 'class' => 'Api7ReqPlugin', 'capabilities' => ['site.read'], 'requires' => ['api7' => '1.0.0']]));
+Plugins::disable('api7req');
+
+// Backups carry plugin files
+$a7Zip = SiteBackup::create();
+$a7Z = new ZipArchive();
+$a7Z->open($a7Zip);
+expect('backup holds export.entries files', $a7Z->getFromName('plugin-data/api7/notes/a.txt'), 'hello');
+expect('backup manifest counts them', json_decode((string) $a7Z->getFromName('manifest.json'), true)['plugin_files'] ?? null, 1);
+$a7Z->close();
+unlink($a7Zip);
+
+// Per-route http hosts
+$a7Hosts = new ReflectionProperty(PluginApi::class, 'routeHosts');
+$a7Hosts->setValue(null, ['api7' => ['only.example.com']]);
+$a7HttpApi = PluginApi::forPlugin(['id' => 'api7', 'name' => 'x', 'version' => '1', 'capabilities' => ['http'], 'http_hosts' => ['only.example.com', 'other.example.com']], $a7Dir);
+expect('a route with http_hosts narrows http()', $a7HttpApi->httpHosts(), ['only.example.com']);
+$a7Hosts->setValue(null, []);
+expect('without a route limit all hosts are open', $a7HttpApi->httpHosts(), ['only.example.com', 'other.example.com']);
+
+// ---- Plugin API 7: additions for slider plugins (select options, assets, usage, consent, deep links) ----
+$wRepo = dirname(__DIR__);
+$wDir = $installDir . '/plugins/wipe';
+mkdir($wDir . '/assets', 0755, true);
+file_put_contents($wDir . '/assets/wipe.css', '.wipe{display:block}');
+file_put_contents($wDir . '/assets/wipe.js', 'window.__wipe=1;');
+file_put_contents($wDir . '/Plugin.php', <<<'PHP'
+<?php
+class WipePlugin implements SneezePlugin
+{
+    public static array $renderErrors = [];
+    public static int $imageMedia = 0;
+
+    public function boot(PluginApi $api): void
+    {
+        $api->registerBlockType([
+            'slug' => 'slider', 'name' => 'Wipe slider', 'category' => 'content',
+            'schema' => ['fields' => [
+                ['name' => 'slider', 'label' => 'Slider', 'type' => 'select', 'options_route' => 'sliders'],
+                ['name' => 'mode', 'label' => 'Mode', 'type' => 'select', 'options' => [['value' => 'fade', 'label' => 'Fade'], 'slide']],
+                ['name' => 'slider_id', 'label' => 'Id', 'type' => 'text', 'hidden' => true],
+            ]],
+            'css' => '.wipe-inline{color:red}',
+            'assets' => ['css' => 'assets/wipe.css', 'js' => 'assets/wipe.js'],
+            'render' => static function (array $data, array $ctx) use ($api): string {
+                $out = '<div class="wipe">' . htmlspecialchars((string) ($data['slider'] ?? '')) . '</div>';
+                try {
+                    if (self::$imageMedia > 0) {
+                        $out .= $api->responsiveImage(self::$imageMedia, ['create' => false, 'from' => 'wipe-page']);
+                    }
+                } catch (Throwable $e) {
+                    self::$renderErrors[] = $e->getMessage();
+                }
+                return $out;
+            },
+        ]);
+    }
+}
+PHP);
+file_put_contents($wDir . '/plugin.json', json_encode([
+    'id' => 'wipe', 'name' => 'Wipe', 'version' => '1.0.0', 'description' => 'Slider fixture',
+    'api' => 7, 'entry' => 'Plugin.php', 'class' => 'WipePlugin', 'capabilities' => ['site.read', 'site.write', 'studio', 'compile'],
+]));
+Plugins::reboot();
+$wInfo = Plugins::enable('wipe');
+expect('wipe fixture boots', [$wInfo['enabled'], $wInfo['error'] ?? null], [true, null]);
+$wApi = PluginApi::forPlugin(PluginManifest::parse($wDir), $wDir);
+$wType = Database::pdo()->query("SELECT * FROM block_types WHERE slug = 'wipe-slider'")->fetch();
+$wSchema = Json::object($wType['schema_json']);
+
+// 1. Schema keeps {value, label} options, options_route and hidden
+expect('select options as pairs and strings are stored', $wSchema['fields'][1]['options'], [['value' => 'fade', 'label' => 'Fade'], 'slide']);
+expect('options_route and hidden are stored', [$wSchema['fields'][0]['options_route'], $wSchema['fields'][2]['hidden']], ['sliders', true]);
+expect('the schema names its plugin for options_route', $wSchema['plugin'], 'wipe');
+$fieldsJs = (string) file_get_contents($wRepo . '/assets/js/fields.js');
+expectContains('Write tab loads options from the plugin route', $fieldsJs, 'api/plugin/${encodeURIComponent(pluginId)}/');
+expectContains('Write tab skips hidden fields', $fieldsJs, 'if (field.hidden) continue;');
+$studioType = BlockTypeRepository::save(['name' => 'Studio slider', 'slug' => 'studio-slider', 'schema' => ['fields' => [
+    ['name' => 'pick', 'type' => 'select', 'plugin' => 'wipe', 'options_route' => 'sliders'],
+    ['name' => 'sel', 'type' => 'select', 'options' => [['value' => 'a', 'label' => 'A']]],
+    ['name' => 'secret', 'type' => 'text', 'hidden' => true],
+]], 'html' => '<p>{{pick}}</p>']);
+$studioSchema = BlockTypeRepository::get((int) $studioType['id'])['schema'];
+expect('a studio-made type keeps the new field keys', [$studioSchema['fields'][0]['options_route'], $studioSchema['fields'][1]['options'][0]['label'], $studioSchema['fields'][2]['hidden']], ['sliders', 'A', true]);
+
+// 8. Block data outside the schema is dropped on save, from the studio and from saveBlocks()
+$wPage = PageRepository::create(['title' => 'Wipe page', 'slug' => 'wipe-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+$wBlock = ['block_type_id' => (int) $wType['id'], 'data' => ['slider' => '12', 'slider_id' => '12', 'stray' => 'x', 'nested' => ['a' => 1]], 'children' => []];
+PageRepository::update((int) $wPage['id'], ['blocks' => [$wBlock]]);
+$wSaved = PageRepository::tree((int) $wPage['id'])[0]['data'];
+expect('studio save keeps schema fields (hidden too)', [$wSaved['slider'], $wSaved['slider_id']], ['12', '12']);
+expect('studio save drops keys that are not schema fields', [array_key_exists('stray', $wSaved), array_key_exists('nested', $wSaved)], [false, false]);
+expect('a schema field missing from the data is stored empty', $wSaved['mode'], '');
+$wApi->saveBlocks((int) $wPage['id'], [$wBlock]);
+$wSaved2 = PageRepository::tree((int) $wPage['id'])[0]['data'];
+expect('saveBlocks drops keys that are not schema fields', [array_key_exists('stray', $wSaved2), $wSaved2['slider']], [false, '12']);
+expect('both paths store the same data', $wSaved2, $wSaved);
+
+// 3. Block type assets: files copied once, linked from pages that use the type, only those
+expect('assets are copied to the site', file_get_contents($siteRoot . '/plugin-assets/wipe/wipe-slider.css'), '.wipe{display:block}');
+expect('assets are declared outputs', [PluginOutputs::ownerOf('plugin-assets/wipe/wipe-slider.css'), PluginOutputs::ownerOf('plugin-assets/wipe/wipe-slider.js')], ['wipe', 'wipe']);
+expect('assets join the deploy file set', isset(Deployer::fileSet()['plugin-assets/wipe/wipe-slider.js']), true);
+expect('assets are in the schema', $wSchema['assets'], ['css' => 'plugin-assets/wipe/wipe-slider.css', 'js' => 'plugin-assets/wipe/wipe-slider.js']);
+$wHtml = (new Compiler())->compilePage((int) $wPage['id'], false);
+expect('a page with the type links the stylesheet', preg_match('#<link rel="stylesheet" href="[^"]*plugin-assets/wipe/wipe-slider\.css\?v=[0-9a-f]{8}">#', $wHtml), 1);
+expect('a page with the type links the script with defer', preg_match('#<script src="[^"]*plugin-assets/wipe/wipe-slider\.js\?v=[0-9a-f]{8}" defer></script>#', $wHtml), 1);
+expectContains('inline css of the type is still added', $wHtml, '.wipe-inline');
+expect('the asset content is not inlined in published pages', str_contains($wHtml, '.wipe{display:block}'), false);
+$wOther = PageRepository::create(['title' => 'No slider', 'slug' => 'no-slider', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+$wOtherHtml = (new Compiler())->compilePage((int) $wOther['id'], false);
+expect('a page without the type links no asset and has no inline css', [str_contains($wOtherHtml, 'plugin-assets/wipe'), str_contains($wOtherHtml, '.wipe-inline')], [false, false]);
+$wPreview = (new Compiler())->compilePage((int) $wPage['id'], true);
+expect('the preview inlines the asset files', [str_contains($wPreview, '.wipe{display:block}'), str_contains($wPreview, 'window.__wipe=1;')], [true, true]);
+file_put_contents($wDir . '/assets/wipe.css', '.wipe{display:none}');
+Plugins::reboot();
+expect('a changed asset is copied again', file_get_contents($siteRoot . '/plugin-assets/wipe/wipe-slider.css'), '.wipe{display:none}');
+expectThrows('assets must exist in the plugin folder', static fn () => $wApi->registerBlockType(['slug' => 'bad', 'name' => 'Bad', 'render' => static fn (): string => '', 'assets' => ['css' => 'assets/missing.css']]), 'must be an existing .css file');
+expectThrows('assets cannot leave the plugin folder', static fn () => $wApi->registerBlockType(['slug' => 'bad', 'name' => 'Bad', 'render' => static fn (): string => '', 'assets' => ['js' => '../Plugin.php']]), 'escapes');
+
+// 4. blockUsage
+$wApi->saveBlocks((int) $wPage['id'], [$wBlock, ['block_type_id' => (int) $wType['id'], 'data' => ['slider' => '7'], 'children' => []]]);
+$wUse = $wApi->blockUsage('slider');
+expect('blockUsage lists the page with both blocks', [count($wUse), $wUse[0]['page_id'], $wUse[0]['slug'], $wUse[0]['title'], $wUse[0]['status'], count($wUse[0]['block_ids'])], [1, (int) $wPage['id'], 'wipe-page', 'Wipe page', 'draft', 2]);
+expect('blockUsage takes the full slug too', array_column($wApi->blockUsage('wipe-slider'), 'page_id'), [(int) $wPage['id']]);
+$wFiltered = $wApi->blockUsage('slider', ['key' => 'slider', 'value' => 7]);
+expect('blockUsage filter matches a data key (as a string)', [count($wFiltered), count($wFiltered[0]['block_ids'])], [1, 1]);
+expect('blockUsage filter with no match is empty', $wApi->blockUsage('slider', ['key' => 'slider', 'value' => '99']), []);
+expect('blockUsage of an unknown type is empty', $wApi->blockUsage('nothing-here'), []);
+expectThrows('blockUsage filter needs key and value', static fn () => $wApi->blockUsage('slider', ['key' => '']), 'filter');
+$wGlobal = GlobalSections::create('Wipe section', [['block_type_id' => (int) $wType['id'], 'data' => ['slider' => '31'], 'children' => []]]);
+$wHost = PageRepository::create(['title' => 'Host', 'slug' => 'wipe-host', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
+PageRepository::update((int) $wHost['id'], ['blocks' => [['block_type_id' => GlobalSections::typeId(), 'data' => ['section_id' => (int) $wGlobal['id']], 'children' => []]]]);
+$wVia = $wApi->blockUsage('slider', ['key' => 'slider', 'value' => '31']);
+expect('blockUsage expands a Global section to the pages that place it', [count($wVia), $wVia[0]['page_id'], $wVia[0]['via_global']], [1, (int) $wHost['id'], (int) $wGlobal['id']]);
+expect('the global section page itself is not listed', in_array((int) $wGlobal['id'], array_column($wApi->blockUsage('slider'), 'page_id'), true), false);
+
+// 2. Responsive images during compile
+$wImg = imagecreatetruecolor(1200, 600);
+imagefill($wImg, 0, 0, (int) imagecolorallocate($wImg, 20, 120, 60));
+ob_start();
+imagejpeg($wImg, null, 90);
+$wJpg = (string) ob_get_clean();
+imagedestroy($wImg);
+$wItem = $tApi->importMediaBytes('wipe.jpg', $wJpg);
+$wMedia = $tApi->rendition($wItem['id'], ['w' => 480, 'format' => 'jpg']);
+expect('rendition create:false returns an existing file', $wApi->rendition($wItem['id'], ['w' => 480, 'format' => 'jpg', 'create' => false])['path'], $wMedia['path']);
+expect('rendition create:false returns null when there is none', $wApi->rendition($wItem['id'], ['w' => 333, 'format' => 'jpg', 'create' => false]), null);
+$wRendDir = dirname(MediaStore::publishedAbs(MediaRenditions::DIR . '/x'));
+$wBefore = count(glob($wRendDir . '/*') ?: []);
+$wHtmlRo = $wApi->responsiveImage($wItem['id'], ['create' => false, 'widths' => [480, 960], 'webp' => false]);
+expectContains('read-only responsiveImage uses the existing rendition', $wHtmlRo, basename($wMedia['path']) . ' 480w');
+expect('read-only responsiveImage skips widths that have no file', str_contains($wHtmlRo, '960w'), false);
+$wFallback = $wApi->responsiveImage($wItem['id'], ['create' => false, 'widths' => [200]]);
+expect('with no rendition it falls back to the original file', [str_contains($wFallback, 'srcset'), str_contains($wFallback, 'src="' . $wItem['path'] . '"')], [false, true]);
+expect('the fallback is relative to the page', str_contains($wApi->responsiveImage($wItem['id'], ['create' => false, 'widths' => [200], 'from' => 'posts/hello']), 'src="../' . $wItem['path'] . '"'), true);
+expect('read-only calls create no files', count(glob($wRendDir . '/*') ?: []), $wBefore);
+WipePlugin::$imageMedia = $wItem['id'];
+WipePlugin::$renderErrors = [];
+$wRendered = (new Compiler())->compilePage((int) $wPage['id'], false);
+expect('render() can use responsiveImage(create:false) during compile', [WipePlugin::$renderErrors, str_contains($wRendered, '<picture>')], [[], true]);
+$wCompileThrows = '';
+PluginHooks::listen(PluginHooks::COMPILE_HTML, static function (mixed $html) use ($wApi, $wItem, &$wCompileThrows): mixed {
+    try {
+        $wApi->responsiveImage($wItem['id'], []);
+    } catch (PluginException $e) {
+        $wCompileThrows = $e->getMessage();
+    }
+    return $html;
+}, 10, 'wipe-test', 'filter');
+(new Compiler())->compilePage((int) $wPage['id'], false);
+expectContains('responsiveImage without create:false still throws during compile', $wCompileThrows, 'cannot be called from a compile hook');
+expectContains('the error names create:false', $wCompileThrows, 'create: false');
+WipePlugin::$imageMedia = 0;
+
+// 5. Consent contract on published pages
+$wConsentJs = '';
+foreach (CoreBlocks::types() as $wCore) {
+    if ($wCore['slug'] === 'cookie-consent') {
+        $wConsentJs = (string) $wCore['js'];
+    }
+}
+foreach (['window.sneeze.consent = { has: has, get: read }', "['necessary', 'preferences', 'statistics', 'marketing', 'embed']", "new CustomEvent('sneeze:consent'", 'window.sneeze = window.sneeze || {}'] as $wNeedle) {
+    expectContains('consent script: ' . $wNeedle, $wConsentJs, $wNeedle);
+}
+if (trim((string) shell_exec('command -v node')) !== '') {
+    $wNode = 'const store={};global.localStorage={getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=String(v)},removeItem:k=>{delete store[k]}};'
+        . 'const events=[];const buttons=[];const mk=v=>({dataset:{consent:v},addEventListener:(e,f)=>{buttons.push([v,f])}});'
+        . 'const box={hidden:true,classList:{toggle(){}},querySelectorAll:()=>[mk("accepted"),mk("rejected")]};'
+        . 'global.CustomEvent=class{constructor(n,o){this.type=n;this.detail=o.detail}};'
+        . 'global.window=global;global.document={documentElement:{setAttribute(){}},querySelectorAll:s=>s==".sz-consent"?[box]:[],addEventListener(){},dispatchEvent:e=>events.push(e)};'
+        . 'eval(process.argv[1]);'
+        . 'const c=window.sneeze.consent;const out=[c.has("necessary"),c.has("marketing"),c.get()];'
+        . 'buttons.find(b=>b[0]=="accepted")[1]();out.push(c.has("marketing"),c.has("nope"),c.get(),events.length,events[0].detail.choice);'
+        . 'buttons.find(b=>b[0]=="rejected")[1]();out.push(c.has("embed"),events.length);console.log(JSON.stringify(out));';
+    $wOut = shell_exec('node -e ' . escapeshellarg($wNode) . ' ' . escapeshellarg($wConsentJs) . ' 2>&1');
+    expect('consent API: necessary always, others only after Accept, event per change', trim((string) $wOut), '[true,false,null,true,false,"accepted",1,"accepted",false,2]');
+}
+expectContains('the site banner reuses the same script', (string) file_get_contents($wRepo . '/lib/SiteExtras.php'), "\$type['js']");
+
+// 6. Deep links into plugin workspaces
+expect('studioUrl keeps its old form', $wApi->studioUrl('api/plugin/wipe/export'), Config::routeUrl('api/plugin/wipe/export'));
+expect('studioUrl builds a workspace link with params', $wApi->studioUrl('plugin/sliders', ['slider' => 12]), Config::routeUrl('plugin/wipe/sliders') . '?slider=12');
+expect('studioUrl takes a query in the path', $wApi->studioUrl('plugin/sliders?slider=3', ['tab' => 'a b']), Config::routeUrl('plugin/wipe/sliders') . '?slider=3&tab=a+b');
+expect('studioUrl leaves the full workspace form alone', $wApi->studioUrl('plugin/other/panel'), Config::routeUrl('plugin/other/panel'));
+expect('the studio shell answers plugin/<plugin>/<workspace>', str_contains((string) file_get_contents($wRepo . '/index.php'), '|plugin(?:/[^/]+){1,2})$#'), true);
+$wPluginsJs = (string) file_get_contents($wRepo . '/assets/js/plugins.js');
+foreach (['params() {', 'openWorkspace(name, options)', 'registerPluginWorkspace(name, workspace.plugin_id, workspace.id)'] as $wNeedle) {
+    expectContains('studio bridge: ' . $wNeedle, $wPluginsJs, $wNeedle);
+}
+if (trim((string) shell_exec('command -v node')) !== '') {
+    $wRoutes = (string) file_get_contents($wRepo . '/assets/js/routes.js');
+    $wRoutes = str_replace("import { apiUrl } from './api.js';", 'const apiUrl = (p) => "/sneeze/" + p;', $wRoutes);
+    $wTmp = sys_get_temp_dir() . '/sneeze-routes-' . getmypid();
+    mkdir($wTmp);
+    file_put_contents($wTmp . '/routes.mjs', $wRoutes);
+    file_put_contents($wTmp . '/check.mjs', "import { parseRoute, routePath, registerPluginWorkspace, paramsQuery } from './routes.mjs';\n"
+        . "registerPluginWorkspace('plugin-wipe-sliders', 'wipe', 'sliders');\n"
+        . "console.log(JSON.stringify([parseRoute('/sneeze/plugin/wipe/sliders', '?slider=12'), parseRoute('/sneeze/plugin/sliders', '?a=1&b=x'), routePath({workspace: 'plugin-wipe-sliders'}), paramsQuery({slider: 12, skip: null, deep: {a: 1}}), parseRoute('/sneeze/plugin-wipe-sliders', ''), parseRoute('/sneeze/pages/about', '?x=1')]));\n");
+    $wRouteOut = shell_exec('node ' . escapeshellarg($wTmp . '/check.mjs') . ' 2>&1');
+    expect('routes: deep links parse, build and keep old addresses', trim((string) $wRouteOut), '[{"workspace":"plugin-wipe-sliders","params":{"slider":"12"}},{"workspace":"plugin-wipe-sliders","params":{"a":"1","b":"x"}},"plugin/wipe/sliders","?slider=12",{"workspace":"plugin-wipe-sliders"},{"workspace":"studio","slug":"about"}]');
+    array_map('unlink', glob($wTmp . '/*') ?: []);
+    rmdir($wTmp);
+}
+
+// 7. Studio dialogs are in the reference
+$wClient = array_column(PluginClient::reference(), null, 'name');
+foreach (['sneeze.studio.confirm', 'sneeze.studio.prompt', 'sneeze.studio.toast', 'sneeze.studio.proposeChange', 'sneeze.studio.params'] as $wName) {
+    expect('reference has ' . $wName, isset($wClient[$wName]) && $wClient[$wName]['summary'] !== '' && $wClient[$wName]['signature'] !== '', true);
+}
+expectContains('confirm documents danger and the cancel result', $wClient['sneeze.studio.confirm']['summary'], 'danger');
+expectContains('prompt documents the null on cancel', $wClient['sneeze.studio.prompt']['summary'], 'null');
+expectContains('openWorkspace documents params', $wClient['sneeze.studio.openWorkspace']['signature'], 'params');
+
+// The cookie consent script from before window.sneeze.consent is refreshed on connect, unless it was edited
+$wOldConsent = <<<'JS'
+(function () {
+  var KEY = 'sneeze-consent';
+  function read() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
+  function write(v) { try { if (v) { localStorage.setItem(KEY, v); } else { localStorage.removeItem(KEY); } } catch (e) {} }
+  var boxes = document.querySelectorAll('.sz-consent');
+  function activate() {
+    document.documentElement.setAttribute('data-consent', read() || 'unset');
+    if (read() !== 'accepted') { return; }
+    document.querySelectorAll('script[type="text/plain"][data-sneeze-consent]').forEach(function (old) {
+      if (old.dataset.consentDone) { return; }
+      old.dataset.consentDone = '1';
+      var s = document.createElement('script');
+      Array.prototype.forEach.call(old.attributes, function (a) { if (a.name !== 'type' && a.name !== 'data-sneeze-consent') { s.setAttribute(a.name, a.value); } });
+      s.text = old.text;
+      old.parentNode.insertBefore(s, old.nextSibling);
+    });
+  }
+  function show(box, open) { box.hidden = !open; box.classList.toggle('is-floating', open); }
+  function sync() { boxes.forEach(function (b) { show(b, read() === null); }); activate(); }
+  boxes.forEach(function (box) {
+    box.querySelectorAll('[data-consent]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        write(btn.dataset.consent);
+        sync();
+        document.dispatchEvent(new CustomEvent('sneeze:consent', { detail: { choice: btn.dataset.consent } }));
+      });
+    });
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href="#cookie-settings"]');
+    if (a) { e.preventDefault(); write(null); sync(); }
+  });
+  window.sneezeConsent = { get: read, reset: function () { write(null); sync(); } };
+  sync();
+})();
+JS;
+Database::pdo()->prepare("UPDATE block_types SET js = ? WHERE slug = 'cookie-consent'")->execute([$wOldConsent . "// edited"]);
+remigrate();
+expect('an edited consent script is left alone', str_contains((string) Database::pdo()->query("SELECT js FROM block_types WHERE slug = 'cookie-consent'")->fetchColumn(), '// edited'), true);
+Database::pdo()->prepare("UPDATE block_types SET js = ? WHERE slug = 'cookie-consent'")->execute([$wOldConsent]);
+remigrate();
+expect('an untouched old consent script gets window.sneeze.consent', str_contains((string) Database::pdo()->query("SELECT js FROM block_types WHERE slug = 'cookie-consent'")->fetchColumn(), 'window.sneeze.consent'), true);
+
+// Uninstall removes the asset files
+Plugins::uninstall('wipe');
+expect('uninstall removes block type asset files', [is_file($siteRoot . '/plugin-assets/wipe/wipe-slider.css'), is_file($siteRoot . '/plugin-assets/wipe/wipe-slider.js')], [false, false]);
+
+// Uninstall cleans up
+$a7Uninstall = Plugins::uninstall('api7');
+expect('uninstall removes declared outputs', is_file($siteRoot . '/api7-data.json'), false);
+expect('uninstall removes the code block type', (int) Database::pdo()->query("SELECT COUNT(*) FROM block_types WHERE slug = 'api7-badge'")->fetchColumn(), 0);
+expect('uninstall drops taxonomy tables', in_array('plug_api7_tax_tag', PluginStore::existingTables('api7'), true), false);
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
 
@@ -6679,6 +8477,17 @@ function remigrate(): void
     $prop = new ReflectionProperty(Database::class, 'pdo');
     $prop->setValue(null, null);
     Database::connect(Config::dataDir());
+}
+
+function expectThrows(string $label, callable $call, string $needle): void
+{
+    $message = '';
+    try {
+        $call();
+    } catch (Throwable $e) {
+        $message = $e->getMessage();
+    }
+    expectContains($label, $message, $needle);
 }
 
 function pluginOption(string $pluginId, string $key): mixed

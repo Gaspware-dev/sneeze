@@ -58,8 +58,27 @@ class SiteFiles
             'ai_blocked_bots' => self::normalizeBots(is_array($blocked) ? $blocked : []),
             'llms_enabled' => (bool) Config::get('llms_enabled', false),
             'llms_summary' => (string) Config::get('llms_summary', ''),
+            // Discovery files (see DiscoveryFiles): off until switched on.
+            'markdown_pages' => (bool) Config::get('markdown_pages', false),
+            'llms_full_enabled' => (bool) Config::get('llms_full_enabled', false),
+            'humans_enabled' => (bool) Config::get('humans_enabled', false),
+            'describedby_link' => (bool) Config::get('describedby_link', false),
+            // Structured data (see StructuredData): on unless switched off.
+            'jsonld_website' => (bool) Config::get('jsonld_website', true),
+            'jsonld_organization' => (bool) Config::get('jsonld_organization', true),
+            'jsonld_faq' => (bool) Config::get('jsonld_faq', true),
+            // Share cards for pages without a sharing image (see OgCard): on unless switched off.
+            'og_cards' => (bool) Config::get('og_cards', true),
+            // A print stylesheet on every page (see PrintStyles): on unless switched off.
+            'print_css' => (bool) Config::get('print_css', true),
         ];
     }
+
+    /** Settings that are plain on/off switches, and their keys in config.json. */
+    public const SWITCHES = [
+        'markdown_pages', 'llms_full_enabled', 'humans_enabled', 'describedby_link',
+        'jsonld_website', 'jsonld_organization', 'jsonld_faq', 'og_cards', 'print_css',
+    ];
 
     /**
      * Admin payload: settings, the crawler catalog, page choices, previews and file status.
@@ -87,10 +106,13 @@ class SiteFiles
             'preview' => [
                 'robots' => self::robotsTxt(),
                 'llms' => self::llmsTxt(),
+                'humans' => DiscoveryFiles::humansTxt(),
             ],
             'files' => [
                 'robots' => self::fileStatus('robots.txt'),
                 'llms' => self::fileStatus('llms.txt'),
+                'llms_full' => self::fileStatus(DiscoveryFiles::LLMS_FULL),
+                'humans' => self::fileStatus(DiscoveryFiles::HUMANS),
                 'not_found' => self::fileStatus('404.html'),
             ],
             'site_url_effective' => self::siteUrl(),
@@ -150,6 +172,11 @@ class SiteFiles
         if (array_key_exists('llms_summary', $body)) {
             Config::set('llms_summary', self::text($body['llms_summary'], 'llms.txt summary'));
         }
+        foreach (self::SWITCHES as $key) {
+            if (array_key_exists($key, $body)) {
+                Config::set($key, (bool) $body[$key]);
+            }
+        }
         Config::save();
 
         $report = self::writeTextFiles($publisher);
@@ -176,7 +203,7 @@ class SiteFiles
         } else {
             $report['llms.txt'] = self::removeGenerated($publisher, 'llms.txt');
         }
-        return $report;
+        return $report + DiscoveryFiles::write($publisher) + SiteIcon::write($publisher) + SecurityHeaders::write($publisher);
     }
 
     public static function robotsTxt(): string
@@ -248,6 +275,7 @@ class SiteFiles
             }
             $entries[] = $entry;
         }
+        array_push($entries, ...GeneratedPages::llmsEntries());
         $filtered = PluginHooks::filter(PluginHooks::LLMS_ENTRIES, $entries);
         if (!is_array($filtered)) {
             $filtered = $entries;
@@ -417,7 +445,7 @@ class SiteFiles
      * Write a file Sneeze manages. Generated content never replaces a file Sneeze did not
      * write; custom content (the admin typed it) does, after the usual backup.
      */
-    private static function writeManaged(Publisher $publisher, string $relative, string $content, bool $force): string
+    public static function writeManaged(Publisher $publisher, string $relative, string $content, bool $force): string
     {
         $current = self::readSiteFile($relative);
         if ($current === $content) {
@@ -432,7 +460,7 @@ class SiteFiles
         return 'written';
     }
 
-    private static function removeGenerated(Publisher $publisher, string $relative): string
+    public static function removeGenerated(Publisher $publisher, string $relative): string
     {
         $current = self::readSiteFile($relative);
         if ($current === null || !self::madeBySneeze($relative, $current)) {
@@ -443,7 +471,7 @@ class SiteFiles
         return 'removed';
     }
 
-    private static function madeBySneeze(string $relative, string $content): bool
+    public static function madeBySneeze(string $relative, string $content): bool
     {
         if (str_starts_with($content, self::MARKER)) {
             return true;
@@ -452,7 +480,38 @@ class SiteFiles
         return is_array($written) && ($written[$relative] ?? null) === sha1($content);
     }
 
-    private static function remember(string $relative, ?string $content): void
+    private static bool $deferSave = false;
+
+    /**
+     * Run $work with config.json saved once at the end instead of after every file it records.
+     * For writing many managed files in one go.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function batch(callable $work): mixed
+    {
+        $previous = self::$deferSave;
+        self::$deferSave = true;
+        try {
+            return $work();
+        } finally {
+            self::$deferSave = $previous;
+            if (!$previous) {
+                Config::save();
+            }
+        }
+    }
+
+    /** Relative paths of every file Sneeze wrote and remembers (see writeManaged()). @return list<string> */
+    public static function writtenPaths(): array
+    {
+        $written = Config::get('site_files_written', []);
+        return is_array($written) ? array_map('strval', array_keys($written)) : [];
+    }
+
+    public static function remember(string $relative, ?string $content): void
     {
         $written = Config::get('site_files_written', []);
         $written = is_array($written) ? $written : [];
@@ -466,7 +525,9 @@ class SiteFiles
             $written[$relative] = $hash;
         }
         Config::set('site_files_written', $written);
-        Config::save();
+        if (!self::$deferSave) {
+            Config::save();
+        }
     }
 
     private static function syncNotFound(Publisher $publisher, int $previous): string
@@ -506,7 +567,7 @@ class SiteFiles
         ];
     }
 
-    private static function readSiteFile(string $relative): ?string
+    public static function readSiteFile(string $relative): ?string
     {
         $root = realpath(Config::siteRoot());
         if ($root === false) {

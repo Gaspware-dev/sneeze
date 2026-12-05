@@ -1,4 +1,5 @@
-import { bindCodeTextarea, codeMode, createQuillEditor } from './editors.js';
+import { api } from './api.js';
+import { bindCodeTextarea, codeMode, richTextEditor } from './editors.js';
 
 export function defaultData(schema) {
   const data = {};
@@ -16,8 +17,8 @@ export function defaultData(schema) {
  */
 let activeField = null;
 
-function trackField(name, type, el, quill) {
-  const state = { name, type, el, quill, start: 0, end: 0 };
+function trackField(name, type, el, editor, host = null) {
+  const state = { name, type, el, editor, host, start: 0, end: 0 };
   const remember = () => {
     activeField = state;
     if (el) {
@@ -28,53 +29,52 @@ function trackField(name, type, el, quill) {
   if (el) {
     ['focus', 'select', 'keyup', 'mouseup', 'input', 'blur'].forEach((evt) => el.addEventListener(evt, remember));
   }
-  if (quill) {
-    quill.on('selection-change', (range) => {
+  if (editor) {
+    // Any rich text provider: offsets index editor.getText().
+    editor.onSelection((range) => {
       if (!range) return;
       activeField = state;
-      state.start = range.index;
-      state.end = range.index + range.length;
+      state.start = range.start;
+      state.end = range.end;
     });
   }
   return state;
 }
 
+function fieldConnected(f) {
+  return (f.el || f.host)?.isConnected === true;
+}
+
 export function activeFieldSelection() {
   const f = activeField;
   if (!f || !f.name) return null;
-  const connected = f.el ? f.el.isConnected : f.quill?.root?.isConnected;
-  if (!connected) return null;
-  const value = f.el ? f.el.value : f.quill.getText().replace(/\n$/, '');
+  if (!fieldConnected(f)) return null;
+  const value = f.el ? f.el.value : f.editor.getText();
   return {
     field: f.name,
     type: f.type,
     start: f.start,
     end: f.end,
     text: value.slice(f.start, f.end),
-    value: f.el ? value : (f.quill.root.innerHTML === '<p><br></p>' ? '' : f.quill.root.innerHTML),
+    value: f.el ? value : f.editor.getHtml(),
   };
 }
 
 /** Replace the remembered selection, or the whole text when nothing is selected. Returns false when no field is active. */
 export function replaceActiveSelection(text) {
   const f = activeField;
-  if (!f || !(f.el?.isConnected || f.quill?.root?.isConnected)) return false;
+  if (!f || !fieldConnected(f)) return false;
   const insert = String(text ?? '');
+  const whole = f.start === f.end;
   if (f.el) {
-    const whole = f.start === f.end;
     f.el.focus();
     f.el.setSelectionRange(whole ? 0 : f.start, whole ? f.el.value.length : f.end);
     f.el.setRangeText(insert, whole ? 0 : f.start, whole ? f.el.value.length : f.end, 'end');
     f.el.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   }
-  const q = f.quill;
-  const length = q.getLength();
-  const whole = f.start === f.end;
-  const index = whole ? 0 : f.start;
-  const span = whole ? Math.max(length - 1, 0) : f.end - f.start;
-  q.deleteText(index, span, 'user');
-  q.insertText(index, insert, 'user');
+  const length = f.editor.getText().length;
+  f.editor.replaceText(whole ? 0 : f.start, whole ? length : f.end, insert);
   return true;
 }
 
@@ -98,6 +98,73 @@ function actionButtons(wrap, label, field, data, helpers) {
   label.appendChild(bar);
 }
 
+/** Select options as {value, label}: plain strings and {value, label} pairs both work. */
+export function normalizeOptions(options) {
+  return (Array.isArray(options) ? options : []).map((opt) => (
+    opt && typeof opt === 'object'
+      ? { value: String(opt.value ?? ''), label: String(opt.label ?? opt.value ?? '') }
+      : { value: String(opt ?? ''), label: String(opt ?? '') }
+  ));
+}
+
+function fillSelect(el, options, value) {
+  el.innerHTML = '';
+  let found = false;
+  for (const opt of options) {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    if (opt.value === String(value)) {
+      o.selected = true;
+      found = true;
+    }
+    el.appendChild(o);
+  }
+  if (value !== '' && value != null && !found) {
+    // The stored value is not in the list any more (a deleted record): keep it visible instead of silently changing it.
+    const o = document.createElement('option');
+    o.value = String(value);
+    o.textContent = `${value} (not found)`;
+    o.selected = true;
+    el.appendChild(o);
+  }
+}
+
+/** Select whose options come from a plugin route (GET api/plugin/<id>/<path> returning [{value, label}]). */
+function routeSelect(el, field, pluginId, value, wrap) {
+  const note = document.createElement('p');
+  note.className = 'muted field-note';
+  note.setAttribute('role', 'status');
+  wrap.appendChild(note);
+  const load = async () => {
+    el.disabled = true;
+    note.textContent = 'Loading options…';
+    fillSelect(el, [{ value: String(value ?? ''), label: value ? String(value) : 'Loading…' }], value);
+    try {
+      const list = await api(`api/plugin/${encodeURIComponent(pluginId)}/${String(field.options_route).replace(/^\/+/, '')}`);
+      const rows = Array.isArray(list) ? list : list?.options;
+      if (!Array.isArray(rows)) throw new Error('Unexpected answer');
+      const options = normalizeOptions(rows);
+      fillSelect(el, [{ value: '', label: '' }, ...options], value);
+      note.textContent = options.length ? '' : 'Nothing to choose from yet.';
+      el.disabled = false;
+    } catch (error) {
+      note.textContent = '';
+      const message = document.createElement('span');
+      message.textContent = `Could not load the options${error?.message ? ` (${error.message})` : ''}. `;
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn--ghost btn--sm';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', load);
+      note.append(message, retry);
+      // The saved value stays selectable, so a failing route never clears the field.
+      el.disabled = false;
+    }
+  };
+  load();
+}
+
 export function renderFields(container, schema, data, onChange, helpers) {
   activeField = null;
   container.innerHTML = '';
@@ -107,7 +174,10 @@ export function renderFields(container, schema, data, onChange, helpers) {
     return;
   }
 
+  let more = null;
   for (const field of fields) {
+    // hidden: stored in the block data, set by a plugin panel with sneeze.studio.setField(); never drawn.
+    if (field.hidden) continue;
     const wrap = document.createElement('div');
     wrap.className = 'contact-form__field';
     const label = document.createElement('label');
@@ -119,29 +189,26 @@ export function renderFields(container, schema, data, onChange, helpers) {
     const type = field.type || 'text';
 
     if (type === 'textarea' || type === 'richtext') {
-      const quill = createQuillEditor(value, (html) => onChange(field.name, html), helpers?.pickMedia);
-      if (quill) {
-        wrap.appendChild(quill);
-        trackField(field.name, type, null, quill._quill);
-      } else {
-        const el = document.createElement('textarea');
-        el.rows = type === 'richtext' ? 8 : 4;
-        el.value = value;
-        el.addEventListener('input', () => onChange(field.name, el.value));
-        wrap.appendChild(el);
-        trackField(field.name, type, el, null);
-      }
+      const host = document.createElement('div');
+      wrap.appendChild(host);
+      const editor = richTextEditor(host, {
+        html: value,
+        rows: type === 'richtext' ? 8 : 4,
+        onChange: (html) => onChange(field.name, html),
+        pickImage: helpers?.pickMedia,
+      });
+      // The plain-text fallback is a textarea: track it like any other.
+      trackField(field.name, type, editor.kind === 'textarea' ? editor.native : null, editor.kind === 'textarea' ? null : editor, host);
     } else if (type === 'select') {
       const el = document.createElement('select');
-      for (const opt of field.options || []) {
-        const o = document.createElement('option');
-        o.value = opt;
-        o.textContent = opt;
-        if (String(opt) === String(value)) o.selected = true;
-        el.appendChild(o);
-      }
       el.addEventListener('change', () => onChange(field.name, el.value));
       wrap.appendChild(el);
+      const pluginId = field.plugin || schema?.plugin || '';
+      if (field.options_route && pluginId) {
+        routeSelect(el, field, pluginId, value, wrap);
+      } else {
+        fillSelect(el, normalizeOptions(field.options), value);
+      }
     } else if (type === 'image') {
       const row = document.createElement('div');
       row.className = 'image-field';
@@ -200,14 +267,26 @@ export function renderFields(container, schema, data, onChange, helpers) {
       bindCodeTextarea(el, codeMode(field.mode));
     } else {
       const el = document.createElement('input');
-      el.type = type === 'url' ? 'url' : 'text';
+      el.type = type === 'url' ? 'url' : type === 'date' ? 'date' : 'text';
       el.value = value;
       el.addEventListener('input', () => onChange(field.name, el.value));
       wrap.appendChild(el);
       trackField(field.name, type, el, null);
     }
 
-    container.appendChild(wrap);
+    // Long forms: unused fields past the sixth wait behind "More options" so the first ones stay in view.
+    const index = fields.indexOf(field);
+    if (index >= 6 && fields.length > 8 && (data[field.name] ?? '') === '') {
+      if (!more) {
+        more = document.createElement('details');
+        more.className = 'acc fields-more';
+        more.appendChild(Object.assign(document.createElement('summary'), { textContent: 'More options' }));
+        container.appendChild(more);
+      }
+      more.appendChild(wrap);
+    } else {
+      container.appendChild(wrap);
+    }
   }
 }
 
