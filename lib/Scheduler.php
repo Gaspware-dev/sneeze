@@ -87,6 +87,13 @@ class Scheduler
         }
     }
 
+    /** @return array{page_id: int, page_kind: string, slug: string} */
+    private static function pageContext(int $id): array
+    {
+        $slug = (string) (Database::pdo()->query('SELECT slug FROM pages WHERE id = ' . $id)->fetchColumn() ?: '');
+        return ['page_id' => $id, 'page_kind' => PageRepository::kindOf($id), 'slug' => $slug];
+    }
+
     /**
      * @return array{published: list<int>, unpublished: list<int>, errors: list<string>, skipped?: bool}
      */
@@ -123,6 +130,7 @@ class Scheduler
                         $pdo->prepare('UPDATE pages SET status = \'draft\', published_at = NULL WHERE id = ?')->execute([$id]);
                         $clear->execute([null, null, $id]);
                         $result['unpublished'][] = $id;
+                        PluginHooks::action('scheduler.unpublished', self::pageContext($id));
                         continue;
                     }
                     // With review on, a scheduled publish waits for an admin's approval of the draft.
@@ -130,6 +138,7 @@ class Scheduler
                     $publisher->publishPage($id);
                     $clear->execute([null, $unpublishAt, $id]);
                     $result['published'][] = $id;
+                    PluginHooks::action('scheduler.published', self::pageContext($id));
                 } catch (Throwable $e) {
                     $result['errors'][] = "page {$id}: " . $e->getMessage();
                     $slug = (string) ($pdo->query('SELECT slug FROM pages WHERE id = ' . $id)->fetchColumn() ?: '');
@@ -153,6 +162,15 @@ class Scheduler
             ];
             file_put_contents(self::statePath(), json_encode($state));
             BackupSchedule::maybeRun();
+            // API 7: documents from generatedPages() carry their own publish_at and unpublish_at.
+            try {
+                $generated = GeneratedPages::sync($publisher);
+                if ($generated['written'] !== [] || $generated['removed'] !== []) {
+                    $publisher->refreshSiteFiles();
+                }
+            } catch (Throwable $e) {
+                $result['errors'][] = 'generated pages: ' . $e->getMessage();
+            }
             $jobs = PluginJobs::runDue(20);
             PluginHooks::action(PluginHooks::SCHEDULER_RUN, [
                 'source' => $source,

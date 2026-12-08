@@ -129,7 +129,9 @@ class PageRepository
         $row['disabled_script_ids'] = self::idList($row['disabled_script_ids'] ?? '[]');
         $row['og_title'] = (string) ($row['og_title'] ?? '');
         $row['og_image'] = (string) ($row['og_image'] ?? '');
+        $row['og_image_alt'] = (string) ($row['og_image_alt'] ?? '');
         $row['canonical_url'] = (string) ($row['canonical_url'] ?? '');
+        $row['schema_json'] = (string) ($row['schema_json'] ?? '');
         $row['noindex'] = !empty($row['noindex']);
         foreach (['publish_at', 'unpublish_at'] as $key) {
             $row[$key] = ($row[$key] ?? '') === '' ? null : (string) $row[$key];
@@ -213,6 +215,23 @@ class PageRepository
     /**
      * @return list<int>
      */
+    /** Alt text for the share image: one line, at most 420 characters (what Facebook reads). */
+    private static function altText(mixed $value): string
+    {
+        return mb_substr(trim((string) preg_replace('/\s+/', ' ', is_scalar($value) ? (string) $value : '')), 0, 420);
+    }
+
+    /** A page's own structured data (JSON-LD): empty, or JSON that StructuredData accepts. Rejects anything else. */
+    private static function schemaJson(mixed $value): string
+    {
+        $text = is_scalar($value) ? trim((string) $value) : '';
+        $check = StructuredData::parseCustom($text);
+        if ($check['error'] !== '') {
+            Response::error($check['error'], 422);
+        }
+        return $text;
+    }
+
     public static function idList(mixed $value): array
     {
         if (is_array($value)) {
@@ -262,8 +281,8 @@ class PageRepository
             Database::pdo()->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
                     header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
-                    og_title, og_image, canonical_url, noindex)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    og_title, og_image, og_image_alt, canonical_url, noindex, schema_json)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
                 $title,
                 $slug,
@@ -280,8 +299,10 @@ class PageRepository
                 Json::encode(self::idList($body['disabled_script_ids'] ?? [])),
                 trim((string) ($body['og_title'] ?? '')),
                 trim((string) ($body['og_image'] ?? '')),
+                self::altText($body['og_image_alt'] ?? ''),
                 trim((string) ($body['canonical_url'] ?? '')),
                 self::flag($body['noindex'] ?? false) ? 1 : 0,
+                self::schemaJson($body['schema_json'] ?? ''),
             ]);
         } catch (PDOException $e) {
             Response::error('Page slug already exists', 409);
@@ -501,10 +522,12 @@ class PageRepository
             : $page['disabled_script_ids'];
         $ogTitle = array_key_exists('og_title', $body) ? trim((string) $body['og_title']) : $page['og_title'];
         $ogImage = array_key_exists('og_image', $body) ? trim((string) $body['og_image']) : $page['og_image'];
+        $ogImageAlt = array_key_exists('og_image_alt', $body) ? self::altText($body['og_image_alt']) : $page['og_image_alt'];
         $canonical = array_key_exists('canonical_url', $body)
             ? trim((string) $body['canonical_url'])
             : $page['canonical_url'];
         $noindex = array_key_exists('noindex', $body) ? self::flag($body['noindex']) : $page['noindex'];
+        $schemaJson = array_key_exists('schema_json', $body) ? self::schemaJson($body['schema_json']) : $page['schema_json'];
         $folder = array_key_exists('folder', $body) ? self::normalizeFolder($body['folder']) : $page['folder'];
 
         $publishAt = array_key_exists('publish_at', $body) ? Scheduler::normalize($body['publish_at']) : $page['publish_at'];
@@ -518,7 +541,7 @@ class PageRepository
                 'UPDATE pages SET title = ?, slug = ?, template_id = ?, seo_title = ?, seo_description = ?,
                     custom_css = ?, custom_js = ?, header_mode = ?, footer_mode = ?, header_html = ?, footer_html = ?,
                     disabled_stylesheet_ids = ?, disabled_script_ids = ?,
-                    og_title = ?, og_image = ?, canonical_url = ?, noindex = ?, publish_at = ?, unpublish_at = ?, folder = ?,
+                    og_title = ?, og_image = ?, og_image_alt = ?, canonical_url = ?, noindex = ?, schema_json = ?, publish_at = ?, unpublish_at = ?, folder = ?,
                     updated_at = datetime(\'now\')
                  WHERE id = ?'
             )->execute([
@@ -537,8 +560,10 @@ class PageRepository
                 Json::encode($disabledScripts),
                 $ogTitle,
                 $ogImage,
+                $ogImageAlt,
                 $canonical,
                 $noindex ? 1 : 0,
+                $schemaJson,
                 $publishAt,
                 $unpublishAt,
                 $folder,
@@ -588,8 +613,8 @@ class PageRepository
             $pdo->prepare(
                 'INSERT INTO pages (title, slug, template_id, seo_title, seo_description, custom_css, custom_js,
                     header_mode, footer_mode, header_html, footer_html, disabled_stylesheet_ids, disabled_script_ids,
-                    og_title, og_image, noindex, lang, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
+                    og_title, og_image, og_image_alt, noindex, lang, schema_json, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'draft\')'
             )->execute([
                 $title,
                 $slug,
@@ -607,10 +632,12 @@ class PageRepository
                 // Social title and image carry over; the canonical URL names the source page's address, so it does not.
                 $source['og_title'],
                 $source['og_image'],
+                $source['og_image_alt'],
                 $source['noindex'] ? 1 : 0,
                 // The copy stays in the source's language (its slug keeps the language folder) but
                 // starts its own translation group, and a schedule is never copied.
                 (string) ($source['lang'] ?? ''),
+                (string) ($source['schema_json'] ?? ''),
             ]);
             $newId = (int) $pdo->lastInsertId();
 
@@ -1039,7 +1066,7 @@ class PageRepository
         'title', 'template_id', 'seo_title', 'seo_description', 'custom_css', 'custom_js',
         'header_mode', 'footer_mode', 'header_html', 'footer_html',
         'disabled_stylesheet_ids', 'disabled_script_ids',
-        'og_title', 'og_image', 'canonical_url', 'noindex',
+        'og_title', 'og_image', 'og_image_alt', 'canonical_url', 'noindex', 'schema_json',
     ];
 
     /**

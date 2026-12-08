@@ -45,6 +45,12 @@ class SiteBackup
                 }
             }
             $zip->addFile($dbCopy, 'sneeze.db');
+            // API 7: files plugins add through the export.entries filter, kept under plugin-data/<plugin id>/.
+            $pluginFiles = 0;
+            foreach (self::pluginEntries() as $entry) {
+                $zip->addFromString('plugin-data/' . $entry['plugin'] . '/' . $entry['name'], $entry['content']);
+                $pluginFiles++;
+            }
             $zip->addFromString('manifest.json', Json::encode([
                 'format' => self::FORMAT,
                 'format_version' => self::FORMAT_VERSION,
@@ -55,6 +61,7 @@ class SiteBackup
                 'uploads' => $counts['uploads'],
                 'thumbs' => $counts['thumbs'],
                 'plugins' => self::pluginIds(Database::pdo()),
+                'plugin_files' => $pluginFiles,
             ]));
             if (!$zip->close()) {
                 throw new RuntimeException('Could not write backup zip');
@@ -128,6 +135,7 @@ class SiteBackup
 
             self::swapIn($work);
             self::recordAudit($manifest, $safetyName);
+            self::handBackPluginEntries($work);
 
             // Plugin code is not in a backup. Name the ones this install lacks.
             $missing = [];
@@ -324,6 +332,52 @@ class SiteBackup
     }
 
     /**
+     * Files plugins want in a backup (export.entries): {plugin: string, name: string, content: string}. A plugin
+     * id has to be a real one, a name a plain relative path; a file is at most 5 MB and the lot at most 50 MB.
+     *
+     * @return list<array{plugin: string, name: string, content: string}>
+     */
+    public static function pluginEntries(): array
+    {
+        $raw = PluginHooks::filter('export.entries', [], ['kind' => 'backup']);
+        $out = [];
+        $total = 0;
+        foreach (is_array($raw) ? $raw : [] as $entry) {
+            if (!is_array($entry) || !is_string($entry['content'] ?? null)) {
+                continue;
+            }
+            $plugin = (string) ($entry['plugin'] ?? '');
+            $name = (string) ($entry['name'] ?? '');
+            if (preg_match('/^[a-z][a-z0-9-]{0,40}$/', $plugin) !== 1 || preg_match('#^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$#', $name) !== 1
+                || strlen($name) > 150 || strlen($entry['content']) > 5 * 1024 * 1024 || $total + strlen($entry['content']) > 50 * 1024 * 1024) {
+                continue;
+            }
+            $total += strlen($entry['content']);
+            $out[] = ['plugin' => $plugin, 'name' => $name, 'content' => $entry['content']];
+        }
+        return $out;
+    }
+
+    /** After a restore, give the plugin files of the backup back to their plugins (restore.entries action). */
+    private static function handBackPluginEntries(string $work): void
+    {
+        $root = $work . '/plugin-data';
+        if (!is_dir($root)) {
+            return;
+        }
+        $entries = [];
+        foreach (self::filesUnder($root) as $relative => $absolute) {
+            [$plugin, $name] = array_pad(explode('/', $relative, 2), 2, '');
+            if ($plugin !== '' && $name !== '' && filesize($absolute) <= 5 * 1024 * 1024) {
+                $entries[] = ['plugin' => $plugin, 'name' => $name, 'content' => (string) file_get_contents($absolute)];
+            }
+        }
+        if ($entries !== []) {
+            PluginHooks::action('restore.entries', ['entries' => $entries]);
+        }
+    }
+
+    /**
      * Only sneeze.db, uploads/… and thumbs/<id>.jpg may appear in a backup.
      */
     private static function safeEntryName(string $name): void
@@ -343,6 +397,7 @@ class SiteBackup
         }
         $allowed = $name === 'sneeze.db'
             || str_starts_with($name, 'uploads/')
+            || str_starts_with($name, 'plugin-data/')
             || preg_match('#^thumbs/(\d+\.jpg|x)$#', $name) === 1;
         if ($bad || !$allowed) {
             throw new RuntimeException('Backup contains an unexpected file: ' . substr($name, 0, 120));

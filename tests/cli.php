@@ -6,6 +6,11 @@ declare(strict_types=1);
  * Command-line tool test: sets up a throwaway site, then runs cli.php against it as a real process.
  *   php tests/cli.php
  */
+if (!class_exists('ZipArchive')) {
+    fwrite(STDERR, "These tests need the PHP zip extension (try: php -d extension=zip tests/cli.php).
+");
+    exit(1);
+}
 $root = dirname(__DIR__);
 spl_autoload_register(static function (string $class) use ($root): void {
     $file = $root . '/lib/' . $class . '.php';
@@ -44,7 +49,7 @@ $cli = static function (array $args, array $env = [], string $stdin = '') use ($
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
         null,
-        ['SNEEZE_INSTALL_DIR' => $tmp . '/install', 'PATH' => getenv('PATH') ?: ''] + $env
+        ['SNEEZE_INSTALL_DIR' => $tmp . '/install', 'PATH' => getenv('PATH') ?: ''] + $env + array_filter(['PHP_INI_SCAN_DIR' => getenv('PHP_INI_SCAN_DIR')])
     );
     fwrite($pipes[0], $stdin);
     fclose($pipes[0]);
@@ -112,6 +117,12 @@ $check('cron runs the scheduler', $code === 0 && str_contains($out, '"published"
 [$code, $out] = $cli(['trash:empty']);
 $check('trash:empty works', $code === 0 && str_contains($out, 'Removed'), $out);
 
-exec('rm -rf ' . escapeshellarg($tmp));
+Database::disconnect();
+gc_collect_cycles();
+$leftovers = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($leftovers as $item) {
+    $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+}
+@rmdir($tmp);
 echo $failed === 0 ? "cli tests passed\n" : "{$failed} cli check(s) failed\n";
 exit($failed === 0 ? 0 : 1);

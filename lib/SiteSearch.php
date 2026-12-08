@@ -50,6 +50,7 @@ class SiteSearch
         if ($fresh !== $cache) {
             self::saveCache($fresh);
         }
+        array_push($entries, ...GeneratedPages::searchEntries($multilingual));
         return self::pluginEntries($entries, $multilingual);
     }
 
@@ -116,6 +117,10 @@ class SiteSearch
             $lang = trim((string) ($entry['l'] ?? ''));
             if ($multilingual && $lang !== '') {
                 $clean['l'] = $lang;
+            }
+            // API 7: w multiplies the score of the entry (0.1 to 10, default 1).
+            if (isset($entry['w']) && is_numeric($entry['w']) && (float) $entry['w'] !== 1.0) {
+                $clean['w'] = round(max(0.1, min(10.0, (float) $entry['w'])), 2);
             }
             $out[] = $clean;
         }
@@ -229,7 +234,7 @@ document.querySelectorAll("[data-sz-search]").forEach(function (form) {
       if (!w) return 0;
       s += w;
     }
-    return s;
+    return s * (p.w || 1);
   }
   function snippet(p, ts) {
     var at = p.x.toLowerCase().indexOf(ts[0]);

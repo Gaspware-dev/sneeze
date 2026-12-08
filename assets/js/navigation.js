@@ -7,6 +7,9 @@ import { api, showStatus } from './api.js';
 const nav = {
   mode: 'auto',
   items: [],
+  customItems: [],
+  sectionItems: [],
+  destinations: [],
   pages: [],
   headerUsesNav: true,
   bound: false,
@@ -30,22 +33,31 @@ function pageById(id) {
   return nav.pages.find((p) => Number(p.id) === Number(id)) || null;
 }
 
+function destById(id) {
+  return (nav.destinations || []).find((d) => d.id === id) || null;
+}
+
 function activePages() {
   return nav.pages.filter((p) => !p.archived_at);
 }
 
 function usedIds(items = nav.items, out = new Set()) {
   items.forEach((item) => {
-    if (item.type !== 'link') out.add(Number(item.page_id));
+    if (item.type === 'page') out.add(Number(item.page_id));
     usedIds(item.children || [], out);
   });
   return out;
 }
 
 function clone(items) {
-  return items.map((item) => (item.type === 'link'
-    ? { type: 'link', url: item.url || '', label: item.label || '', children: clone(item.children || []) }
-    : { type: 'page', page_id: Number(item.page_id), label: item.label || '', children: clone(item.children || []) }));
+  return items.map((item) => {
+    const children = clone(item.children || []);
+    if (item.type === 'sections') return { type: 'sections', label: '', children: [] };
+    if (item.type === 'group') return { type: 'group', label: item.label || '', children };
+    if (item.type === 'destination') return { type: 'destination', dest: item.dest || '', label: item.label || '', children };
+    if (item.type === 'link') return { type: 'link', url: item.url || '', label: item.label || '', children };
+    return { type: 'page', page_id: Number(item.page_id), label: item.label || '', children };
+  });
 }
 
 // Same rules as NavRepository::cleanUrl on the server.
@@ -59,6 +71,7 @@ function validUrl(url) {
 function invalidLinks(items = nav.items, out = []) {
   items.forEach((item) => {
     if (item.type === 'link' && (!item.label.trim() || !validUrl(item.url))) out.push(item);
+    if (item.type === 'group' && !item.label.trim()) out.push(item);
     invalidLinks(item.children || [], out);
   });
   return out;
@@ -103,17 +116,40 @@ function remove(parentIndex, index) {
 }
 
 function itemRow(item, parentIndex, index, siblings) {
+  if (item.type === 'sections') {
+    const row = el('li', { class: 'nav-editor__item' });
+    const main = el('div', { class: 'nav-editor__row' });
+    main.appendChild(el('span', { class: 'nav-editor__label' }, 'Home page sections (blocks set to “Show in menu”)'));
+    const ops = el('span', { class: 'nav-editor__ops' });
+    const mk = (text, title, fn, disabled) => {
+      const b = el('button', { type: 'button', class: 'btn btn--ghost btn--sm', title, 'aria-label': title }, text);
+      b.disabled = !!disabled;
+      b.addEventListener('click', fn);
+      ops.appendChild(b);
+    };
+    mk('↑', 'Move up', () => move(parentIndex, index, -1), index === 0);
+    mk('↓', 'Move down', () => move(parentIndex, index, 1), index === siblings.length - 1);
+    if (parentIndex !== null) mk('←', 'Make top-level item', () => outdent(parentIndex, index));
+    else mk('→', 'Make subitem of the item above', () => indent(index), index === 0 || siblings[index - 1].type === 'sections');
+    mk('✕', 'Remove', () => { siblings.splice(index, 1); render(); });
+    main.appendChild(ops);
+    row.appendChild(main);
+    return row;
+  }
   const isLink = item.type === 'link';
-  const page = isLink ? null : pageById(item.page_id);
+  const isGroup = item.type === 'group';
+  const isDest = item.type === 'destination';
+  const dest = isDest ? destById(item.dest) : null;
+  const page = isLink || isGroup || isDest ? null : pageById(item.page_id);
   const isChild = parentIndex !== null;
   const row = el('li', { class: `nav-editor__item${isChild ? ' nav-editor__item--child' : ''}` });
 
   const main = el('div', { class: 'nav-editor__row' });
-  const name = isLink ? (item.label || 'custom link') : (page ? page.title : 'missing page');
+  const name = isGroup ? (item.label || 'group') : isLink ? (item.label || 'custom link') : isDest ? (item.label || (dest ? dest.label : item.dest)) : (page ? page.title : 'missing page');
   const label = el('input', {
     type: 'text',
     class: 'nav-editor__label',
-    placeholder: isLink ? 'Label (required)' : (page ? page.title : 'Missing page'),
+    placeholder: isLink || isGroup ? 'Label (required)' : isDest ? (dest ? dest.label : item.dest) : (page ? page.title : 'Missing page'),
     'aria-label': `Menu label for ${name}`,
     maxlength: '200',
   });
@@ -123,7 +159,11 @@ function itemRow(item, parentIndex, index, siblings) {
   });
   main.appendChild(label);
 
-  if (isLink) {
+  if (isGroup) {
+    main.appendChild(el('span', { class: 'nav-editor__meta muted' }, 'Group, opens a dropdown'));
+  } else if (isDest) {
+    main.appendChild(el('span', { class: 'nav-editor__meta muted' }, dest ? `Plugin link · ${dest.url}` : 'Plugin is off, hidden'));
+  } else if (isLink) {
     const url = el('input', {
       type: 'text',
       class: 'nav-editor__url',
@@ -160,7 +200,8 @@ function itemRow(item, parentIndex, index, siblings) {
   if (isChild) {
     button('←', 'Make top-level item', () => outdent(parentIndex, index));
   } else {
-    button('→', 'Make subitem of the item above', () => indent(index), index === 0);
+    // A group cannot sit inside another item; any other item can move into the group above it.
+    button('→', 'Make subitem of the item above', () => indent(index), index === 0 || isGroup || siblings[index - 1].type === 'sections');
   }
   button('✕', 'Remove from menu', () => remove(parentIndex, index));
   main.appendChild(ops);
@@ -177,9 +218,12 @@ function itemRow(item, parentIndex, index, siblings) {
 function render() {
   const box = root();
   if (!box) return;
-  const custom = nav.mode === 'custom';
-  box.querySelector('#nav-mode-auto').checked = !custom;
+  const custom = nav.mode === 'custom' || nav.mode === 'sections';
+  box.querySelector('#nav-mode-auto').checked = nav.mode === 'auto';
   box.querySelector('#nav-mode-custom').checked = custom;
+  box.querySelector('#nav-mode-sections').checked = nav.mode === 'sections';
+  const addSections = box.querySelector('#nav-add-sections');
+  addSections.disabled = nav.items.some((i) => i.type === 'sections');
   box.querySelector('#nav-editor').classList.toggle('hidden', !custom);
   box.querySelector('#nav-header-warning').classList.toggle('hidden', nav.headerUsesNav);
 
@@ -187,6 +231,11 @@ function render() {
   list.replaceChildren();
   nav.items.forEach((item, i) => list.appendChild(itemRow(item, null, i, nav.items)));
   box.querySelector('#nav-empty').classList.toggle('hidden', nav.items.length > 0);
+  const destSelect = box.querySelector('#nav-add-dest');
+  const destRow = box.querySelector('#nav-add-dest-row');
+  destSelect.replaceChildren();
+  (nav.destinations || []).forEach((d) => destSelect.appendChild(el('option', { value: d.id }, `${d.label} (${d.url})`)));
+  destRow.classList.toggle('hidden', !(nav.destinations || []).length);
 
   const select = box.querySelector('#nav-add-page');
   const used = usedIds();
@@ -206,13 +255,40 @@ function bind() {
 
   box.querySelectorAll('input[name="nav-mode"]').forEach((radio) => {
     radio.addEventListener('change', () => {
-      nav.mode = radio.value === 'custom' ? 'custom' : 'auto';
+      nav.mode = ['custom', 'sections'].includes(radio.value) ? radio.value : 'auto';
+      pickList();
       if (nav.mode === 'custom' && !nav.items.length) {
         // Start from what the site shows today.
-        nav.items = activePages().map((p) => ({ type: 'page', page_id: Number(p.id), label: '', children: [] }));
+        nav.items.push(...activePages().map((p) => ({ type: 'page', page_id: Number(p.id), label: '', children: [] })));
       }
       render();
     });
+  });
+
+  box.querySelector('#nav-add-group-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = box.querySelector('#nav-group-label');
+    if (!input.value.trim()) {
+      showStatus(status, 'Give the group a label.', true);
+      input.focus();
+      return;
+    }
+    nav.items.push({ type: 'group', label: input.value.trim(), children: [] });
+    input.value = '';
+    status.classList.add('hidden');
+    render();
+  });
+
+  box.querySelector('#nav-add-sections').addEventListener('click', () => {
+    nav.items.push({ type: 'sections', label: '', children: [] });
+    render();
+  });
+
+  box.querySelector('#nav-add-dest-btn').addEventListener('click', () => {
+    const id = box.querySelector('#nav-add-dest').value;
+    if (!id) return;
+    nav.items.push({ type: 'destination', dest: id, label: '', children: [] });
+    render();
   });
 
   box.querySelector('#nav-add-btn').addEventListener('click', () => {
@@ -244,14 +320,14 @@ function bind() {
   });
 
   box.querySelector('#nav-save').addEventListener('click', async () => {
-    if (nav.mode === 'custom' && invalidLinks().length) {
-      showStatus(status, 'Every custom link needs a label and a valid address before saving.', true);
+    if (nav.mode !== 'auto' && invalidLinks().length) {
+      showStatus(status, 'Every custom link needs a label and a valid address, and every group a label, before saving.', true);
       return;
     }
     try {
       const data = await api('api/navigation', {
         method: 'PUT',
-        body: JSON.stringify({ mode: nav.mode, items: nav.items }),
+        body: JSON.stringify({ mode: nav.mode, items: nav.customItems, sections_items: sectionsToSave() }),
       });
       apply(data);
       showStatus(status, 'Navigation saved. Publish all pages to update the live site.');
@@ -261,9 +337,28 @@ function bind() {
   });
 }
 
+// The custom menu and the one-page menu keep separate lists; nav.items is the one on screen.
+function pickList() {
+  if (nav.mode === 'sections') {
+    if (!nav.sectionItems.length) nav.sectionItems.push({ type: 'sections', label: '', children: [] });
+    nav.items = nav.sectionItems;
+  } else {
+    nav.items = nav.customItems;
+  }
+}
+
+// Only the sections placeholder means "sections only", which the server stores as an empty list.
+function sectionsToSave() {
+  const only = nav.sectionItems.length === 1 && nav.sectionItems[0].type === 'sections';
+  return only ? [] : nav.sectionItems;
+}
+
 function apply(data) {
-  nav.mode = data.navigation?.mode === 'custom' ? 'custom' : 'auto';
-  nav.items = clone(data.navigation?.items || []);
+  nav.mode = ['custom', 'sections'].includes(data.navigation?.mode) ? data.navigation.mode : 'auto';
+  nav.customItems = clone(data.navigation?.items || []);
+  nav.sectionItems = clone(data.navigation?.sections_items || []);
+  nav.destinations = data.destinations || [];
+  pickList();
   nav.headerUsesNav = data.header_uses_nav !== false;
   render();
 }

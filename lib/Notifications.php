@@ -136,8 +136,8 @@ SQL);
         if (preg_match('#^https://[^\s]+$#i', $link) === 1) {
             return mb_substr($link, 0, 500);
         }
-        if (preg_match('#^[A-Za-z0-9_\-./%]+$#', $link) === 1 && !str_contains($link, '..') && !str_starts_with($link, '/')) {
-            return mb_substr($link, 0, 200);
+        if (preg_match('#^[A-Za-z0-9_\-./%]+(\?[A-Za-z0-9_\-.%=&]*)?$#', $link) === 1 && !str_contains($link, '..') && !str_starts_with($link, '/')) {
+            return mb_substr($link, 0, 300);
         }
         return '';
     }

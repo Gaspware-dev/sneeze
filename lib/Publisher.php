@@ -11,6 +11,12 @@ class Publisher
     /** Most entries listSiteFiles() returns before it asks for a narrower folder. */
     public const MAX_LISTED = 20000;
 
+    /** @var list<string> Files written since the last publish finished (for publish.finished). */
+    private static array $written = [];
+
+    /** @var list<string> */
+    private static array $removed = [];
+
     public static function oldSlugAction(mixed $value): string
     {
         return $value === self::OLD_SLUG_DELETE ? self::OLD_SLUG_DELETE : self::OLD_SLUG_REDIRECT;
@@ -88,8 +94,14 @@ class Publisher
         // commits what was published, matching the files already on disk.
         $pdo = Database::pdo();
         $batch = !$pdo->inTransaction() && $pdo->beginTransaction();
-        $commit = static function () use ($pdo, &$batch): void {
-            if ($batch && $pdo->inTransaction()) {
+        // The shutdown hook must not keep the connection alive for the rest of the process:
+        // a strong reference stops Database::disconnect() from closing the file, and Windows
+        // then cannot swap sneeze.db (site restore).
+        $pdoRef = WeakReference::create($pdo);
+        unset($pdo);
+        $commit = static function () use ($pdoRef, &$batch): void {
+            $pdo = $pdoRef->get();
+            if ($batch && $pdo !== null && $pdo->inTransaction()) {
                 $pdo->commit();
             }
             $batch = false;
@@ -288,10 +300,16 @@ class Publisher
      */
     private function finishPublish(string $scope, ?int $userId, array $pageIds): array
     {
+        $changed = array_values(array_unique(self::$written));
+        $removed = array_values(array_unique(self::$removed));
+        self::$written = [];
+        self::$removed = [];
         PluginHooks::action(PluginHooks::PUBLISH_FINISHED, [
             'scope' => $scope,
             'user_id' => $userId,
             'page_ids' => array_values($pageIds),
+            'files_changed' => $changed,
+            'files_removed' => array_values(array_diff($removed, $changed)),
         ]);
         return Deployer::auto('publish', $userId);
     }
@@ -307,6 +325,7 @@ class Publisher
 
     private function writeSitemap(string $scope): void
     {
+        GeneratedPages::sync($this);
         $entries = [];
         $notFound = SiteFiles::notFoundPageId();
         foreach (PageRepository::active() as $page) {
@@ -315,8 +334,18 @@ class Publisher
             }
             $entry = [
                 'loc' => SiteFiles::absolute(Compiler::absoluteUrl(Compiler::pageUrl((string) ($page['slug'] ?? '')))),
-                'lastmod' => substr((string) ($page['updated_at'] ?? date('Y-m-d')), 0, 10),
+                // The day the live page was last published, not the last draft edit.
+                'lastmod' => substr((string) (($page['published_at'] ?? '') !== '' ? $page['published_at'] : ($page['updated_at'] ?? date('Y-m-d'))), 0, 10),
             ];
+            $images = SiteSpeed::sitemapImages($this, (string) ($page['published_slug'] ?? $page['slug'] ?? ''));
+            if ($images !== []) {
+                $entry['images'] = $images;
+            }
+            // One-page sites: list the menu sections' anchors (written as a comment, since sitemaps ignore fragments).
+            $anchors = array_column(BlockOptions::menuSections(PageRepository::tree((int) $page['id'])), 'anchor');
+            if ($anchors !== []) {
+                $entry['anchors'] = $anchors;
+            }
             // Translations list each other, so search engines serve the right language.
             foreach (Languages::alternates($page) as $alt) {
                 $entry['alternates'][] = [
@@ -326,6 +355,7 @@ class Publisher
             }
             $entries[] = $entry;
         }
+        array_push($entries, ...GeneratedPages::sitemapEntries());
         $filtered = PluginHooks::filter(PluginHooks::SITEMAP_URLS, $entries, ['scope' => $scope]);
         if (!is_array($filtered)) {
             $filtered = $entries;
@@ -333,6 +363,9 @@ class Publisher
         $this->writeSiteFile('sitemap.xml', (new Compiler())->compileSitemap($filtered));
         SiteFiles::writeTextFiles($this);
         SiteSearch::write($this);
+        if ($scope === 'all' && SharedAssets::enabled()) {
+            SharedAssets::prune();
+        }
     }
 
     /**
@@ -465,6 +498,7 @@ class Publisher
             'user_id' => $userId,
         ]);
         $page = PageRepository::get($pageId, false);
+        OgCard::ensure($this, $page);
         $html = (new Compiler())->compilePage($pageId, false);
         $relative = Compiler::outputPath((string) $page['slug']);
         $this->writeSiteFile($relative, $html);
@@ -473,6 +507,7 @@ class Publisher
         }
         PageRepository::addRevision($pageId, $html, $userId, PageRepository::draftSnapshot($pageId));
         PageRepository::markPublished($pageId);
+        PrivacyStatus::record($pageId, $page, $html);
         $moved = $this->settleSlug($page, $oldSlugAction);
         if ($inputHash !== '') {
             PublishCache::record($pageId, $inputHash, $html, $relative);
@@ -518,6 +553,7 @@ class Publisher
             @unlink($tmp);
             Response::error('Failed to save file', 500);
         }
+        self::$written[] = ltrim(str_replace('\\', '/', $relativePath), '/');
     }
 
     /**
@@ -533,6 +569,7 @@ class Publisher
         if (!unlink($full)) {
             Response::error('Failed to remove published file', 500);
         }
+        self::$removed[] = ltrim(str_replace('\\', '/', $relativePath), '/');
     }
 
     /**

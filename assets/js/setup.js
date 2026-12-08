@@ -114,6 +114,8 @@ document.getElementById('btn-finish').addEventListener('click', async () => {
         site_web_base: document.getElementById('site-web-base').value || '/',
         upload_dir: document.getElementById('upload-dir').value || 'uploads',
         site_title: document.getElementById('site-title').value || 'Sneeze Admin',
+        starter: document.getElementById('site-starter')?.value || 'standard',
+        language: document.getElementById('site-language')?.value || 'en',
         username,
         password,
       }),
@@ -125,6 +127,22 @@ document.getElementById('btn-finish').addEventListener('click', async () => {
 });
 
 loadDir().catch((e) => showStatus(statusEl, e.message, true));
+
+// One-page starters, offered next to the standard site.
+(async () => {
+  try {
+    const select = document.getElementById('site-starter');
+    const { templates } = await api('api/setup/starters');
+    (templates || []).forEach((t) => {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = `One-page: ${t.name} — ${t.description}`;
+      select.appendChild(opt);
+    });
+  } catch {
+    // Setup works without the list.
+  }
+})();
 
 // Problems with this host, shown above the folder picker. Nothing here blocks setup.
 (async () => {

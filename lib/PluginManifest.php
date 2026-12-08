@@ -75,6 +75,11 @@ class PluginManifest
             'required' => false,
             'summary' => 'Keys of text settings whose value an admin types on the Plugins screen (a host name such as mastodon.social, or an https address) and that PluginApi::http() may call in addition to http_hosts. For services the person chooses, like a Mastodon instance. A value that is not a plain host name with a dot, or that is an IP address, is ignored; no wildcards. Satisfies the http capability on its own.',
         ],
+        'requires' => [
+            'type' => 'object<plugin id, minimum version>',
+            'required' => false,
+            'summary' => 'Plugins this one needs, as {"cms": "1.2.0"} (the version is the minimum, "*" for any). API 7. A plugin whose requirement is not installed, not enabled or too old does not boot, and the Plugins screen says which one is missing.',
+        ],
         'settings' => [
             'type' => 'list<{key, label, type}>',
             'required' => false,
@@ -249,6 +254,20 @@ class PluginManifest
         }
         $premium = !empty($data['premium']);
 
+        $requires = [];
+        if (array_key_exists('requires', $data)) {
+            if (!is_array($data['requires']) || ($data['requires'] !== [] && array_is_list($data['requires']))) {
+                throw new PluginException('plugin.json requires must be an object such as {"cms": "1.0.0"}');
+            }
+            foreach ($data['requires'] as $reqId => $reqVersion) {
+                if (!is_string($reqId) || preg_match(self::ID_PATTERN, $reqId) !== 1 || $reqId === $id
+                    || !is_string($reqVersion) || preg_match('/^(\*|[0-9][0-9A-Za-z.+-]{0,29})$/', $reqVersion) !== 1) {
+                    throw new PluginException('plugin.json requires needs plugin ids with a minimum version such as "1.0.0" or "*"');
+                }
+                $requires[$reqId] = $reqVersion;
+            }
+        }
+
         if (array_key_exists('settings', $data) && (!is_array($data['settings']) || !array_is_list($data['settings']))) {
             throw new PluginException('settings must be a list');
         }
@@ -299,6 +318,7 @@ class PluginManifest
             'http_hosts' => array_values($hosts),
             'http_hosts_from_settings' => array_values($hostSettings),
             'premium' => $premium,
+            'requires' => $requires,
             'settings' => $settings,
         ];
     }

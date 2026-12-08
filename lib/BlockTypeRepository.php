@@ -27,6 +27,11 @@ class BlockTypeRepository
         $row['is_system'] = (int) ($row['is_system'] ?? 0);
         $row['schema'] = Json::object($row['schema_json'] ?? '{}');
         unset($row['schema_json']);
+        if (isset($row['schema']['hooks'])) {
+            $row['schema']['hooks'] = BlockStyle::cleanHooks($row['schema']['hooks']);
+        } elseif ($row['is_system'] === 1 && isset(BlockStyle::stockHooks()[$row['slug'] ?? ''])) {
+            $row['schema']['hooks'] = BlockStyle::stockHooks()[$row['slug']];
+        }
         return $row;
     }
 
@@ -42,12 +47,18 @@ class BlockTypeRepository
         if (!is_array($schema)) {
             $schema = [];
         }
+        if (isset($schema['hooks'])) {
+            $schema['hooks'] = BlockStyle::cleanHooks($schema['hooks']);
+        }
         $schemaJson = Json::encode($schema);
         $category = trim((string) ($body['category'] ?? 'content')) ?: 'content';
         $icon = trim((string) ($body['icon'] ?? '■')) ?: '■';
 
         if (!empty($body['id'])) {
             $id = (int) $body['id'];
+            if ((int) (self::get($id)['is_system'] ?? 0) === PluginBlockTypes::MANAGED) {
+                Response::error('This block type belongs to a plugin and cannot be edited');
+            }
             Database::pdo()->prepare(
                 'UPDATE block_types SET name = ?, slug = ?, category = ?, icon = ?, schema_json = ?, html = ?, css = ?, js = ?, updated_at = datetime(\'now\') WHERE id = ?'
             )->execute([

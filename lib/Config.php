@@ -49,6 +49,8 @@ class Config
             'backup_retention' => 20,
             'site_title' => 'Sneeze Admin',
             'visual_editors' => true,
+            // Which rich text editor Studio uses: "quill" (built in) or the id of one a plugin added.
+            'rich_editor' => 'quill',
             // Editors may switch the Studio to Pro mode. Off hides the switch for them.
             'studio_pro_for_editors' => true,
             // "editors": an editor's publish needs an admin's approval. "off": no review step.
@@ -160,10 +162,19 @@ class Config
         return self::dataDir() . '/uploads';
     }
 
+    /**
+     * Directory of the running script as a URL path with forward slashes.
+     * On Windows dirname('/index.php') returns '\', so the result is normalised again.
+     */
+    public static function scriptDir(string $default = '/sneeze/index.php'): string
+    {
+        $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? $default));
+        return str_replace('\\', '/', dirname($script));
+    }
+
     public static function sneezeBasePath(): string
     {
-        $script = $_SERVER['SCRIPT_NAME'] ?? '/sneeze/index.php';
-        $dir = dirname(str_replace('\\', '/', $script));
+        $dir = self::scriptDir();
         if ($dir === '/' || $dir === '.' || $dir === '') {
             return '';
         }
@@ -225,8 +236,11 @@ class Config
         if ($host === '') {
             return '';
         }
+        // Behind a proxy or CDN the request reaches PHP as plain http; a form action baked in as http:// would be
+        // blocked as mixed content on the https site and the visitor would only see "Network error".
         $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443';
+            || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443'
+            || strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0])) === 'https';
         return ($https ? 'https' : 'http') . '://' . $host;
     }
 
@@ -312,9 +326,7 @@ class Config
 
     public static function detectWebBase(): string
     {
-        $script = $_SERVER['SCRIPT_NAME'] ?? '/sneeze/index.php';
-        $dir = dirname(str_replace('\\', '/', $script));
-        $dir = rtrim($dir, '/');
+        $dir = rtrim(self::scriptDir(), '/');
         if (str_ends_with($dir, '/sneeze')) {
             $base = substr($dir, 0, -strlen('/sneeze'));
         } else {

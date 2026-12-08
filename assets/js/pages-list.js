@@ -38,9 +38,11 @@ function el(tag, className = '', text = '') {
  * @param {(page: object) => string} deps.label  display title
  * @param {() => object[]} [deps.getKinds]  page kinds plugins declared (they are not in the normal list)
  * @param {(kind: string) => Promise<object[]>} [deps.loadKind]  fetch the pages of one kind
+ * @param {() => object[]} [deps.getColumns]  columns plugins added (API 7): {id, label, badges}
+ * @param {() => object} [deps.getColumnValues]  {column id: {page id: value}}
  * @param {HTMLElement} deps.toast
  */
-export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPage, newPage, label, toast, getKinds = () => [], loadKind = async () => [] }) {
+export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPage, newPage, label, toast, getKinds = () => [], loadKind = async () => [], getColumns = () => [], getColumnValues = () => ({}) }) {
   const ui = { search: '', status: 'active', selected: new Set(), collapsed: readCollapsed(), bound: false, kind: '', kindPages: [] };
   // A page kind filter shows that kind's pages instead of the ordinary ones; they are read-only here (no bulk actions).
   const getPages = () => (ui.kind ? ui.kindPages : getOrdinaryPages());
@@ -89,7 +91,21 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
     const [text, cls] = statusBadge(page);
     const badge = el('span', `badge ${cls}`, text);
     const when = el('span', 'pages-row__when muted', timeAgo(page.updated_at));
-    row.append(check, open, slug, badge, when);
+    const tags = el('span', 'pages-row__tags');
+    tags.appendChild(badge);
+    row.append(check, open, slug, tags);
+    // Columns from plugins: a badge when the column maps the value to one, plain text otherwise.
+    const values = getColumnValues();
+    getColumns().forEach((col) => {
+      const value = values?.[col.id]?.[page.id];
+      if (value === undefined || value === '') return;
+      const mapped = col.badges?.[value];
+      const cell = el('span', mapped ? `badge badge--${mapped.tone || 'neutral'}` : 'pages-row__col muted', mapped ? mapped.label : String(value));
+      cell.title = col.label;
+      cell.dataset.column = col.id;
+      tags.appendChild(cell);
+    });
+    row.appendChild(when);
     return row;
   }
 
@@ -196,6 +212,8 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
     select.value = ui.kind;
   }
 
+  let templates = [];
+
   function renderBulk(visible) {
     const n = ui.selected.size;
     const selectedPages = getPages().filter((p) => ui.selected.has(p.id));
@@ -219,6 +237,17 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
     add('__none__', 'No folder');
     folderNames().forEach((name) => add(`f:${name}`, name));
     add('__new__', 'New folder…');
+    const more = $('pages-bulk-more');
+    more.innerHTML = '';
+    const addMore = (value, text) => {
+      const opt = el('option', '', text);
+      opt.value = value;
+      more.appendChild(opt);
+    };
+    addMore('', 'More…');
+    addMore('unpublish', 'Unpublish (back to draft)');
+    addMore('duplicate', 'Duplicate');
+    templates.forEach((t) => addMore(`t:${t.id}`, `Use template: ${t.name}`));
   }
 
   async function bulk(action, extra = {}) {
@@ -228,7 +257,7 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
       const result = await api('api/pages/bulk', { method: 'POST', body: JSON.stringify({ action, ids, ...extra }) });
       const done = result.done?.length || 0;
       const skipped = result.skipped || [];
-      const verbs = { publish: 'Published', archive: 'Archived', restore: 'Restored', move: 'Moved' };
+      const verbs = { publish: 'Published', archive: 'Archived', restore: 'Restored', move: 'Moved', unpublish: 'Unpublished', duplicate: 'Duplicated', template: 'Changed the template of' };
       let message = `${verbs[action]} ${done} page${done === 1 ? '' : 's'}`;
       if (skipped.length) message += `. Skipped ${skipped.length}: ${skipped.map((s) => `${s.title} (${s.reason})`).join('; ')}`;
       ui.selected.clear();
@@ -287,6 +316,22 @@ export function createPagesList({ getPages: getOrdinaryPages, onChanged, openPag
       if (window.confirm(`Archive ${ui.selected.size} selected page${ui.selected.size === 1 ? '' : 's'}? Their live files are removed. You can restore them later.`)) bulk('archive');
     });
     $('pages-bulk-restore').addEventListener('click', () => bulk('restore'));
+    $('pages-bulk-more').addEventListener('change', async (e) => {
+      const value = e.target.value;
+      e.target.value = '';
+      if (!value) return;
+      if (value === 'unpublish') {
+        if (window.confirm(`Unpublish ${ui.selected.size} selected page${ui.selected.size === 1 ? '' : 's'}? Their live files are removed and they go back to draft.`)) bulk('unpublish');
+      } else if (value === 'duplicate') {
+        bulk('duplicate');
+      } else if (value.startsWith('t:')) {
+        bulk('template', { template_id: Number(value.slice(2)) });
+      }
+    });
+    api('api/templates').then((r) => {
+      templates = r.templates || [];
+      render();
+    }).catch(() => {});
     $('pages-bulk-move').addEventListener('change', (e) => {
       const value = e.target.value;
       if (!value) return;

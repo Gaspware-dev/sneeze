@@ -115,7 +115,7 @@ SQL);
 
         $elapsed = (int) ($post['_elapsed'] ?? 0);
         if ($elapsed < $settings['min_seconds'] * 1000) {
-            return ['status' => 422, 'body' => ['error' => 'Please take a moment to fill in the form, then send it again.']];
+            return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_wait')]];
         }
 
         $ipHash = hash('sha256', $ip . '|' . (string) Config::get('site_title', ''));
@@ -123,12 +123,12 @@ SQL);
             $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM form_submissions WHERE ip_hash = ? AND created_at > datetime('now', '-60 seconds')");
             $stmt->execute([$ipHash]);
             if ((int) $stmt->fetchColumn() >= self::RATE_LIMIT) {
-                return ['status' => 429, 'body' => ['error' => 'Too many submissions. Try again in a minute.']];
+                return ['status' => 429, 'body' => ['error' => SiteTexts::get('form_err_rate')]];
             }
 
             $all = Database::pdo()->query("SELECT COUNT(*) FROM form_submissions WHERE created_at > datetime('now', '-60 seconds')");
             if ((int) $all->fetchColumn() >= self::GLOBAL_RATE_LIMIT) {
-                return ['status' => 429, 'body' => ['error' => 'The form is busy. Try again in a minute.']];
+                return ['status' => 429, 'body' => ['error' => SiteTexts::get('form_err_busy')]];
             }
         }
 
@@ -136,7 +136,7 @@ SQL);
         if ($provider !== 'none' && isset(FormBlock::CAPTCHA[$provider]) && $settings['captcha_secret'] !== '') {
             $token = (string) ($post[FormBlock::CAPTCHA[$provider]['field']] ?? '');
             if (!self::verifyCaptcha($provider, $settings['captcha_secret'], $token, $ip)) {
-                return ['status' => 422, 'body' => ['error' => 'Captcha check failed. Please try again.']];
+                return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_captcha')]];
             }
         }
 
@@ -156,13 +156,21 @@ SQL);
             return ['status' => 413, 'body' => ['error' => 'The message is too long.']];
         }
         if (implode('', $fields) === '') {
-            return ['status' => 422, 'body' => ['error' => 'The form is empty.']];
+            return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_empty')]];
         }
 
         $formId = FormBlock::formId((string) ($post['form_id'] ?? ''));
         $verdict = PluginHooks::filter(PluginHooks::FORMS_SPAM_CHECK, true, ['form_id' => $formId, 'fields' => $fields, 'ip' => $ip]);
         if ($verdict === false) {
-            return ['status' => 422, 'body' => ['error' => 'Your message could not be sent.']];
+            return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_send')]];
+        }
+
+        // API 7: plugins validate the fields (return a list of messages) before anything is stored.
+        $problems = PluginHooks::filter('forms.validate', [], ['form_id' => $formId, 'fields' => $fields]);
+        foreach (is_array($problems) ? $problems : [] as $problem) {
+            if (is_string($problem) && trim($problem) !== '') {
+                return ['status' => 422, 'body' => ['error' => mb_substr(trim($problem), 0, 300)]];
+            }
         }
 
         $page = substr(preg_match('#^https?://#i', $referer) === 1 && filter_var($referer, FILTER_VALIDATE_URL) ? $referer : '', 0, 500);
@@ -183,7 +191,31 @@ SQL);
         if ($mailed !== '') {
             Database::pdo()->prepare('UPDATE form_submissions SET notify_status = ? WHERE id = ?')->execute([$mailed, $submissionId]);
         }
-        return ['status' => 200, 'body' => ['ok' => true]];
+        return ['status' => 200, 'body' => self::response($formId, $fields, $submissionId)];
+    }
+
+    /**
+     * The answer to a stored submission. A plugin may add a message the visitor sees and a redirect (a site path or
+     * an https address) through the forms.respond filter (API 7).
+     *
+     * @param array<string, string> $fields
+     * @return array<string, mixed>
+     */
+    private static function response(string $formId, array $fields, int $submissionId): array
+    {
+        $body = ['ok' => true];
+        $filtered = PluginHooks::filter('forms.respond', $body, ['form_id' => $formId, 'fields' => $fields, 'submission_id' => $submissionId]);
+        if (!is_array($filtered)) {
+            return $body;
+        }
+        if (is_string($filtered['message'] ?? null) && trim($filtered['message']) !== '') {
+            $body['message'] = mb_substr(trim($filtered['message']), 0, 300);
+        }
+        $redirect = is_string($filtered['redirect'] ?? null) ? trim($filtered['redirect']) : '';
+        if ($redirect !== '' && preg_match('#^(https://[^\s"\'<>]+|/(?!/)[^\s"\'<>]*|[A-Za-z0-9][A-Za-z0-9_\-./?=&\#%]*)$#', $redirect) === 1) {
+            $body['redirect'] = mb_substr($redirect, 0, 500);
+        }
+        return $body;
     }
 
     private static function verifyCaptcha(string $provider, string $secret, string $token, string $ip): bool

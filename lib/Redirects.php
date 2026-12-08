@@ -36,6 +36,37 @@ CREATE TABLE IF NOT EXISTS redirects (
 SQL);
     }
 
+    /**
+     * Stored rows plus the rules plugins add through the redirects.rules filter (API 7). Rule rows have id 0 and
+     * source "rule". A rule for an address that already has a stored row is ignored, so the studio list wins.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function effective(): array
+    {
+        $rows = self::all();
+        $taken = array_column($rows, 'from_path');
+        $raw = PluginHooks::filter('redirects.rules', [], []);
+        foreach (is_array($raw) ? $raw : [] as $rule) {
+            if (!is_array($rule)) {
+                continue;
+            }
+            try {
+                $status = self::normalizeStatus($rule['status'] ?? 301);
+                $from = self::normalizeFrom((string) ($rule['from'] ?? ''));
+                $to = self::normalizeTo((string) ($rule['to'] ?? ''), $status);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+            if (in_array($from, $taken, true) || self::pageLivesAt($from)) {
+                continue;
+            }
+            $taken[] = $from;
+            $rows[] = ['id' => 0, 'from_path' => $from, 'to_url' => $to, 'status' => $status, 'source' => 'rule', 'page_id' => null];
+        }
+        return $rows;
+    }
+
     /** @return list<array<string, mixed>> */
     public static function all(): array
     {
@@ -284,7 +315,8 @@ SQL);
             return;
         }
         $publisher = new Publisher();
-        foreach (self::all() as $row) {
+        $ruleFiles = [];
+        foreach (self::effective() as $row) {
             // Renames keep or drop their small redirect page as the publisher was told; they are not written here.
             if ($row['status'] === 410 || (string) $row['to_url'] === '' || $row['source'] === 'rename') {
                 continue;
@@ -296,8 +328,19 @@ SQL);
                     continue;
                 }
                 $publisher->writeSiteFile($path, self::staticHtml($row));
+                if ($row['source'] === 'rule') {
+                    $ruleFiles[$path] = true;
+                    PluginOutputs::declare($path, 'generated:redirect-rules');
+                }
             } catch (Throwable) {
                 // The redirect still works through the server rules.
+            }
+        }
+        // A rule a plugin stopped adding leaves no page behind.
+        foreach (PluginOutputs::pathsFor('redirect-rules') as $path) {
+            if (!isset($ruleFiles[$path])) {
+                self::removeStatic('/' . preg_replace('#\.html$#', '', $path));
+                PluginOutputs::release($path);
             }
         }
     }
@@ -450,7 +493,7 @@ SQL);
     /** The managed .htaccess block for the current rows, or '' when there are none. */
     public static function htaccessBlock(): string
     {
-        $rows = self::all();
+        $rows = self::effective();
         if (!$rows) {
             return '';
         }

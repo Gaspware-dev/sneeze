@@ -38,6 +38,52 @@ class LinkChecker
     }
 
     /**
+     * The other pages that link to this page, for "what breaks if I remove it". Reads each page's compiled
+     * HTML (the same view the link check uses) and counts the links that resolve to this page's file.
+     *
+     * @return list<array{page_id: int, title: string, slug: string, count: int}>
+     */
+    public function inbound(int $pageId): array
+    {
+        $target = PageRepository::get($pageId, false);
+        $file = Compiler::outputPath((string) $target['slug']);
+        $out = [];
+        foreach (PageRepository::active() as $page) {
+            if ((int) $page['id'] === $pageId) {
+                continue;
+            }
+            try {
+                $html = (new Compiler())->compilePage((int) $page['id'], true);
+            } catch (Throwable) {
+                continue;
+            }
+            if (trim($html) === '') {
+                continue;
+            }
+            $previous = libxml_use_internal_errors(true);
+            $doc = new DOMDocument();
+            $doc->loadHTML('<?xml encoding="utf-8" ?>' . $html);
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+            $count = 0;
+            foreach ($doc->getElementsByTagName('a') as $a) {
+                $href = trim($a->getAttribute('href'));
+                if ($href === '' || $href[0] === '#' || preg_match('#^([a-z][a-z0-9+.-]*:|//)#i', $href) === 1) {
+                    continue;
+                }
+                $path = preg_replace('/[?#].*$/s', '', $href) ?? '';
+                if ($path !== '' && $this->resolve($path, (string) $page['slug']) === $file) {
+                    $count++;
+                }
+            }
+            if ($count > 0) {
+                $out[] = ['page_id' => (int) $page['id'], 'title' => (string) $page['title'], 'slug' => (string) $page['slug'], 'count' => $count];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Pages with problems, among those that are not archived.
      *
      * @return list<array{page_id: int, title: string, slug: string, issues: list<array<string, string>>}>

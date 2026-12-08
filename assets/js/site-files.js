@@ -77,10 +77,23 @@ function renderPages(pages, selected) {
 
 function reportText(report) {
   const notes = Object.entries(report || {})
-    .filter(([, what]) => !['unchanged', 'not managed', 'not set'].includes(what))
+    .filter(([, what]) => !['unchanged', 'not managed', 'not set', 'off'].includes(what) && !/^\d+ unchanged$/.test(what))
     .map(([file, what]) => `${file}: ${what}`);
   return notes.length ? `Saved. ${notes.join('; ')}` : 'Saved';
 }
+
+// Plain on/off settings: key in the API => checkbox id.
+const SWITCHES = {
+  markdown_pages: 'markdown-pages',
+  llms_full_enabled: 'llms-full-enabled',
+  humans_enabled: 'humans-enabled',
+  describedby_link: 'describedby-link',
+  jsonld_website: 'jsonld-website',
+  jsonld_organization: 'jsonld-organization',
+  jsonld_faq: 'jsonld-faq',
+  og_cards: 'og-cards',
+  print_css: 'print-css',
+};
 
 function apply(data) {
   const s = data.settings || {};
@@ -96,6 +109,10 @@ function apply(data) {
   $('llms-summary').value = s.llms_summary || '';
   $('robots-preview').textContent = data.preview?.robots || '';
   $('llms-preview').textContent = data.preview?.llms || '';
+  $('humans-preview').textContent = data.preview?.humans || '';
+  Object.entries(SWITCHES).forEach(([key, id]) => {
+    $(id).checked = !!s[key];
+  });
 
   const warnings = [];
   if ((data.web_base || '/') !== '/') {
@@ -143,6 +160,7 @@ function bind() {
           ai_blocked_bots: blockedBots(),
           llms_enabled: $('llms-enabled').checked,
           llms_summary: $('llms-summary').value,
+          ...Object.fromEntries(Object.entries(SWITCHES).map(([key, id]) => [key, $(id).checked])),
         }),
       });
       apply(data);

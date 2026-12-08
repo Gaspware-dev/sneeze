@@ -80,8 +80,15 @@ class AccessibilityChecker
         libxml_use_internal_errors($previous);
 
         $issues = [];
-        $add = static function (string $type, string $target, string $message) use (&$issues): void {
-            $issues[] = ['type' => $type, 'target' => $target, 'message' => $message];
+        $node = null;
+        // `block` is the studio block holding the element and `locator` ("tag:n") its place inside it,
+        // so the studio can select and scroll to it. Both are empty when the HTML has no block wrappers.
+        $add = function (string $type, string $target, string $message) use (&$issues, &$node): void {
+            $issue = ['type' => $type, 'target' => $target, 'message' => $message];
+            if ($node instanceof DOMElement) {
+                $issue += $this->locate($node);
+            }
+            $issues[] = $issue;
         };
 
         $root = $doc->documentElement;
@@ -158,6 +165,25 @@ class AccessibilityChecker
             }
         }
         return $issues;
+    }
+
+    /** @return array{block?: string, locator?: string} */
+    private function locate(DOMElement $node): array
+    {
+        for ($block = $node; $block instanceof DOMElement; $block = $block->parentNode) {
+            if ($block->hasAttribute('data-sneeze-block')) {
+                $tag = strtolower($node->nodeName);
+                $n = 0;
+                foreach ($block->getElementsByTagName($tag) as $candidate) {
+                    if ($candidate->isSameNode($node)) {
+                        break;
+                    }
+                    $n++;
+                }
+                return ['block' => $block->getAttribute('data-sneeze-block'), 'locator' => $tag . ':' . $n];
+            }
+        }
+        return [];
     }
 
     private function snippet(string $text): string
