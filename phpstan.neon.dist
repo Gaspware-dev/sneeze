@@ -12,10 +12,10 @@ parameters:
         - cron.php
         - router.php
     excludePaths:
-        - tests/fixtures
-        - assets
-        - docs
-        - data
+        - tests/fixtures (?)
+        - assets (?)
+        - docs (?)
+        - data (?)
     bootstrapFiles:
         - tools/phpstan-bootstrap.php
     tmpDir: .phpstan-cache
