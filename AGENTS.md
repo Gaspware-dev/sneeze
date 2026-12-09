@@ -5,8 +5,9 @@
 Sneeze is a single, dependency-free **PHP 8.2+ / SQLite** app (a drop-in static-site studio). There is no Composer/npm manifest, no lockfile, and no build step. The runtime (`php8.3-cli` + `sqlite3`, `xml`/`dom`, `mbstring`, `gd` extensions) is installed by the environment update script; nothing else needs installing.
 
 ### Run / test / lint
-- Tests: `php tests/run.php` (custom runner; exits non-zero on failure). Its final `w3cErrors` assertion POSTs the published HTML to `validator.w3.org`; it passes when the network is reachable and degrades to "validator unreachable" (which fails that one assertion) when offline.
+- Tests: `php tests/run.php` (custom runner; exits non-zero on failure). The suite is split into `tests/suite/NN-area.php` files that share state and run in name order; helpers live in `tests/bootstrap.php` and `tests/helpers.php`. `--only=<substring>` runs matching files (earlier files are replayed silently to build state). `--online` adds the W3C validator assertion (POSTs published HTML to `validator.w3.org`); it is skipped by default and CI passes it.
 - Lint: there is no configured linter/formatter. Use PHP's built-in syntax check, e.g. `php -l lib/SomeClass.php` (all files under `lib/`, `views/`, `tests/`, plus `index.php`).
+- Static analysis: PHPStan 2.x level 5 (config `phpstan.neon.dist`, baseline `phpstan-baseline.neon`). Download the pinned `phpstan.phar` (see `.github/workflows/ci.yml`; gitignored) and run `php phpstan.phar analyse --memory-limit=1G --no-progress`.
 - Build: none. PHP runs directly; front-end assets are served as-is (CodeMirror loads from a CDN).
 
 ### Running the app locally (non-obvious)
@@ -17,3 +18,7 @@ Sneeze is a single, dependency-free **PHP 8.2+ / SQLite** app (a drop-in static-
 
 ### Optional toolchain
 - `esbuild` (TypeScript) and `tailwindcss` (CSS) are auto-detected on `PATH` / `node_modules/.bin` and used if present; otherwise built-in PHP fallbacks (`TypeScriptCompiler`, `TailwindCompiler`) handle compilation. Neither is required to run or test the app.
+
+### Data access
+- New code uses `Database::db()` (the `Db` helper: `one`, `all`, `value`, `run`, `insert`, `transaction`). `Database::pdo()` stays for compatibility (plugins, tests, existing code).
+- Repository classes may take an injectable `Db` (`useDb()` on static classes, see `TemplateRepository` and `NavRepository`) so tests can run them over an in-memory SQLite.

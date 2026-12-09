@@ -46,7 +46,7 @@ final class Mailer
         if ($replyTo !== '' && !self::validAddress($replyTo)) {
             throw new PluginException('reply_to is not a valid email address');
         }
-        $name = trim((string) preg_replace('/[\r\n"<>]+/', ' ', (string) ($opts['from_name'] ?? Config::get('site_title', 'Sneeze'))));
+        $name = trim((string) preg_replace('/[\r\n"<>]+/', ' ', (string) ($opts['from_name'] ?? Config::get(ConfigKeys::SITE_TITLE, 'Sneeze'))));
         $sent = (float) (PluginUsage::totals($pluginId, 'day')['mail.sent'] ?? 0);
         if ($sent + count($recipients) > self::MAX_PER_DAY) {
             throw new PluginException('This plugin has reached its limit of ' . self::MAX_PER_DAY . ' emails a day');
@@ -94,8 +94,8 @@ final class Mailer
         if (!self::validAddress($to)) {
             return false;
         }
-        $name = trim((string) preg_replace('/[\r\n"<>]+/', ' ', (string) Config::get('site_title', 'Sneeze')));
-        $host = preg_replace('/[^a-z0-9.-]/i', '', (string) (parse_url((string) Config::get('admin_origin', ''), PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost'))) ?: 'localhost';
+        $name = trim((string) preg_replace('/[\r\n"<>]+/', ' ', (string) Config::get(ConfigKeys::SITE_TITLE, 'Sneeze')));
+        $host = preg_replace('/[^a-z0-9.-]/i', '', (string) (parse_url((string) Config::get(ConfigKeys::ADMIN_ORIGIN, ''), PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost'))) ?: 'localhost';
         $host = preg_replace('/:\d+$/', '', $host) ?: 'localhost';
         $headers = implode("\r\n", [
             'MIME-Version: 1.0',

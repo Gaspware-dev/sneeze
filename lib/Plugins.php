@@ -81,6 +81,8 @@ class Plugins
         self::$healthChecks = [];
         PageRepository::forgetPrefixes();
         PageKinds::reset();
+        Starter::resetPlugins();
+        Deploy::resetPlugins();
         NavDestinations::reset();
         GeneratedPages::reset();
         PluginBlockTypes::reset();
@@ -100,6 +102,8 @@ class Plugins
         PluginJobs::reset();
         PageRepository::forgetPrefixes();
         PageKinds::reset();
+        Starter::resetPlugins();
+        Deploy::resetPlugins();
         NavDestinations::reset();
         GeneratedPages::reset();
         PluginBlockTypes::reset();
@@ -905,6 +909,7 @@ class Plugins
             PageKinds::forget($id);
             NavDestinations::forget($id);
             Deploy::forgetPlugin($id);
+            Starter::forgetPlugin($id);
             self::forgetRoutes($id);
             $record['booted'] = false;
             $record['instance'] = null;
@@ -953,6 +958,7 @@ class Plugins
         PluginBlockTypes::purge($id);
         PluginHooks::forget($id);
         Deploy::forgetPlugin($id);
+        Starter::forgetPlugin($id);
         self::forgetRoutes($id);
         Database::pdo()->prepare('DELETE FROM plugin_options WHERE plugin_id = ?')->execute([$id]);
         Database::pdo()->prepare('DELETE FROM media_refs WHERE plugin_id = ?')->execute([$id]);

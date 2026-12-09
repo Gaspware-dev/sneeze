@@ -25,7 +25,7 @@ final class SiteSpeed
     /** @return array{speculation: bool, preconnect: bool, server: bool, shared: bool, minify_html: bool} */
     public static function stored(): array
     {
-        $raw = Config::get('speed', []);
+        $raw = Config::get(ConfigKeys::SPEED, []);
         $raw = is_array($raw) ? $raw : [];
         return [
             'speculation' => ($raw['speculation'] ?? true) !== false,
@@ -45,7 +45,7 @@ final class SiteSpeed
                 $s[$key] = (bool) $body[$key];
             }
         }
-        Config::set('speed', $s);
+        Config::set(ConfigKeys::SPEED, $s);
         Config::save();
     }
 

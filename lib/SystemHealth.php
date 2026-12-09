@@ -78,7 +78,7 @@ final class SystemHealth
             $add('emails', 'Security', 'Email addresses for password reset', $noEmail === 0 ? 'ok' : 'warn', $noEmail === 0 ? 'Everyone has one' : $noEmail . ' ' . ($noEmail === 1 ? 'person has' : 'people have') . ' none', 'Without one a person cannot ask for a reset link. An admin can still make one for them in Users.');
             $mail = (string) ini_get('sendmail_path') !== '' || (string) ini_get('SMTP') !== '';
             $add('mail', 'Security', 'Sending email', $mail ? 'ok' : 'warn', $mail ? 'PHP mail() is set up' : 'PHP mail() has no mail program', 'Reset links and form notifications use it. Ask your host, or hand out reset links from Users.');
-            $add('origin', 'Security', 'Studio address for emailed links', Config::get('admin_origin', '') !== '' ? 'ok' : 'warn', (string) Config::get('admin_origin', '') ?: 'Not recorded yet', 'It is recorded the next time an admin signs in.');
+            $add('origin', 'Security', 'Studio address for emailed links', Config::get(ConfigKeys::ADMIN_ORIGIN, '') !== '' ? 'ok' : 'warn', (string) Config::get(ConfigKeys::ADMIN_ORIGIN, '') ?: 'Not recorded yet', 'It is recorded the next time an admin signs in.');
 
             // Scheduling
             $sched = Scheduler::status();

@@ -26,11 +26,11 @@ final class SiteIcon
     /** @return array{media_id: int, theme_color: string, short_name: string} */
     public static function stored(): array
     {
-        $color = strtolower(trim((string) Config::get('site_theme_color', '')));
+        $color = strtolower(trim((string) Config::get(ConfigKeys::SITE_THEME_COLOR, '')));
         return [
-            'media_id' => max(0, (int) Config::get('site_icon_media_id', 0)),
+            'media_id' => max(0, (int) Config::get(ConfigKeys::SITE_ICON_MEDIA_ID, 0)),
             'theme_color' => preg_match('/^#[0-9a-f]{6}$/', $color) === 1 ? $color : '',
-            'short_name' => mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) Config::get('site_short_name', ''))), 0, 30),
+            'short_name' => mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) Config::get(ConfigKeys::SITE_SHORT_NAME, ''))), 0, 30),
         ];
     }
 
@@ -92,7 +92,7 @@ final class SiteIcon
     public static function manifest(): string
     {
         $s = self::stored();
-        $title = trim((string) Config::get('site_title', '')) ?: 'Website';
+        $title = trim((string) Config::get(ConfigKeys::SITE_TITLE, '')) ?: 'Website';
         $manifest = [
             'name' => $title,
             'short_name' => $s['short_name'] !== '' ? $s['short_name'] : mb_substr($title, 0, 12),
@@ -194,9 +194,9 @@ final class SiteIcon
         if ($color !== '' && preg_match('/^#[0-9a-f]{6}$/', $color) !== 1) {
             Response::error('The browser colour must look like #1a73e8');
         }
-        Config::set('site_icon_media_id', $id);
-        Config::set('site_theme_color', $color);
-        Config::set('site_short_name', mb_substr(trim((string) ($body['short_name'] ?? '')), 0, 30));
+        Config::set(ConfigKeys::SITE_ICON_MEDIA_ID, $id);
+        Config::set(ConfigKeys::SITE_THEME_COLOR, $color);
+        Config::set(ConfigKeys::SITE_SHORT_NAME, mb_substr(trim((string) ($body['short_name'] ?? '')), 0, 30));
         Config::save();
     }
 }

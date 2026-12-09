@@ -16,7 +16,7 @@ final class BackupSchedule
     /** @return array{frequency: string, keep: int, target_id: int|null} */
     public static function settings(): array
     {
-        $raw = Config::get('backup_schedule', []);
+        $raw = Config::get(ConfigKeys::BACKUP_SCHEDULE, []);
         $raw = is_array($raw) ? $raw : [];
         $frequency = in_array($raw['frequency'] ?? '', self::FREQUENCIES, true) ? (string) $raw['frequency'] : 'off';
         $target = isset($raw['target_id']) && (int) $raw['target_id'] > 0 ? (int) $raw['target_id'] : null;
@@ -42,7 +42,7 @@ final class BackupSchedule
             }
         }
         $keep = max(1, min(100, (int) ($body['keep'] ?? $current['keep'])));
-        Config::set('backup_schedule', ['frequency' => $frequency, 'keep' => $keep, 'target_id' => $target]);
+        Config::set(ConfigKeys::BACKUP_SCHEDULE, ['frequency' => $frequency, 'keep' => $keep, 'target_id' => $target]);
         Config::save();
         return self::settings();
     }

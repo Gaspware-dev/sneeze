@@ -18,11 +18,79 @@ final class Starter
         'body' => ['family' => 'Source Sans 3', 'file' => 'source-sans-3-latin.woff2', 'weight' => 400, 'weight_to' => 700],
     ];
 
+    /** @var array<string, array<string, mixed>> theme id ("<plugin>.<id>") => definition added by a plugin (API 8) */
+    private static array $plugin = [];
+
+    /**
+     * Add a starter theme from a plugin (API 8, PluginApi::starterTheme()). The id is stored as "<plugin id>.<id>".
+     *
+     * @param array<string, mixed> $spec id, name, description?, mode? (light|dark), swatch? (up to 4 colours), tokens?, css?
+     * @return array<string, mixed> the registered theme as themes() lists it
+     */
+    public static function registerTheme(string $pluginId, array $spec): array
+    {
+        $local = $spec['id'] ?? '';
+        if (!is_string($local) || preg_match('/^[a-z][a-z0-9_-]{0,31}$/', $local) !== 1) {
+            throw new PluginException('Starter theme id must be lowercase letters, digits, - or _');
+        }
+        $name = trim((string) ($spec['name'] ?? ''));
+        if ($name === '') {
+            throw new PluginException('Starter theme name is required');
+        }
+        $mode = (string) ($spec['mode'] ?? 'light');
+        if (!in_array($mode, ['light', 'dark'], true)) {
+            throw new PluginException('Starter theme mode must be light or dark');
+        }
+        $swatch = array_values(array_filter((array) ($spec['swatch'] ?? []), static fn (mixed $c): bool => is_string($c) && preg_match('/^#[0-9a-fA-F]{3,8}$/', $c) === 1));
+        $tokens = $spec['tokens'] ?? [];
+        if (!is_array($tokens)) {
+            throw new PluginException('Starter theme tokens must be an object');
+        }
+        $css = (string) ($spec['css'] ?? '');
+        if (strlen($css) > 200000) {
+            throw new PluginException('Starter theme css is too large');
+        }
+        $id = $pluginId . '.' . $local;
+        if (isset(self::$plugin[$id]) || isset(self::definitions()[$id])) {
+            throw new PluginException('Starter theme ' . $id . ' is already taken');
+        }
+        self::$plugin[$id] = [
+            'name' => $name,
+            'description' => trim((string) ($spec['description'] ?? '')),
+            'mode' => $mode,
+            'swatch' => array_slice($swatch, 0, 4),
+            'tokens' => $tokens,
+            'css' => $css,
+            'plugin_id' => $pluginId,
+        ];
+        return ['id' => $id, 'name' => $name, 'description' => self::$plugin[$id]['description'], 'mode' => $mode, 'swatch' => self::$plugin[$id]['swatch'], 'plugin_id' => $pluginId];
+    }
+
+    public static function forgetPlugin(string $pluginId): void
+    {
+        foreach (self::$plugin as $id => $d) {
+            if ($d['plugin_id'] === $pluginId) {
+                unset(self::$plugin[$id]);
+            }
+        }
+    }
+
+    public static function resetPlugins(): void
+    {
+        self::$plugin = [];
+    }
+
+    /** @return array<string, array<string, mixed>> core definitions, then those added by plugins */
+    private static function all(): array
+    {
+        return self::definitions() + self::$plugin;
+    }
+
     /** @return list<array{id: string, name: string, description: string, mode: string, swatch: list<string>}> */
     public static function themes(): array
     {
         $out = [];
-        foreach (self::definitions() as $id => $d) {
+        foreach (self::all() as $id => $d) {
             $out[] = ['id' => $id, 'name' => $d['name'], 'description' => $d['description'], 'mode' => $d['mode'], 'swatch' => $d['swatch']];
         }
         return $out;
@@ -33,7 +101,7 @@ final class Starter
      */
     public static function pack(string $id): array
     {
-        $d = self::definitions()[$id] ?? null;
+        $d = self::all()[$id] ?? null;
         if ($d === null) {
             throw new InvalidArgumentException('Unknown starter theme');
         }
@@ -53,7 +121,7 @@ final class Starter
     public static function apply(string $id, bool $sample): array
     {
         ThemePack::import(self::pack($id), ['tokens', 'stylesheets'], 'overwrite', true);
-        self::applyFonts(self::definitions()[$id]['fonts'] ?? []);
+        self::applyFonts(self::all()[$id]['fonts'] ?? []);
         return ['theme' => $id, 'pages' => $sample ? self::samplePages() : []];
     }
 
@@ -210,7 +278,7 @@ final class Starter
         if (!isset(SiteTexts::PRESETS[$lang])) {
             throw new InvalidArgumentException('Unknown language');
         }
-        Config::set('site_texts', ['preset' => $lang, 'texts' => []]);
+        Config::set(ConfigKeys::SITE_TEXTS, ['preset' => $lang, 'texts' => []]);
         Config::save();
         $code = $lang === 'nb' ? 'nb' : 'en';
         $pdo = Database::pdo();

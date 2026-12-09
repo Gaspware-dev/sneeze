@@ -86,7 +86,7 @@ final class SiteTexts
     /** @return array{preset: string, texts: array<string, string>} */
     public static function stored(): array
     {
-        $raw = Config::get('site_texts', []);
+        $raw = Config::get(ConfigKeys::SITE_TEXTS, []);
         $raw = is_array($raw) ? $raw : [];
         $preset = is_string($raw['preset'] ?? null) && isset(self::PRESETS[$raw['preset']]) ? $raw['preset'] : 'en';
         $texts = [];
@@ -170,7 +170,7 @@ final class SiteTexts
             }
             $texts[$key] = $value;
         }
-        Config::set('site_texts', ['preset' => $preset, 'texts' => $texts]);
+        Config::set(ConfigKeys::SITE_TEXTS, ['preset' => $preset, 'texts' => $texts]);
         Config::save();
         return self::settings();
     }

@@ -35,15 +35,14 @@ class PluginApi
      * fields, validation and responses, redirect rules, scheduler hooks, a dry-run publishPlan(), taxonomy(),
      * pageListColumn(), responsiveImage(), jsonLd(), healthCheck(), log(), plugin requirements and per-route
      * http hosts, and the studio bridge calls proposeChange(), confirm(), prompt() and toast().
-     * Everything in API 1 to 6 keeps working unchanged.
+     * API 8 made the registries uniform: starterTheme() adds a starter theme, pageKinds() and deployTargets() list what is registered
+     * (deployTarget() and pageKind() already existed), and the calls are split into per-capability facades behind this class.
+     * Everything in API 1 to 7 keeps working unchanged.
      */
-    public const VERSION = 7;
+    public const VERSION = 8;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
-
-    /** @var array<string, list<string>> plugin id => hosts http() is limited to inside the running route */
-    private static array $routeHosts = [];
 
     /** @var array<string, mixed> */
     private array $manifest;
@@ -57,40 +56,10 @@ class PluginApi
     /** @var list<string> */
     private array $capabilities;
 
-    /** @var list<array<string, mixed>> */
-    private array $workspaces = [];
+    private PluginApiContext $ctx;
 
-    /** @var list<array<string, mixed>> */
-    private array $sideTabs = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $writePanels = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $mediaPanels = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $dashboardPanels = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $settingsPanels = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $toolbarItems = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $pageFields = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $pageKinds = [];
-    /** @var list<array<string, mixed>> */
-    private array $navDestinations = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $fieldActions = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $pageSettingsPanels = [];
+    /** @var array<string, PluginApiPart> */
+    private array $parts = [];
 
     /**
      * @param array<string, mixed> $manifest parsed plugin.json
@@ -111,6 +80,12 @@ class PluginApi
         $this->directory = rtrim($directory, '/');
         $caps = $manifest['capabilities'] ?? [];
         $this->capabilities = is_array($caps) ? array_values($caps) : [];
+        $this->ctx = new PluginApiContext($manifest, $this->pluginId, $this->pluginVersion, $this->directory);
+    }
+
+    private function part(string $class): PluginApiPart
+    {
+        return $this->parts[$class] ??= new $class($this, $this->ctx);
     }
 
     /**
@@ -289,6 +264,9 @@ class PluginApi
             self::method('html', 'jsonLd', 'API 7. A schema.org node for structured data: Article, BlogPosting and NewsArticle (title, url, published, modified, author, image, description, publisher), BreadcrumbList (items: [{name, url}]), FAQPage (items: [{q, a}]), or any other type with its properties. Returns the array; with as_tag it returns the <script type="application/ld+json"> tag for the head.tags or structured.data filters.', 'type: string, data: array, as_tag?: bool', 'array|string', null),
             self::method('identity', 'healthCheck', 'API 7. A callback the Plugins screen runs to show the plugin\'s own status (a missing key, an unreachable service). Return true or null for ok, false for a problem, a string for a note, or {status: ok|warn|error, message}. A throw shows as an error. Keep it quick (no slow network calls). Call it from boot().', 'check: callable', 'void', null),
             self::method('identity', 'log', 'API 7. Write a line to Settings → Activity under this plugin\'s name, for what happened that an admin may need to see. level is info, warning or error.', 'level: string, message: string, context?: array', 'void', null),
+            self::method('registry', 'starterTheme', 'API 8. Add a starter theme (name, description, mode light|dark, swatch colours, tokens, css) to the Starters list in Settings → Design. It is applied like a built-in starter and stored as "<plugin id>.<id>".', 'spec: array', 'array (the registered theme)', 'studio'),
+            self::method('registry', 'pageKinds', 'API 8. Every page kind registered right now, with the plugin that owns it. Register your own with pageKind().', '', 'list of page kind arrays', 'site.read'),
+            self::method('registry', 'deployTargets', 'API 8. The deploy target types available now: built-in ftp, sftp, s3, netlify and github plus those plugins added with deployTarget(). Each entry is {type, class, owner} with owner "core" or a plugin id.', '', 'list of {type, class, owner}', 'deploy'),
         ];
     }
 
@@ -548,38 +526,7 @@ class PluginApi
      */
     public function route(string $method, string $path, callable $handler, array $opts = []): void
     {
-        $this->requireCapability('routes');
-        if (isset($opts['http_hosts'])) {
-            $limit = array_values(array_filter((array) $opts['http_hosts'], 'is_string'));
-            if ($limit === []) {
-                throw new PluginException('route http_hosts needs at least one host');
-            }
-            $inner = $handler;
-            $plugin = $this->pluginId;
-            $handler = static function (...$args) use ($inner, $limit, $plugin) {
-                $before = self::$routeHosts[$plugin] ?? null;
-                self::$routeHosts[$plugin] = $limit;
-                $result = $inner(...$args);
-                // A stream runs after this call returns, so its limit stays for the rest of the request.
-                if (!($result instanceof Traversable)) {
-                    if ($before === null) {
-                        unset(self::$routeHosts[$plugin]);
-                    } else {
-                        self::$routeHosts[$plugin] = $before;
-                    }
-                }
-                return $result;
-            };
-        }
-        Plugins::addRoute(
-            $this->pluginId,
-            strtoupper($method),
-            self::normalizeRoutePath($path),
-            $handler,
-            !empty($opts['admin']),
-            !empty($opts['stream']),
-            !empty($opts['signed'])
-        );
+        $this->facadeRoutes()->route($method, $path, $handler, $opts);
     }
 
     /**
@@ -589,8 +536,7 @@ class PluginApi
      */
     public function deployTarget(string $class): void
     {
-        $this->requireCapability('deploy');
-        Deploy::registerType($this->pluginId, $class);
+        $this->facadeDeploy()->deployTarget($class);
     }
 
     /**
@@ -600,11 +546,7 @@ class PluginApi
      */
     public function workspace(array $spec): void
     {
-        $this->requireCapability('studio');
-        $item = $this->contribution($spec);
-        $item['section'] = self::navSection($spec['section'] ?? 'plugins');
-        $item['order'] = isset($spec['order']) ? (int) $spec['order'] : 0;
-        $this->workspaces[] = $item;
+        $this->facadeStudio()->workspace($spec);
     }
 
     /**
@@ -614,8 +556,7 @@ class PluginApi
      */
     public function sideTab(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->sideTabs[] = $this->contribution($spec);
+        $this->facadeStudio()->sideTab($spec);
     }
 
     /**
@@ -625,8 +566,7 @@ class PluginApi
      */
     public function writePanel(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->writePanels[] = $this->contribution($spec);
+        $this->facadeStudio()->writePanel($spec);
     }
 
     /**
@@ -636,8 +576,7 @@ class PluginApi
      */
     public function mediaPanel(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->mediaPanels[] = $this->contribution($spec);
+        $this->facadeStudio()->mediaPanel($spec);
     }
 
     /**
@@ -647,10 +586,7 @@ class PluginApi
      */
     public function dashboardPanel(array $spec): void
     {
-        $this->requireCapability('studio');
-        $panel = $this->contribution($spec);
-        $panel['order'] = max(-1000, min(1000, (int) ($spec['order'] ?? 0)));
-        $this->dashboardPanels[] = $panel;
+        $this->facadeStudio()->dashboardPanel($spec);
     }
 
     /**
@@ -660,8 +596,7 @@ class PluginApi
      */
     public function settingsPanel(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->settingsPanels[] = $this->contribution($spec);
+        $this->facadeStudio()->settingsPanel($spec);
     }
 
     /**
@@ -671,8 +606,7 @@ class PluginApi
      */
     public function toolbarItem(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->toolbarItems[] = $this->contribution($spec);
+        $this->facadeStudio()->toolbarItem($spec);
     }
 
     /**
@@ -680,20 +614,7 @@ class PluginApi
      */
     public function contributions(): array
     {
-        return [
-            'workspaces' => $this->workspaces,
-            'side_tabs' => $this->sideTabs,
-            'write_panels' => $this->writePanels,
-            'media_panels' => $this->mediaPanels,
-            'dashboard_panels' => $this->dashboardPanels,
-            'settings_panels' => $this->settingsPanels,
-            'toolbar_items' => $this->toolbarItems,
-            'page_fields' => $this->pageFields,
-            'page_kinds' => $this->pageKinds,
-            'nav_destinations' => $this->navDestinations,
-            'field_actions' => $this->fieldActions,
-            'page_settings_panels' => $this->pageSettingsPanels,
-        ];
+        return $this->facadeStudio()->contributions();
     }
 
     /**
@@ -704,8 +625,7 @@ class PluginApi
      */
     public function pageField(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->pageFields[] = PageMeta::declare($this->pluginId, $spec);
+        $this->facadeStudio()->pageField($spec);
     }
 
     /**
@@ -716,18 +636,7 @@ class PluginApi
      */
     public function fieldAction(array $spec): void
     {
-        $this->requireCapability('studio');
-        $item = $this->contribution($spec);
-        $types = [];
-        foreach ((array) ($spec['types'] ?? ['text', 'textarea', 'richtext']) as $type) {
-            if (is_string($type) && preg_match('/^[a-z]{2,20}$/', $type)) {
-                $types[$type] = $type;
-            }
-        }
-        $item['types'] = array_values($types);
-        $item['icon'] = mb_substr((string) ($spec['icon'] ?? ''), 0, 4);
-        unset($item['html']);
-        $this->fieldActions[] = $item;
+        $this->facadeStudio()->fieldAction($spec);
     }
 
     /**
@@ -738,8 +647,7 @@ class PluginApi
      */
     public function pageSettingsPanel(array $spec): void
     {
-        $this->requireCapability('studio');
-        $this->pageSettingsPanels[] = $this->contribution($spec);
+        $this->facadeStudio()->pageSettingsPanel($spec);
     }
 
     /**
@@ -747,83 +655,41 @@ class PluginApi
      */
     public function redirect(string $from, string $to, int $status = 301): array
     {
-        $this->requireCapability('site.write');
-        try {
-            $existing = Redirects::findByFrom(Redirects::normalizeFrom($from));
-            if ($existing !== null && $existing['source'] !== $this->pluginId) {
-                throw new PluginException('There is already a redirect from ' . $existing['from_path'] . ' (source: ' . $existing['source'] . ')');
-            }
-            $row = Redirects::upsert($from, $to, $status, $this->pluginId)['row'];
-        } catch (InvalidArgumentException $e) {
-            throw new PluginException($e->getMessage());
-        }
-        Redirects::sync();
-        return $row;
+        return $this->facadeSite()->redirect($from, $to, $status);
     }
 
     /** @return list<array<string, mixed>> */
     public function redirects(?string $source = null): array
     {
-        $this->requireCapability('site.read');
-        $rows = Redirects::all();
-        return $source === null ? $rows : array_values(array_filter($rows, static fn (array $r): bool => $r['source'] === $source));
+        return $this->facadeSite()->redirects($source);
     }
 
     public function removeRedirect(int $id): void
     {
-        $this->requireCapability('site.write');
-        $row = Redirects::find($id);
-        if ($row === null) {
-            return;
-        }
-        if ($row['source'] !== $this->pluginId) {
-            throw new PluginException('Redirect ' . $id . ' belongs to ' . $row['source'] . ', not to this plugin');
-        }
-        Redirects::delete($id);
-        Redirects::sync();
+        $this->facadeSite()->removeRedirect($id);
     }
 
     /** @return array{enabled: bool, default: string, items: list<array{code: string, label: string}>} */
     public function languages(): array
     {
-        $this->requireCapability('site.read');
-        $enabled = Languages::enabled();
-        $items = [];
-        if ($enabled) {
-            foreach (Languages::codes() as $code) {
-                $items[] = ['code' => $code, 'label' => Languages::label($code)];
-            }
-        }
-        return ['enabled' => $enabled, 'default' => Languages::defaultCode(), 'items' => $items];
+        return $this->facadeSite()->languages();
     }
 
     public function langPath(string $slug, string $lang): string
     {
-        $this->requireCapability('site.read');
-        $lang = Languages::cleanCode($lang);
-        if ($lang === '' || !Languages::enabled() || !in_array($lang, Languages::codes(), true)) {
-            throw new PluginException('Unknown language');
-        }
-        return Languages::slugFor($slug, $lang);
+        return $this->facadeSite()->langPath($slug, $lang);
     }
 
     /** @return list<array<string, string>> */
     public function checkLinks(string $html, string $slug): array
     {
-        $this->requireCapability('site.read');
-        return (new LinkChecker())->checkHtml($html, $slug);
+        return $this->facadeSite()->checkLinks($html, $slug);
     }
 
     /** @return list<array<string, string>> */
     public function checkAccessibility(string $html): array
     {
-        $this->requireCapability('site.read');
-        $issues = (new AccessibilityChecker())->checkHtml($html);
-        if (stripos($html, '<html') === false) {
-            // A fragment has no <html> element to carry a language.
-            $issues = array_values(array_filter($issues, static fn (array $i): bool => $i['type'] !== AccessibilityChecker::MISSING_LANG));
-        }
-        return $issues;
+        return $this->facadeSite()->checkAccessibility($html);
     }
 
     /**
@@ -834,10 +700,7 @@ class PluginApi
      */
     public function pageKind(array $spec): array
     {
-        $this->requireCapability('site.write');
-        $kind = PageKinds::register($this->pluginId, $spec);
-        $this->pageKinds[] = $kind;
-        return $kind;
+        return $this->facadeStudio()->pageKind($spec);
     }
 
     /**
@@ -848,10 +711,7 @@ class PluginApi
      */
     public function navDestination(array $spec): array
     {
-        $this->requireCapability('site.write');
-        $dest = NavDestinations::register($this->pluginId, $spec);
-        $this->navDestinations[] = $dest;
-        return $dest;
+        return $this->facadeStudio()->navDestination($spec);
     }
 
     /**
@@ -861,8 +721,7 @@ class PluginApi
      */
     public function reserveSlugPrefix(string $prefix): void
     {
-        $this->requireCapability('site.write');
-        PageRepository::reservePrefix($this->pluginId, $prefix);
+        $this->facadeSite()->reserveSlugPrefix($prefix);
     }
 
     /**
@@ -872,18 +731,7 @@ class PluginApi
      */
     public function pagesWithMeta(string $key, mixed $value = null): array
     {
-        $this->requireCapability('site.read');
-        $meta = PageMeta::forPlugin($this->pluginId);
-        $out = [];
-        foreach (PageRepository::all() as $page) {
-            $values = $meta[(int) $page['id']] ?? [];
-            if (!array_key_exists($key, $values) || ($value !== null && $values[$key] != $value)) {
-                continue;
-            }
-            $page['meta'] = $values;
-            $out[] = $page;
-        }
-        return $out;
+        return $this->facadeSite()->pagesWithMeta($key, $value);
     }
 
     /**
@@ -896,32 +744,7 @@ class PluginApi
      */
     public function rebuildPages(array $filter = []): array
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('rebuildPages() cannot be called from a compile hook');
-        }
-        $meta = PageMeta::forPlugin($this->pluginId);
-        $ids = [];
-        foreach (PageRepository::all() as $page) {
-            $id = (int) $page['id'];
-            if (($page['status'] ?? '') !== 'published' || ($page['kind'] ?? 'page') !== 'page' || ($page['archived_at'] ?? null) !== null) {
-                continue;
-            }
-            if (isset($filter['ids']) && !in_array($id, array_map('intval', (array) $filter['ids']), true)) {
-                continue;
-            }
-            if (isset($filter['lang']) && (string) ($page['lang'] ?? '') !== (string) $filter['lang']) {
-                continue;
-            }
-            foreach ((array) ($filter['meta'] ?? []) as $key => $want) {
-                if (!array_key_exists((string) $key, $meta[$id] ?? []) || $meta[$id][(string) $key] != $want) {
-                    continue 2;
-                }
-            }
-            $ids[] = $id;
-        }
-        $user = Auth::user();
-        return (new Publisher())->publishPages($ids, $user ? (int) $user['id'] : null);
+        return $this->facadeSite()->rebuildPages($filter);
     }
 
     /**
@@ -934,7 +757,7 @@ class PluginApi
      */
     public function renderFeed(array $spec): string
     {
-        return PluginFeed::render($spec);
+        return $this->facadeCompile()->renderFeed($spec);
     }
 
     /**
@@ -944,24 +767,7 @@ class PluginApi
      */
     public function mediaWithoutAlt(int $limit = 50, int $offset = 0): array
     {
-        $this->requireCapability('site.read');
-        $out = [];
-        $skip = max(0, $offset);
-        $limit = max(1, min(500, $limit));
-        foreach ((new MediaStore())->list(['type' => 'image']) as $item) {
-            if (trim((string) ($item['alt'] ?? '')) !== '') {
-                continue;
-            }
-            if ($skip > 0) {
-                $skip--;
-                continue;
-            }
-            $out[] = $item;
-            if (count($out) >= $limit) {
-                break;
-            }
-        }
-        return $out;
+        return $this->facadeMedia()->mediaWithoutAlt($limit, $offset);
     }
 
     /**
@@ -972,33 +778,7 @@ class PluginApi
      */
     public function pagesMissingSeo(int $limit = 50): array
     {
-        $this->requireCapability('site.read');
-        $out = [];
-        foreach (PageRepository::all() as $page) {
-            if (($page['kind'] ?? 'page') !== 'page' || ($page['archived_at'] ?? null) !== null) {
-                continue;
-            }
-            $missing = [];
-            if (trim((string) ($page['seo_description'] ?? '')) === '') {
-                $missing[] = 'seo_description';
-            }
-            $seoTitle = trim((string) ($page['seo_title'] ?? ''));
-            if ($seoTitle === '' || $seoTitle === trim((string) ($page['title'] ?? ''))) {
-                $missing[] = 'seo_title';
-            }
-            if (trim((string) ($page['og_image'] ?? '')) === '') {
-                $missing[] = 'og_image';
-            }
-            if ($missing === []) {
-                continue;
-            }
-            $page['missing'] = $missing;
-            $out[] = $page;
-            if (count($out) >= max(1, min(500, $limit))) {
-                break;
-            }
-        }
-        return $out;
+        return $this->facadeSite()->pagesMissingSeo($limit);
     }
 
     /**
@@ -1157,16 +937,13 @@ class PluginApi
      */
     public function pageMeta(int $pageId): array
     {
-        $this->requireCapability('site.read');
-        return PageMeta::forPage($pageId)[$this->pluginId] ?? [];
+        return $this->facadeSite()->pageMeta($pageId);
     }
 
     /** Store one page value for this plugin. Null deletes it. */
     public function setPageMeta(int $pageId, string $key, mixed $value): void
     {
-        $this->requireCapability('site.write');
-        PageRepository::get($pageId, false);
-        PageMeta::set($pageId, $this->pluginId, $key, $value);
+        $this->facadeSite()->setPageMeta($pageId, $key, $value);
     }
 
     /**
@@ -1179,8 +956,7 @@ class PluginApi
      */
     public function http(string $method, string $url, array $opts = []): array
     {
-        $this->requireCapability('http');
-        return PluginHttp::request($this->httpHosts(), $method, $url, $opts);
+        return $this->facadeHttp()->http($method, $url, $opts);
     }
 
     /**
@@ -1191,42 +967,10 @@ class PluginApi
      */
     public function httpHosts(): array
     {
-        $this->requireCapability('http');
-        $hosts = array_values(array_filter((array) ($this->manifest['http_hosts'] ?? []), 'is_string'));
-        foreach ((array) ($this->manifest['http_hosts_from_settings'] ?? []) as $key) {
-            $value = $this->option((string) $key);
-            $host = is_string($value) ? self::hostFromSetting($value) : null;
-            if ($host !== null) {
-                $hosts[] = $host;
-            }
-        }
-        $hosts = array_values(array_unique($hosts));
-        // Inside a route with its own http_hosts only those hosts (that the plugin may call anyway) are open.
-        if (isset(self::$routeHosts[$this->pluginId])) {
-            $allowed = self::$routeHosts[$this->pluginId];
-            $hosts = array_values(array_filter($hosts, static fn (string $h): bool => in_array($h, $allowed, true)));
-        }
-        return $hosts;
+        return $this->facadeHttp()->httpHosts();
     }
 
-    /** A host name from what an admin typed: "mastodon.social", "https://mastodon.social/@me". Null when it is not a plain public host name. */
-    private static function hostFromSetting(string $value): ?string
-    {
-        $value = strtolower(trim($value));
-        if (preg_match('#^https://#', $value) === 1) {
-            $value = (string) parse_url($value, PHP_URL_HOST);
-        } elseif (str_contains($value, '/') || str_contains($value, ':') || str_contains($value, '@')) {
-            return null;
-        }
-        if (preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/', $value) !== 1) {
-            return null;
-        }
-        // An address such as 10.0.0.1 or 127.1 is not a host name an admin picks for a service.
-        if (preg_match('/^[0-9.]+$/', $value) === 1 || preg_match('/\.(local|internal|localhost|lan|home|corp)$/', $value) === 1) {
-            return null;
-        }
-        return $value;
-    }
+    
 
     /**
      * @param array<string, string|array<string, mixed>> $columns
@@ -1235,34 +979,28 @@ class PluginApi
      */
     public function schema(string $name, array $columns, array $options = []): array
     {
-        $this->requireCapability('site.write');
-        return PluginStore::schema($this->pluginId, $name, $columns, $options);
+        return $this->facadeSite()->schema($name, $columns, $options);
     }
 
     public function table(string $name): PluginTable
     {
-        $this->requireCapability('site.read');
-        return new PluginTable(PluginStore::tableName($this->pluginId, $name), fn (string $capability) => $this->requireCapability($capability));
+        return $this->facadeSite()->table($name);
     }
 
     /** @return list<string> */
     public function tables(): array
     {
-        $this->requireCapability('site.read');
-        $prefix = 'plug_' . str_replace('-', '_', $this->pluginId) . '_';
-        return array_map(static fn (string $t): string => substr($t, strlen($prefix)), PluginStore::existingTables($this->pluginId));
+        return $this->facadeSite()->tables();
     }
 
     public function dropTable(string $name): void
     {
-        $this->requireCapability('site.write');
-        PluginStore::drop($this->pluginId, $name);
+        $this->facadeSite()->dropTable($name);
     }
 
     public function transaction(callable $fn): mixed
     {
-        $this->requireCapability('site.write');
-        return PluginStore::transaction($fn);
+        return $this->facadeSite()->transaction($fn);
     }
 
     /**
@@ -1271,8 +1009,7 @@ class PluginApi
      */
     public function mail(string|array $to, string $subject, string $html, string $text = '', array $opts = []): bool
     {
-        $this->requireCapability('mail');
-        return Mailer::send($this->pluginId, $to, $subject, $html, $text, $opts);
+        return $this->facadeMail()->mail($to, $subject, $html, $text, $opts);
     }
 
     /**
@@ -1281,66 +1018,41 @@ class PluginApi
      */
     public function formSubmissions(array $filter = []): array
     {
-        $this->requireCapability('site.read');
-        return Forms::query($filter);
+        return $this->facadeSite()->formSubmissions($filter);
     }
 
     public function markFormSubmissionRead(int $id): void
     {
-        $this->requireCapability('site.write');
-        Forms::markRead($id);
+        $this->facadeSite()->markFormSubmissionRead($id);
     }
 
     public function deleteFormSubmission(int $id): void
     {
-        $this->requireCapability('site.write');
-        Forms::delete($id);
+        $this->facadeSite()->deleteFormSubmission($id);
     }
 
     public function signedUrl(string $path, int $ttl = SignedLinks::DEFAULT_TTL, string $label = ''): string
     {
-        $this->requireCapability('routes');
-        $path = self::normalizeRoutePath($path);
-        $registered = false;
-        foreach (Plugins::routesOf($this->pluginId) as $route) {
-            if ($route['path'] === $path && !empty($route['signed'])) {
-                $registered = true;
-            }
-        }
-        if (!$registered) {
-            throw new PluginException('No signed GET route "' . $path . '". Register it with route("GET", path, handler, ["signed" => true]).');
-        }
-        $sig = SignedLinks::create($this->pluginId, $path, $ttl, $label);
-        return Config::sneezeOrigin() . Config::routeUrl('api/plugin/' . $this->pluginId . ($path === '' ? '' : '/' . $path)) . '?sig=' . $sig;
+        return $this->facadeRoutes()->signedUrl($path, $ttl, $label);
     }
 
     /** @return list<array<string, mixed>> */
     public function signedUrls(?string $path = null): array
     {
-        $this->requireCapability('routes');
-        return SignedLinks::list($this->pluginId, $path === null ? null : self::normalizeRoutePath($path));
+        return $this->facadeRoutes()->signedUrls($path);
     }
 
     public function revokeSignedUrl(int $id): bool
     {
-        $this->requireCapability('routes');
-        return SignedLinks::revoke($this->pluginId, $id);
+        return $this->facadeRoutes()->revokeSignedUrl($id);
     }
 
     public function revokeSignedUrls(string $path): int
     {
-        $this->requireCapability('routes');
-        return SignedLinks::revokePath($this->pluginId, self::normalizeRoutePath($path));
+        return $this->facadeRoutes()->revokeSignedUrls($path);
     }
 
-    private static function navSection(mixed $section): string
-    {
-        $section = is_string($section) ? $section : '';
-        if (!in_array($section, ['content', 'site', 'system', 'plugins'], true)) {
-            return 'plugins';
-        }
-        return $section;
-    }
+    
 
     /**
      * Insert a block into a tree. Does not write the database.
@@ -1351,7 +1063,7 @@ class PluginApi
      */
     public function insertBlock(array $tree, array $spec): array
     {
-        return PluginDraft::insertBlock($tree, $spec);
+        return $this->facadeSite()->insertBlock($tree, $spec);
     }
 
     /**
@@ -1363,7 +1075,7 @@ class PluginApi
      */
     public function updateBlockData(array $tree, int|string $id, array $data): array
     {
-        return PluginDraft::updateBlockData($tree, $id, $data);
+        return $this->facadeSite()->updateBlockData($tree, $id, $data);
     }
 
     /**
@@ -1375,7 +1087,7 @@ class PluginApi
      */
     public function patchBlockData(array $tree, int|string $id, array $partial): array
     {
-        return PluginDraft::patchBlockData($tree, $id, $partial);
+        return $this->facadeSite()->patchBlockData($tree, $id, $partial);
     }
 
     /**
@@ -1386,7 +1098,7 @@ class PluginApi
      */
     public function removeBlock(array $tree, int|string $id): array
     {
-        return PluginDraft::removeBlock($tree, $id);
+        return $this->facadeSite()->removeBlock($tree, $id);
     }
 
     /**
@@ -1395,87 +1107,51 @@ class PluginApi
      */
     public function pages(array $filter = []): array
     {
-        $this->requireCapability('site.read');
-        $meta = PageMeta::forPlugin($this->pluginId);
-        $kind = PageKinds::clean($filter['kind'] ?? '');
-        if (($filter['kind'] ?? '') !== '' && $kind === '') {
-            return [];
-        }
-        $pages = $kind !== '' ? PageRepository::ofKind($kind, $filter) : PageRepository::listed('pages');
-        if ($kind === '') {
-            $pages = $this->filterPages($pages, $filter);
-        }
-        return array_map(static function (array $page) use ($meta): array {
-            $page['meta'] = $meta[(int) $page['id']] ?? [];
-            return $page;
-        }, $pages);
+        return $this->facadeSite()->pages($filter);
     }
 
-    /**
-     * @param list<array<string, mixed>> $pages
-     * @param array<string, mixed> $filter
-     * @return list<array<string, mixed>>
-     */
-    private function filterPages(array $pages, array $filter): array
-    {
-        if (isset($filter['status'])) {
-            $pages = array_values(array_filter($pages, static fn (array $p): bool => $p['status'] === $filter['status']));
-        }
-        if (isset($filter['lang'])) {
-            $pages = array_values(array_filter($pages, static fn (array $p): bool => $p['lang'] === (string) $filter['lang']));
-        }
-        $offset = max(0, (int) ($filter['offset'] ?? 0));
-        $limit = isset($filter['limit']) ? max(1, (int) $filter['limit']) : null;
-        return $offset > 0 || $limit !== null ? array_slice($pages, $offset, $limit) : $pages;
-    }
+    
 
     /** @return array<string, mixed> */
     public function page(int $id): array
     {
-        $this->requireCapability('site.read');
-        return PageRepository::get($id);
+        return $this->facadeSite()->page($id);
     }
 
     /** @return list<array<string, mixed>> */
     public function globalSections(): array
     {
-        $this->requireCapability('site.read');
-        return GlobalSections::all();
+        return $this->facadeSite()->globalSections();
     }
 
     /** @return array<string, mixed> */
     public function globalSection(int $id): array
     {
-        $this->requireCapability('site.read');
-        return GlobalSections::get($id) + ['blocks' => GlobalSections::tree($id)];
+        return $this->facadeSite()->globalSection($id);
     }
 
     /** @return list<array<string, mixed>> */
     public function templates(): array
     {
-        $this->requireCapability('site.read');
-        return TemplateRepository::all();
+        return $this->facadeSite()->templates();
     }
 
     /** @return array<string, mixed> */
     public function template(int $id): array
     {
-        $this->requireCapability('site.read');
-        return TemplateRepository::get($id);
+        return $this->facadeSite()->template($id);
     }
 
     /** @return list<array<string, mixed>> */
     public function blockTypes(): array
     {
-        $this->requireCapability('site.read');
-        return BlockTypeRepository::all();
+        return $this->facadeSite()->blockTypes();
     }
 
     /** @return array<string, mixed> */
     public function blockType(int $id): array
     {
-        $this->requireCapability('site.read');
-        return BlockTypeRepository::get($id);
+        return $this->facadeSite()->blockType($id);
     }
 
     /**
@@ -1483,14 +1159,7 @@ class PluginApi
      */
     public function design(): array
     {
-        $this->requireCapability('site.read');
-        return [
-            'tokens' => DesignRepository::tokens(),
-            'stylesheets' => DesignRepository::stylesheets(),
-            'scripts' => DesignRepository::scripts(),
-            'chrome' => DesignRepository::chrome(),
-            'toolchain' => ToolchainRepository::settings(),
-        ];
+        return $this->facadeSite()->design();
     }
 
     /**
@@ -1502,11 +1171,7 @@ class PluginApi
      */
     public function cleanHtml(string $html, array $options = []): string
     {
-        $profile = (string) ($options['profile'] ?? 'basic');
-        if (!in_array($profile, ['basic', 'rich', 'embed'], true)) {
-            throw new PluginException('cleanHtml profile must be basic, rich or embed');
-        }
-        return (new Sanitizer($profile, array_values(array_map('strval', (array) ($options['hosts'] ?? [])))))->clean($html);
+        return $this->facadeCompile()->cleanHtml($html, $options);
     }
 
     /**
@@ -1517,22 +1182,19 @@ class PluginApi
      */
     public function renderBlocks(array $tree, array $page = []): string
     {
-        $this->requireCapability('site.read');
-        return (new Compiler())->renderTree($tree, $page);
+        return $this->facadeCompile()->renderBlocks($tree, $page);
     }
 
     /** @param array<string, mixed> $page */
     public function renderGlobalSection(int $id, array $page = []): string
     {
-        $this->requireCapability('site.read');
-        return (new Compiler())->renderGlobalSection($id, $page);
+        return $this->facadeCompile()->renderGlobalSection($id, $page);
     }
 
     /** @param array<string, mixed> $data */
     public function blockPreview(string $slug, array $data): string
     {
-        $this->requireCapability('site.read');
-        return (new Compiler())->blockPreview($slug, $data);
+        return $this->facadeCompile()->blockPreview($slug, $data);
     }
 
     /**
@@ -1540,28 +1202,19 @@ class PluginApi
      */
     public function site(): array
     {
-        $this->requireCapability('site.read');
-        $webBase = Config::siteWebBase();
-        $home = $webBase === '/' ? 'index.html' : $webBase . 'index.html';
-        return [
-            'title' => (string) Config::get('site_title', 'Sneeze'),
-            'web_base' => $webBase,
-            'home_url' => $home,
-        ];
+        return $this->facadeSite()->site();
     }
 
     /** Public URL for a path relative to the site root. */
     public function publicPath(string $relative): string
     {
-        $this->requireCapability('site.read');
-        return Compiler::absoluteUrl($relative);
+        return $this->facadeSite()->publicPath($relative);
     }
 
     /** Public URL for a page slug. */
     public function pagePath(string $slug): string
     {
-        $this->requireCapability('site.read');
-        return Compiler::pageUrl($slug);
+        return $this->facadeSite()->pagePath($slug);
     }
 
     /**
@@ -1570,40 +1223,31 @@ class PluginApi
      */
     public function media(array $filter = []): array
     {
-        $this->requireCapability('site.read');
-        return (new MediaStore())->list($filter);
+        return $this->facadeMedia()->media($filter);
     }
 
     /** @return array<string, mixed> */
     public function mediaItem(int $id): array
     {
-        $this->requireCapability('site.read');
-        $store = new MediaStore();
-        if ($store->list(['ids' => [$id]]) === []) {
-            throw new PluginException('Media not found');
-        }
-        return $this->failAsException(static fn (): array => $store->get($id));
+        return $this->facadeMedia()->mediaItem($id);
     }
 
     /** @return list<array<string, mixed>> */
     public function mediaFolders(): array
     {
-        $this->requireCapability('site.read');
-        return MediaStore::folders();
+        return $this->facadeMedia()->mediaFolders();
     }
 
     /** @return list<array{tag: string, count: int}> */
     public function mediaTags(): array
     {
-        $this->requireCapability('site.read');
-        return MediaStore::tags();
+        return $this->facadeMedia()->mediaTags();
     }
 
     /** @return array<string, mixed>|null */
     public function mediaByPath(string $path): ?array
     {
-        $this->requireCapability('site.read');
-        return (new MediaStore())->byPath($path);
+        return $this->facadeMedia()->mediaByPath($path);
     }
 
     /**
@@ -1611,14 +1255,7 @@ class PluginApi
      */
     public function renderImage(array $spec): string
     {
-        $this->requireCapability('site.read');
-        foreach ($spec['layers'] ?? [] as $i => $layer) {
-            if (is_array($layer) && isset($layer['text']) && is_string($layer['font'] ?? null)) {
-                $spec['layers'][$i]['font_path'] = $this->path($layer['font']);
-                unset($spec['layers'][$i]['font']);
-            }
-        }
-        return ImageComposer::render($spec);
+        return $this->facadeMedia()->renderImage($spec);
     }
 
     /**
@@ -1627,17 +1264,7 @@ class PluginApi
      */
     public function rendition(int $id, array $options): ?array
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling() && ($options['create'] ?? true) !== false) {
-            throw new PluginException('rendition() cannot be called from a compile hook; pass create: false to look up an existing rendition');
-        }
-        $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE id = ?');
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
-        if (!$row) {
-            throw new PluginException('Media not found');
-        }
-        return MediaRenditions::make($row, $options);
+        return $this->facadeMedia()->rendition($id, $options);
     }
 
     /**
@@ -1645,49 +1272,37 @@ class PluginApi
      */
     public function setMediaReferences(string $ref, array $ids, string $label = ''): void
     {
-        $this->requireCapability('site.write');
-        MediaStore::setReferences($this->pluginId, $ref, array_map('intval', $ids), $label);
+        $this->facadeMedia()->setMediaReferences($ref, $ids, $label);
     }
 
     /** @return list<array<string, mixed>> */
     public function mediaUsage(int $id): array
     {
-        $this->requireCapability('site.read');
-        return MediaStore::usage($id);
+        return $this->facadeMedia()->mediaUsage($id);
     }
 
     /** @return list<array<string, mixed>> */
     public function comments(int $pageId, bool $includeResolved = true): array
     {
-        $this->requireCapability('site.read');
-        return Collaboration::comments($pageId, $includeResolved);
+        return $this->facadeSite()->comments($pageId, $includeResolved);
     }
 
     /** @return array<string, mixed> */
     public function review(int $pageId): array
     {
-        $this->requireCapability('site.read');
-        $user = Auth::user() ?? ['id' => 0, 'role' => 'editor'];
-        return Collaboration::reviewStatus($pageId, $user);
+        return $this->facadeSite()->review($pageId);
     }
 
     /** @return list<array<string, mixed>> */
     public function editors(int $pageId): array
     {
-        $this->requireCapability('site.read');
-        $user = Auth::user();
-        return Collaboration::editors($pageId, $user ? (int) $user['id'] : null);
+        return $this->facadeSite()->editors($pageId);
     }
 
     /** @return array<string, mixed> */
     public function addComment(int $pageId, string $body, ?int $blockId = null, ?int $parentId = null): array
     {
-        $this->requireCapability('site.write');
-        $user = Auth::user();
-        if (!$user) {
-            throw new PluginException('addComment() needs a signed-in user');
-        }
-        return Collaboration::addComment($pageId, (int) $user['id'], $body, $blockId, $parentId);
+        return $this->facadeSite()->addComment($pageId, $body, $blockId, $parentId);
     }
 
     /**
@@ -1696,28 +1311,24 @@ class PluginApi
      */
     public function users(array $filter = []): array
     {
-        $this->requireCapability('site.read');
-        return UserProfiles::all($filter);
+        return $this->facadeSite()->users($filter);
     }
 
     /** @return array<string, mixed>|null */
     public function userProfile(int $id): ?array
     {
-        $this->requireCapability('site.read');
-        return UserProfiles::get($id);
+        return $this->facadeSite()->userProfile($id);
     }
 
     /** @return array<string, mixed> */
     public function userMeta(int $userId): array
     {
-        $this->requireCapability('site.read');
-        return UserProfiles::meta($userId, $this->pluginId);
+        return $this->facadeSite()->userMeta($userId);
     }
 
     public function setUserMeta(int $userId, string $key, mixed $value): void
     {
-        $this->requireCapability('site.write');
-        UserProfiles::setMeta($userId, $this->pluginId, $key, $value);
+        $this->facadeSite()->setUserMeta($userId, $key, $value);
     }
 
     /**
@@ -1725,8 +1336,7 @@ class PluginApi
      */
     public function userField(array $spec): void
     {
-        $this->requireCapability('studio');
-        UserProfiles::declare($this->pluginId, $spec);
+        $this->facadeStudio()->userField($spec);
     }
 
     /**
@@ -1734,42 +1344,23 @@ class PluginApi
      */
     public function permission(string $key, array $roles = ['admin'], string $label = ''): void
     {
-        $this->requireCapability('site.write');
-        UserPermissions::declare($this->pluginId, $key, $roles, $label);
+        $this->facadeSite()->permission($key, $roles, $label);
     }
 
     public function can(string $permission, ?int $userId = null): bool
     {
-        $this->requireCapability('site.read');
-        if ($userId === null) {
-            $user = Auth::user();
-            if (!$user) {
-                return false;
-            }
-            $userId = (int) $user['id'];
-        }
-        return UserPermissions::can($userId, $permission);
+        return $this->facadeSite()->can($permission, $userId);
     }
 
     public function setUserPermission(int $userId, string $permission, ?bool $allowed): void
     {
-        $this->requireCapability('site.write');
-        $declared = UserPermissions::declared()[$permission] ?? null;
-        if ($declared === null || $declared['plugin_id'] !== $this->pluginId) {
-            throw new PluginException('Permission ' . $permission . ' is not declared by this plugin');
-        }
-        $actor = Auth::user();
-        if ($actor && ($actor['role'] ?? '') !== 'admin') {
-            throw new PluginException('Only an admin can change permissions');
-        }
-        UserPermissions::set($userId, $permission, $allowed);
+        $this->facadeSite()->setUserPermission($userId, $permission, $allowed);
     }
 
     /** @return array<string, bool> */
     public function userPermissions(int $userId): array
     {
-        $this->requireCapability('site.read');
-        return UserPermissions::forUser($userId);
+        return $this->facadeSite()->userPermissions($userId);
     }
 
     /**
@@ -1777,17 +1368,7 @@ class PluginApi
      */
     public function user(): ?array
     {
-        $this->requireCapability('site.read');
-        $user = Auth::user();
-        if (!$user) {
-            return null;
-        }
-        return [
-            'id' => (int) $user['id'],
-            'username' => (string) $user['username'],
-            'role' => (string) $user['role'],
-            'display_name' => (string) (UserProfiles::get((int) $user['id'])['display_name'] ?? $user['username']),
-        ];
+        return $this->facadeSite()->user();
     }
 
     /**
@@ -1795,85 +1376,34 @@ class PluginApi
      */
     public function preview(int $pageId, ?array $draft = null): string
     {
-        $this->requireCapability('site.read');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('preview() cannot be called from a compile hook');
-        }
-        return (new Compiler())->compilePage($pageId, true, $draft);
+        return $this->facadeCompile()->preview($pageId, $draft);
     }
 
     /** @param array<string, mixed> $data */
     public function createPage(array $data): array
     {
-        $this->requireCapability('site.write');
-        $meta = $this->flatMeta($data);
-        return $this->asPlugin(function () use ($data, $meta): array {
-            $page = PageRepository::create($data);
-            return $this->storeMeta($page, $meta);
-        });
+        return $this->facadeSite()->createPage($data);
     }
 
     /** @param array<string, mixed> $data */
     public function updatePage(int $id, array $data): array
     {
-        $this->requireCapability('site.write');
-        $meta = $this->flatMeta($data);
-        return $this->asPlugin(function () use ($id, $data, $meta): array {
-            $page = PageRepository::update($id, $data);
-            return $this->storeMeta($page, $meta);
-        });
+        return $this->facadeSite()->updatePage($id, $data);
     }
 
-    /**
-     * A plugin's createPage()/updatePage() meta is {key: value} for its own page meta. The studio's form shape
-     * {plugin id: {key: value}} still goes to PageRepository, which saves declared fields only. The flat form is taken
-     * out of $data here and stored without needing a declared field.
-     *
-     * @param array<string, mixed> $data
-     * @return array<string, mixed>
-     */
-    private function flatMeta(array &$data): array
-    {
-        $meta = is_array($data['meta'] ?? null) ? $data['meta'] : [];
-        // API 1-5 callers pass the nested form, which PageRepository still saves for declared fields.
-        foreach (array_keys($meta) as $key) {
-            if (is_array($meta[$key]) && isset(PageMeta::declared()[(string) $key])) {
-                return [];
-            }
-        }
-        unset($data['meta']);
-        return $meta;
-    }
+    
 
-    /**
-     * @param array<string, mixed> $page
-     * @param array<string, mixed> $meta
-     * @return array<string, mixed>
-     */
-    private function storeMeta(array $page, array $meta): array
-    {
-        if ($meta === []) {
-            return $page;
-        }
-        foreach ($meta as $key => $value) {
-            PageMeta::set((int) $page['id'], $this->pluginId, (string) $key, $value);
-        }
-        $page['meta'] = PageMeta::forPage((int) $page['id']);
-        return $page;
-    }
+    
 
     public function pageBody(int $pageId): string
     {
-        $this->requireCapability('site.read');
-        return PageRepository::bodyHtml($pageId);
+        return $this->facadeSite()->pageBody($pageId);
     }
 
     /** @return array<string, mixed> */
     public function setPageBody(int $pageId, string $html): array
     {
-        $this->requireCapability('site.write');
-        PageRepository::setBodyHtml($pageId, $html);
-        return PageRepository::get($pageId);
+        return $this->facadeSite()->setPageBody($pageId, $html);
     }
 
     /**
@@ -1884,50 +1414,26 @@ class PluginApi
      */
     public function importCheckpoint(int $pageId, array $snapshot, string $createdAt, ?int $userId = null): array
     {
-        $this->requireCapability('site.write');
-        return PageHistory::importCheckpoint($pageId, $snapshot, $createdAt, $userId);
+        return $this->facadeSite()->importCheckpoint($pageId, $snapshot, $createdAt, $userId);
     }
 
-    /** @param callable(): array<string, mixed> $run */
-    private function asPlugin(callable $run): array
-    {
-        $previous = PageRepository::$actingPlugin;
-        PageRepository::$actingPlugin = $this->pluginId;
-        try {
-            return $run();
-        } finally {
-            PageRepository::$actingPlugin = $previous;
-        }
-    }
+    
 
     public function deletePage(int $id): void
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('deletePage() cannot be called from a compile hook');
-        }
-        $page = PageRepository::get($id, false);
-        PageRepository::delete($id);
-        (new Publisher())->unpublishPage($page);
+        $this->facadeSite()->deletePage($id);
     }
 
     /** @return array<string, mixed> */
     public function archivePage(int $id): array
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('archivePage() cannot be called from a compile hook');
-        }
-        $page = PageRepository::archive($id);
-        (new Publisher())->unpublishPage($page);
-        return PageRepository::get($id, false);
+        return $this->facadeSite()->archivePage($id);
     }
 
     /** @return array<string, mixed> */
     public function restorePage(int $id): array
     {
-        $this->requireCapability('site.write');
-        return PageRepository::restore($id);
+        return $this->facadeSite()->restorePage($id);
     }
 
     /**
@@ -1936,87 +1442,69 @@ class PluginApi
      */
     public function saveBlocks(int $pageId, array $tree): array
     {
-        $this->requireCapability('site.write');
-        $saved = PageRepository::saveTree($pageId, $tree);
-        PageRepository::announceSaved($pageId);
-        return $saved;
+        return $this->facadeSite()->saveBlocks($pageId, $tree);
     }
 
     /** @param array<string, mixed> $data */
     public function saveTemplate(array $data): array
     {
-        $this->requireCapability('site.write');
-        return TemplateRepository::save($data);
+        return $this->facadeSite()->saveTemplate($data);
     }
 
     public function deleteTemplate(int $id): void
     {
-        $this->requireCapability('site.write');
-        TemplateRepository::delete($id);
+        $this->facadeSite()->deleteTemplate($id);
     }
 
     /** @param array<string, mixed> $data */
     public function saveBlockType(array $data): array
     {
-        $this->requireCapability('site.write');
-        return BlockTypeRepository::save($data);
+        return $this->facadeSite()->saveBlockType($data);
     }
 
     public function deleteBlockType(int $id): void
     {
-        $this->requireCapability('site.write');
-        BlockTypeRepository::delete($id);
+        $this->facadeSite()->deleteBlockType($id);
     }
 
     /** @param array<string, mixed> $tokens */
     public function saveTokens(array $tokens): array
     {
-        $this->requireCapability('site.write');
-        return DesignRepository::saveTokens($tokens);
+        return $this->facadeSite()->saveTokens($tokens);
     }
 
     /** @param array<string, mixed> $data */
     public function saveChrome(array $data): array
     {
-        $this->requireCapability('site.write');
-        return DesignRepository::saveChrome($data);
+        return $this->facadeSite()->saveChrome($data);
     }
 
     /** @param array<string, mixed> $data */
     public function saveStylesheet(array $data): array
     {
-        $this->requireCapability('site.write');
-        return DesignRepository::saveStylesheet($data);
+        return $this->facadeSite()->saveStylesheet($data);
     }
 
     public function deleteStylesheet(int $id): void
     {
-        $this->requireCapability('site.write');
-        DesignRepository::deleteStylesheet($id);
+        $this->facadeSite()->deleteStylesheet($id);
     }
 
     /** @param array<string, mixed> $data */
     public function saveScript(array $data): array
     {
-        $this->requireCapability('site.write');
-        return DesignRepository::saveScript($data);
+        return $this->facadeSite()->saveScript($data);
     }
 
     public function deleteScript(int $id): void
     {
-        $this->requireCapability('site.write');
-        DesignRepository::deleteScript($id);
+        $this->facadeSite()->deleteScript($id);
     }
 
     /** @return array<string, mixed> */
     public function importMedia(string $relativePath, array $options = []): array
     {
-        $this->requireCapability('site.write');
-        $abs = $this->path($relativePath);
-        if (!is_file($abs)) {
-            throw new PluginException('File not found');
-        }
-        return $this->ingestFile($abs, basename($abs), $options);
+        return $this->facadeMedia()->importMedia($relativePath, $options);
     }
 
     /**
@@ -2026,31 +1514,7 @@ class PluginApi
      */
     public function importMediaBytes(string $filename, string $contents, array $options = []): array
     {
-        $this->requireCapability('site.write');
-        if ($contents === '') {
-            throw new PluginException('File is empty');
-        }
-        if (strlen($contents) > MediaStore::absoluteMaxBytes()) {
-            throw new PluginException('File too large');
-        }
-        $filename = basename(str_replace('\\', '/', $filename));
-        if ($filename === '' || $filename === '.' || $filename === '..') {
-            throw new PluginException('Filename is invalid');
-        }
-        $tmp = tempnam(sys_get_temp_dir(), 'sneeze-media-');
-        if ($tmp === false) {
-            throw new PluginException('Could not store media');
-        }
-        try {
-            if (file_put_contents($tmp, $contents) === false) {
-                throw new PluginException('Could not store media');
-            }
-            return $this->ingestFile($tmp, $filename, $options);
-        } finally {
-            if (is_file($tmp)) {
-                @unlink($tmp);
-            }
-        }
+        return $this->facadeMedia()->importMediaBytes($filename, $contents, $options);
     }
 
     /**
@@ -2060,70 +1524,7 @@ class PluginApi
      */
     public function importMediaFromUrl(string $url, ?string $filename = null, array $options = []): array
     {
-        $this->requireCapability('site.write');
-        $filename = $this->mediaNameFromUrl($url, $filename);
-        $tmp = tempnam(sys_get_temp_dir(), 'sneeze-media-');
-        if ($tmp === false) {
-            throw new PluginException('Could not store media');
-        }
-        $in = null;
-        $out = null;
-        try {
-            $context = stream_context_create([
-                'http' => [
-                    'method' => 'GET',
-                    'timeout' => 15,
-                    'follow_location' => 1,
-                    'max_redirects' => 3,
-                    'header' => "User-Agent: Sneeze\r\n",
-                ],
-            ]);
-            $in = @fopen($url, 'rb', false, $context);
-            if ($in === false) {
-                throw new PluginException('Could not fetch media');
-            }
-            $meta = stream_get_meta_data($in);
-            $final = (string) ($meta['uri'] ?? $url);
-            $finalScheme = strtolower((string) (parse_url($final, PHP_URL_SCHEME) ?: ''));
-            if (!in_array($finalScheme, ['http', 'https'], true)) {
-                throw new PluginException('Media URL must be http or https');
-            }
-            $out = fopen($tmp, 'wb');
-            if ($out === false) {
-                throw new PluginException('Could not store media');
-            }
-            $size = 0;
-            $max = MediaStore::absoluteMaxBytes();
-            while (!feof($in)) {
-                $chunk = fread($in, 8192);
-                if ($chunk === false) {
-                    break;
-                }
-                $size += strlen($chunk);
-                if ($size > $max) {
-                    throw new PluginException('File too large');
-                }
-                fwrite($out, $chunk);
-            }
-            fclose($out);
-            $out = null;
-            fclose($in);
-            $in = null;
-            if ($size < 1) {
-                throw new PluginException('File is empty');
-            }
-            return $this->ingestFile($tmp, $filename, $options);
-        } finally {
-            if (is_resource($in)) {
-                fclose($in);
-            }
-            if (is_resource($out)) {
-                fclose($out);
-            }
-            if (is_file($tmp)) {
-                @unlink($tmp);
-            }
-        }
+        return $this->facadeMedia()->importMediaFromUrl($url, $filename, $options);
     }
 
     /**
@@ -2132,8 +1533,7 @@ class PluginApi
      */
     public function updateMedia(int $id, array $data): array
     {
-        $this->requireCapability('site.write');
-        return (new MediaStore())->update($id, $data);
+        return $this->facadeMedia()->updateMedia($id, $data);
     }
 
     /**
@@ -2143,33 +1543,24 @@ class PluginApi
      */
     public function updateMediaMany(array $ids, array $data): array
     {
-        $this->requireCapability('site.write');
-        return (new MediaStore())->updateMany($ids, $data);
+        return $this->facadeMedia()->updateMediaMany($ids, $data);
     }
 
     /** @return array<string, mixed> */
     public function replaceMedia(int $id, string $relativePath): array
     {
-        $this->requireCapability('site.write');
-        $abs = $this->path($relativePath);
-        if (!is_file($abs)) {
-            throw new PluginException('File not found');
-        }
-        $user = Auth::user();
-        return (new MediaStore())->replaceFromPath($id, $abs, $user ? (int) $user['id'] : 0);
+        return $this->facadeMedia()->replaceMedia($id, $relativePath);
     }
 
     public function deleteMedia(int $id, bool $force = false): void
     {
-        $this->requireCapability('site.write');
-        (new MediaStore())->delete($id, $force);
+        $this->facadeMedia()->deleteMedia($id, $force);
     }
 
     /** @return array<string, mixed> */
     public function createMediaFolder(string $name, ?int $parentId = null): array
     {
-        $this->requireCapability('site.write');
-        return MediaStore::createFolder($name, $parentId);
+        return $this->facadeMedia()->createMediaFolder($name, $parentId);
     }
 
     /**
@@ -2178,14 +1569,12 @@ class PluginApi
      */
     public function updateMediaFolder(int $id, array $data): array
     {
-        $this->requireCapability('site.write');
-        return MediaStore::updateFolder($id, $data);
+        return $this->facadeMedia()->updateMediaFolder($id, $data);
     }
 
     public function deleteMediaFolder(int $id): void
     {
-        $this->requireCapability('site.write');
-        MediaStore::deleteFolder($id);
+        $this->facadeMedia()->deleteMediaFolder($id);
     }
 
     /**
@@ -2194,71 +1583,17 @@ class PluginApi
      */
     public function saveToolchain(array $data): array
     {
-        $this->requireCapability('site.write');
-        return ToolchainRepository::save($data);
+        return $this->facadeSite()->saveToolchain($data);
     }
 
     /**
      * @return array<string, mixed>
      */
-    /**
-     * Run code that reports errors with Response::error() so that an error becomes a
-     * PluginException (same message) instead of an HTTP response that ends the request.
-     *
-     * @template T
-     * @param callable(): T $fn
-     * @return T
-     */
-    private function failAsException(callable $fn): mixed
-    {
-        $before = Response::$throw;
-        Response::$throw = true;
-        try {
-            return $fn();
-        } catch (PluginException $e) {
-            throw $e;
-        } catch (RuntimeException $e) {
-            throw new PluginException($e->getMessage(), 0, $e);
-        } finally {
-            Response::$throw = $before;
-        }
-    }
+    
 
-    private function ingestFile(string $path, string $filename, array $options = []): array
-    {
-        $user = Auth::user();
-        $meta = array_intersect_key($options, array_flip(['folder_id', 'tags', 'title', 'alt', 'caption', 'dedupe']));
-        $item = $this->failAsException(static fn (): ?array => (new MediaStore())->ingest($path, $filename, $user ? (int) $user['id'] : 0, true, $meta));
-        if ($item === null) {
-            throw new PluginException('Could not import media');
-        }
-        return $item;
-    }
+    
 
-    private function mediaNameFromUrl(string $url, ?string $filename): string
-    {
-        if (preg_match('/[\r\n\0]/', $url)) {
-            throw new PluginException('Media URL must be http or https');
-        }
-        $parts = parse_url($url);
-        if (!is_array($parts)) {
-            throw new PluginException('Media URL must be http or https');
-        }
-        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        if (!in_array($scheme, ['http', 'https'], true) || empty($parts['host'])) {
-            throw new PluginException('Media URL must be http or https');
-        }
-        if (isset($parts['user']) || isset($parts['pass'])) {
-            throw new PluginException('Media URL must be http or https');
-        }
-        $name = $filename ?? '';
-        $name = basename(str_replace('\\', '/', $name));
-        if ($name === '' || $name === '.' || $name === '..') {
-            $pathName = basename((string) ($parts['path'] ?? ''));
-            $name = ($pathName !== '' && $pathName !== '.' && $pathName !== '..') ? $pathName : 'download';
-        }
-        return $name;
-    }
+    
 
     /**
      * Compile one document from a template and slot HTML. No block tree.
@@ -2267,89 +1602,31 @@ class PluginApi
      */
     public function compileDocument(array $spec): string
     {
-        $this->requireCapability('compile');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('compileDocument() cannot be called from a compile hook');
-        }
-        if (!is_array($spec['page'] ?? null)) {
-            throw new PluginException('compileDocument requires a page');
-        }
-        $templateId = (int) ($spec['template_id'] ?? 0);
-        $inline = $spec['template'] ?? null;
-        if ($templateId < 1 && !is_array($inline)) {
-            throw new PluginException('compileDocument requires a template');
-        }
-        if ($templateId < 1 && !is_string($inline['html'] ?? null)) {
-            throw new PluginException('compileDocument requires template html');
-        }
-        if (array_key_exists('content', $spec) && !is_string($spec['content'])) {
-            throw new PluginException('compileDocument content must be a string');
-        }
-        if (array_key_exists('extra_css', $spec) && !is_string($spec['extra_css'])) {
-            throw new PluginException('compileDocument extra_css must be a string');
-        }
-        if (array_key_exists('alternates', $spec) && !is_array($spec['alternates'])) {
-            throw new PluginException('compileDocument alternates must be a list of {lang, url}');
-        }
-        foreach (['lang', 'og_type', 'subject'] as $key) {
-            if (array_key_exists($key, $spec) && !is_string($spec[$key])) {
-                throw new PluginException('compileDocument ' . $key . ' must be a string');
-            }
-        }
-        return (new Compiler())->compileDocument($spec);
+        return $this->facadeCompile()->compileDocument($spec);
     }
 
     /** Write a file under the site root. */
     public function writeSiteFile(string $relativePath, string $content): void
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('writeSiteFile() cannot be called from a compile hook');
-        }
-        (new Publisher())->writeSiteFile($relativePath, $content);
+        $this->facadeSite()->writeSiteFile($relativePath, $content);
     }
 
     /** @return array<string, mixed> */
     public function publish(int $pageId, string $oldSlugAction = Publisher::OLD_SLUG_REDIRECT): array
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('publish() cannot be called from a compile hook');
-        }
-        $user = Auth::user();
-        return $this->failAsException(static fn (): array => (new Publisher())->publishPage(
-            $pageId,
-            $user ? (int) $user['id'] : null,
-            Publisher::oldSlugAction($oldSlugAction)
-        ));
+        return $this->facadeSite()->publish($pageId, $oldSlugAction);
     }
 
     /** Contents of a file under the site root, or null when it is not there. */
     public function readSiteFile(string $relativePath): ?string
     {
-        $this->requireCapability('site.read');
-        $full = (new Publisher())->siteFile($relativePath);
-        if ($full === null || !is_file($full)) {
-            return null;
-        }
-        if (filesize($full) > 5 * 1024 * 1024) {
-            throw new PluginException('File is too large to read (max 5 MB)');
-        }
-        $content = file_get_contents($full);
-        if ($content === false) {
-            throw new PluginException('Could not read file');
-        }
-        return $content;
+        return $this->facadeSite()->readSiteFile($relativePath);
     }
 
     /** Delete a file under the site root, keeping a backup. */
     public function removeSiteFile(string $relativePath): void
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('removeSiteFile() cannot be called from a compile hook');
-        }
-        (new Publisher())->removeSiteFile($relativePath);
+        $this->facadeSite()->removeSiteFile($relativePath);
     }
 
     /**
@@ -2359,18 +1636,13 @@ class PluginApi
      */
     public function listSiteFiles(string $path = '', bool $recursive = false): array
     {
-        $this->requireCapability('site.read');
-        return (new Publisher())->listSiteFiles($path, $recursive);
+        return $this->facadeSite()->listSiteFiles($path, $recursive);
     }
 
     /** Rewrite sitemap.xml, robots.txt, llms.txt and search-index.json, running their hooks. */
     public function refreshSiteFiles(): void
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling()) {
-            throw new PluginException('refreshSiteFiles() cannot be called from a compile hook');
-        }
-        (new Publisher())->refreshSiteFiles();
+        $this->facadeSite()->refreshSiteFiles();
     }
 
     /**
@@ -2380,18 +1652,7 @@ class PluginApi
      */
     public function audit(string $action, string $target = '', array $details = []): void
     {
-        $this->requireCapability('site.write');
-        if (!preg_match('/^[a-z][a-z0-9_]{0,40}$/', $action)) {
-            throw new PluginException('Audit action is invalid');
-        }
-        if (isset($details['label']) && !is_string($details['label'])) {
-            throw new PluginException('Audit details.label must be a string');
-        }
-        if (isset($details['label'])) {
-            $details['label'] = mb_substr($details['label'], 0, 200);
-        }
-        $user = Auth::user();
-        Auth::audit($user ? (int) $user['id'] : 0, $this->pluginId . '.' . $action, substr($target, 0, 500), $details);
+        $this->facadeSite()->audit($action, $target, $details);
     }
 
     /**
@@ -2400,12 +1661,7 @@ class PluginApi
      */
     public function activity(array $filters = []): array
     {
-        $this->requireCapability('site.read');
-        $result = ActivityLog::query($filters);
-        foreach ($result['entries'] as &$entry) {
-            unset($entry['ip']);
-        }
-        return $result;
+        return $this->facadeSite()->activity($filters);
     }
 
     /**
@@ -2437,8 +1693,7 @@ class PluginApi
      */
     public function generatedPages(callable $provider): void
     {
-        $this->requireCapability('site.write');
-        PluginHooks::listen(GeneratedPages::FILTER, GeneratedPages::provider($this->pluginId, $provider), 10, $this->pluginId, 'filter');
+        $this->facadeSite()->generatedPages($provider);
     }
 
     /**
@@ -2447,22 +1702,19 @@ class PluginApi
      */
     public function paginate(array $items, int $perPage, string $base): array
     {
-        $this->requireCapability('site.read');
-        return GeneratedPages::paginate($items, $perPage, $base);
+        return $this->facadeSite()->paginate($items, $perPage, $base);
     }
 
     /** Declare a file under the site root as this plugin's. False when another plugin owns the path. */
     public function declareOutput(string $path): bool
     {
-        $this->requireCapability('site.write');
-        return PluginOutputs::declare($path, $this->pluginId);
+        return $this->facadeSite()->declareOutput($path);
     }
 
     /** @return list<string> */
     public function outputs(): array
     {
-        $this->requireCapability('site.read');
-        return PluginOutputs::pathsFor($this->pluginId);
+        return $this->facadeSite()->outputs();
     }
 
     /**
@@ -2471,24 +1723,7 @@ class PluginApi
      */
     public function registerBlockType(array $spec): array
     {
-        $this->requireCapability('site.write');
-        $sources = [];
-        if (array_key_exists('assets', $spec)) {
-            if (!is_array($spec['assets'])) {
-                throw new PluginException('registerBlockType() assets must be {css?: path, js?: path}');
-            }
-            foreach ($spec['assets'] as $kind => $relative) {
-                if (!in_array($kind, ['css', 'js'], true) || !is_string($relative) || $relative === '') {
-                    throw new PluginException('registerBlockType() assets takes css and js, each a file in the plugin folder');
-                }
-                $full = $this->path($relative);
-                if (!is_file($full) || strtolower(pathinfo($full, PATHINFO_EXTENSION)) !== $kind) {
-                    throw new PluginException('registerBlockType() assets.' . $kind . ' must be an existing .' . $kind . ' file in the plugin folder');
-                }
-                $sources[$kind] = $full;
-            }
-        }
-        return PluginBlockTypes::register($this->pluginId, $spec, $sources);
+        return $this->facadeSite()->registerBlockType($spec);
     }
 
     /**
@@ -2497,11 +1732,7 @@ class PluginApi
      */
     public function blockUsage(string $slug, ?array $filter = null): array
     {
-        $this->requireCapability('site.read');
-        $own = TemplateRepository::slug($this->pluginId . '-' . $slug);
-        $exists = Database::pdo()->prepare('SELECT 1 FROM block_types WHERE slug = ?');
-        $exists->execute([$own]);
-        return BlockUsage::find($exists->fetchColumn() !== false ? $own : $slug, $filter);
+        return $this->facadeSite()->blockUsage($slug, $filter);
     }
 
     /**
@@ -2510,56 +1741,12 @@ class PluginApi
      */
     public function publishPlan(array $ids = []): array
     {
-        $this->requireCapability('site.read');
-        $publisher = new Publisher();
-        $want = array_map('intval', $ids);
-        $out = [];
-        foreach (PageRepository::active() as $page) {
-            $id = (int) $page['id'];
-            if ($want !== [] && !in_array($id, $want, true)) {
-                continue;
-            }
-            $path = Compiler::outputPath((string) $page['slug']);
-            $row = ['page_id' => $id, 'slug' => (string) $page['slug'], 'path' => $path];
-            try {
-                $html = (new Compiler())->compilePage($id, false);
-                $full = $publisher->siteFile($path);
-                $row['status'] = $full === null || !is_file($full) ? 'new' : (file_get_contents($full) === $html ? 'unchanged' : 'changed');
-            } catch (Throwable $e) {
-                $row['status'] = 'error';
-                $row['message'] = $e->getMessage();
-            }
-            $out[] = $row;
-        }
-        if ($want === []) {
-            foreach (GeneratedPages::live() as $doc) {
-                $path = Compiler::outputPath($doc['slug']);
-                $full = $publisher->siteFile($path);
-                $out[] = [
-                    'page_id' => 0, 'slug' => $doc['slug'], 'path' => $path,
-                    'status' => $full === null || !is_file($full) ? 'new' : (file_get_contents($full) === $doc['html'] ? 'unchanged' : 'changed'),
-                ];
-            }
-        }
-        return $out;
+        return $this->facadeSite()->publishPlan($ids);
     }
 
     public function taxonomy(string $id): PluginTaxonomy
     {
-        $this->requireCapability('site.write');
-        if (!PluginTaxonomy::validId($id)) {
-            throw new PluginException('Taxonomy id must be lowercase letters, digits and _ (20 at most)');
-        }
-        $taxonomy = new PluginTaxonomy($this, $id);
-        $plugin = $this->pluginId;
-        // {{page.terms.<id>}} in templates.
-        PluginHooks::listen(PluginHooks::COMPILE_CONTEXT, static function (mixed $context) use ($taxonomy, $plugin, $id): mixed {
-            if (is_array($context) && isset($context['page']['id']) && (int) $context['page']['id'] > 0) {
-                $context['page']['terms'][$id] = $taxonomy->termsFor((int) $context['page']['id']);
-            }
-            return $context;
-        }, 10, $plugin, 'filter');
-        return $taxonomy;
+        return $this->facadeSite()->taxonomy($id);
     }
 
     /**
@@ -2568,8 +1755,7 @@ class PluginApi
      */
     public function pageListColumn(array $spec): array
     {
-        $this->requireCapability('studio');
-        return PluginListColumns::register($this->pluginId, $spec);
+        return $this->facadeStudio()->pageListColumn($spec);
     }
 
     /**
@@ -2577,11 +1763,7 @@ class PluginApi
      */
     public function responsiveImage(int $mediaId, array $spec = []): string
     {
-        $this->requireCapability('site.write');
-        if (Compiler::isCompiling() && ($spec['create'] ?? true) !== false) {
-            throw new PluginException('responsiveImage() cannot be called from a compile hook; pass create: false to use only existing renditions');
-        }
-        return ResponsiveImage::html($mediaId, $spec);
+        return $this->facadeMedia()->responsiveImage($mediaId, $spec);
     }
 
     /**
@@ -2590,8 +1772,7 @@ class PluginApi
      */
     public function jsonLd(string $type, array $data, bool $asTag = false): array|string
     {
-        $node = StructuredData::build($type, $data);
-        return $asTag ? (StructuredData::tags([$node])[0] ?? '') : $node;
+        return $this->facadeCompile()->jsonLd($type, $data, $asTag);
     }
 
     /** @param callable(): mixed $check */
@@ -2606,6 +1787,37 @@ class PluginApi
     public function log(string $level, string $message, array $context = []): void
     {
         PluginLog::write($this->pluginId, $level, $message, $context);
+    }
+
+    /**
+     * API 8. Add a starter theme to Settings → Design → Starters, next to the built-in ones. Stored as "<plugin id>.<id>".
+     *
+     * @param array<string, mixed> $spec id, name, description?, mode? (light|dark), swatch? (up to 4 colours), tokens?, css?
+     * @return array<string, mixed> the registered theme
+     */
+    public function starterTheme(array $spec): array
+    {
+        return $this->facadeStudio()->starterTheme($spec);
+    }
+
+    /**
+     * API 8. Every page kind registered right now (core and plugins).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pageKinds(): array
+    {
+        return $this->facadeStudio()->pageKinds();
+    }
+
+    /**
+     * API 8. Deploy target types available right now: the built-in ones and those plugins registered.
+     *
+     * @return list<array{type: string, class: string, owner: string}>
+     */
+    public function deployTargets(): array
+    {
+        return $this->facadeDeploy()->deployTargets();
     }
 
     /** Fire option.saved, but not again from inside one of its own listeners (a listener may set options). */
@@ -2623,11 +1835,57 @@ class PluginApi
         }
     }
 
+    private function facadeSite(): PluginApiSite
+    {
+        /** @var PluginApiSite */
+        return $this->part(PluginApiSite::class);
+    }
+
+    private function facadeStudio(): PluginApiStudio
+    {
+        /** @var PluginApiStudio */
+        return $this->part(PluginApiStudio::class);
+    }
+
+    private function facadeRoutes(): PluginApiRoutes
+    {
+        /** @var PluginApiRoutes */
+        return $this->part(PluginApiRoutes::class);
+    }
+
+    private function facadeCompile(): PluginApiCompile
+    {
+        /** @var PluginApiCompile */
+        return $this->part(PluginApiCompile::class);
+    }
+
+    private function facadeDeploy(): PluginApiDeploy
+    {
+        /** @var PluginApiDeploy */
+        return $this->part(PluginApiDeploy::class);
+    }
+
+    private function facadeHttp(): PluginApiHttp
+    {
+        /** @var PluginApiHttp */
+        return $this->part(PluginApiHttp::class);
+    }
+
+    private function facadeMail(): PluginApiMail
+    {
+        /** @var PluginApiMail */
+        return $this->part(PluginApiMail::class);
+    }
+
+    private function facadeMedia(): PluginApiMedia
+    {
+        /** @var PluginApiMedia */
+        return $this->part(PluginApiMedia::class);
+    }
+
     private function requireCapability(string $capability): void
     {
-        if (!in_array($capability, $this->capabilities, true)) {
-            throw new PluginException('Plugin ' . $this->pluginId . ' is missing capability ' . $capability);
-        }
+        $this->ctx->requireCapability($capability);
     }
 
     private function guardHook(string $hook): void
@@ -2652,70 +1910,9 @@ class PluginApi
         }
     }
 
-    private static function normalizeRoutePath(string $path): string
-    {
-        $path = str_replace('\\', '/', trim($path));
-        $path = trim($path, '/');
-        if ($path === '') {
-            return '';
-        }
-        if (str_contains($path, "\0") || preg_match('#(^|/)\.\.(/|$)#', $path) || str_contains($path, '//')) {
-            throw new PluginException('Route path is invalid');
-        }
-        if (!preg_match('#^[a-zA-Z0-9._/-]+$#', $path)) {
-            throw new PluginException('Route path is invalid');
-        }
-        return $path;
-    }
+    
 
-    /**
-     * @param array<string, mixed> $spec
-     * @return array<string, mixed>
-     */
-    private function contribution(array $spec): array
-    {
-        $id = $spec['id'] ?? '';
-        $label = $spec['label'] ?? '';
-        if (!is_string($id) || !preg_match(PluginManifest::ID_PATTERN, $id)) {
-            throw new PluginException('Studio contribution id is invalid');
-        }
-        if (!is_string($label) || trim($label) === '') {
-            throw new PluginException('Studio contribution label is required');
-        }
-        $html = (string) ($spec['html'] ?? '');
-        if (strlen($html) > 200000) {
-            throw new PluginException('Studio contribution HTML is too large');
-        }
-        return [
-            'id' => $id,
-            'label' => trim($label),
-            'admin' => !empty($spec['admin']),
-            'html' => $html,
-            'script_url' => $this->assetUrl(isset($spec['script']) ? (string) $spec['script'] : ''),
-            'style_url' => $this->assetUrl(isset($spec['style']) ? (string) $spec['style'] : ''),
-            'plugin_id' => $this->pluginId,
-            'plugin_name' => (string) ($this->manifest['name'] ?? $this->pluginId),
-        ];
-    }
+    
 
-    private function assetUrl(string $relative): ?string
-    {
-        if ($relative === '') {
-            return null;
-        }
-        $relative = str_replace('\\', '/', $relative);
-        if (!str_starts_with($relative, 'assets/')) {
-            throw new PluginException('Studio assets must live under assets/');
-        }
-        $inside = substr($relative, strlen('assets/'));
-        $abs = $this->path('assets/' . $inside);
-        if (!is_file($abs)) {
-            throw new PluginException('Studio asset not found: ' . $relative);
-        }
-        $ext = strtolower(pathinfo($abs, PATHINFO_EXTENSION));
-        if (!in_array($ext, Plugins::ASSET_EXTENSIONS, true)) {
-            throw new PluginException('Studio asset type is not allowed');
-        }
-        return 'plugin-assets/' . $this->pluginId . '/' . $inside;
-    }
+    
 }

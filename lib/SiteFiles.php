@@ -48,36 +48,36 @@ class SiteFiles
      */
     public static function settings(): array
     {
-        $mode = (string) Config::get('robots_mode', 'generated');
-        $blocked = Config::get('ai_blocked_bots', []);
+        $mode = (string) Config::get(ConfigKeys::ROBOTS_MODE, 'generated');
+        $blocked = Config::get(ConfigKeys::AI_BLOCKED_BOTS, []);
         return [
-            'site_url' => self::normalizeSiteUrl((string) Config::get('site_url', '')),
+            'site_url' => self::normalizeSiteUrl((string) Config::get(ConfigKeys::SITE_URL, '')),
             'not_found_page_id' => self::notFoundPageId(),
             'robots_mode' => in_array($mode, self::ROBOTS_MODES, true) ? $mode : 'generated',
-            'robots_custom' => (string) Config::get('robots_custom', ''),
+            'robots_custom' => (string) Config::get(ConfigKeys::ROBOTS_CUSTOM, ''),
             'ai_blocked_bots' => self::normalizeBots(is_array($blocked) ? $blocked : []),
-            'llms_enabled' => (bool) Config::get('llms_enabled', false),
-            'llms_summary' => (string) Config::get('llms_summary', ''),
+            'llms_enabled' => (bool) Config::get(ConfigKeys::LLMS_ENABLED, false),
+            'llms_summary' => (string) Config::get(ConfigKeys::LLMS_SUMMARY, ''),
             // Discovery files (see DiscoveryFiles): off until switched on.
-            'markdown_pages' => (bool) Config::get('markdown_pages', false),
-            'llms_full_enabled' => (bool) Config::get('llms_full_enabled', false),
-            'humans_enabled' => (bool) Config::get('humans_enabled', false),
-            'describedby_link' => (bool) Config::get('describedby_link', false),
+            'markdown_pages' => (bool) Config::get(ConfigKeys::MARKDOWN_PAGES, false),
+            'llms_full_enabled' => (bool) Config::get(ConfigKeys::LLMS_FULL_ENABLED, false),
+            'humans_enabled' => (bool) Config::get(ConfigKeys::HUMANS_ENABLED, false),
+            'describedby_link' => (bool) Config::get(ConfigKeys::DESCRIBEDBY_LINK, false),
             // Structured data (see StructuredData): on unless switched off.
-            'jsonld_website' => (bool) Config::get('jsonld_website', true),
-            'jsonld_organization' => (bool) Config::get('jsonld_organization', true),
-            'jsonld_faq' => (bool) Config::get('jsonld_faq', true),
+            'jsonld_website' => (bool) Config::get(ConfigKeys::JSONLD_WEBSITE, true),
+            'jsonld_organization' => (bool) Config::get(ConfigKeys::JSONLD_ORGANIZATION, true),
+            'jsonld_faq' => (bool) Config::get(ConfigKeys::JSONLD_FAQ, true),
             // Share cards for pages without a sharing image (see OgCard): on unless switched off.
-            'og_cards' => (bool) Config::get('og_cards', true),
+            'og_cards' => (bool) Config::get(ConfigKeys::OG_CARDS, true),
             // A print stylesheet on every page (see PrintStyles): on unless switched off.
-            'print_css' => (bool) Config::get('print_css', true),
+            'print_css' => (bool) Config::get(ConfigKeys::PRINT_CSS, true),
         ];
     }
 
     /** Settings that are plain on/off switches, and their keys in config.json. */
     public const SWITCHES = [
-        'markdown_pages', 'llms_full_enabled', 'humans_enabled', 'describedby_link',
-        'jsonld_website', 'jsonld_organization', 'jsonld_faq', 'og_cards', 'print_css',
+        ConfigKeys::MARKDOWN_PAGES, ConfigKeys::LLMS_FULL_ENABLED, ConfigKeys::HUMANS_ENABLED, ConfigKeys::DESCRIBEDBY_LINK,
+        ConfigKeys::JSONLD_WEBSITE, ConfigKeys::JSONLD_ORGANIZATION, ConfigKeys::JSONLD_FAQ, ConfigKeys::OG_CARDS, ConfigKeys::PRINT_CSS,
     ];
 
     /**
@@ -137,7 +137,7 @@ class SiteFiles
             if ($raw !== '' && $url === '') {
                 Response::error('Site address must look like https://example.com');
             }
-            Config::set('site_url', $url);
+            Config::set(ConfigKeys::SITE_URL, $url);
         }
         if (array_key_exists('not_found_page_id', $body)) {
             $id = (int) $body['not_found_page_id'];
@@ -150,27 +150,27 @@ class SiteFiles
                     Response::error('The home page cannot be the 404 page');
                 }
             }
-            Config::set('not_found_page_id', max(0, $id));
+            Config::set(ConfigKeys::NOT_FOUND_PAGE_ID, max(0, $id));
         }
         if (array_key_exists('robots_mode', $body)) {
             $mode = (string) $body['robots_mode'];
             if (!in_array($mode, self::ROBOTS_MODES, true)) {
                 Response::error('Unknown robots.txt mode');
             }
-            Config::set('robots_mode', $mode);
+            Config::set(ConfigKeys::ROBOTS_MODE, $mode);
         }
         if (array_key_exists('robots_custom', $body)) {
-            Config::set('robots_custom', self::text($body['robots_custom'], 'robots.txt'));
+            Config::set(ConfigKeys::ROBOTS_CUSTOM, self::text($body['robots_custom'], 'robots.txt'));
         }
         if (array_key_exists('ai_blocked_bots', $body)) {
             $bots = is_array($body['ai_blocked_bots']) ? $body['ai_blocked_bots'] : [];
-            Config::set('ai_blocked_bots', self::normalizeBots($bots));
+            Config::set(ConfigKeys::AI_BLOCKED_BOTS, self::normalizeBots($bots));
         }
         if (array_key_exists('llms_enabled', $body)) {
-            Config::set('llms_enabled', (bool) $body['llms_enabled']);
+            Config::set(ConfigKeys::LLMS_ENABLED, (bool) $body['llms_enabled']);
         }
         if (array_key_exists('llms_summary', $body)) {
-            Config::set('llms_summary', self::text($body['llms_summary'], 'llms.txt summary'));
+            Config::set(ConfigKeys::LLMS_SUMMARY, self::text($body['llms_summary'], 'llms.txt summary'));
         }
         foreach (self::SWITCHES as $key) {
             if (array_key_exists($key, $body)) {
@@ -251,7 +251,7 @@ class SiteFiles
     public static function llmsTxt(): string
     {
         $s = self::settings();
-        $title = trim((string) Config::get('site_title', ''));
+        $title = trim((string) Config::get(ConfigKeys::SITE_TITLE, ''));
         $out = '# ' . self::oneLine($title !== '' ? $title : 'Website') . "\n";
         $summary = trim(str_replace("\r\n", "\n", $s['llms_summary']));
         if ($summary !== '') {
@@ -309,7 +309,7 @@ class SiteFiles
     /** Page id chosen as the 404 page, or 0 when none is set or it is archived or deleted. */
     public static function notFoundPageId(): int
     {
-        $id = (int) Config::get('not_found_page_id', 0);
+        $id = (int) Config::get(ConfigKeys::NOT_FOUND_PAGE_ID, 0);
         if ($id < 1) {
             return 0;
         }
@@ -319,7 +319,7 @@ class SiteFiles
 
     public static function isNotFoundPage(int $pageId): bool
     {
-        return $pageId > 0 && (int) Config::get('not_found_page_id', 0) === $pageId;
+        return $pageId > 0 && (int) Config::get(ConfigKeys::NOT_FOUND_PAGE_ID, 0) === $pageId;
     }
 
     /**
@@ -379,7 +379,7 @@ class SiteFiles
     /** Configured site address, else the address the studio is reached on. Empty in CLI. */
     public static function siteUrl(): string
     {
-        $url = self::normalizeSiteUrl((string) Config::get('site_url', ''));
+        $url = self::normalizeSiteUrl((string) Config::get(ConfigKeys::SITE_URL, ''));
         return $url !== '' ? $url : self::normalizeSiteUrl(Config::sneezeOrigin());
     }
 
@@ -476,7 +476,7 @@ class SiteFiles
         if (str_starts_with($content, self::MARKER)) {
             return true;
         }
-        $written = Config::get('site_files_written', []);
+        $written = Config::get(ConfigKeys::SITE_FILES_WRITTEN, []);
         return is_array($written) && ($written[$relative] ?? null) === sha1($content);
     }
 
@@ -507,13 +507,13 @@ class SiteFiles
     /** Relative paths of every file Sneeze wrote and remembers (see writeManaged()). @return list<string> */
     public static function writtenPaths(): array
     {
-        $written = Config::get('site_files_written', []);
+        $written = Config::get(ConfigKeys::SITE_FILES_WRITTEN, []);
         return is_array($written) ? array_map('strval', array_keys($written)) : [];
     }
 
     public static function remember(string $relative, ?string $content): void
     {
-        $written = Config::get('site_files_written', []);
+        $written = Config::get(ConfigKeys::SITE_FILES_WRITTEN, []);
         $written = is_array($written) ? $written : [];
         $hash = $content === null ? null : sha1($content);
         if (($written[$relative] ?? null) === $hash) {
@@ -524,7 +524,7 @@ class SiteFiles
         } else {
             $written[$relative] = $hash;
         }
-        Config::set('site_files_written', $written);
+        Config::set(ConfigKeys::SITE_FILES_WRITTEN, $written);
         if (!self::$deferSave) {
             Config::save();
         }

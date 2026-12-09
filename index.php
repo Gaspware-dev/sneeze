@@ -116,7 +116,7 @@ if (str_starts_with($uri, '/api/')) {
 
 $assetBase = Config::adminUrl('assets');
 $routePrefix = Config::routePrefix();
-$title = Config::get('site_title', 'Sneeze Admin');
+$title = Config::get(ConfigKeys::SITE_TITLE, 'Sneeze Admin');
 
 if (!Config::isSetupComplete()) {
     require __DIR__ . '/views/setup.php';

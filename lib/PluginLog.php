@@ -41,6 +41,15 @@ final class PluginLog
         }
     }
 
+    /**
+     * Deprecation notice (docs/PLUGIN-API-POLICY.md): once per plugin and request, it never changes the result.
+     * Call it from a deprecated PluginApi method, naming the replacement.
+     */
+    public static function deprecated(string $pluginId, string $item, string $replacement): void
+    {
+        self::write($pluginId, 'warning', $item . ' is deprecated, use ' . $replacement, ['deprecated' => $item, 'use' => $replacement]);
+    }
+
     public static function reset(): void
     {
         self::$seen = [];

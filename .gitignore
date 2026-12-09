@@ -24,3 +24,5 @@ Thumbs.db
 .env.*
 !.env.example
 .phpunit.result.cache
+phpstan.phar
+/.phpstan-cache

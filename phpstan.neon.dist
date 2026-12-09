@@ -1,0 +1,21 @@
+includes:
+    - phpstan-baseline.neon
+
+parameters:
+    level: 5
+    phpVersion: 80200
+    paths:
+        - lib
+        - views
+        - index.php
+        - cli.php
+        - cron.php
+        - router.php
+    excludePaths:
+        - tests/fixtures
+        - assets
+        - docs
+        - data
+    bootstrapFiles:
+        - tools/phpstan-bootstrap.php
+    tmpDir: .phpstan-cache

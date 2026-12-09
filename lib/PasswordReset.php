@@ -76,14 +76,14 @@ SQL);
 
         $identifier = trim($identifier);
         $sent = false;
-        $origin = (string) Config::get('admin_origin', '');
+        $origin = (string) Config::get(ConfigKeys::ADMIN_ORIGIN, '');
         if ($identifier !== '' && strlen($identifier) <= 254 && $origin !== '') {
             $stmt = $pdo->prepare("SELECT id, username, email FROM users WHERE email <> '' AND (username = ? COLLATE NOCASE OR email = ?)");
             $stmt->execute([$identifier, strtolower($identifier)]);
             foreach ($stmt->fetchAll() as $row) {
                 $token = self::issue((int) $row['id'], null, $ip);
                 $link = $origin . Config::routeUrl('reset') . '?token=' . $token;
-                $site = (string) Config::get('site_title', 'Sneeze');
+                $site = (string) Config::get(ConfigKeys::SITE_TITLE, 'Sneeze');
                 $text = "Hello {$row['username']},\n\nSomeone asked to reset the password for your account on {$site}. "
                     . "If that was you, open this link within one hour:\n\n{$link}\n\n"
                     . "The link works once. If you did not ask for it, ignore this message; your password has not changed.\n";
@@ -107,7 +107,7 @@ SQL);
         }
         $token = self::issue($userId, $actorId, '');
         return [
-            'url' => (Config::sneezeOrigin() ?: (string) Config::get('admin_origin', '')) . Config::routeUrl('reset') . '?token=' . $token,
+            'url' => (Config::sneezeOrigin() ?: (string) Config::get(ConfigKeys::ADMIN_ORIGIN, '')) . Config::routeUrl('reset') . '?token=' . $token,
             'expires_at' => date('Y-m-d H:i:s', time() + self::LIFETIME_SECONDS),
         ];
     }

@@ -4,7 +4,7 @@ Published with GitHub Pages: https://gaspware-dev.github.io/sneeze/ (`/latest/` 
 
 - The current version (`PluginApi::VERSION`) is generated from the code on every deploy. It is not stored here.
 - `vN/PLUGIN-API.md` for older versions is frozen. Do not edit it except to fix typos.
-- v1 to v5 were reconstructed by running the generator against the code as of each API version's last commit. v6 was frozen from the code just before API 7 was added.
+- v1 to v5 were reconstructed by running the generator against the code as of each API version's last commit. v6 and v7 were frozen from the code just before the next API version was added.
 
 When bumping `PluginApi::VERSION` to N+1, freeze the old page first, before the bump:
 

@@ -40,7 +40,7 @@ Stock hooks: `button` (`--sz-btn-bg`, `--sz-btn-fg`, `--sz-btn-radius`), `group`
 
 ## Upgrades
 
-Stock blocks that were never edited are upgraded automatically (matched by a hash of their HTML and CSS). Edited blocks are left alone and still render, because the token layer is always present. When a stock block changes again, add the hash of its previous version to `Database::ensureStockBlockUpgrades()`.
+Stock blocks that were never edited are upgraded automatically (matched by a hash of their HTML and CSS). Edited blocks are left alone and still render, because the token layer is always present. When a stock block changes again, add the hash of its previous version to `Migrations::syncStockBlockUpgrades()`.
 
 ## Landing blocks (v2.1.0)
 

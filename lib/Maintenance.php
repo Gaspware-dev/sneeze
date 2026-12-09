@@ -18,7 +18,7 @@ final class Maintenance
     /** @return array{enabled: bool, title: string, message: string} */
     public static function stored(): array
     {
-        $raw = Config::get('maintenance', []);
+        $raw = Config::get(ConfigKeys::MAINTENANCE, []);
         $raw = is_array($raw) ? $raw : [];
         $title = trim((string) ($raw['title'] ?? ''));
         $message = trim((string) ($raw['message'] ?? ''));
@@ -34,7 +34,7 @@ final class Maintenance
     {
         $title = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) ($body['title'] ?? ''))), 0, self::MAX_TITLE);
         $message = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) ($body['message'] ?? ''))), 0, self::MAX_MESSAGE);
-        Config::set('maintenance', ['enabled' => !empty($body['enabled']), 'title' => $title, 'message' => $message]);
+        Config::set(ConfigKeys::MAINTENANCE, ['enabled' => !empty($body['enabled']), 'title' => $title, 'message' => $message]);
         Config::save();
     }
 

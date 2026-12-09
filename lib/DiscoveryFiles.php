@@ -182,9 +182,9 @@ final class DiscoveryFiles
      */
     public static function llmsFullTxt(array $pages): string
     {
-        $title = trim((string) Config::get('site_title', ''));
+        $title = trim((string) Config::get(ConfigKeys::SITE_TITLE, ''));
         $out = '# ' . self::oneLine($title !== '' ? $title : 'Website') . "\n";
-        $summary = trim(str_replace("\r\n", "\n", (string) Config::get('llms_summary', '')));
+        $summary = trim(str_replace("\r\n", "\n", (string) Config::get(ConfigKeys::LLMS_SUMMARY, '')));
         if ($summary !== '') {
             $out .= "\n> " . str_replace("\n", "\n> ", $summary) . "\n";
         }
@@ -211,7 +211,7 @@ final class DiscoveryFiles
     public static function humansTxt(): string
     {
         $d = SiteDetails::tokens();
-        $title = trim((string) Config::get('site_title', ''));
+        $title = trim((string) Config::get(ConfigKeys::SITE_TITLE, ''));
         $line = static fn (string $label, string $value): string => $value !== '' ? '    ' . $label . ': ' . self::oneLine($value) . "\n" : '';
         $out = "/* TEAM */\n"
             . $line('Name', (string) $d['legal_name'])

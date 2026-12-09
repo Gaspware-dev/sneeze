@@ -4,17 +4,28 @@ declare(strict_types=1);
 
 class TemplateRepository
 {
+    private static ?Db $db = null;
+
+    /** Use another Db (tests); null goes back to the shared one. */
+    public static function useDb(?Db $db): void
+    {
+        self::$db = $db;
+    }
+
+    private static function db(): Db
+    {
+        return self::$db ?? Database::db();
+    }
+
     public static function all(): array
     {
-        return Database::pdo()->query('SELECT * FROM templates ORDER BY name')->fetchAll();
+        return self::db()->all('SELECT * FROM templates ORDER BY name');
     }
 
     public static function get(int $id): array
     {
-        $stmt = Database::pdo()->prepare('SELECT * FROM templates WHERE id = ?');
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
-        if (!$row) {
+        $row = self::db()->one('SELECT * FROM templates WHERE id = ?', [$id]);
+        if ($row === null) {
             Response::error('Template not found', 404);
         }
         return $row;
@@ -30,20 +41,22 @@ class TemplateRepository
 
         if (!empty($body['id'])) {
             $id = (int) $body['id'];
-            Database::pdo()->prepare(
-                'UPDATE templates SET name = ?, slug = ?, html = ?, css = ?, js = ?, updated_at = datetime(\'now\') WHERE id = ?'
-            )->execute([$name, $slug, (string) ($body['html'] ?? ''), (string) ($body['css'] ?? ''), (string) ($body['js'] ?? ''), $id]);
+            self::db()->run(
+                'UPDATE templates SET name = ?, slug = ?, html = ?, css = ?, js = ?, updated_at = datetime(\'now\') WHERE id = ?',
+                [$name, $slug, (string) ($body['html'] ?? ''), (string) ($body['css'] ?? ''), (string) ($body['js'] ?? ''), $id]
+            );
             return self::get($id);
         }
 
         try {
-            Database::pdo()->prepare(
-                'INSERT INTO templates (name, slug, html, css, js) VALUES (?, ?, ?, ?, ?)'
-            )->execute([$name, $slug, (string) ($body['html'] ?? ''), (string) ($body['css'] ?? ''), (string) ($body['js'] ?? '')]);
+            $newId = self::db()->insert(
+                'INSERT INTO templates (name, slug, html, css, js) VALUES (?, ?, ?, ?, ?)',
+                [$name, $slug, (string) ($body['html'] ?? ''), (string) ($body['css'] ?? ''), (string) ($body['js'] ?? '')]
+            );
         } catch (PDOException $e) {
             Response::error('Template slug already exists', 409);
         }
-        return self::get((int) Database::pdo()->lastInsertId());
+        return self::get($newId);
     }
 
     /** Copy a template under "(copy)" with a free slug. */
@@ -61,12 +74,10 @@ class TemplateRepository
 
     public static function delete(int $id): void
     {
-        $used = Database::pdo()->prepare('SELECT COUNT(*) FROM pages WHERE template_id = ?');
-        $used->execute([$id]);
-        if ((int) $used->fetchColumn() > 0) {
+        if ((int) self::db()->value('SELECT COUNT(*) FROM pages WHERE template_id = ?', [$id]) > 0) {
             Response::error('Template is used by pages');
         }
-        Database::pdo()->prepare('DELETE FROM templates WHERE id = ?')->execute([$id]);
+        self::db()->run('DELETE FROM templates WHERE id = ?', [$id]);
     }
 
     public static function slug(string $value): string
@@ -84,13 +95,9 @@ class TemplateRepository
         if (!in_array($table, ['pages', 'templates', 'block_types'], true)) {
             throw new InvalidArgumentException('Unknown slug table');
         }
-        $stmt = Database::pdo()->prepare("SELECT 1 FROM $table WHERE slug = ?");
         $candidate = $base;
         for ($n = 2; ; $n++) {
-            $stmt->execute([$candidate]);
-            $taken = $stmt->fetchColumn() !== false;
-            $stmt->closeCursor();
-            if (!$taken) {
+            if (self::db()->value("SELECT 1 FROM $table WHERE slug = ?", [$candidate]) === null) {
                 return $candidate;
             }
             $candidate = $base . '-' . $n;

@@ -33,10 +33,23 @@ class NavRepository
     public const MAX_LABEL = 200;
     public const MAX_URL = 2000;
 
+    private static ?Db $db = null;
+
+    /** Use another Db (tests); null goes back to the shared one. */
+    public static function useDb(?Db $db): void
+    {
+        self::$db = $db;
+    }
+
+    private static function db(): Db
+    {
+        return self::$db ?? Database::db();
+    }
+
     public static function settings(): array
     {
         DesignRepository::ensureChrome();
-        $raw = Database::pdo()->query('SELECT nav_json FROM site_chrome WHERE id = 1')->fetchColumn();
+        $raw = self::db()->value('SELECT nav_json FROM site_chrome WHERE id = 1');
         $decoded = json_decode((string) ($raw ?: ''), true);
         return self::normalize(is_array($decoded) ? $decoded : []);
     }
@@ -45,9 +58,10 @@ class NavRepository
     {
         $settings = self::normalize($body);
         DesignRepository::ensureChrome();
-        Database::pdo()->prepare(
-            'UPDATE site_chrome SET nav_json = ?, updated_at = datetime(\'now\') WHERE id = 1'
-        )->execute([Json::encode($settings)]);
+        self::db()->run(
+            'UPDATE site_chrome SET nav_json = ?, updated_at = datetime(\'now\') WHERE id = 1',
+            [Json::encode($settings)]
+        );
         return self::settings();
     }
 

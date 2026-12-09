@@ -7,6 +7,7 @@ export function bindSecurity(toast) {
   const modal = $('modal-security');
   if (!modal) return;
 
+  $('twofa-manage-form').addEventListener('submit', (e) => e.preventDefault());
   $('btn-security').addEventListener('click', async () => {
     resetTwoFactorUi();
     $('token-secret-box').classList.add('hidden');

@@ -13,7 +13,7 @@ declare(strict_types=1);
  * - Every page has a version switcher. Older versions show a banner linking to the latest.
  *
  * When PluginApi::VERSION is bumped, freeze the old page first:
- *   mkdir -p docs/api/v6 && php tools/plugin-api-docs.php > docs/api/v6/PLUGIN-API.md
+ *   mkdir -p docs/api/v7 && php tools/plugin-api-docs.php > docs/api/v7/PLUGIN-API.md
  * (with the old VERSION still in place), then bump.
  */
 

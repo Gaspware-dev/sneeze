@@ -25,6 +25,7 @@
 - Language choice in setup.
 
 ### Plugins
+- Plugin API 8: plugin registries (starter themes, plus lists of registered page kinds and deploy targets), methods gated on the declared API version, the PluginApi calls split into per-capability facades with every existing method kept, compatibility fixtures for API 1 to 7 and a written deprecation policy (docs/PLUGIN-API-POLICY.md).
 - Plugin API 7: generated pages, block types in code, forms, scheduler hooks, taxonomies, menu destinations, page-check findings and a rich text provider hook.
 - Quill and CodeMirror are now served locally instead of from a CDN.
 

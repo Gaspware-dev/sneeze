@@ -17,7 +17,7 @@ final class OgCard
 
     public static function enabled(): bool
     {
-        return (bool) Config::get('og_cards', true);
+        return (bool) Config::get(ConfigKeys::OG_CARDS, true);
     }
 
     public static function supported(): bool
@@ -40,7 +40,7 @@ final class OgCard
             return '';
         }
         $rel = self::relativePath($slug);
-        $root = (string) Config::get('site_root', '');
+        $root = (string) Config::get(ConfigKeys::SITE_ROOT, '');
         if ($root === '' || !is_file(rtrim($root, '/') . '/' . $rel)) {
             return '';
         }
@@ -63,7 +63,7 @@ final class OgCard
         }
         try {
             $title = trim((string) ($page['og_title'] ?? '')) !== '' ? (string) $page['og_title'] : (string) ($page['title'] ?? '');
-            $png = self::render($title, (string) Config::get('site_title', ''));
+            $png = self::render($title, (string) Config::get(ConfigKeys::SITE_TITLE, ''));
             $publisher->writeSiteFile($rel, $png);
         } catch (Throwable $e) {
             error_log('Sneeze share card skipped: ' . $e->getMessage());

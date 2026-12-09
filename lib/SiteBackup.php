@@ -57,7 +57,7 @@ class SiteBackup
                 'sneeze_version' => Version::current(),
                 'schema_version' => self::schemaVersion(Database::pdo()),
                 'created_at' => gmdate('c'),
-                'site_title' => (string) Config::get('site_title', ''),
+                'site_title' => (string) Config::get(ConfigKeys::SITE_TITLE, ''),
                 'uploads' => $counts['uploads'],
                 'thumbs' => $counts['thumbs'],
                 'plugins' => self::pluginIds(Database::pdo()),
@@ -78,7 +78,7 @@ class SiteBackup
 
     public static function downloadName(): string
     {
-        $title = strtolower((string) Config::get('site_title', 'sneeze'));
+        $title = strtolower((string) Config::get(ConfigKeys::SITE_TITLE, 'sneeze'));
         $slug = trim((string) preg_replace('/[^a-z0-9]+/', '-', $title), '-');
         return ($slug !== '' ? $slug : 'sneeze') . '-backup-' . gmdate('Ymd-His') . '.zip';
     }

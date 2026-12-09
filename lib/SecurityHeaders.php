@@ -27,7 +27,7 @@ final class SecurityHeaders
     /** @return array{enabled: bool, csp: string, hsts: bool, security_txt: bool} */
     public static function stored(): array
     {
-        $raw = Config::get('security', []);
+        $raw = Config::get(ConfigKeys::SECURITY, []);
         $raw = is_array($raw) ? $raw : [];
         $csp = (string) ($raw['csp'] ?? 'report');
         return [
@@ -42,7 +42,7 @@ final class SecurityHeaders
     public static function save(array $body): void
     {
         $csp = (string) ($body['csp'] ?? 'report');
-        Config::set('security', [
+        Config::set(ConfigKeys::SECURITY, [
             'enabled' => !empty($body['enabled']),
             'csp' => in_array($csp, self::CSP_MODES, true) ? $csp : 'report',
             'hsts' => !empty($body['hsts']),

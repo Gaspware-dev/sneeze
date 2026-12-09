@@ -21,7 +21,7 @@ final class SpeedBudget
 
     public static function budgetKb(): int
     {
-        $kb = (int) Config::get('speed_budget_kb', self::DEFAULT_KB);
+        $kb = (int) Config::get(ConfigKeys::SPEED_BUDGET_KB, self::DEFAULT_KB);
         return $kb >= 50 && $kb <= 5000 ? $kb : self::DEFAULT_KB;
     }
 

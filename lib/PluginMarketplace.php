@@ -21,7 +21,7 @@ class PluginMarketplace
 
     public static function repo(): string
     {
-        $repo = (string) Config::get('marketplace_repo', self::DEFAULT_REPO);
+        $repo = (string) Config::get(ConfigKeys::MARKETPLACE_REPO, self::DEFAULT_REPO);
         return GitHubUpdater::validRepo($repo) ? $repo : self::DEFAULT_REPO;
     }
 

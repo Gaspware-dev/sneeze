@@ -21,7 +21,7 @@ class ThemePack
         $pack = [
             'format' => self::FORMAT,
             'version' => self::VERSION,
-            'name' => $name !== '' ? $name : (string) Config::get('site_name', 'Sneeze theme'),
+            'name' => $name !== '' ? $name : (string) Config::get(ConfigKeys::SITE_NAME, 'Sneeze theme'),
             'sneeze' => Version::current(),
             'exported_at' => gmdate('c'),
         ];
