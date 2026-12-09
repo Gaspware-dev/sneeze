@@ -33,8 +33,25 @@ jobs:
         run: |
           find . -name '*.php' -not -path './data/*' -print0 | xargs -0 -n1 -P4 php -l > /dev/null
       - name: Test suite
-        run: php tests/run.php
+        run: php tests/run.php --online
       - name: Command-line tool
         run: php tests/cli.php
       - name: Upgrade from the latest release
         run: php tests/upgrade.php
+
+  static-analysis:
+    name: PHPStan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, mbstring, gd, zip, curl, fileinfo, dom
+          coverage: none
+      - name: Download PHPStan 2.4.0 (pinned, checksum verified)
+        run: |
+          curl -fsSL -o phpstan.phar https://github.com/phpstan/phpstan/releases/download/2.4.0/phpstan.phar
+          echo "1c11abdb3f030d51decea6c533be6d1f7145c672a06bb1213e466857c2a57b76  phpstan.phar" | sha256sum -c -
+      - name: PHPStan
+        run: php phpstan.phar analyse --memory-limit=1G --no-progress --error-format=github

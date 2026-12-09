@@ -13,7 +13,7 @@ final class PrintStyles
 {
     public static function enabled(): bool
     {
-        return (bool) Config::get('print_css', true);
+        return (bool) Config::get(ConfigKeys::PRINT_CSS, true);
     }
 
     /**

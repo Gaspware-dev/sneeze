@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * All of them publish as plain HTML. Interactive ones (tabs, gallery lightbox, embed) start from
  * markup that works without script and use a few lines of inline JS to enhance it.
- * Database::ensureCoreBlocks() adds the missing ones to installs created earlier.
+ * Migrations::syncCoreBlocks() adds the missing ones to installs created earlier.
  */
 final class CoreBlocks
 {

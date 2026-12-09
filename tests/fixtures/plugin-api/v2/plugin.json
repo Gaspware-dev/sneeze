@@ -1,0 +1,10 @@
+{
+  "id": "compat-v2",
+  "name": "Compat v2",
+  "version": "1.0.0",
+  "description": "Compatibility fixture written for Plugin API 2. Do not edit its calls: it proves API 2 plugins still load.",
+  "api": 2,
+  "entry": "Plugin.php",
+  "class": "CompatV2Plugin",
+  "capabilities": ["site.read"]
+}

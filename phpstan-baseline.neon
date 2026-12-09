@@ -1,0 +1,601 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Instanceof between DOMElement and DOMElement will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: lib/AccessibilityChecker.php
+
+		-
+			message: '#^Instanceof between null and DOMElement will always evaluate to false\.$#'
+			identifier: instanceof.alwaysFalse
+			count: 1
+			path: lib/AccessibilityChecker.php
+
+		-
+			message: '#^Parameter \#4 \$handler of method Router\:\:add\(\) expects callable\(array\<string, int\|string\>, array\<string, mixed\>\)\: void, Closure\(array, array, string, string\)\: void given\.$#'
+			identifier: argument.type
+			count: 2
+			path: lib/Api.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: lib/Api.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: lib/ApiAccount.php
+
+		-
+			message: '#^Variable \$row on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: lib/ApiDeploy.php
+
+		-
+			message: '#^Parameter \#4 \$handler of method Router\:\:add\(\) expects callable\(array\<string, int\|string\>, array\<string, mixed\>\)\: void, Closure\(array, array, string\)\: never given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/ApiPages.php
+
+		-
+			message: '#^Parameter \#4 \$handler of method Router\:\:add\(\) expects callable\(array\<string, int\|string\>, array\<string, mixed\>\)\: void, Closure\(array, array, string, string\)\: void given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/ApiPlugins.php
+
+		-
+			message: '#^Variable \$scope might not be defined\.$#'
+			identifier: variable.undefined
+			count: 4
+			path: lib/BlockOptions.php
+
+		-
+			message: '#^Call to function array_key_exists\(\) with ''value'' and array\{key\: non\-empty\-string, value\: mixed\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/BlockUsage.php
+
+		-
+			message: '#^Negated boolean expression is always false\.$#'
+			identifier: booleanNot.alwaysFalse
+			count: 1
+			path: lib/BlockUsage.php
+
+		-
+			message: '#^Offset ''key'' on array\{key\: string, value\: mixed\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: lib/BlockUsage.php
+
+		-
+			message: '#^Result of \|\| is always false\.$#'
+			identifier: booleanOr.alwaysFalse
+			count: 1
+			path: lib/BlockUsage.php
+
+		-
+			message: '#^Offset ''bgm''\|''sched''\|''share''\|''title''\|''video'' does not exist on array\{open\: string, css\: string, anim\: bool\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: lib/CompileAssets.php
+
+		-
+			message: '#^Offset ''footer_html'' on array\{header_html\: string, footer_html\: string, header_preset\: bool, footer_preset\: bool\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/CompileChrome.php
+
+		-
+			message: '#^Offset ''header_html'' on array\{header_html\: string, footer_html\: string, header_preset\: bool, footer_preset\: bool\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/CompileChrome.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/CompileSitemap.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/CompileSource.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/CompileSource.php
+
+		-
+			message: '#^Offset 3 on array\{non\-empty\-string, string, non\-empty\-string, string, string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/ContentBlocks.php
+
+		-
+			message: '#^If condition is always false\.$#'
+			identifier: if.alwaysFalse
+			count: 1
+			path: lib/Db.php
+
+		-
+			message: '#^Offset ''type'' on array\{key\: string, label\: string, type\: string, required\?\: bool, secret\?\: bool, default\?\: mixed, help\?\: string, options\?\: list\<array\{value\: string, label\: string\}\|string\>\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/Deploy.php
+
+		-
+			message: '#^Offset ''type'' on array\{key\: string, label\: string, type\: string, required\?\: bool, secret\?\: false, default\?\: mixed, help\?\: string, options\?\: list\<array\{value\: string, label\: string\}\|string\>\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 3
+			path: lib/Deploy.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/Fonts.php
+
+		-
+			message: '#^Constant Fonts\:\:PRELOAD_PER_ROLE is unused\.$#'
+			identifier: classConstant.unused
+			count: 1
+			path: lib/Fonts.php
+
+		-
+			message: '#^Offset decimal\-int\-string on array\<string, array\<string, mixed\>\> on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 3
+			path: lib/Fonts.php
+
+		-
+			message: '#^Offset string on array\{\} in isset\(\) does not exist\.$#'
+			identifier: isset.offset
+			count: 1
+			path: lib/Fonts.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<int\<100, 900\>\>\) to function array_filter does not contain falsy values, the array will always stay the same\.$#'
+			identifier: arrayFilter.same
+			count: 1
+			path: lib/Fonts.php
+
+		-
+			message: '#^Result of \|\| is always true\.$#'
+			identifier: booleanOr.alwaysTrue
+			count: 3
+			path: lib/Fonts.php
+
+		-
+			message: '#^Static method Fonts\:\:url\(\) is unused\.$#'
+			identifier: method.unused
+			count: 1
+			path: lib/Fonts.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 2
+			path: lib/Fonts.php
+
+		-
+			message: '#^Ternary operator condition is always false\.$#'
+			identifier: ternary.alwaysFalse
+			count: 1
+			path: lib/Fonts.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 2
+			path: lib/Fonts.php
+
+		-
+			message: '#^Offset ''step'' on array\{name\: string, label\: string, type\: string, required\: bool, options\: list\<string\>\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: lib/FormBlock.php
+
+		-
+			message: '#^Offset ''step_title'' on array\{name\: string, label\: string, type\: string, required\: bool, options\: list\<string\>\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/FormBlock.php
+
+		-
+			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/FormBlock.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and '''' will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 1
+			path: lib/FormBlock.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between null and null will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 1
+			path: lib/FormBlock.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<mixed\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: lib/GeneratedPages.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/GlobalSections.php
+
+		-
+			message: '#^Instanceof between DOMElement and DOMElement will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 4
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Offset ''footer_html'' on \*NEVER\* on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Offset ''footer_html'' on array\{is_document\: true, title\: string, description\: string, slug\: string, template_html\: non\-empty\-string, content\: string, css\: string, js\: string, \.\.\.\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Offset ''header_html'' on \*NEVER\* on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Offset ''header_html'' on array\{is_document\: true, title\: string, description\: string, slug\: string, template_html\: non\-empty\-string, content\: string, css\: string, js\: string, \.\.\.\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Result of \|\| is always false\.$#'
+			identifier: booleanOr.alwaysFalse
+			count: 1
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and '''' will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 2
+			path: lib/HtmlImporter.php
+
+		-
+			message: '#^Empty array passed to foreach\.$#'
+			identifier: foreach.emptyArray
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Expression on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.expr
+			count: 2
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Offset ''avif'' on array\{width\: int, variants\: array\<int, string\>, webp\: array\<int, string\>\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Offset ''crops'' on array\{width\: int, variants\: array\<int, string\>, webp\: array\<int, string\>\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^PHPDoc tag @param references unknown parameter\: \$set$#'
+			identifier: parameter.notFound
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and '''' will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 2
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between array\{\} and array\{\} will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 2
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-empty\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between array\{\} and array\{\} will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Ternary operator condition is always false\.$#'
+			identifier: ternary.alwaysFalse
+			count: 1
+			path: lib/ImageOptimizer.php
+
+		-
+			message: '#^Offset ''avif''\|''gif''\|''jpeg''\|''jpg''\|''mp3''\|''mp4''\|''ogg''\|''pdf''\|''png''\|''svg''\|''wav''\|''webm''\|''webp''\|''woff''\|''woff2'' on array\{jpg\: ''image/jpeg'', jpeg\: ''image/jpeg'', png\: ''image/png'', gif\: ''image/gif'', webp\: ''image/webp'', svg\: ''image/svg\+xml'', avif\: ''image/avif'', pdf\: ''application/pdf'', \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/MediaStore.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between non\-empty\-list\<non\-falsy\-string\> and array\{\} will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: lib/MediaStore.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between non\-falsy\-string and '''' will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: lib/MediaStore.php
+
+		-
+			message: '#^Ternary operator condition is always true\.$#'
+			identifier: ternary.alwaysTrue
+			count: 1
+			path: lib/MediaStore.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/NetlifyDeployTarget.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PageMeta.php
+
+		-
+			message: '#^Anonymous function has an unused use \$replace\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: lib/PageRepository.php
+
+		-
+			message: '#^Call to function is_scalar\(\) with bool\|float\|int\|string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PluginApi.php
+
+		-
+			message: '#^Property PluginApi\:\:\$capabilities is never read, only written\.$#'
+			identifier: property.onlyWritten
+			count: 1
+			path: lib/PluginApi.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: lib/PluginApiCompile.php
+
+		-
+			message: '#^Anonymous function has an unused use \$plugin\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: lib/PluginApiSite.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PluginApiStudio.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with non\-empty\-list\<array\<string, mixed\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PluginDraft.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 4
+			path: lib/PluginDraft.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 1
+			path: lib/PluginDraft.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-empty\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: lib/PluginDraft.php
+
+		-
+			message: '#^Call to function is_scalar\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PluginHttp.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PluginHttp.php
+
+		-
+			message: '#^Offset ''body'' on array\{status\: int, headers\: array\<string, string\>, body\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/PluginHttp.php
+
+		-
+			message: '#^Offset ''headers'' on array\{status\: int, headers\: array\<string, string\>, body\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/PluginHttp.php
+
+		-
+			message: '#^Offset ''status'' on array\{status\: int, headers\: array\<string, string\>, body\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/PluginHttp.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: lib/PluginHttp.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/PluginStore.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: lib/PluginStore.php
+
+		-
+			message: '#^If condition is always false\.$#'
+			identifier: if.alwaysFalse
+			count: 1
+			path: lib/PluginStore.php
+
+		-
+			message: '#^Constant PluginTable\:\:OPS is unused\.$#'
+			identifier: classConstant.unused
+			count: 1
+			path: lib/PluginTable.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/Plugins.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{value\?\: string, label\?\: string\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/Plugins.php
+
+		-
+			message: '#^Offset ''signed'' on array\{plugin\: string, handler\: callable\(\)\: mixed, admin\: bool, stream\: bool\} in empty\(\) does not exist\.$#'
+			identifier: empty.offset
+			count: 1
+			path: lib/Plugins.php
+
+		-
+			message: '#^Variable \$_FILES in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.variable
+			count: 1
+			path: lib/Plugins.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<int\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: lib/Publisher.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between array\<string, mixed\> and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: lib/Redirects.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-empty\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: lib/ServerConfig.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-falsy\-string&numeric\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: lib/ServerConfig.php
+
+		-
+			message: '#^Variable \$http_response_header on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: lib/ServerConfig.php
+
+		-
+			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/SiteDetails.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: lib/SiteImporter.php
+
+		-
+			message: '#^Method SiteSearch\:\:pluginEntries\(\) should return list\<array\<string, string\>\> but returns list\<array\{t\: non\-empty\-string, u\: non\-empty\-string, d\: string, x\: string, l\?\: non\-empty\-string, w\?\: float\}\>\.$#'
+			identifier: return.type
+			count: 1
+			path: lib/SiteSearch.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/StructuredData.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between string and false will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: lib/Updater.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: lib/Updater.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/UserProfiles.php

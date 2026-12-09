@@ -1,0 +1,10 @@
+{
+  "id": "compat-v7",
+  "name": "Compat v7",
+  "version": "1.0.0",
+  "description": "Compatibility fixture written for Plugin API 7. Do not edit its calls: it proves API 7 plugins still load.",
+  "api": 7,
+  "entry": "Plugin.php",
+  "class": "CompatV7Plugin",
+  "capabilities": ["site.read", "site.write", "compile"]
+}

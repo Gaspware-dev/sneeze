@@ -42,6 +42,7 @@ Commands
   user:password <name>            Set a user's password (same ways to give it). Signs them out everywhere
   user:reset-link <name>          Print a one-hour link to choose a new password
   trash:empty                     Delete everything in the trash for good
+  routes                          List every studio API route with its method, access rule and owner
   help                            This text
 
 TXT;
@@ -104,9 +105,16 @@ if (in_array($command, ['help', '--help', '-h'], true) || isset($flags['help']))
     echo CLI_HELP;
     exit(0);
 }
-$known = ['status', 'health', 'publish', 'backup', 'deploy', 'cron', 'users', 'user:add', 'user:password', 'user:reset-link', 'trash:empty'];
+$known = ['status', 'health', 'publish', 'backup', 'deploy', 'cron', 'users', 'user:add', 'user:password', 'user:reset-link', 'trash:empty', 'routes'];
 if (!in_array($command, $known, true)) {
     cliFail("Unknown command \"{$command}\". Try: php cli.php help", 2);
+}
+
+if ($command === 'routes') {
+    foreach (Router::all() as $route) {
+        cliOut(sprintf('%-7s %-52s %-24s %s', $route['method'], $route['path'], $route['access'], $route['owner']));
+    }
+    exit(0);
 }
 
 Config::init($installDir);

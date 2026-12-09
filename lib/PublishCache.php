@@ -69,7 +69,7 @@ SQL);
         $pdo = Database::pdo();
         $ctx = hash_init('sha256');
         // site_files_written only records hashes of generated files (robots.txt, .md copies); it never changes a page.
-        $settings = array_diff_key(Config::all(), ['site_files_written' => true]);
+        $settings = array_diff_key(Config::all(), [ConfigKeys::SITE_FILES_WRITTEN => true]);
         hash_update($ctx, 'v1|' . Version::current() . '|' . date('Y') . '|' . json_encode($settings));
         $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
         foreach ($tables as $table) {

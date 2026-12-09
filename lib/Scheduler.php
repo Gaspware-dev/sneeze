@@ -30,7 +30,7 @@ class Scheduler
 
     public static function token(): string
     {
-        $token = (string) Config::get('cron_token', '');
+        $token = (string) Config::get(ConfigKeys::CRON_TOKEN, '');
         if ($token === '') {
             $token = self::regenerateToken();
         }
@@ -40,14 +40,14 @@ class Scheduler
     public static function regenerateToken(): string
     {
         $token = bin2hex(random_bytes(24));
-        Config::set('cron_token', $token);
+        Config::set(ConfigKeys::CRON_TOKEN, $token);
         Config::save();
         return $token;
     }
 
     public static function checkToken(string $given): bool
     {
-        $token = (string) Config::get('cron_token', '');
+        $token = (string) Config::get(ConfigKeys::CRON_TOKEN, '');
         return $token !== '' && $given !== '' && hash_equals($token, $given);
     }
 

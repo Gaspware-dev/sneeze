@@ -79,6 +79,12 @@ class Config
         return self::$data[$key] ?? $default;
     }
 
+    /** Value of a key, or its ConfigKeys schema default when unset. */
+    public static function typed(string $key): mixed
+    {
+        return self::get($key, ConfigKeys::defaultFor($key));
+    }
+
     public static function set(string $key, mixed $value): void
     {
         self::$data[$key] = $value;
@@ -312,8 +318,8 @@ class Config
         if (!is_dir($dir)) {
             mkdir($dir, 0750, true);
         }
-        if (isset(self::$data['inline_image_max_bytes'])) {
-            self::$data['inline_image_max_bytes'] = self::normalizeInlineImageMaxBytes(self::$data['inline_image_max_bytes']);
+        if (isset(self::$data[ConfigKeys::INLINE_IMAGE_MAX_BYTES])) {
+            self::$data[ConfigKeys::INLINE_IMAGE_MAX_BYTES] = self::normalizeInlineImageMaxBytes(self::$data[ConfigKeys::INLINE_IMAGE_MAX_BYTES]);
         }
         $json = json_encode(self::$data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         // Write a temp file and rename it, so a full disk or a crash never leaves half a config.

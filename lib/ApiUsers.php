@@ -2,15 +2,14 @@
 
 declare(strict_types=1);
 
-/** Part of the studio API: see Api::handle(), which routes to this class. */
+/** Part of the studio API: see Router, which serves these routes. */
 final class ApiUsers
 {
-    public static function handle(string $method, string $uri, array $user): void
+    /** Imports, user accounts, profiles and permissions. */
+    public static function routes(Router $r): void
     {
-        $pathBrowser = new PathBrowser(Config::installDir());
-        if ($uri === '/api/import/html' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/import/html', 'csrf+admin', static function (array $p, array $user): void {
+            $pathBrowser = new PathBrowser(Config::installDir());
             $html = '';
             $sourcePath = null;
             $name = null;
@@ -54,11 +53,9 @@ final class ApiUsers
             $result = (new HtmlImporter())->import($html, $opts);
             Auth::audit((int) $user['id'], 'import_html', $result['page']['slug'] ?? $result['template']['slug'] ?? '');
             Response::json($result);
-        }
+        });
 
-        if ($uri === '/api/import/site' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/import/site', 'csrf+admin', static function (array $p, array $user): void {
             $file = $_FILES['file'] ?? null;
             if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
                 Response::error('Choose a .zip, .md, .html or WordPress .xml file to import');
@@ -73,10 +70,9 @@ final class ApiUsers
             ]);
             Auth::audit((int) $user['id'], 'import_site', $result['type'] . ': ' . $result['counts']['pages'] . ' pages, ' . count($result['posts']) . ' posts');
             Response::json($result);
-        }
+        });
 
-        if ($uri === '/api/users' && $method === 'GET') {
-            Auth::requireAdmin();
+        $r->add('GET', '/api/users', 'admin', static function (): void {
             $stmt = Database::pdo()->query(
                 'SELECT id, username, role, created_at, email, (totp_enabled_at IS NOT NULL) AS two_factor FROM users ORDER BY username'
             );
@@ -92,67 +88,55 @@ final class ApiUsers
             }
             unset($u);
             Response::json(['users' => $users]);
-        }
+        });
 
-        if ($uri === '/api/auth/profile') {
-            if ($method === 'GET') {
-                Response::json(['profile' => (UserProfiles::get((int) $user['id']) ?? []) + ['email' => Auth::email((int) $user['id'])], 'fields' => UserProfiles::declaredList()]);
-            }
-            if ($method === 'PUT') {
-                Auth::verifyCsrf();
-                $body = Api::jsonBody();
-                try {
-                    $profile = UserProfiles::save((int) $user['id'], $body);
-                } catch (PluginException $e) {
-                    Response::error($e->getMessage());
-                }
-                if (array_key_exists('email', $body)) {
-                    Auth::setEmail((int) $user['id'], (string) $body['email']);
-                }
-                $profile['email'] = Auth::email((int) $user['id']);
-                Auth::audit((int) $user['id'], 'save_profile', $user['username']);
-                Response::json(['profile' => $profile, 'fields' => UserProfiles::declaredList()]);
-            }
-        }
+        $r->add('GET', '/api/auth/profile', 'auth', static function (array $p, array $user): void {
+            Response::json(['profile' => (UserProfiles::get((int) $user['id']) ?? []) + ['email' => Auth::email((int) $user['id'])], 'fields' => UserProfiles::declaredList()]);
+        });
 
-        if (preg_match('#^/api/users/(\d+)/profile$#', $uri, $m) && $method === 'PUT') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('PUT', '/api/auth/profile', 'csrf', static function (array $p, array $user): void {
+            $body = Api::jsonBody();
             try {
-                $profile = UserProfiles::save((int) $m[1], Api::jsonBody());
+                $profile = UserProfiles::save((int) $user['id'], $body);
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
-            Auth::audit((int) $user['id'], 'save_profile', $profile['username'] ?? (string) $m[1]);
+            if (array_key_exists('email', $body)) {
+                Auth::setEmail((int) $user['id'], (string) $body['email']);
+            }
+            $profile['email'] = Auth::email((int) $user['id']);
+            Auth::audit((int) $user['id'], 'save_profile', $user['username']);
+            Response::json(['profile' => $profile, 'fields' => UserProfiles::declaredList()]);
+        });
+
+        $r->add('PUT', '/api/users/{id:int}/profile', 'csrf+admin', static function (array $p, array $user): void {
+            try {
+                $profile = UserProfiles::save($p['id'], Api::jsonBody());
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'save_profile', $profile['username'] ?? (string) $p['id']);
             Response::json(['profile' => $profile]);
-        }
+        });
 
-        if (preg_match('#^/api/users/(\d+)/permissions$#', $uri, $m)) {
-            Auth::requireAdmin();
-            $target = (int) $m[1];
-            if ($method === 'PUT') {
-                Auth::verifyCsrf();
-                $body = Api::jsonBody();
-                $allowed = array_key_exists('allowed', $body) && $body['allowed'] !== null ? (bool) $body['allowed'] : null;
-                try {
-                    UserPermissions::set($target, (string) ($body['permission'] ?? ''), $allowed);
-                } catch (PluginException $e) {
-                    Response::error($e->getMessage());
-                }
-                Auth::audit((int) $user['id'], 'set_permission', (string) ($body['permission'] ?? ''), ['user_id' => $target]);
-            }
-            if ($method === 'GET' || $method === 'PUT') {
-                Response::json([
-                    'declared' => array_values(UserPermissions::declared()),
-                    'overrides' => (object) UserPermissions::overrides($target),
-                    'effective' => (object) UserPermissions::forUser($target),
-                ]);
-            }
-        }
+        $r->add('GET', '/api/users/{id:int}/permissions', 'admin', static function (array $p): void {
+            self::permissionsPayload($p['id']);
+        });
 
-        if ($uri === '/api/users' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('PUT', '/api/users/{id:int}/permissions', 'admin+csrf', static function (array $p, array $user): void {
+            $target = $p['id'];
+            $body = Api::jsonBody();
+            $allowed = array_key_exists('allowed', $body) && $body['allowed'] !== null ? (bool) $body['allowed'] : null;
+            try {
+                UserPermissions::set($target, (string) ($body['permission'] ?? ''), $allowed);
+            } catch (PluginException $e) {
+                Response::error($e->getMessage());
+            }
+            Auth::audit((int) $user['id'], 'set_permission', (string) ($body['permission'] ?? ''), ['user_id' => $target]);
+            self::permissionsPayload($target);
+        });
+
+        $r->add('POST', '/api/users', 'csrf+admin', static function (array $p, array $user): void {
             $body = Api::jsonBody();
             $newUser = Auth::createUser(
                 Api::stringField($body, 'username'),
@@ -164,48 +148,38 @@ final class ApiUsers
             }
             Auth::audit((int) $user['id'], 'create_user', $newUser['username'] . ' (' . $newUser['role'] . ')');
             Response::json(['user' => $newUser]);
-        }
+        });
 
-        if (preg_match('#^/api/users/(\d+)/password$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/users/{id:int}/password', 'csrf+admin', static function (array $p, array $user): void {
             $body = Api::jsonBody();
-            $target = Auth::resetPassword((int) $user['id'], (int) $m[1], (string) ($body['password'] ?? ''));
+            $target = Auth::resetPassword((int) $user['id'], $p['id'], (string) ($body['password'] ?? ''));
             Auth::audit((int) $user['id'], 'reset_password', $target['username']);
             Response::json(['ok' => true]);
-        }
+        });
 
-        if (preg_match('#^/api/users/(\d+)/reset-link$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            if ((int) $m[1] === (int) $user['id']) {
+        $r->add('POST', '/api/users/{id:int}/reset-link', 'csrf+admin', static function (array $p, array $user): void {
+            if ($p['id'] === (int) $user['id']) {
                 Response::error('Use Change password to change your own password');
             }
-            $link = PasswordReset::generate((int) $user['id'], (int) $m[1]);
-            Auth::audit((int) $user['id'], 'password_reset_link_created', (string) $m[1]);
+            $link = PasswordReset::generate((int) $user['id'], $p['id']);
+            Auth::audit((int) $user['id'], 'password_reset_link_created', (string) $p['id']);
             Response::json($link);
-        }
+        });
 
-        if (preg_match('#^/api/users/(\d+)/email$#', $uri, $m) && $method === 'PUT') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            $email = Auth::setEmail((int) $m[1], (string) (Api::jsonBody()['email'] ?? ''));
-            Auth::audit((int) $user['id'], 'set_user_email', (string) $m[1]);
+        $r->add('PUT', '/api/users/{id:int}/email', 'csrf+admin', static function (array $p, array $user): void {
+            $email = Auth::setEmail($p['id'], (string) (Api::jsonBody()['email'] ?? ''));
+            Auth::audit((int) $user['id'], 'set_user_email', (string) $p['id']);
             Response::json(['email' => $email]);
-        }
+        });
 
-        if (preg_match('#^/api/users/(\d+)/2fa/reset$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            $target = Auth::resetTwoFactor((int) $user['id'], (int) $m[1]);
+        $r->add('POST', '/api/users/{id:int}/2fa/reset', 'csrf+admin', static function (array $p, array $user): void {
+            $target = Auth::resetTwoFactor((int) $user['id'], $p['id']);
             Auth::audit((int) $user['id'], 'reset_2fa', $target['username']);
             Response::json(['ok' => true]);
-        }
+        });
 
-        if (preg_match('#^/api/users/(\d+)$#', $uri, $m) && $method === 'DELETE') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            $id = (int) $m[1];
+        $r->add('DELETE', '/api/users/{id:int}', 'csrf+admin', static function (array $p, array $user): void {
+            $id = $p['id'];
             if ($id === (int) $user['id']) {
                 Response::error('Cannot delete yourself');
             }
@@ -222,6 +196,15 @@ final class ApiUsers
             Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
             Auth::audit((int) $user['id'], 'delete_user', (string) $target['username']);
             Response::json(['ok' => true]);
-        }
+        });
+    }
+
+    private static function permissionsPayload(int $target): void
+    {
+        Response::json([
+            'declared' => array_values(UserPermissions::declared()),
+            'overrides' => (object) UserPermissions::overrides($target),
+            'effective' => (object) UserPermissions::forUser($target),
+        ]);
     }
 }

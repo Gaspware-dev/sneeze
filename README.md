@@ -48,7 +48,7 @@ Contact forms with honeypot, minimum fill time and rate limiting, plus optional 
 One-click site backups, scheduled backups with copies to S3 or SFTP, and a safety backup before every restore. A full **command line** (`php cli.php`) covers publish, backup, deploy, health, users and cron for scripts and CI.
 
 ### Plugins and a marketplace
-Extend Sneeze with plugins: studio panels, block types, deploy targets, hooks and routes, with a documented, versioned [Plugin API](https://gaspware-dev.github.io/sneeze/latest/) (currently version 7; plugins for API 1 to 6 keep working). Install from the built-in marketplace or a zip.
+Extend Sneeze with plugins: studio panels, block types, deploy targets, hooks and routes, with a documented, versioned [Plugin API](https://gaspware-dev.github.io/sneeze/latest/) (currently version 8; plugins for API 1 to 7 keep working). Install from the built-in marketplace or a zip.
 
 - **Tissue** is the CMS plugin: blog posts and collections that still publish as static files.
 - **Spark** is the premium AI assist plugin for writing and layout help right in the studio.
@@ -80,7 +80,7 @@ Details for Docker, Coolify, nginx, cron and updates are in the reference below 
 
 ## Versioning
 
-The product version lives in the root `VERSION` file (currently **2.1.0**), formatted `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`. Tags and the updater show it with a `v` prefix. The Plugin API version is separate (currently 7).
+The product version lives in the root `VERSION` file (currently **2.1.5**), formatted `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]`. Tags and the updater show it with a `v` prefix. The Plugin API version is separate (currently 8).
 
 ## Tests
 
@@ -241,7 +241,7 @@ Sneeze downloads the tag's source zip from `api.github.com` and applies it the s
 3. Sneeze extracts the package (including GitHub’s nested `owner-repo-sha/` folder), overlays app files, and leaves `sneeze/data/` alone (config, SQLite, uploads, backups).
 4. Downgrades are refused when the package `VERSION` is older than the installed version.
 
-Current version is shown in Settings (this release: **v2.1.0**).
+Current version is shown in Settings (this release: **v2.1.5**).
 
 ### Publish pipeline
 

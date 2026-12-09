@@ -46,15 +46,15 @@ SQL);
     public static function settings(bool $withSecret = false): array
     {
         $s = [
-            'notify_email' => (string) Config::get('forms_notify_email', ''),
-            'min_seconds' => max(0, min(60, (int) Config::get('forms_min_seconds', 3))),
-            'honeypot' => (bool) Config::get('forms_honeypot', true),
-            'rate_limit' => (bool) Config::get('forms_rate_limit', true),
-            'captcha_provider' => (string) Config::get('forms_captcha_provider', 'none'),
-            'captcha_configured' => (string) Config::get('forms_captcha_secret', '') !== '',
+            'notify_email' => (string) Config::get(ConfigKeys::FORMS_NOTIFY_EMAIL, ''),
+            'min_seconds' => max(0, min(60, (int) Config::get(ConfigKeys::FORMS_MIN_SECONDS, 3))),
+            'honeypot' => (bool) Config::get(ConfigKeys::FORMS_HONEYPOT, true),
+            'rate_limit' => (bool) Config::get(ConfigKeys::FORMS_RATE_LIMIT, true),
+            'captcha_provider' => (string) Config::get(ConfigKeys::FORMS_CAPTCHA_PROVIDER, 'none'),
+            'captcha_configured' => (string) Config::get(ConfigKeys::FORMS_CAPTCHA_SECRET, '') !== '',
         ];
         if ($withSecret) {
-            $s['captcha_secret'] = (string) Config::get('forms_captcha_secret', '');
+            $s['captcha_secret'] = (string) Config::get(ConfigKeys::FORMS_CAPTCHA_SECRET, '');
         }
         return $s;
     }
@@ -69,16 +69,16 @@ SQL);
         if ($provider !== 'none' && !isset(FormBlock::CAPTCHA[$provider])) {
             Response::error('Unknown captcha provider');
         }
-        Config::set('forms_notify_email', $email);
-        Config::set('forms_honeypot', !array_key_exists('honeypot', $body) || !empty($body['honeypot']));
-        Config::set('forms_rate_limit', !array_key_exists('rate_limit', $body) || !empty($body['rate_limit']));
-        Config::set('forms_min_seconds', max(0, min(60, (int) ($body['min_seconds'] ?? 3))));
-        Config::set('forms_captcha_provider', $provider);
+        Config::set(ConfigKeys::FORMS_NOTIFY_EMAIL, $email);
+        Config::set(ConfigKeys::FORMS_HONEYPOT, !array_key_exists('honeypot', $body) || !empty($body['honeypot']));
+        Config::set(ConfigKeys::FORMS_RATE_LIMIT, !array_key_exists('rate_limit', $body) || !empty($body['rate_limit']));
+        Config::set(ConfigKeys::FORMS_MIN_SECONDS, max(0, min(60, (int) ($body['min_seconds'] ?? 3))));
+        Config::set(ConfigKeys::FORMS_CAPTCHA_PROVIDER, $provider);
         $secret = (string) ($body['captcha_secret'] ?? '');
         if ($provider === 'none') {
-            Config::set('forms_captcha_secret', '');
+            Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, '');
         } elseif ($secret !== '') {
-            Config::set('forms_captcha_secret', $secret);
+            Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, $secret);
         }
         Config::save();
         return self::settings();
@@ -118,7 +118,7 @@ SQL);
             return ['status' => 422, 'body' => ['error' => SiteTexts::get('form_err_wait')]];
         }
 
-        $ipHash = hash('sha256', $ip . '|' . (string) Config::get('site_title', ''));
+        $ipHash = hash('sha256', $ip . '|' . (string) Config::get(ConfigKeys::SITE_TITLE, ''));
         if ($settings['rate_limit']) {
             $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM form_submissions WHERE ip_hash = ? AND created_at > datetime('now', '-60 seconds')");
             $stmt->execute([$ipHash]);
@@ -241,7 +241,7 @@ SQL);
         if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
             return '';
         }
-        $title = preg_replace('/[\r\n]+/', ' ', (string) Config::get('site_title', 'Sneeze'));
+        $title = preg_replace('/[\r\n]+/', ' ', (string) Config::get(ConfigKeys::SITE_TITLE, 'Sneeze'));
         $body = "New submission from the \"{$formId}\" form\n" . ($page !== '' ? "Page: {$page}\n" : '') . "\n";
         foreach ($fields as $k => $v) {
             $body .= $k . ': ' . $v . "\n";

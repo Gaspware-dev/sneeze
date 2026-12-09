@@ -72,7 +72,7 @@ SQL);
 
     public static function mode(): string
     {
-        return self::normalizeMode(Config::get('review_mode', self::MODE_OFF));
+        return self::normalizeMode(Config::get(ConfigKeys::REVIEW_MODE, self::MODE_OFF));
     }
 
     public static function normalizeMode(mixed $mode): string

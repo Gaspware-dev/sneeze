@@ -22,7 +22,7 @@ final class Fonts
     /** @return array{files: list<array{id: string, media_id: int, family: string, weight: int, weight_to: int, style: string}>, display: string, body: string} */
     public static function stored(): array
     {
-        $raw = Config::get('fonts', []);
+        $raw = Config::get(ConfigKeys::FONTS, []);
         $raw = is_array($raw) ? $raw : [];
         $files = [];
         foreach (is_array($raw['files'] ?? null) ? $raw['files'] : [] as $file) {
@@ -160,7 +160,7 @@ final class Fonts
         if (count($files) > self::MAX_FILES) {
             Response::error('At most ' . self::MAX_FILES . ' font files. Remove some first.');
         }
-        Config::set('fonts', ['files' => $files, 'display' => $stored['display'], 'body' => $stored['body']]);
+        Config::set(ConfigKeys::FONTS, ['files' => $files, 'display' => $stored['display'], 'body' => $stored['body']]);
         Config::save();
         return self::settings();
     }
@@ -207,7 +207,7 @@ final class Fonts
                 Response::error('The ' . $role . ' font must be one of the uploaded families');
             }
         }
-        Config::set('fonts', [
+        Config::set(ConfigKeys::FONTS, [
             'files' => $files,
             'display' => trim((string) ($body['display'] ?? '')),
             'body' => trim((string) ($body['body'] ?? '')),
@@ -232,7 +232,7 @@ final class Fonts
             }
         }
         $families = array_column($clean, 'family');
-        Config::set('fonts', [
+        Config::set(ConfigKeys::FONTS, [
             'files' => $clean,
             'display' => in_array($display, $families, true) ? $display : '',
             'body' => in_array($body, $families, true) ? $body : '',

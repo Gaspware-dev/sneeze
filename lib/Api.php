@@ -6,38 +6,48 @@ class Api
 {
     public static function handle(string $method, string $uri): void
     {
-        $pathBrowser = new PathBrowser(Config::installDir());
+        $router = Router::shared();
 
-        if ($uri === '/api/setup/browse' && $method === 'GET') {
-            if (Config::isSetupComplete()) {
-                Response::error('Setup already complete', 403);
-            }
-            Response::json($pathBrowser->browse($_GET['path'] ?? null));
+        $router->dispatch($method, $uri, 'pre');
+
+        if (!Config::isSetupComplete()) {
+            Response::error('Setup required', 503);
         }
 
-        if ($uri === '/api/setup/checks' && $method === 'GET') {
-            if (Config::isSetupComplete()) {
-                Response::error('Setup already complete', 403);
-            }
+        $router->dispatch($method, $uri, 'open');
+
+        $user = Auth::requireAuth();
+        Auth::enforceScope($method, $uri);
+        Scheduler::maybeRun();
+
+        $router->dispatch($method, $uri, 'auth', $user);
+
+        $router->fail($uri);
+    }
+
+    /** Setup, sign-in and the signed links that need no session. */
+    public static function routes(Router $r): void
+    {
+        $r->add('GET', '/api/setup/browse', 'setup', static function (): void {
+            Response::json((new PathBrowser(Config::installDir()))->browse($_GET['path'] ?? null));
+        });
+
+        $r->add('GET', '/api/setup/checks', 'setup', static function (): void {
             Response::json(SystemHealth::report(false));
-        }
+        });
 
-        if ($uri === '/api/setup/starters' && $method === 'GET' && !Config::isSetupComplete()) {
+        // Once setup is complete this route does not exist, so the request falls through to sign-in.
+        $r->add('GET', '/api/setup/starters', 'setup:skip', static function (): void {
             Response::json(['templates' => Starter::onePageTemplates()]);
-        }
+        });
 
-        if ($uri === '/api/setup/validate' && $method === 'POST') {
-            if (Config::isSetupComplete()) {
-                Response::error('Setup already complete', 403);
-            }
+        $r->add('POST', '/api/setup/validate', 'setup', static function (): void {
             $body = self::jsonBody();
-            Response::json($pathBrowser->validateSiteRoot($body['path'] ?? ''));
-        }
+            Response::json((new PathBrowser(Config::installDir()))->validateSiteRoot($body['path'] ?? ''));
+        });
 
-        if ($uri === '/api/setup/complete' && $method === 'POST') {
-            if (Config::isSetupComplete()) {
-                Response::error('Setup already complete', 403);
-            }
+        $r->add('POST', '/api/setup/complete', 'setup', static function (): void {
+            $pathBrowser = new PathBrowser(Config::installDir());
             if (Auth::userCount() > 0) {
                 Response::error('Setup already complete', 403);
             }
@@ -52,17 +62,17 @@ class Api
 
             $uploadDir = Config::sanitizeUploadDir(self::stringField($body, 'upload_dir', 'uploads'));
             $user = Auth::createUser($username, $password, 'admin');
-            Config::set('site_root', realpath($siteRoot));
-            Config::set('site_web_base', Config::normalizeWebBase(self::stringField($body, 'site_web_base', Config::detectWebBase())));
-            Config::set('upload_dir', $uploadDir);
-            Config::set('site_title', Config::normalizeTitle(self::stringField($body, 'site_title', 'Sneeze Admin')));
-            Config::set('setup_complete', true);
+            Config::set(ConfigKeys::SITE_ROOT, realpath($siteRoot));
+            Config::set(ConfigKeys::SITE_WEB_BASE, Config::normalizeWebBase(self::stringField($body, 'site_web_base', Config::detectWebBase())));
+            Config::set(ConfigKeys::UPLOAD_DIR, $uploadDir);
+            Config::set(ConfigKeys::SITE_TITLE, Config::normalizeTitle(self::stringField($body, 'site_title', 'Sneeze Admin')));
+            Config::set(ConfigKeys::SETUP_COMPLETE, true);
             try {
                 Config::save();
             } catch (RuntimeException $e) {
                 // Leave setup re-runnable: no half-created admin without a saved config.
                 Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([(int) $user['id']]);
-                Config::set('setup_complete', false);
+                Config::set(ConfigKeys::SETUP_COMPLETE, false);
                 Response::error($e->getMessage(), 500);
             }
 
@@ -87,9 +97,9 @@ class Api
 
             Auth::login($username, $password);
             Response::json(['ok' => true, 'user' => $user] + ($starterError !== null ? ['starter_error' => $starterError] : []));
-        }
+        });
 
-        if ($uri === '/api/auth/login' && $method === 'POST') {
+        $r->add('POST', '/api/auth/login', 'public', static function (): void {
             $body = self::jsonBody();
             $user = Auth::login(self::stringField($body, 'username'), self::stringField($body, 'password'));
             if (!empty($user['two_factor'])) {
@@ -98,45 +108,44 @@ class Api
             Auth::audit((int) $user['id'], 'login', $user['username']);
             self::rememberAdminOrigin($user);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
-        }
+        });
 
-        if ($uri === '/api/auth/reset/request' && $method === 'POST') {
+        $r->add('POST', '/api/auth/reset/request', 'public', static function (): void {
             $body = self::jsonBody();
             PasswordReset::request(self::stringField($body, 'identifier'), (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'));
             Response::json(['ok' => true]);
-        }
+        });
 
-        if ($uri === '/api/auth/reset/check' && $method === 'POST') {
+        $r->add('POST', '/api/auth/reset/check', 'public', static function (): void {
             $name = PasswordReset::check(self::stringField(self::jsonBody(), 'token'));
             Response::json(['valid' => $name !== null, 'username' => $name]);
-        }
+        });
 
-        if ($uri === '/api/auth/reset/confirm' && $method === 'POST') {
+        $r->add('POST', '/api/auth/reset/confirm', 'public', static function (): void {
             $body = self::jsonBody();
             $target = PasswordReset::complete(self::stringField($body, 'token'), (string) ($body['password'] ?? ''));
             Auth::audit((int) $target['id'], 'password_reset_link', $target['username']);
             Response::json(['ok' => true]);
-        }
+        });
 
-        if ($uri === '/api/auth/login/2fa' && $method === 'POST') {
+        $r->add('POST', '/api/auth/login/2fa', 'public', static function (): void {
             $body = self::jsonBody();
             $user = Auth::completeTwoFactor(self::stringField($body, 'code'));
             Auth::audit((int) $user['id'], 'login', $user['username']);
             self::rememberAdminOrigin($user);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken()]);
-        }
+        });
 
-        if ($uri === '/api/auth/logout' && $method === 'POST') {
-            Auth::verifyCsrf();
+        $r->add('POST', '/api/auth/logout', 'public+csrf', static function (): void {
             $leaving = Auth::user();
             if ($leaving) {
                 Auth::audit((int) $leaving['id'], 'logout', $leaving['username']);
             }
             Auth::logout();
             Response::json(['ok' => true]);
-        }
+        });
 
-        if ($uri === '/api/auth/me' && $method === 'GET') {
+        $r->add('GET', '/api/auth/me', 'public', static function (): void {
             $user = Auth::user();
             if (!$user) {
                 Response::json(['user' => null]);
@@ -147,64 +156,22 @@ class Api
             $user['permissions'] = UserPermissions::forUser((int) $user['id']) + [UserPermissions::CORE_PUBLISH => UserPermissions::can((int) $user['id'], UserPermissions::CORE_PUBLISH)];
             $user['email'] = Auth::email((int) $user['id']);
             Response::json(['user' => $user, 'csrf' => Auth::csrfToken(), 'config' => self::publicConfig()]);
-        }
+        });
 
-        if (!Config::isSetupComplete()) {
-            Response::error('Setup required', 503);
-        }
-
-        if ($uri === '/api/forms/submit' && in_array($method, ['POST', 'OPTIONS'], true)) {
+        // Public form posts from the published site (OPTIONS answers the CORS preflight).
+        $r->add(['POST', 'OPTIONS'], '/api/forms/submit', 'open', static function (): void {
             Forms::handleSubmit();
-        }
+        });
 
-        if (str_starts_with($uri, '/api/plugin/')) {
+        // Signed plugin calls and signed preview/media links carry their own proof; what they do not answer falls through.
+        $r->add('*', '/api/plugin/{rest:rest}', 'open', static function (array $p, array $u, string $method, string $uri): void {
             Plugins::dispatchSigned($method, $uri);
+        });
+        foreach (['/api/shared-preview/{rest:rest}', '/api/media/file/{rest:rest}'] as $signed) {
+            $r->add('*', $signed, 'open', static function (array $p, array $u, string $method, string $uri): void {
+                SharedPreviews::dispatch($method, $uri);
+            });
         }
-        if (str_starts_with($uri, '/api/shared-preview/') || str_starts_with($uri, '/api/media/file/')) {
-            SharedPreviews::dispatch($method, $uri);
-        }
-
-        $user = Auth::requireAuth();
-        Auth::enforceScope($method, $uri);
-        Scheduler::maybeRun();
-
-        if (str_starts_with($uri, '/api/auth/2fa') || str_starts_with($uri, '/api/tokens')) {
-            ApiAccount::security($method, $uri, $user);
-        }
-
-        ApiForms::handle($method, $uri, $user);
-
-        ApiPlugins::handle($method, $uri, $user);
-
-        ApiPages::handle($method, $uri, $user);
-
-        ApiDesign::handle($method, $uri, $user);
-
-        if (str_starts_with($uri, '/api/media')) {
-            ApiMedia::handle($method, $uri, $user);
-        }
-
-        ApiUsers::handle($method, $uri, $user);
-
-        if (str_starts_with($uri, '/api/server')) {
-            ApiServer::handle($method, $uri, $user);
-        }
-
-        if ($uri === '/api/redirects' || str_starts_with($uri, '/api/redirects/')) {
-            ApiServer::redirects($method, $uri, $user);
-        }
-
-        if ($uri === '/api/notifications' || str_starts_with($uri, '/api/notifications/')) {
-            ApiAccount::notifications($method, $uri, $user);
-        }
-
-        if ($uri === '/api/deploy' || str_starts_with($uri, '/api/deploy/')) {
-            ApiDeploy::handle($method, $uri, $user);
-        }
-
-        ApiSettings::handle($method, $uri, $user);
-
-        Response::error('Not found', 404);
     }
 
     /**
@@ -219,10 +186,10 @@ class Api
             return;
         }
         $origin = Config::sneezeOrigin();
-        if ($origin === '' || Config::get('admin_origin', '') === $origin) {
+        if ($origin === '' || Config::get(ConfigKeys::ADMIN_ORIGIN, '') === $origin) {
             return;
         }
-        Config::set('admin_origin', $origin);
+        Config::set(ConfigKeys::ADMIN_ORIGIN, $origin);
         try {
             Config::save();
         } catch (RuntimeException) {
@@ -287,7 +254,7 @@ class Api
     {
         $settings = Config::all();
         // Secrets stay in config.json; the studio only needs to know whether they are set.
-        foreach (['forms_captcha_secret', 'cron_token'] as $secret) {
+        foreach ([ConfigKeys::FORMS_CAPTCHA_SECRET, ConfigKeys::CRON_TOKEN] as $secret) {
             unset($settings[$secret]);
         }
         $settings['version'] = Version::current();
@@ -363,13 +330,13 @@ class Api
     public static function publicConfig(): array
     {
         return [
-            'site_title' => Config::get('site_title'),
+            'site_title' => Config::get(ConfigKeys::SITE_TITLE),
             'site_web_base' => Config::siteWebBase(),
             'upload_dir' => Config::uploadDir(),
             'draft_upload_dir' => 'sneeze/data/uploads',
-            'visual_editors' => Config::get('visual_editors', true) !== false,
-            'rich_editor' => (string) Config::get('rich_editor', 'quill'),
-            'studio_pro_for_editors' => Config::get('studio_pro_for_editors', true) !== false,
+            'visual_editors' => Config::get(ConfigKeys::VISUAL_EDITORS, true) !== false,
+            'rich_editor' => (string) Config::get(ConfigKeys::RICH_EDITOR, 'quill'),
+            'studio_pro_for_editors' => Config::get(ConfigKeys::STUDIO_PRO_FOR_EDITORS, true) !== false,
             'review_mode' => Collaboration::mode(),
             'version' => Version::current(),
         ];

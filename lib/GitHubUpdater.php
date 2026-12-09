@@ -33,15 +33,15 @@ class GitHubUpdater
      */
     public static function settings(): array
     {
-        $channel = (string) Config::get('update_channel', 'stable');
+        $channel = (string) Config::get(ConfigKeys::UPDATE_CHANNEL, 'stable');
         if (!in_array($channel, self::CHANNELS, true)) {
             $channel = 'stable';
         }
-        $repo = (string) Config::get('update_repo', self::DEFAULT_REPO);
+        $repo = (string) Config::get(ConfigKeys::UPDATE_REPO, self::DEFAULT_REPO);
         if (!self::validRepo($repo)) {
             $repo = self::DEFAULT_REPO;
         }
-        $tag = (string) Config::get('update_tag', '');
+        $tag = (string) Config::get(ConfigKeys::UPDATE_TAG, '');
         return [
             'channel' => $channel,
             'tag' => self::validTag($tag) ? $tag : '',

@@ -9,15 +9,7 @@ $user = Auth::user();
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <script>
-    // Apply the saved studio theme before first paint (see assets/js/appearance.js).
-    (function () {
-      var c = null;
-      try { c = localStorage.getItem('sneeze.studio.appearance'); } catch (e) {}
-      var dark = c === 'dark' || (c !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    })();
-  </script>
+  <script src="<?= htmlspecialchars($assetBase) ?>/js/theme-init.js"></script>
   <meta name="sneeze-route" content="<?= htmlspecialchars($routePrefix ?? '') ?>">
   <title><?= htmlspecialchars($title) ?></title>
   <?php require __DIR__ . '/partials/favicon.php'; ?>
@@ -1601,7 +1593,7 @@ $user = Auth::user();
         </div>
       </div>
       <div id="twofa-manage" class="hidden">
-        <form id="twofa-manage-form" onsubmit="return false">
+        <form id="twofa-manage-form">
           <div class="contact-form__field">
             <label for="twofa-manage-password">Your password</label>
             <input type="password" id="twofa-manage-password" autocomplete="current-password">

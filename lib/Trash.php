@@ -34,7 +34,7 @@ SQL);
 
     public static function days(): int
     {
-        return max(1, min(365, (int) Config::get('trash_days', self::DEFAULT_DAYS)));
+        return max(1, min(365, (int) Config::get(ConfigKeys::TRASH_DAYS, self::DEFAULT_DAYS)));
     }
 
     private static function dir(int $trashId): string

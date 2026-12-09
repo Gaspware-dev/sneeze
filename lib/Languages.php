@@ -20,7 +20,7 @@ class Languages
     /** @return array{default: string, items: list<array{code: string, label: string}>} */
     public static function settings(): array
     {
-        $raw = Config::get('languages', []);
+        $raw = Config::get(ConfigKeys::LANGUAGES, []);
         return self::normalize(is_array($raw) ? $raw : []);
     }
 
@@ -71,7 +71,7 @@ class Languages
                 Response::error('Move or archive the pages written in "' . $code . '" before removing it');
             }
         }
-        Config::set('languages', $settings);
+        Config::set(ConfigKeys::LANGUAGES, $settings);
         Config::save();
         return self::settings();
     }

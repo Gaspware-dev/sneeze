@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.5
+
+### Internals and extendability
+- Declarative route table (`php cli.php routes`); numbered schema migrations; compiler split into stage classes (byte-identical output).
+- Plugin API 8: capability facades, `starterTheme()`, `pageKinds()` and `deployTargets()`; v1 to v7 stay compatible.
+- `ConfigKeys` schema, `Db` helper, test suite split with `--only` and `--online`, PHPStan level 5 in CI.
+
+### Behaviour changes
+- Wrong method on a known API path returns 405 instead of 404.
+- `Plugins::reboot()` and `reset()` clear plugin deploy targets.
+
 ## 2.1.0
 
 ### One-page sites and content blocks
@@ -25,6 +36,7 @@
 - Language choice in setup.
 
 ### Plugins
+- Plugin API 8: plugin registries (starter themes, plus lists of registered page kinds and deploy targets), methods gated on the declared API version, the PluginApi calls split into per-capability facades with every existing method kept, compatibility fixtures for API 1 to 7 and a written deprecation policy (docs/PLUGIN-API-POLICY.md).
 - Plugin API 7: generated pages, block types in code, forms, scheduler hooks, taxonomies, menu destinations, page-check findings and a rich text provider hook.
 - Quill and CodeMirror are now served locally instead of from a CDN.
 

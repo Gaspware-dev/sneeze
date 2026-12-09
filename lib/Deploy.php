@@ -48,6 +48,12 @@ final class Deploy
         }
     }
 
+    /** Forget every plugin target type (Plugins::reboot() and reset() boot the plugins again). */
+    public static function resetPlugins(): void
+    {
+        self::$plugin = [];
+    }
+
     /** @return array<string, class-string<DeployTarget>> */
     public static function types(): array
     {
@@ -56,6 +62,19 @@ final class Deploy
             $types[$type] = $entry['class'];
         }
         return $types;
+    }
+
+    /** @return list<array{type: string, class: string, owner: string}> built-in and plugin target types */
+    public static function registry(): array
+    {
+        $out = [];
+        foreach (self::BUILTIN as $type => $class) {
+            $out[] = ['type' => $type, 'class' => $class, 'owner' => 'core'];
+        }
+        foreach (self::$plugin as $type => $entry) {
+            $out[] = ['type' => $type, 'class' => $entry['class'], 'owner' => $entry['plugin']];
+        }
+        return $out;
     }
 
     /** @return list<array<string, mixed>> */
@@ -162,7 +181,7 @@ final class Deploy
         $pdo->prepare('DELETE FROM deploy_targets WHERE id = ?')->execute([$id]);
         $schedule = BackupSchedule::settings();
         if ($schedule['target_id'] === $id) {
-            Config::set('backup_schedule', ['frequency' => $schedule['frequency'], 'keep' => $schedule['keep'], 'target_id' => null]);
+            Config::set(ConfigKeys::BACKUP_SCHEDULE, ['frequency' => $schedule['frequency'], 'keep' => $schedule['keep'], 'target_id' => null]);
             Config::save();
         }
     }

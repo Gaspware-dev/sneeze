@@ -201,7 +201,7 @@ SQL);
             'event' => $event,
             'id' => bin2hex(random_bytes(8)),
             'created_at' => gmdate('c'),
-            'site' => (string) Config::get('site_title', ''),
+            'site' => (string) Config::get(ConfigKeys::SITE_TITLE, ''),
             'data' => $data,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
         $now = time();

@@ -33,7 +33,7 @@ final class PluginFeed
             ];
         }
         usort($clean, static fn (array $a, array $b): int => $b['time'] <=> $a['time']);
-        $title = (string) ($spec['title'] ?? Config::get('site_title', 'Feed'));
+        $title = (string) ($spec['title'] ?? Config::get(ConfigKeys::SITE_TITLE, 'Feed'));
         $link = SiteFiles::absolute((string) ($spec['link'] ?? ''));
         $self = SiteFiles::absolute((string) ($spec['url'] ?? ''));
         $updated = $clean !== [] ? $clean[0]['time'] : time();

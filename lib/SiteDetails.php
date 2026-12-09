@@ -41,7 +41,7 @@ final class SiteDetails
      */
     public static function stored(): array
     {
-        $raw = Config::get('site_details', []);
+        $raw = Config::get(ConfigKeys::SITE_DETAILS, []);
         $raw = is_array($raw) ? $raw : [];
         $out = self::empty();
         foreach ($out as $key => $_) {
@@ -62,7 +62,7 @@ final class SiteDetails
     public static function tokens(): array
     {
         $d = self::stored();
-        $title = trim((string) Config::get('site_title', ''));
+        $title = trim((string) Config::get(ConfigKeys::SITE_TITLE, ''));
         $d['legal_name'] = $d['legal_name'] !== '' ? $d['legal_name'] : $title;
         $d['phone_link'] = (string) preg_replace('/(?!^\+)[^0-9]/', '', $d['phone']);
         $d['address'] = self::addressLine($d);
@@ -122,7 +122,7 @@ final class SiteDetails
         return [
             'fields' => $fields,
             'social' => $d['social'],
-            'title' => (string) Config::get('site_title', ''),
+            'title' => (string) Config::get(ConfigKeys::SITE_TITLE, ''),
         ];
     }
 
@@ -155,7 +155,7 @@ final class SiteDetails
             }
         }
         $out['social'] = $clean;
-        Config::set('site_details', $out);
+        Config::set(ConfigKeys::SITE_DETAILS, $out);
         Config::save();
         return self::settings();
     }

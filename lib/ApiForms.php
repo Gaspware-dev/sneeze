@@ -2,30 +2,27 @@
 
 declare(strict_types=1);
 
-/** Part of the studio API: see Api::handle(), which routes to this class. */
+/** Part of the studio API: see Router, which serves these routes. */
 final class ApiForms
 {
-    public static function handle(string $method, string $uri, array $user): void
+    public static function routes(Router $r): void
     {
-        if ($uri === '/api/forms/submissions' && $method === 'GET') {
+        $r->add('GET', '/api/forms/submissions', 'auth', static function (): void {
             Response::json(Forms::list(isset($_GET['form']) ? (string) $_GET['form'] : null));
-        }
+        });
 
-        if (preg_match('#^/api/forms/submissions/(\d+)$#', $uri, $m)) {
-            if ($method === 'POST') {
-                Auth::verifyCsrf();
-                Forms::markRead((int) $m[1]);
-                Response::json(['ok' => true]);
-            }
-            if ($method === 'DELETE') {
-                Auth::verifyCsrf();
-                Forms::delete((int) $m[1]);
-                Auth::audit((int) $user['id'], 'delete_form_submission', (string) $m[1]);
-                Response::json(['ok' => true]);
-            }
-        }
+        $r->add('POST', '/api/forms/submissions/{id:int}', 'csrf', static function (array $p): void {
+            Forms::markRead($p['id']);
+            Response::json(['ok' => true]);
+        });
 
-        if ($uri === '/api/forms/export' && $method === 'GET') {
+        $r->add('DELETE', '/api/forms/submissions/{id:int}', 'csrf', static function (array $p, array $user): void {
+            Forms::delete($p['id']);
+            Auth::audit((int) $user['id'], 'delete_form_submission', (string) $p['id']);
+            Response::json(['ok' => true]);
+        });
+
+        $r->add('GET', '/api/forms/export', 'auth', static function (array $p, array $user): void {
             $csv = Forms::csv(isset($_GET['form']) && $_GET['form'] !== '' ? (string) $_GET['form'] : null);
             Auth::audit((int) $user['id'], 'export_form_submissions');
             http_response_code(200);
@@ -34,70 +31,61 @@ final class ApiForms
             header('X-Content-Type-Options: nosniff');
             echo $csv;
             exit;
-        }
+        });
 
-        if ($uri === '/api/webhooks' || preg_match('#^/api/webhooks/(\d+)(/test|/secret)?$#', $uri, $m)) {
-            Auth::requireAdmin();
-            $id = isset($m[1]) ? (int) $m[1] : null;
-            $sub = $m[2] ?? '';
-            if ($id === null && $method === 'GET') {
-                Response::json(Webhooks::list());
-            }
-            Auth::verifyCsrf();
-            if ($id === null && $method === 'POST') {
-                $hook = Webhooks::save(null, Api::jsonBody());
-                Auth::audit((int) $user['id'], 'create_webhook', (string) $hook['id']);
-                Response::json($hook);
-            }
-            if ($id !== null && $sub === '' && $method === 'PUT') {
-                Response::json(Webhooks::save($id, Api::jsonBody()));
-            }
-            if ($id !== null && $sub === '' && $method === 'DELETE') {
-                Webhooks::delete($id);
-                Auth::audit((int) $user['id'], 'delete_webhook', (string) $id);
-                Response::json(['ok' => true]);
-            }
-            if ($id !== null && $sub === '/test' && $method === 'POST') {
-                Response::json(Webhooks::ping($id));
-            }
-            if ($id !== null && $sub === '/secret' && $method === 'POST') {
-                Auth::audit((int) $user['id'], 'rotate_webhook_secret', (string) $id);
-                Response::json(['secret' => Webhooks::rotateSecret($id)]);
-            }
-        }
+        $r->add('GET', '/api/webhooks', 'admin', static function (): void {
+            Response::json(Webhooks::list());
+        });
 
-        if ($uri === '/api/privacy/export' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/webhooks', 'admin+csrf', static function (array $p, array $user): void {
+            $hook = Webhooks::save(null, Api::jsonBody());
+            Auth::audit((int) $user['id'], 'create_webhook', (string) $hook['id']);
+            Response::json($hook);
+        });
+
+        $r->add('PUT', '/api/webhooks/{id:int}', 'admin+csrf', static function (array $p): void {
+            Response::json(Webhooks::save($p['id'], Api::jsonBody()));
+        });
+
+        $r->add('DELETE', '/api/webhooks/{id:int}', 'admin+csrf', static function (array $p, array $user): void {
+            Webhooks::delete($p['id']);
+            Auth::audit((int) $user['id'], 'delete_webhook', (string) $p['id']);
+            Response::json(['ok' => true]);
+        });
+
+        $r->add('POST', '/api/webhooks/{id:int}/test', 'admin+csrf', static function (array $p): void {
+            Response::json(Webhooks::ping($p['id']));
+        });
+
+        $r->add('POST', '/api/webhooks/{id:int}/secret', 'admin+csrf', static function (array $p, array $user): void {
+            Auth::audit((int) $user['id'], 'rotate_webhook_secret', (string) $p['id']);
+            Response::json(['secret' => Webhooks::rotateSecret($p['id'])]);
+        });
+
+        $r->add('POST', '/api/privacy/export', 'csrf+admin', static function (array $p, array $user): void {
             $subject = (string) (Api::jsonBody()['subject'] ?? '');
             Auth::audit((int) $user['id'], 'privacy_export');
             Response::json(Privacy::export($subject));
-        }
+        });
 
-        if ($uri === '/api/privacy/erase' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/privacy/erase', 'csrf+admin', static function (array $p, array $user): void {
             $subject = trim((string) (Api::jsonBody()['subject'] ?? ''));
             if ($subject === '') {
                 Response::error('Enter an email address or username');
             }
             Auth::audit((int) $user['id'], 'privacy_erase');
             Response::json(Privacy::erase($subject, (int) $user['id']));
-        }
+        });
 
-        if ($uri === '/api/forms/settings') {
-            Auth::requireAdmin();
-            if ($method === 'GET') {
-                Response::json(['settings' => Forms::settings()]);
-            }
-            if ($method === 'POST') {
-                Auth::verifyCsrf();
-                Response::json(['settings' => Forms::saveSettings(Api::jsonBody())]);
-            }
-        }
+        $r->add('GET', '/api/forms/settings', 'admin', static function (): void {
+            Response::json(['settings' => Forms::settings()]);
+        });
 
-        if ($uri === '/api/auth/password' && $method === 'POST') {
-            Auth::verifyCsrf();
+        $r->add('POST', '/api/forms/settings', 'admin+csrf', static function (): void {
+            Response::json(['settings' => Forms::saveSettings(Api::jsonBody())]);
+        });
+
+        $r->add('POST', '/api/auth/password', 'csrf', static function (array $p, array $user): void {
             $body = Api::jsonBody();
             $changed = Auth::changePassword(
                 (int) $user['id'],
@@ -106,6 +94,6 @@ final class ApiForms
             );
             Auth::audit((int) $user['id'], 'change_password', $changed['username']);
             Response::json(['ok' => true]);
-        }
+        });
     }
 }

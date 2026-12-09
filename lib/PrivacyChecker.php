@@ -346,7 +346,7 @@ final class PrivacyChecker
     public static function siteFacts(bool $privacyPage): array
     {
         $d = SiteDetails::stored();
-        return ['privacy_page' => $privacyPage, 'controller' => trim($d['legal_name']) !== '' && trim($d['email']) !== '' || trim((string) Config::get('site_title', '')) !== '' && trim($d['email']) !== ''];
+        return ['privacy_page' => $privacyPage, 'controller' => trim($d['legal_name']) !== '' && trim($d['email']) !== '' || trim((string) Config::get(ConfigKeys::SITE_TITLE, '')) !== '' && trim($d['email']) !== ''];
     }
 
     /** True for a page whose slug or title suggests it is the privacy page. */

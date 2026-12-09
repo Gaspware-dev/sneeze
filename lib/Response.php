@@ -7,7 +7,7 @@ class Response
     /** The command-line tool sets this so an error becomes an exception it can report, not JSON and exit. */
     public static bool $throw = false;
 
-    public static function json(mixed $data, int $status = 200): void
+    public static function json(mixed $data, int $status = 200): never
     {
         if (self::$throw && $status >= 400) {
             throw new RuntimeException(is_array($data) && isset($data['error']) ? (string) $data['error'] : 'Request failed', $status);
@@ -18,12 +18,12 @@ class Response
         exit;
     }
 
-    public static function error(string $message, int $status = 400, array $extra = []): void
+    public static function error(string $message, int $status = 400, array $extra = []): never
     {
         self::json(array_merge(['error' => $message], $extra), $status);
     }
 
-    public static function html(string $content, int $status = 200): void
+    public static function html(string $content, int $status = 200): never
     {
         http_response_code($status);
         header('Content-Type: text/html; charset=utf-8');

@@ -2,23 +2,21 @@
 
 declare(strict_types=1);
 
-/** Part of the studio API: see Api::handle(), which routes to this class. */
+/** Part of the studio API: see Router, which serves these routes. */
 final class ApiPlugins
 {
-    public static function handle(string $method, string $uri, array $user): void
+    /** Plugin management, the plugin API entry point for signed-in users, and global sections. */
+    public static function routes(Router $r): void
     {
-        if ($uri === '/api/plugins' && $method === 'GET') {
+        $r->add('GET', '/api/plugins', 'auth', static function (array $p, array $user): void {
             Response::json(Plugins::listPayload($user['role'] === 'admin'));
-        }
+        });
 
-        if ($uri === '/api/plugins/reference' && $method === 'GET') {
-            Auth::requireAdmin();
+        $r->add('GET', '/api/plugins/reference', 'admin', static function (): void {
             Response::json(Plugins::referencePayload());
-        }
+        });
 
-        if ($uri === '/api/plugins/upload' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/plugins/upload', 'csrf+admin', static function (array $p, array $user): void {
             if (!isset($_FILES['file'])) {
                 Response::error('file required');
             }
@@ -29,20 +27,17 @@ final class ApiPlugins
             }
             Auth::audit((int) $user['id'], 'install_plugin', (string) ($installed['id'] ?? ''));
             Response::json(['plugin' => $installed]);
-        }
+        });
 
-        if ($uri === '/api/plugins/marketplace' && $method === 'GET') {
-            Auth::requireAdmin();
+        $r->add('GET', '/api/plugins/marketplace', 'admin', static function (): void {
             try {
                 Response::json(PluginMarketplace::listing());
             } catch (RuntimeException $e) {
                 Response::error($e->getMessage());
             }
-        }
+        });
 
-        if ($uri === '/api/plugins/marketplace/install' && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/plugins/marketplace/install', 'csrf+admin', static function (array $p, array $user): void {
             $id = (string) (Api::jsonBody()['id'] ?? '');
             try {
                 $installed = PluginMarketplace::install($id);
@@ -51,109 +46,96 @@ final class ApiPlugins
             }
             Auth::audit((int) $user['id'], 'install_plugin', $id . ' (marketplace ' . ($installed['version'] ?? '') . ')');
             Response::json(['plugin' => $installed]);
+        });
+
+        foreach (['enable', 'disable'] as $toggle) {
+            $r->add('POST', '/api/plugins/{id:slug}/' . $toggle, 'csrf+admin', static function (array $p, array $user) use ($toggle): void {
+                try {
+                    $plugin = $toggle === 'enable' ? Plugins::enable($p['id']) : Plugins::disable($p['id']);
+                } catch (PluginException $e) {
+                    Response::error($e->getMessage());
+                }
+                Auth::audit((int) $user['id'], $toggle . '_plugin', $p['id']);
+                Response::json(['plugin' => $plugin]);
+            });
         }
 
-        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/(enable|disable)$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/plugins/{id:slug}/settings', 'csrf+admin', static function (array $p, array $user): void {
             try {
-                $plugin = $m[2] === 'enable' ? Plugins::enable($m[1]) : Plugins::disable($m[1]);
+                $settings = Plugins::saveSettings($p['id'], Api::jsonBody());
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
-            Auth::audit((int) $user['id'], $m[2] . '_plugin', $m[1]);
-            Response::json(['plugin' => $plugin]);
-        }
-
-        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/settings$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
-            try {
-                $settings = Plugins::saveSettings($m[1], Api::jsonBody());
-            } catch (PluginException $e) {
-                Response::error($e->getMessage());
-            }
-            Auth::audit((int) $user['id'], 'plugin_settings', $m[1]);
+            Auth::audit((int) $user['id'], 'plugin_settings', $p['id']);
             Response::json(['settings' => $settings]);
-        }
+        });
 
-        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})/uninstall$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('POST', '/api/plugins/{id:slug}/uninstall', 'csrf+admin', static function (array $p, array $user): void {
             $body = Api::jsonBody();
             try {
-                $result = Plugins::uninstall($m[1], !empty($body['force']));
+                $result = Plugins::uninstall($p['id'], !empty($body['force']));
             } catch (PluginCleanupException $e) {
                 Response::error($e->getMessage(), 409, ['cleanup_failed' => true]);
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
-            Auth::audit((int) $user['id'], 'uninstall_plugin', $m[1]);
+            Auth::audit((int) $user['id'], 'uninstall_plugin', $p['id']);
             Response::json($result);
-        }
+        });
 
-        if (preg_match('#^/api/plugins/([a-z][a-z0-9-]{0,40})$#', $uri, $m) && $method === 'DELETE') {
-            Auth::verifyCsrf();
-            Auth::requireAdmin();
+        $r->add('DELETE', '/api/plugins/{id:slug}', 'csrf+admin', static function (array $p, array $user): void {
             $force = in_array((string) ($_GET['force'] ?? ''), ['1', 'true'], true);
             try {
-                $result = Plugins::delete($m[1], $force);
+                $result = Plugins::delete($p['id'], $force);
             } catch (PluginCleanupException $e) {
                 Response::error($e->getMessage(), 409, ['cleanup_failed' => true]);
             } catch (PluginException $e) {
                 Response::error($e->getMessage());
             }
-            Auth::audit((int) $user['id'], 'delete_plugin', $m[1]);
+            Auth::audit((int) $user['id'], 'delete_plugin', $p['id']);
             Response::json(['ok' => true] + $result);
-        }
+        });
 
-        if (str_starts_with($uri, '/api/plugin/')) {
-            $verb = strtoupper($method);
-            if (!in_array($verb, ['GET', 'HEAD'], true)) {
+        // Plugin-defined routes: whatever the plugin does not answer falls through to a 404.
+        $r->add('*', '/api/plugin/{rest:rest}', 'auth', static function (array $p, array $user, string $method, string $uri): void {
+            if (!in_array(strtoupper($method), ['GET', 'HEAD'], true)) {
                 Auth::verifyCsrf();
             }
             Plugins::dispatch($method, $uri);
-        }
+        });
 
-        if ($uri === '/api/globals' && $method === 'GET') {
+        $r->add('GET', '/api/globals', 'auth', static function (): void {
             Response::json(['sections' => GlobalSections::all()]);
-        }
+        });
 
-        if ($uri === '/api/globals' && $method === 'POST') {
-            Auth::verifyCsrf();
+        $r->add('POST', '/api/globals', 'csrf', static function (array $p, array $user): void {
             $body = Api::jsonBody();
             $section = GlobalSections::create((string) ($body['name'] ?? ''), is_array($body['blocks'] ?? null) ? $body['blocks'] : []);
             Auth::audit((int) $user['id'], 'create_global_section', $section['name']);
             Response::json(['section' => $section]);
-        }
+        });
 
-        if (preg_match('#^/api/globals/(\d+)$#', $uri, $m)) {
-            $id = (int) $m[1];
-            if ($method === 'GET') {
-                Response::json(['section' => GlobalSections::get($id)]);
-            }
-            if ($method === 'PUT' || $method === 'POST') {
-                Auth::verifyCsrf();
-                $section = GlobalSections::rename($id, (string) (Api::jsonBody()['name'] ?? ''));
-                Auth::audit((int) $user['id'], 'rename_global_section', $section['name']);
-                Response::json(['section' => $section]);
-            }
-            if ($method === 'DELETE') {
-                Auth::verifyCsrf();
-                Auth::requireAdmin();
-                $section = GlobalSections::get($id);
-                GlobalSections::delete($id);
-                Auth::audit((int) $user['id'], 'delete_global_section', $section['name']);
-                Response::json(['ok' => true]);
-            }
-        }
+        $r->add('GET', '/api/globals/{id:int}', 'auth', static function (array $p): void {
+            Response::json(['section' => GlobalSections::get($p['id'])]);
+        });
 
-        if (preg_match('#^/api/globals/(\d+)/publish$#', $uri, $m) && $method === 'POST') {
-            Auth::verifyCsrf();
-            Auth::requirePermission(UserPermissions::CORE_PUBLISH);
-            $result = GlobalSections::publish((int) $m[1], (int) $user['id']);
+        $r->add(['PUT', 'POST'], '/api/globals/{id:int}', 'csrf', static function (array $p, array $user): void {
+            $section = GlobalSections::rename($p['id'], (string) (Api::jsonBody()['name'] ?? ''));
+            Auth::audit((int) $user['id'], 'rename_global_section', $section['name']);
+            Response::json(['section' => $section]);
+        });
+
+        $r->add('DELETE', '/api/globals/{id:int}', 'csrf+admin', static function (array $p, array $user): void {
+            $section = GlobalSections::get($p['id']);
+            GlobalSections::delete($p['id']);
+            Auth::audit((int) $user['id'], 'delete_global_section', $section['name']);
+            Response::json(['ok' => true]);
+        });
+
+        $r->add('POST', '/api/globals/{id:int}/publish', 'csrf+perm:' . UserPermissions::CORE_PUBLISH, static function (array $p, array $user): void {
+            $result = GlobalSections::publish($p['id'], (int) $user['id']);
             Auth::audit((int) $user['id'], 'publish_global_section', $result['section']['name']);
             Response::json($result);
-        }
+        });
     }
 }
