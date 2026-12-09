@@ -7,7 +7,7 @@ declare(strict_types=1);
 // Initialises Config/Database for the temp install. Always run, even with --only.
 
 Config::init(SNEEZE_ROOT);
-expect('version current tree', Version::current(), '2.1.0');
+expect('version current tree', Version::current(), '2.1.5');
 
 file_put_contents($installDir . '/VERSION', "2.0.0-alpha1\n");
 file_put_contents($installDir . '/index.php', "<?php\n// sneeze stub\n");

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.5
+
+### Internals and extendability
+- Declarative route table (`php cli.php routes`); numbered schema migrations; compiler split into stage classes (byte-identical output).
+- Plugin API 8: capability facades, `starterTheme()`, `pageKinds()` and `deployTargets()`; v1 to v7 stay compatible.
+- `ConfigKeys` schema, `Db` helper, test suite split with `--only` and `--online`, PHPStan level 5 in CI.
+
+### Behaviour changes
+- Wrong method on a known API path returns 405 instead of 404.
+- `Plugins::reboot()` and `reset()` clear plugin deploy targets.
+
 ## 2.1.0
 
 ### One-page sites and content blocks
