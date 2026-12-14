@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 // ---- Plugin API 7 ----
 $a7Page = PageRepository::create(['title' => 'API 7 page', 'slug' => 'api7-page', 'template_id' => (int) PageRepository::all()[0]['template_id']]);
-expect('plugin api 7 still loads under api 8', PluginApi::supports(7) && PluginApi::supports(8) && !PluginApi::supports(9), true);
+expect('plugin api 7 still loads under api 9', PluginApi::supports(7) && PluginApi::supports(8) && PluginApi::supports(9) && !PluginApi::supports(10), true);
 $a7Dir = $installDir . '/plugins/api7';
 mkdir($a7Dir, 0755, true);
 file_put_contents($a7Dir . '/Plugin.php', <<<'PHP'

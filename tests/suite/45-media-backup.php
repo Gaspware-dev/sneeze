@@ -321,7 +321,7 @@ $referenceDoc = Plugins::referencePayload();
 expect('reference api version', $referenceDoc['api_version'], PluginApi::VERSION);
 expect('reference min api version', $referenceDoc['min_api_version'], 1);
 expect('api 1 still supported', PluginApi::supports(1), true);
-expect('api 9 not supported', PluginApi::supports(9), false);
+expect('api 10 not supported', PluginApi::supports(10), false);
 expect('api 6 supported', PluginApi::supports(6), true);
 expect('api 2 still supported', PluginApi::supports(2), true);
 expect('reference documents lifecycle', array_column($referenceDoc['lifecycle'], 'method'), ['onEnable', 'onDisable', 'onUninstall']);

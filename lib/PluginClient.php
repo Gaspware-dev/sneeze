@@ -133,8 +133,8 @@ class PluginClient
             ],
             [
                 'name' => 'sneeze.studio.pickMedia',
-                'summary' => 'Open the media library picker (search, folders, upload) and resolve with the chosen item, the same shape as PluginApi::media() items, or null when the person closes it. options.type limits the files shown to image, video, audio, document, or font. Plugin API 3.',
-                'signature' => '(options?: { type?: "image" | "video" | "audio" | "document" | "font" }): Promise<object | null>',
+                'summary' => 'Open the media library picker (search, folders, upload) and resolve with the chosen item, the same shape as PluginApi::media() items, or null when the person closes it. options.type limits the files shown to image, video, audio, document, or font. Plugin API 3. API 9 adds options.multiple: true, which lets the person choose several items (click toggles, Shift-click chooses the range from the last one clicked, Enter or Space on a focused item toggles it; files uploaded from the picker are added to the choice) and shows the count on the confirm button. With multiple it resolves an array of items in the order they were chosen (never empty), or null when the dialog is closed without confirming. options.max (a positive whole number) stops the choice at that many and shows a message when the person tries to add more. Without multiple nothing changes: one click chooses one item and the promise resolves with that item.',
+                'signature' => '(options?: { type?: "image" | "video" | "audio" | "document" | "font", multiple?: boolean, max?: number }): Promise<object | object[] | null>',
             ],
             [
                 'name' => 'sneeze.studio.uploadMedia',

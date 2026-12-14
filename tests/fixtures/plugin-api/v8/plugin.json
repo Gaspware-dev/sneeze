@@ -1,0 +1,10 @@
+{
+  "id": "compat-v8",
+  "name": "Compat v8",
+  "version": "1.0.0",
+  "description": "Compatibility fixture written for Plugin API 8. Do not edit its calls: it proves API 8 plugins still load.",
+  "api": 8,
+  "entry": "Plugin.php",
+  "class": "CompatV8Plugin",
+  "capabilities": ["site.read", "deploy"]
+}

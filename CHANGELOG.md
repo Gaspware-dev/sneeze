@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Plugin API 9 (slider plugins)
+- `sneeze.studio.pickMedia({multiple, max})` chooses several library items at once.
+- `registerBlockType()` `assets.lazy` ships extra JS/CSS files that are deployed but not linked; `assetUrl()` gives their URL.
+- Plugin routes can send downloads with `download()`, `downloadFile()` and `tempFile()`.
+
 ## 2.1.5
 
 ### Internals and extendability

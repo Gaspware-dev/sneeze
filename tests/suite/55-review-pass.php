@@ -121,7 +121,7 @@ expect('child is inside', $pbRef->invoke($pb, $pbBase . '/parent/studio'), true)
 expect('root itself is inside', $pbRef->invoke($pb, $pbBase . '/parent'), true);
 
 // Plugin API 3
-expect('plugin api version', PluginApi::VERSION, 8);
+expect('plugin api version', PluginApi::VERSION, 9);
 expect('api 6 plugins load', PluginApi::supports(6), true);
 expect('api 5 plugins load', PluginApi::supports(5), true);
 expect('api 4 plugins load', PluginApi::supports(4), true);

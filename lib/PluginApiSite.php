@@ -938,11 +938,32 @@ final class PluginApiSite extends PluginApiPart
     {
         $this->requireCapability('site.write');
         $sources = [];
+        $lazy = [];
         if (array_key_exists('assets', $spec)) {
             if (!is_array($spec['assets'])) {
-                throw new PluginException('registerBlockType() assets must be {css?: path, js?: path}');
+                throw new PluginException('registerBlockType() assets must be {css?: path, js?: path, lazy?: {name: path}}');
             }
             foreach ($spec['assets'] as $kind => $relative) {
+                if ($kind === 'lazy') {
+                    $this->requireApi(9, 'registerBlockType() assets.lazy');
+                    if (!is_array($relative) || $relative === []) {
+                        throw new PluginException('registerBlockType() assets.lazy must be {name: path} with at least one file');
+                    }
+                    foreach ($relative as $name => $file) {
+                        if (!is_string($name) || !preg_match('/^[a-z0-9][a-z0-9_-]{0,39}$/', $name)) {
+                            throw new PluginException('registerBlockType() assets.lazy names are lower case letters, digits, - and _ (up to 40 characters)');
+                        }
+                        if (!is_string($file) || $file === '') {
+                            throw new PluginException('registerBlockType() assets.lazy.' . $name . ' must be a file in the plugin folder');
+                        }
+                        $full = $this->api->path($file);
+                        if (!is_file($full) || !in_array(strtolower(pathinfo($full, PATHINFO_EXTENSION)), ['js', 'css'], true)) {
+                            throw new PluginException('registerBlockType() assets.lazy.' . $name . ' must be an existing .js or .css file in the plugin folder');
+                        }
+                        $lazy[$name] = $full;
+                    }
+                    continue;
+                }
                 if (!in_array($kind, ['css', 'js'], true) || !is_string($relative) || $relative === '') {
                     throw new PluginException('registerBlockType() assets takes css and js, each a file in the plugin folder');
                 }
@@ -953,7 +974,17 @@ final class PluginApiSite extends PluginApiPart
                 $sources[$kind] = $full;
             }
         }
-        return PluginBlockTypes::register($this->pluginId, $spec, $sources);
+        return PluginBlockTypes::register($this->pluginId, $spec, $sources, $lazy);
+    }
+
+    /**
+     * API 9. Published URL of a lazy asset (assets.lazy) of a block type this plugin registered.
+     */
+    public function assetUrl(string $slug, string $name): string
+    {
+        $this->requireCapability('site.read');
+        $this->requireApi(9, 'assetUrl');
+        return PluginBlockTypes::lazyUrl(TemplateRepository::slug($this->pluginId . '-' . $slug), $name);
     }
 
     /**

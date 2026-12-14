@@ -24,5 +24,5 @@ Plugins in the wild call `PluginApi` methods, hooks and `plugin.json` fields. Th
 
 ## Checks
 
-- `tests/fixtures/plugin-api/v1` to `v7` are tiny plugins written for each frozen API version. `tests/suite/99b-plugins-api8.php` installs, enables and calls each under the current API; the build fails if one stops loading.
+- `tests/fixtures/plugin-api/v1` to `v8` are tiny plugins written for each frozen API version. `tests/suite/99b-plugins-api8.php` installs, enables and calls each under the current API; the build fails if one stops loading.
 - When you add API N+1, freeze the current docs first (`docs/api/README.md`), add a fixture for the version you are freezing, and keep every earlier fixture.

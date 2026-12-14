@@ -19,14 +19,18 @@ final class PluginBlockTypes
     /** @var array<string, array<string, array{path: string, content: string, version: string}>> full slug => kind => synced asset */
     private static array $assets = [];
 
+    /** @var array<string, array<string, array{path: string, content: string, version: string}>> full slug => name => lazy asset (API 9, never linked from pages) */
+    private static array $lazy = [];
+
     private static bool $listening = false;
 
     /**
      * @param array<string, mixed> $spec slug, name, category, icon, schema, css, js, assets, render
      * @param array<string, string> $sources assets.css and assets.js as absolute paths inside the plugin folder
+     * @param array<string, string> $lazy assets.lazy: name => absolute path of a .js or .css file inside the plugin folder (API 9)
      * @return array<string, mixed> the block type row
      */
-    public static function register(string $pluginId, array $spec, array $sources = []): array
+    public static function register(string $pluginId, array $spec, array $sources = [], array $lazy = []): array
     {
         $slug = TemplateRepository::slug($pluginId . '-' . (string) ($spec['slug'] ?? ''));
         $name = trim((string) ($spec['name'] ?? ''));
@@ -45,6 +49,11 @@ final class PluginBlockTypes
             $schema['assets'] = array_map(static fn (array $a): string => $a['path'], $synced);
         }
         self::$assets[$slug] = $synced;
+        self::$lazy[$slug] = [];
+        foreach ($lazy as $name => $source) {
+            $ext = strtolower(pathinfo($source, PATHINFO_EXTENSION));
+            self::$lazy[$slug][(string) $name] = self::syncAsset($pluginId, $slug, $ext, $source, (string) $name);
+        }
         $pdo = Database::pdo();
         $stmt = $pdo->prepare('SELECT id, is_system FROM block_types WHERE slug = ?');
         $stmt->execute([$slug]);
@@ -81,13 +90,13 @@ final class PluginBlockTypes
      *
      * @return array{path: string, content: string, version: string}
      */
-    private static function syncAsset(string $pluginId, string $slug, string $kind, string $source): array
+    private static function syncAsset(string $pluginId, string $slug, string $kind, string $source, ?string $lazyName = null): array
     {
         $content = file_get_contents($source);
         if ($content === false) {
             throw new PluginException('registerBlockType() assets.' . $kind . ' cannot be read');
         }
-        $path = 'plugin-assets/' . $pluginId . '/' . $slug . '.' . $kind;
+        $path = 'plugin-assets/' . $pluginId . '/' . $slug . ($lazyName === null ? '' : '--' . $lazyName) . '.' . $kind;
         $asset = ['path' => $path, 'content' => $content, 'version' => substr(sha1($content), 0, 8)];
         $root = rtrim(Config::siteRoot(), '/\\');
         if ($root === '') {
@@ -146,6 +155,19 @@ final class PluginBlockTypes
         return $out;
     }
 
+    /**
+     * Published URL of a lazy asset (assets.lazy, API 9) with the ?v= hash of its content, so a changed file is fetched
+     * again. Absolute path on the site (or the full URL when the site has a base URL), the same form the linked assets use.
+     */
+    public static function lazyUrl(string $fullSlug, string $name): string
+    {
+        $asset = self::$lazy[$fullSlug][$name] ?? null;
+        if ($asset === null) {
+            throw new PluginException('No lazy asset "' . $name . '" for block type ' . $fullSlug);
+        }
+        return Compiler::absoluteUrl($asset['path']) . '?v=' . $asset['version'];
+    }
+
     private static function listen(): void
     {
         if (self::$listening) {
@@ -167,6 +189,7 @@ final class PluginBlockTypes
     {
         self::$renderers = [];
         self::$assets = [];
+        self::$lazy = [];
         self::$listening = false;
     }
 

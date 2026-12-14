@@ -2091,6 +2091,10 @@ $user = Auth::user();
       <div class="media-more hidden" id="media-pick-more">
         <button type="button" class="btn btn--ghost btn--sm" id="media-pick-more-btn">Show more</button>
       </div>
+      <div class="media-pick-footer">
+        <span class="muted hidden" id="media-pick-count" aria-live="polite"></span>
+        <button type="button" class="btn btn--primary hidden" id="media-pick-confirm" disabled>Add selected</button>
+      </div>
     </div>
   </dialog>
 
