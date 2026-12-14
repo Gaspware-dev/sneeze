@@ -64,7 +64,11 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     selected: new Set(),
     loadToken: 0,
   };
-  const pickState = { resolve: null, items: [], total: 0, q: '', type: '', folder: 'all', token: 0 };
+  const pickState = {
+    resolve: null, items: [], total: 0, q: '', type: '', folder: 'all', token: 0,
+    // Multi-select (options.multiple): chosen items in the order they were chosen, and the last one clicked for Shift ranges.
+    multiple: false, max: 0, chosen: [], anchor: null,
+  };
   const detail = { item: null, usedOn: null, token: 0, list: [], focal: null, crops: {} };
   const CROP_RATIOS = [['', 'Same as image'], ['1/1', 'Square 1:1'], ['4/5', 'Portrait 4:5'], ['3/4', 'Portrait 3:4'], ['16/9', 'Wide 16:9'], ['4/3', 'Landscape 4:3']];
   let bound = false;
@@ -210,8 +214,10 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     const draft = item.published ? '' : ' <span class="media-item__draft">draft</span>';
     open.innerHTML = `${preview}<span class="media-item__name">${esc(item.title || item.filename)}${draft}</span>`
       + `<span class="media-item__meta">${meta}</span>${tags}`;
-    open.addEventListener('click', () => {
-      if (pick) {
+    open.addEventListener('click', (event) => {
+      if (pick && pickState.multiple) {
+        pickClick(item, event.shiftKey);
+      } else if (pick) {
         finishPick(item);
       } else if (select && view.selected.size > 0) {
         toggleSelected(item.id, wrap);
@@ -220,6 +226,10 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
       }
     });
     wrap.appendChild(open);
+    if (pick && pickState.multiple) {
+      open.setAttribute('aria-pressed', 'false');
+      paintPicked(wrap, item.id);
+    }
 
     if (select) {
       const check = document.createElement('input');
@@ -792,6 +802,63 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
 
   // ---- Picker ---------------------------------------------------------------------------
 
+  const pickedIndex = (id) => pickState.chosen.findIndex((entry) => entry.id === id);
+
+  /** Show whether one card in the picker is chosen, and its place in the order. */
+  function paintPicked(wrap, id) {
+    const index = pickedIndex(id);
+    wrap.classList.toggle('is-selected', index >= 0);
+    wrap.querySelector('.media-item__open')?.setAttribute('aria-pressed', index >= 0 ? 'true' : 'false');
+    wrap.querySelector('.media-item__order')?.remove();
+    if (index >= 0) {
+      const badge = document.createElement('span');
+      badge.className = 'media-item__order';
+      badge.textContent = String(index + 1);
+      badge.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(badge);
+    }
+  }
+
+  function renderPickSelection() {
+    for (const wrap of $('media-pick-grid').querySelectorAll('.media-item')) paintPicked(wrap, Number(wrap.dataset.id));
+    const confirm = $('media-pick-confirm');
+    const count = pickState.chosen.length;
+    confirm.classList.toggle('hidden', !pickState.multiple);
+    confirm.disabled = count === 0;
+    confirm.textContent = count === 0 ? 'Add selected' : `Add ${count} selected`;
+    const note = $('media-pick-count');
+    note.classList.toggle('hidden', !pickState.multiple);
+    note.textContent = pickState.max > 0 ? `${count} of ${pickState.max} selected` : `${count} selected`;
+  }
+
+  function pickAdd(item) {
+    if (pickedIndex(item.id) >= 0) return true;
+    if (pickState.max > 0 && pickState.chosen.length >= pickState.max) {
+      showStatus(toast, `You can choose up to ${pickState.max}.`, true);
+      return false;
+    }
+    pickState.chosen.push(item);
+    return true;
+  }
+
+  /** Click or Enter/Space on a card in multi mode: toggle it; with Shift add every card between it and the last one clicked. */
+  function pickClick(item, range) {
+    const from = pickState.items.findIndex((entry) => entry.id === pickState.anchor);
+    const to = pickState.items.findIndex((entry) => entry.id === item.id);
+    if (range && from >= 0 && to >= 0) {
+      const [a, b] = from < to ? [from, to] : [to, from];
+      for (const entry of pickState.items.slice(a, b + 1)) {
+        if (!pickAdd(entry)) break;
+      }
+    } else if (pickedIndex(item.id) >= 0) {
+      pickState.chosen.splice(pickedIndex(item.id), 1);
+    } else {
+      pickAdd(item);
+    }
+    pickState.anchor = item.id;
+    renderPickSelection();
+  }
+
   function finishPick(item) {
     const resolve = pickState.resolve;
     pickState.resolve = null;
@@ -802,6 +869,8 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
   /**
    * Open the library picker. Resolves with the chosen item, or null when the dialog is closed
    * without a choice. options.type limits the types shown (image, video, audio, document, font).
+   * options.multiple lets the person choose several (click toggles, Shift-click picks a range) and
+   * resolves an array in the order chosen; options.max caps how many.
    */
   async function pick(options = {}) {
     const dialog = $('modal-media-pick');
@@ -809,6 +878,11 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     pickState.q = '';
     pickState.type = options.type || '';
     pickState.folder = 'all';
+    pickState.multiple = options.multiple === true;
+    pickState.max = pickState.multiple && Number(options.max) > 0 ? Math.floor(Number(options.max)) : 0;
+    pickState.chosen = [];
+    pickState.anchor = null;
+    renderPickSelection();
     $('media-pick-search').value = '';
     $('media-pick-type').value = pickState.type;
     $('media-pick-uploads').classList.add('hidden');
@@ -841,6 +915,7 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     const grid = $('media-pick-grid');
     grid.innerHTML = '';
     pickState.items.forEach((item) => grid.appendChild(card(item, { pick: true })));
+    if (pickState.multiple) renderPickSelection();
     const empty = $('media-pick-empty');
     empty.textContent = emptyMessage(Boolean(pickState.q || pickState.type || pickState.folder !== 'all'));
     empty.classList.toggle('hidden', pickState.items.length > 0);
@@ -860,6 +935,11 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
     await loadPickItems(true);
     // One new file and nothing else to look at: use it, the way a native file picker would.
     const fresh = results.filter((item) => !item.duplicate);
+    if (pickState.multiple) {
+      fresh.forEach(pickAdd);
+      renderPickSelection();
+      return;
+    }
     if (fresh.length === 1 && files.length === 1 && pickState.resolve) finishPick(fresh[0]);
   }
 
@@ -1002,6 +1082,9 @@ export function createMediaManager({ toast, pageFile = (slug) => slug }) {
       loadPickItems(true);
     });
     $('media-pick-more-btn').addEventListener('click', () => loadPickItems(false));
+    $('media-pick-confirm').addEventListener('click', () => {
+      if (pickState.chosen.length > 0) finishPick(pickState.chosen.slice());
+    });
     $('modal-media-pick').addEventListener('close', () => {
       pickState.resolve?.(null);
       pickState.resolve = null;

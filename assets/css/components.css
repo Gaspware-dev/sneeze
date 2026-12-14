@@ -1041,3 +1041,33 @@
   gap: 0.25rem;
   margin-top: 0.5rem;
 }
+
+/* Media picker, multiple mode (sneeze.studio.pickMedia with multiple: true) */
+.media-item__order {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  min-width: 1.5rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  background: var(--color-brand-red);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+
+.media-item__open[aria-pressed="true"] {
+  outline: 2px solid var(--color-brand-red);
+  outline-offset: -2px;
+}
+
+.media-pick-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  margin-top: 1rem;
+}

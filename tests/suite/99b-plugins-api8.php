@@ -6,21 +6,21 @@ declare(strict_types=1);
 // (tests/fixtures/plugin-api/vN). Shares globals and database state with the files before it.
 
 // ---- Compatibility fixtures: a plugin written for API N still loads and works under the current API ----
-expect('plugin api 8 is current', PluginApi::VERSION, 8);
+expect('plugin api 9 is current', PluginApi::VERSION, 9);
 expect('plugin api policy is documented', is_file(SNEEZE_ROOT . '/docs/PLUGIN-API-POLICY.md'), true);
 $c8Policy = (string) file_get_contents(SNEEZE_ROOT . '/docs/PLUGIN-API-POLICY.md');
 foreach (['two API versions', 'PluginLog', 'MIN_VERSION', 'one release'] as $c8Phrase) {
     expectContains('policy mentions ' . $c8Phrase, $c8Policy, $c8Phrase);
 }
-for ($c8v = 1; $c8v <= 7; $c8v++) {
+for ($c8v = 1; $c8v <= 8; $c8v++) {
     copyPluginDir(SNEEZE_ROOT . '/tests/fixtures/plugin-api/v' . $c8v, $installDir . '/plugins/compat-v' . $c8v);
 }
 Plugins::reboot();
-foreach (range(1, 7) as $c8v) {
+foreach (range(1, 8) as $c8v) {
     $c8Manifest = json_decode((string) file_get_contents(SNEEZE_ROOT . '/tests/fixtures/plugin-api/v' . $c8v . '/plugin.json'), true);
     expect('fixture v' . $c8v . ' declares its API', $c8Manifest['api'], $c8v);
     $c8Rec = Plugins::enable('compat-v' . $c8v);
-    expect('api ' . $c8v . ' plugin boots under api 8', [$c8Rec['enabled'], $c8Rec['error'] ?? null], [true, null]);
+    expect('api ' . $c8v . ' plugin boots under api 9', [$c8Rec['enabled'], $c8Rec['error'] ?? null], [true, null]);
     expect('api ' . $c8v . ' plugin ran boot()', pluginOption('compat-v' . $c8v, 'booted'), 'v' . $c8v);
 }
 expect('v1: apply() reaches a plugin filter', PluginHooks::filter('compat.v1.value', 'x'), 'x+v1');
@@ -34,6 +34,7 @@ expect('v5: scheduler.run reaches the plugin', pluginOption('compat-v5', 'schedu
 expect('v6: page kind registered', [pluginOption('compat-v6', 'kind'), PageKinds::get('compat-v6.note') !== null], ['compat-v6.note', true]);
 expect('v6: data store works', pluginOption('compat-v6', 'rows') >= 1, true);
 expect('v7: generated pages and jsonLd work', [pluginOption('compat-v7', 'ld'), count(GeneratedPages::live())], ['Thing', 1]);
+expect('v8: registries work', [pluginOption('compat-v8', 'kinds_is_list'), pluginOption('compat-v8', 'targets_have_ftp')], [true, true]);
 // Every method the catalog lists still exists on PluginApi (the MIN_VERSION promise).
 $c8Missing = [];
 foreach (PluginApi::reference() as $c8M) {
@@ -112,7 +113,7 @@ Plugins::disable('compat-v4');
 expect('disabling a plugin removes its deploy type', isset(Deploy::types()['compat-v4']), false);
 
 // Leave nothing enabled for the rest of the run.
-foreach (range(1, 7) as $c8v) {
+foreach (range(1, 8) as $c8v) {
     Plugins::disable('compat-v' . $c8v);
 }
 Plugins::reboot();

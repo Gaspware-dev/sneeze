@@ -53,6 +53,36 @@ final class PluginApiRoutes extends PluginApiPart
         );
     }
 
+    /**
+     * API 9. A route result that sends bytes as a file download.
+     */
+    public function download(string $bytes, string $filename, string $contentType = 'application/octet-stream'): PluginDownload
+    {
+        $this->requireCapability('routes');
+        $this->requireApi(9, 'download');
+        return PluginDownload::bytes($bytes, $filename, $contentType);
+    }
+
+    /**
+     * API 9. A route result that streams a file as a download: a file in the plugin folder or one made with tempFile().
+     */
+    public function downloadFile(string $path, string $filename, string $contentType = 'application/octet-stream'): PluginDownload
+    {
+        $this->requireCapability('routes');
+        $this->requireApi(9, 'downloadFile');
+        return PluginDownload::file($path, $this->directory, $filename, $contentType);
+    }
+
+    /**
+     * API 9. A new temp file the plugin may fill and hand to downloadFile(); it is deleted once sent.
+     */
+    public function tempFile(): string
+    {
+        $this->requireCapability('routes');
+        $this->requireApi(9, 'tempFile');
+        return PluginDownload::tempFile($this->pluginId);
+    }
+
     public function signedUrl(string $path, int $ttl = SignedLinks::DEFAULT_TTL, string $label = ''): string
     {
         $this->requireCapability('routes');

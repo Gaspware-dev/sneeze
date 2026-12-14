@@ -37,9 +37,12 @@ class PluginApi
      * http hosts, and the studio bridge calls proposeChange(), confirm(), prompt() and toast().
      * API 8 made the registries uniform: starterTheme() adds a starter theme, pageKinds() and deployTargets() list what is registered
      * (deployTarget() and pageKind() already existed), and the calls are split into per-capability facades behind this class.
-     * Everything in API 1 to 7 keeps working unchanged.
+     * API 9 added what a slider plugin needs: pickMedia({multiple, max}) in the studio bridge, assets.lazy for
+     * registerBlockType() with assetUrl(), and file downloads from plugin routes with download(), downloadFile()
+     * and tempFile().
+     * Everything in API 1 to 8 keeps working unchanged.
      */
-    public const VERSION = 8;
+    public const VERSION = 9;
 
     /** Oldest plugin API this Sneeze still loads. */
     public const MIN_VERSION = 1;
@@ -109,7 +112,7 @@ class PluginApi
             self::method('hooks', 'on', 'Listen on an action. The listener is function (array $context): void.', 'hook: string, listener: callable, priority?: int', 'void', 'compile when the hook is in PluginHooks::catalog()'),
             self::method('hooks', 'apply', 'Run a filter, including a name this plugin invented. Lower priority runs first.', 'hook: string, value: mixed, context?: array', 'mixed', null),
             self::method('hooks', 'do', 'Run an action, including a name this plugin invented.', 'hook: string, context?: array', 'void', null),
-            self::method('routes', 'route', 'Handle /api/plugin/{id}/{path}. The handler is function (array $body, array $query, array $files): array|string. opts.stream returns a generator of event arrays and is sent as text/event-stream. Auth is required. Non-GET requests require CSRF. opts.admin requires an admin. opts.signed (GET only, not with admin or stream) lets anyone with a link from signedUrl() read the route without signing in; the handler then runs with nobody signed in.', 'method: string, path: string, handler: callable, opts?: {admin?: bool, stream?: bool, signed?: bool}', 'void', 'routes'),
+            self::method('routes', 'route', 'Handle /api/plugin/{id}/{path}. The handler is function (array $body, array $query, array $files): array|string|PluginDownload (API 9: return download() or downloadFile() to send a file). opts.stream returns a generator of event arrays and is sent as text/event-stream. Auth is required. Non-GET requests require CSRF. opts.admin requires an admin. opts.signed (GET only, not with admin or stream) lets anyone with a link from signedUrl() read the route without signing in; the handler then runs with nobody signed in.', 'method: string, path: string, handler: callable, opts?: {admin?: bool, stream?: bool, signed?: bool}', 'void', 'routes'),
             self::method('studio', 'workspace', 'Add a studio workspace button in the admin sidebar and a scrollable panel. script and style are files under assets/. The script module default-exports boot(sneeze). section is content, site, system, or plugins. An unknown section is plugins. order is an integer; lower numbers come first among plugin links in that section.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string, section?: string, order?: int}', 'void', 'studio'),
             self::method('studio', 'sideTab', 'Add a tab beside Blocks, Write, and Code. Same spec as workspace(), except section and order are ignored.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
             self::method('studio', 'writePanel', 'Mount HTML under the Write tab in #write-plugin-slots. The panel stays when the selected block changes. Listen with sneeze.studio.on("selection"). Requires studio.', 'spec: {id: string, label: string, admin?: bool, html?: string, script?: string, style?: string}', 'void', 'studio'),
@@ -255,7 +258,7 @@ class PluginApi
             self::method('site.read', 'paginate', 'API 7. Split items into pages for a generated list. Page 1 is at base, the others at base/page/2 and so on. Returns one entry per page: {number, total, slug, path, items, prev, next, first, last}; slug goes into generatedPages(), path (as served) into links and rel="prev"/"next".', 'items: list, per_page: int, base: string', 'list<array>', 'site.read'),
             self::method('site.write', 'declareOutput', 'API 7. Say that a file under the site root belongs to this plugin. Declared files are added to deploys, are known to cleanups that look for unused files, and are deleted when the plugin is uninstalled. Returns false when another plugin owns the path. Files written for generatedPages() are declared by Sneeze.', 'path: string', 'bool', 'site.write'),
             self::method('site.read', 'outputs', 'API 7. The files declared with declareOutput() (and the generated pages written for this plugin), as paths relative to the site root.', '', 'list<string>', 'site.read'),
-            self::method('site.write', 'registerBlockType', 'API 7. A block type shipped in code. spec: slug (stored as "<plugin id>-<slug>"), name, category, icon, schema (the same fields and slots as a block type made in the studio; see "Block schema fields (API 7)" in the notes), css, js, assets and render(data, context): string, which returns the block HTML at publish time (context: {preview, page, block}). render() runs during compile, so it cannot call responsiveImage() or rendition() unless it passes create: false. css and js are added to a page only when the page contains a block of this type, once per page, inlined in the page. assets: {css?: "path", js?: "path"} names files in the plugin folder instead: Sneeze copies each to plugin-assets/<plugin id>/<slug>.css or .js in the site folder (again only when the file changed), declares it with declareOutput() (so it is deployed, kept across publishes and removed on uninstall) and links it from every page that uses the type with <link rel="stylesheet"> and <script defer src>, with a ?v= hash so browsers fetch a changed file. In the studio preview the file content is inlined. css/js and assets can be used together. The type is read-only in the studio and is removed on uninstall when no page uses it. Call it from boot().', 'spec: {slug: string, name: string, category?: string, icon?: string, schema?: array, css?: string, js?: string, assets?: {css?: string, js?: string}, render: callable}', 'array', 'site.write'),
+            self::method('site.write', 'registerBlockType', 'API 7. A block type shipped in code. spec: slug (stored as "<plugin id>-<slug>"), name, category, icon, schema (the same fields and slots as a block type made in the studio; see "Block schema fields (API 7)" in the notes), css, js, assets and render(data, context): string, which returns the block HTML at publish time (context: {preview, page, block}). render() runs during compile, so it cannot call responsiveImage() or rendition() unless it passes create: false. css and js are added to a page only when the page contains a block of this type, once per page, inlined in the page. assets: {css?: "path", js?: "path"} names files in the plugin folder instead: Sneeze copies each to plugin-assets/<plugin id>/<slug>.css or .js in the site folder (again only when the file changed), declares it with declareOutput() (so it is deployed, kept across publishes and removed on uninstall) and links it from every page that uses the type with <link rel="stylesheet"> and <script defer src>, with a ?v= hash so browsers fetch a changed file. In the studio preview the file content is inlined. API 9 adds assets.lazy: {name: "path"}, any number of .js or .css files in the plugin folder (names are lower case letters, digits, - and _). Sneeze copies them to plugin-assets/<plugin id>/<slug>--<name>.<js|css>, declares them with declareOutput() like the other assets (deployed, kept across publishes, removed on uninstall) but does not link them from any page. Get the published URL with assetUrl(slug, name) in render() and let the block script load it with import(), a script or a link only when needed. css/js and assets can be used together. The type is read-only in the studio and is removed on uninstall when no page uses it. Call it from boot().', 'spec: {slug: string, name: string, category?: string, icon?: string, schema?: array, css?: string, js?: string, assets?: {css?: string, js?: string, lazy?: array<string, string>}, render: callable}', 'array', 'site.write'),
             self::method('site.read', 'blockUsage', 'API 7. The pages that contain a block of a type. slug is the full block type slug or, for a type this plugin registered, the short slug given to registerBlockType(). filter {key, value} keeps blocks whose data[key] equals value (compared as strings, so 12 matches "12"). Returns [{page_id, slug, title, status, block_ids, via_global?, archived?}], one entry per page, ordered by page id. Blocks inside a Global section count for every page that places the section; via_global is then the section id and block_ids are the ids inside the section. The saved draft is searched, not the published HTML. Only ordinary pages are listed (not the pages that hold global sections), and a page in the trash is not.', 'slug: string, filter?: {key: string, value: scalar}', 'list<array>', 'site.read'),
             self::method('site.read', 'publishPlan', 'API 7. A dry run of publishing: compile the pages (all active pages, or the ids given) and report what would change on disk, without writing anything or touching history. Each entry is {page_id, slug, path, status: "new"|"changed"|"unchanged"|"error"}. Generated pages are listed with page_id 0.', 'ids?: list<int>', 'list<array>', 'site.read'),
             self::method('site.write', 'taxonomy', 'API 7. Tags, categories or any grouping of pages, stored in two tables the plugin owns. The object has addTerm(), term(), terms() (with counts), removeTerm(), assign(pageId, terms), termsFor(pageId) and pagesFor(slug). Pages get {{page.terms.<id>}} in templates (a list of {slug, name, parent, data}). id is lowercase letters, digits and _.', 'id: string', 'PluginTaxonomy', 'site.write'),
@@ -264,6 +267,10 @@ class PluginApi
             self::method('html', 'jsonLd', 'API 7. A schema.org node for structured data: Article, BlogPosting and NewsArticle (title, url, published, modified, author, image, description, publisher), BreadcrumbList (items: [{name, url}]), FAQPage (items: [{q, a}]), or any other type with its properties. Returns the array; with as_tag it returns the <script type="application/ld+json"> tag for the head.tags or structured.data filters.', 'type: string, data: array, as_tag?: bool', 'array|string', null),
             self::method('identity', 'healthCheck', 'API 7. A callback the Plugins screen runs to show the plugin\'s own status (a missing key, an unreachable service). Return true or null for ok, false for a problem, a string for a note, or {status: ok|warn|error, message}. A throw shows as an error. Keep it quick (no slow network calls). Call it from boot().', 'check: callable', 'void', null),
             self::method('identity', 'log', 'API 7. Write a line to Settings → Activity under this plugin\'s name, for what happened that an admin may need to see. level is info, warning or error.', 'level: string, message: string, context?: array', 'void', null),
+            self::method('routes', 'download', 'API 9. Return this from a route handler to send bytes as a file download instead of JSON or HTML. Sneeze sends Content-Type (contentType, default application/octet-stream), Content-Disposition: attachment with the file name (an ASCII fallback plus filename*=UTF-8), X-Content-Type-Options: nosniff and Cache-Control: private, no-store. The route needs the usual sign-in and, for POST, CSRF; a GET route works as a plain link. The bytes are held in memory, so the limit is 32 MB: for anything larger write a file with tempFile() and return downloadFile(). The content type must look like type/subtype (an optional ; charset= is allowed). Downloads are not available on signed routes.', 'bytes: string, filename: string, contentType?: string', 'PluginDownload (return it from the handler)', 'routes'),
+            self::method('routes', 'downloadFile', 'API 9. Like download(), but sends a file from disk in 64 KB chunks, so it is not held in memory; the limit is 512 MB. path has to be a file inside this plugin\'s folder or a file made with tempFile() in this request or a recent one; any other path throws, so a handler cannot be made to send arbitrary files. A tempFile() file is deleted after it was sent.', 'path: string, filename: string, contentType?: string', 'PluginDownload (return it from the handler)', 'routes'),
+            self::method('routes', 'tempFile', 'API 9. A new empty temporary file (in the system temp folder, named sneeze-dl-<plugin id>-...) this plugin may write to, for example a zip built with ZipArchive, and then send with downloadFile(). Sneeze deletes it after sending; delete it yourself if you do not send it.', '', 'string (absolute path)', 'routes'),
+            self::method('site.read', 'assetUrl', 'API 9. The published URL, with the ?v= hash, of a lazy asset of a block type this plugin registered with registerBlockType() assets.lazy. slug is the slug you registered; name is the key in assets.lazy. Call it in render() and put the URL in the markup (for example a data-lightbox-js attribute) for the block script to load. Throws when the type or name is unknown.', 'slug: string, name: string', 'string', 'site.read'),
             self::method('registry', 'starterTheme', 'API 8. Add a starter theme (name, description, mode light|dark, swatch colours, tokens, css) to the Starters list in Settings → Design. It is applied like a built-in starter and stored as "<plugin id>.<id>".', 'spec: array', 'array (the registered theme)', 'studio'),
             self::method('registry', 'pageKinds', 'API 8. Every page kind registered right now, with the plugin that owns it. Register your own with pageKind().', '', 'list of page kind arrays', 'site.read'),
             self::method('registry', 'deployTargets', 'API 8. The deploy target types available now: built-in ftp, sftp, s3, netlify and github plus those plugins added with deployTarget(). Each entry is {type, class, owner} with owner "core" or a plugin id.', '', 'list of {type, class, owner}', 'deploy'),
@@ -1787,6 +1794,39 @@ class PluginApi
     public function log(string $level, string $message, array $context = []): void
     {
         PluginLog::write($this->pluginId, $level, $message, $context);
+    }
+
+    /**
+     * API 9. A route result that sends bytes as a file download (attachment, nosniff, no-store). Up to 32 MB; use
+     * tempFile() and downloadFile() for more.
+     */
+    public function download(string $bytes, string $filename, string $contentType = 'application/octet-stream'): PluginDownload
+    {
+        return $this->facadeRoutes()->download($bytes, $filename, $contentType);
+    }
+
+    /**
+     * API 9. A route result that streams a file in the plugin folder, or one made with tempFile(), as a download (up to 512 MB).
+     */
+    public function downloadFile(string $path, string $filename, string $contentType = 'application/octet-stream'): PluginDownload
+    {
+        return $this->facadeRoutes()->downloadFile($path, $filename, $contentType);
+    }
+
+    /**
+     * API 9. A new temp file to fill and send with downloadFile(); deleted after it was sent.
+     */
+    public function tempFile(): string
+    {
+        return $this->facadeRoutes()->tempFile();
+    }
+
+    /**
+     * API 9. Published URL (with ?v= hash) of an assets.lazy file of a block type this plugin registered.
+     */
+    public function assetUrl(string $slug, string $name): string
+    {
+        return $this->facadeSite()->assetUrl($slug, $name);
     }
 
     /**
