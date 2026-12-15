@@ -128,5 +128,34 @@ expect('a tempFile() download streams the file', $p9Out, 'filedata');
 $p9Left = glob(sys_get_temp_dir() . '/sneeze-dl-wipe9-*') ?: [];
 expect('a sent tempFile() is deleted', count($p9Left), 0);
 
+// ---- Library file access: mediaFile() ----
+$p9Draft = addMediaFile(str_repeat('v', 6 * 1024 * 1024), 'clip.mp4', 'video/mp4');
+$p9DraftPath = $p9Api->mediaFile($p9Draft['id']);
+expect('mediaFile() gives the draft original of an unpublished item', [$p9DraftPath, $p9Api->mediaItem($p9Draft['id'])['published']], [realpath(MediaStore::draftAbs($p9Draft['storage_key'])), false]);
+expect('mediaFile() has no 5 MB limit', filesize($p9DraftPath), 6 * 1024 * 1024);
+expectThrows('readSiteFile() cannot see the unpublished original', static fn () => $p9Api->readSiteFile($p9Draft['path']) ?? throw new PluginException('not there'), 'not there');
+$p9Pub = addMediaFile('published-bytes', 'doc.pdf', 'application/pdf');
+MediaStore::copyToSite($p9Pub);
+expect('the published fixture is published', $p9Api->mediaItem($p9Pub['id'])['published'], true);
+expect('mediaFile() gives the original of a published item', file_get_contents($p9Api->mediaFile($p9Pub['id'])), 'published-bytes');
+@unlink(MediaStore::draftAbs($p9Pub['storage_key']));
+expect('mediaFile() falls back to the published copy when the draft is gone', $p9Api->mediaFile($p9Pub['id']), realpath(MediaStore::publishedAbs($p9Pub['storage_key'])));
+expectThrows('mediaFile() throws for an unknown id', static fn () => $p9Api->mediaFile(999999), 'Media not found');
+expectThrows('mediaFile needs api 9', static fn () => $p9Old->mediaFile($p9Draft['id']), 'needs plugin API 9');
+$p9NoRead = PluginApi::forPlugin(['id' => 'p9noread', 'name' => 'x', 'version' => '1', 'api' => 9, 'capabilities' => ['routes']], $p9Dir);
+expectThrows('mediaFile needs site.read', static fn () => $p9NoRead->mediaFile($p9Draft['id']), 'missing capability site.read');
+expect('mediaFile is in the reference', in_array('mediaFile', array_column(PluginApi::reference(), 'method'), true), true);
+
+$p9Send = $p9Api->downloadFile($p9DraftPath, 'clip.mp4', 'video/mp4');
+expect('downloadFile() accepts a mediaFile() path and keeps it', [$p9Send->path, $p9Send->deleteAfter], [$p9DraftPath, false]);
+expect('a mediaFile() download has the file size', in_array('Content-Length: ' . (6 * 1024 * 1024), $p9Send->headers(), true), true);
+$p9Other = addMediaFile('other-bytes', 'other.mp4', 'video/mp4');
+expectThrows('downloadFile() refuses a library file not handed out by mediaFile()', static fn () => $p9Api->downloadFile(MediaStore::draftAbs($p9Other['storage_key']), 'o.mp4'), 'only sends files');
+expectThrows('downloadFile() still refuses other paths', static fn () => $p9Api->downloadFile($installDir . '/data/config.json', 'c.json', 'application/json'), 'only sends files');
+$p9Small = $p9Api->mediaFile($p9Other['id']);
+$p9Out = $p9Run('PluginDownload::allowMediaFile(' . var_export($p9Small, true) . '); PluginDownload::file(' . var_export($p9Small, true) . ', "/nonexistent", "o.mp4", "video/mp4")->send();');
+expect('downloadFile(mediaFile()) sends the bytes', $p9Out, 'other-bytes');
+expect('a sent mediaFile() original is not deleted', [is_file($p9Small), file_get_contents($p9Small)], [true, 'other-bytes']);
+
 Plugins::uninstall('wipe9');
 expect('uninstall removes lazy asset files', [is_file($siteRoot . '/plugin-assets/wipe9/wipe9-show--lightbox.js'), is_file($siteRoot . '/plugin-assets/wipe9/wipe9-show--lightbox-css.css')], [false, false]);

@@ -17,6 +17,9 @@ final class PluginDownload
     /** @var array<string, true> temp files made by PluginApi::tempFile(), by real path */
     private static array $temp = [];
 
+    /** @var array<string, true> library originals handed out by PluginApi::mediaFile() in this request, by real path */
+    private static array $media = [];
+
     private function __construct(
         public readonly ?string $bytes,
         public readonly ?string $path,
@@ -44,15 +47,23 @@ final class PluginDownload
             throw new PluginException('downloadFile() needs an existing file');
         }
         $isTemp = isset(self::$temp[$real]);
+        $isMedia = isset(self::$media[$real]);
         $root = realpath($directory);
         $inPlugin = $root !== false && str_starts_with($real, $root . DIRECTORY_SEPARATOR);
-        if (!$isTemp && !$inPlugin) {
-            throw new PluginException('downloadFile() only sends files in the plugin folder or made with tempFile()');
+        if (!$isTemp && !$isMedia && !$inPlugin) {
+            throw new PluginException('downloadFile() only sends files in the plugin folder, made with tempFile() or returned by mediaFile()');
         }
         if (filesize($real) > self::MAX_FILE_BYTES) {
             throw new PluginException('downloadFile() sends files up to ' . (self::MAX_FILE_BYTES >> 20) . ' MB');
         }
-        return new self(null, $real, self::cleanFilename($filename), self::cleanType($contentType), $isTemp);
+        // A library original is never deleted, even if the same path were also registered as a temp file.
+        return new self(null, $real, self::cleanFilename($filename), self::cleanType($contentType), $isTemp && !$isMedia);
+    }
+
+    /** Let downloadFile() send a library original returned by PluginApi::mediaFile() in this request. It is never deleted. */
+    public static function allowMediaFile(string $realPath): void
+    {
+        self::$media[$realPath] = true;
     }
 
     /** A new empty temp file this plugin may write to and send with downloadFile(); deleted after it is sent. */

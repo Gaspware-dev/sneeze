@@ -56,6 +56,25 @@ final class PluginApiMedia extends PluginApiPart
         return $this->failAsException(static fn (): array => $store->get($id));
     }
 
+    /**
+     * API 9. Absolute path of a library item's current original file, published or not. Read-only by contract.
+     */
+    public function mediaFile(int $id): string
+    {
+        $this->requireCapability('site.read');
+        $this->requireApi(9, 'mediaFile');
+        $path = MediaStore::originalFile($id);
+        if ($path === null) {
+            throw new PluginException('Media not found');
+        }
+        $real = realpath($path);
+        if ($real === false || !is_file($real) || !is_readable($real)) {
+            throw new PluginException('Media file is missing');
+        }
+        PluginDownload::allowMediaFile($real);
+        return $real;
+    }
+
     /** @return list<array<string, mixed>> */
     public function mediaFolders(): array
     {

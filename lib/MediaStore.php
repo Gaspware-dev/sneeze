@@ -799,6 +799,27 @@ class MediaStore
         return $row;
     }
 
+    /**
+     * Where the original of a library item is on disk: the draft copy, or the published copy when the draft is gone.
+     * Null when the id does not exist. The path may not exist when both copies are missing.
+     */
+    public static function originalFile(int $id): ?string
+    {
+        $stmt = Database::pdo()->prepare('SELECT path FROM media WHERE id = ?');
+        $stmt->execute([$id]);
+        $stored = $stmt->fetchColumn();
+        if ($stored === false) {
+            return null;
+        }
+        $key = self::storageKey((string) $stored);
+        $draft = self::draftAbs($key);
+        if (is_file($draft)) {
+            return $draft;
+        }
+        $published = self::publishedAbs($key);
+        return is_file($published) ? $published : $draft;
+    }
+
     public function stream(int $id): void
     {
         $row = self::row($id);
