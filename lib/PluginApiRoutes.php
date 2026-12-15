@@ -64,7 +64,7 @@ final class PluginApiRoutes extends PluginApiPart
     }
 
     /**
-     * API 9. A route result that streams a file as a download: a file in the plugin folder or one made with tempFile().
+     * API 9. A route result that streams a file as a download: a file in the plugin folder, one made with tempFile() or one returned by mediaFile().
      */
     public function downloadFile(string $path, string $filename, string $contentType = 'application/octet-stream'): PluginDownload
     {

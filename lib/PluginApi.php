@@ -38,8 +38,8 @@ class PluginApi
      * API 8 made the registries uniform: starterTheme() adds a starter theme, pageKinds() and deployTargets() list what is registered
      * (deployTarget() and pageKind() already existed), and the calls are split into per-capability facades behind this class.
      * API 9 added what a slider plugin needs: pickMedia({multiple, max}) in the studio bridge, assets.lazy for
-     * registerBlockType() with assetUrl(), and file downloads from plugin routes with download(), downloadFile()
-     * and tempFile().
+     * registerBlockType() with assetUrl(), file downloads from plugin routes with download(), downloadFile()
+     * and tempFile(), and mediaFile() for reading a library original (published or not) by path.
      * Everything in API 1 to 8 keeps working unchanged.
      */
     public const VERSION = 9;
@@ -143,6 +143,7 @@ class PluginApi
             self::method('site.read', 'pagePath', 'Public URL for a page slug. The index slug is index.html.', 'slug: string', 'string', 'site.read'),
             self::method('site.read', 'media', 'Studio media library, newest first. With a filter, only matching items: folder_id (omit for all, 0 for no folder, or an id), recursive, tag (string or list, all must match), type (image, video, audio, document, font), q (text search over name, title, alt text, caption, and tags), ids, sort (newest, oldest, name, size), limit (1 to 500), offset. Each item has id, filename, path, storage_key, mime, type, ext, size, width, height, title, alt, caption, folder_id, tags, focal ({x, y} in percent, or null), crops (breakpoint sm or md => {x, y, w, h} in percent of the image), url, published, thumb, created_at, and updated_at.', 'filter?: array', 'list', 'site.read'),
             self::method('site.read', 'mediaItem', 'One media item. Same shape as an item in media(). Throws PluginException ("Media not found") when the id does not exist.', 'id: int', 'array', 'site.read'),
+            self::method('site.read', 'mediaFile', 'API 9. A readable absolute path to the current original file of a library item, whether or not it has been published (an unpublished original lives in the private draft area, which readSiteFile() cannot see). There is no size limit, so it works for videos and large photos: copy the file into a zip with ZipArchive::addFile() or stream it, never load it whole. The path can be passed to downloadFile() in the same request, which sends it and never deletes it. The file is read-only by contract: never write to, move or delete it; use replaceMedia() or deleteMedia(). Throws PluginException ("Media not found") when the id does not exist, like mediaItem(), and "Media file is missing" when the item has no file on disk.', 'id: int', 'string (absolute path)', 'site.read'),
             self::method('site.read', 'mediaFolders', 'Every media folder with id, name, parent_id, path ("Photos / 2026"), depth, and its direct item count, sorted by path.', '', 'list', 'site.read'),
             self::method('site.read', 'mediaTags', 'Every media tag in use with how many items carry it, most used first.', '', 'list<{tag: string, count: int}>', 'site.read'),
             self::method('site.read', 'mediaUsage', 'Pages that use a media item: id, title, slug, draft (the page content references it), live (the published HTML references it). Rows for things a plugin recorded with setMediaReferences() come after them with id 0, an empty slug, and ref and plugin_id set.', 'id: int', 'list', 'site.read'),
@@ -268,7 +269,7 @@ class PluginApi
             self::method('identity', 'healthCheck', 'API 7. A callback the Plugins screen runs to show the plugin\'s own status (a missing key, an unreachable service). Return true or null for ok, false for a problem, a string for a note, or {status: ok|warn|error, message}. A throw shows as an error. Keep it quick (no slow network calls). Call it from boot().', 'check: callable', 'void', null),
             self::method('identity', 'log', 'API 7. Write a line to Settings → Activity under this plugin\'s name, for what happened that an admin may need to see. level is info, warning or error.', 'level: string, message: string, context?: array', 'void', null),
             self::method('routes', 'download', 'API 9. Return this from a route handler to send bytes as a file download instead of JSON or HTML. Sneeze sends Content-Type (contentType, default application/octet-stream), Content-Disposition: attachment with the file name (an ASCII fallback plus filename*=UTF-8), X-Content-Type-Options: nosniff and Cache-Control: private, no-store. The route needs the usual sign-in and, for POST, CSRF; a GET route works as a plain link. The bytes are held in memory, so the limit is 32 MB: for anything larger write a file with tempFile() and return downloadFile(). The content type must look like type/subtype (an optional ; charset= is allowed). Downloads are not available on signed routes.', 'bytes: string, filename: string, contentType?: string', 'PluginDownload (return it from the handler)', 'routes'),
-            self::method('routes', 'downloadFile', 'API 9. Like download(), but sends a file from disk in 64 KB chunks, so it is not held in memory; the limit is 512 MB. path has to be a file inside this plugin\'s folder or a file made with tempFile() in this request or a recent one; any other path throws, so a handler cannot be made to send arbitrary files. A tempFile() file is deleted after it was sent.', 'path: string, filename: string, contentType?: string', 'PluginDownload (return it from the handler)', 'routes'),
+            self::method('routes', 'downloadFile', 'API 9. Like download(), but sends a file from disk in 64 KB chunks, so it is not held in memory; the limit is 512 MB. path has to be a file inside this plugin\'s folder, a file made with tempFile() in this request or a recent one, or a library original returned by mediaFile() in this request; any other path throws, so a handler cannot be made to send arbitrary files. A tempFile() file is deleted after it was sent; a mediaFile() original never is.', 'path: string, filename: string, contentType?: string', 'PluginDownload (return it from the handler)', 'routes'),
             self::method('routes', 'tempFile', 'API 9. A new empty temporary file (in the system temp folder, named sneeze-dl-<plugin id>-...) this plugin may write to, for example a zip built with ZipArchive, and then send with downloadFile(). Sneeze deletes it after sending; delete it yourself if you do not send it.', '', 'string (absolute path)', 'routes'),
             self::method('site.read', 'assetUrl', 'API 9. The published URL, with the ?v= hash, of a lazy asset of a block type this plugin registered with registerBlockType() assets.lazy. slug is the slug you registered; name is the key in assets.lazy. Call it in render() and put the URL in the markup (for example a data-lightbox-js attribute) for the block script to load. Throws when the type or name is unknown.', 'slug: string, name: string', 'string', 'site.read'),
             self::method('registry', 'starterTheme', 'API 8. Add a starter theme (name, description, mode light|dark, swatch colours, tokens, css) to the Starters list in Settings → Design. It is applied like a built-in starter and stored as "<plugin id>.<id>".', 'spec: array', 'array (the registered theme)', 'studio'),
@@ -1239,6 +1240,16 @@ class PluginApi
         return $this->facadeMedia()->mediaItem($id);
     }
 
+    /**
+     * API 9. Absolute path of a library item's current original file, published or not. Read-only: never write to,
+     * move or delete it; use replaceMedia() or deleteMedia(). Copy it with ZipArchive::addFile() or stream it, or send
+     * it with downloadFile().
+     */
+    public function mediaFile(int $id): string
+    {
+        return $this->facadeMedia()->mediaFile($id);
+    }
+
     /** @return list<array<string, mixed>> */
     public function mediaFolders(): array
     {
@@ -1806,7 +1817,8 @@ class PluginApi
     }
 
     /**
-     * API 9. A route result that streams a file in the plugin folder, or one made with tempFile(), as a download (up to 512 MB).
+     * API 9. A route result that streams a file in the plugin folder, one made with tempFile() or one returned by mediaFile(),
+     * as a download (up to 512 MB). Only tempFile() files are deleted after sending.
      */
     public function downloadFile(string $path, string $filename, string $contentType = 'application/octet-stream'): PluginDownload
     {
