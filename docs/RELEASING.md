@@ -1,5 +1,9 @@
 # Releasing Sneeze
 
+> **Status: not in use yet.** No signed release is being made at the moment, so `ReleaseSignature::PUBLIC_KEY` is empty and the one-button updater refuses to install until it is set. Manual zip upload is unaffected. This page describes the intended process and will be revisited before the first signed release.
+>
+> **To revisit:** automate signing in a GitHub Actions release workflow (secret key stored as an Actions secret in an Environment with required approval; the workflow builds `sneeze-<tag>.zip`, signs it with `tools/release-sign.php` and uploads both assets). Key generation stays a one-time manual step.
+
 The one-button updater (Settings → Update Sneeze → From GitHub) installs only zips signed with the maintainer's
 Ed25519 release key. A changed `update_repo` setting or a hijacked repository cannot push code to sites without it.
 
