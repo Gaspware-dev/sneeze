@@ -28,7 +28,7 @@ class PluginMarketplace
     /**
      * Registry entries, validated.
      *
-     * @return list<array{id: string, name: string, description: string, repo: string, sha256?: string}>
+     * @return list<array{id: string, name: string, description: string, repo: string, versions: array<string, string>}>
      */
     public static function registry(): array
     {
@@ -62,11 +62,20 @@ class PluginMarketplace
                 'description' => mb_substr((string) ($row['description'] ?? ''), 0, 300),
                 'repo' => $repo,
             ];
-            // Optional pin: the registry can list the SHA-256 of the release zip it vouches for.
-            $pin = strtolower((string) ($row['sha256'] ?? ''));
-            if (preg_match('/^[a-f0-9]{64}$/', $pin) === 1) {
-                $out[array_key_last($out)]['sha256'] = $pin;
+            // Pins: the SHA-256 of each release zip the registry vouches for, by version.
+            $pins = [];
+            foreach ((array) ($row['versions'] ?? []) as $version => $hash) {
+                $hash = strtolower((string) $hash);
+                if (is_string($version) && GitHubUpdater::validTag($version) && preg_match('/^[a-f0-9]{64}$/', $hash) === 1) {
+                    $pins[GitHubUpdater::versionFromTag($version)] = $hash;
+                }
             }
+            $legacy = strtolower((string) ($row['sha256'] ?? ''));
+            $legacyVersion = GitHubUpdater::versionFromTag((string) ($row['version'] ?? ''));
+            if ($legacyVersion !== '' && preg_match('/^[a-f0-9]{64}$/', $legacy) === 1) {
+                $pins[$legacyVersion] = $legacy;
+            }
+            $out[array_key_last($out)]['versions'] = $pins;
             if (count($out) >= self::MAX_ENTRIES) {
                 break;
             }
@@ -137,6 +146,10 @@ class PluginMarketplace
         if ($latest === null) {
             throw new PluginException('This plugin has no published release yet');
         }
+        $pin = $entry['versions'][$latest['version']] ?? null;
+        if ($pin === null) {
+            throw new PluginException("The marketplace registry does not vouch for {$id} {$latest['version']} (no checksum listed). Nothing was installed.");
+        }
 
         $dataDir = Config::dataDir();
         if (!is_dir($dataDir)) {
@@ -153,7 +166,7 @@ class PluginMarketplace
                 throw new PluginException($e->getMessage());
             }
             $size = is_file($zipPath) ? (int) filesize($zipPath) : 0;
-            if (isset($entry['sha256']) && !hash_equals($entry['sha256'], (string) hash_file('sha256', $zipPath))) {
+            if (!hash_equals($pin, (string) hash_file('sha256', $zipPath))) {
                 throw new PluginException('The download does not match the checksum in the marketplace registry. Nothing was installed.');
             }
             return Plugins::installZipFile($zipPath, $size, $id);

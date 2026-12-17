@@ -104,14 +104,16 @@ expect('active memo cleared after use', in_array((int) (is_array($memoCreated) ?
 $pin = hash('sha256', 'pinned zip');
 GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use ($pin): string {
     return json_encode(['plugins' => [
-        ['id' => 'pinned', 'repo' => 'acme/pinned', 'sha256' => strtoupper($pin)],
+        ['id' => 'pinned', 'repo' => 'acme/pinned', 'versions' => ['v1.2.0' => strtoupper($pin), '1.3.0' => 'nope']],
         ['id' => 'loose', 'repo' => 'acme/loose', 'sha256' => 'nope'],
+        ['id' => 'legacy', 'repo' => 'acme/legacy', 'version' => '2.0.0', 'sha256' => $pin],
     ]]);
 };
 $pinRows = PluginMarketplace::registry();
 GitHubUpdater::$fetcher = null;
-expect('registry keeps a valid sha256 pin', $pinRows[0]['sha256'] ?? null, $pin);
-expect('registry ignores a malformed pin', isset($pinRows[1]['sha256']), false);
+expect('registry keeps a valid pin per version', $pinRows[0]['versions'] ?? null, ['1.2.0' => $pin]);
+expect('registry ignores a malformed pin', $pinRows[1]['versions'] ?? null, []);
+expect('registry reads a legacy version+sha256 pin', $pinRows[2]['versions'] ?? null, ['2.0.0' => $pin]);
 
 SiteSearch::entries();
 $searchCache = Config::dataDir() . '/search-text-cache.json';

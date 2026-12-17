@@ -68,6 +68,7 @@ final class ConfigKeys
     public const TRASH_DAYS = 'trash_days';
     public const UPDATE_CHANNEL = 'update_channel';
     public const UPDATE_REPO = 'update_repo';
+    public const TRUSTED_PROXIES = 'trusted_proxies';
     public const UPDATE_TAG = 'update_tag';
 
     /**
@@ -134,6 +135,7 @@ final class ConfigKeys
             self::TRASH_DAYS => ['type' => 'int', 'default' => Trash::DEFAULT_DAYS, 'description' => 'Days items stay in the trash.'],
             self::UPDATE_CHANNEL => ['type' => 'string', 'default' => 'stable', 'description' => 'Update channel.'],
             self::UPDATE_REPO => ['type' => 'string', 'default' => GitHubUpdater::DEFAULT_REPO, 'description' => 'GitHub repo updates come from.'],
+            self::TRUSTED_PROXIES => ['type' => 'array', 'default' => [], 'description' => 'Proxy or CDN addresses (IP or CIDR) whose X-Forwarded-For is believed.'],
             self::UPDATE_TAG => ['type' => 'string', 'default' => '', 'description' => 'Pinned release tag.'],
         ];
     }

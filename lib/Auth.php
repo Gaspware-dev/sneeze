@@ -11,6 +11,8 @@ class Auth
     private const PENDING_SECONDS = 300;
     private const PENDING_TRIES = 5;
     private const MAX_ATTEMPTS = 5;
+    /** Failed passwords for one username, from any address, before that username waits. */
+    private const MAX_USER_ATTEMPTS = 10;
     private const LOCK_MINUTES = 15;
 
     public static function startSession(string $installDir): void
@@ -204,6 +206,9 @@ class Auth
     {
         $ip = self::clientIp();
         self::checkLockout($ip);
+        // Guessing one account from many addresses ends in a wait for that name, whatever the address.
+        $userKey = 'user:' . substr(strtolower(trim($username)), 0, 80);
+        self::checkLockout($userKey);
 
         $stmt = Database::pdo()->prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE');
         $stmt->execute([trim($username)]);
@@ -213,6 +218,7 @@ class Auth
         $hash = $row ? (string) $row['password_hash'] : self::dummyHash();
         if (!password_verify($password, $hash) || !$row) {
             self::recordFailedAttempt($ip);
+            self::recordFailedAttempt($userKey, self::MAX_USER_ATTEMPTS);
             ActivityLog::record($row ? (int) $row['id'] : 0, 'login_failed', $row ? null : substr(trim($username), 0, 60), [], $ip);
             Response::error('Invalid username or password', 401);
         }
@@ -228,6 +234,7 @@ class Auth
         }
 
         self::clearAttempts($ip);
+        self::clearAttempts($userKey);
         return self::establishSession($row);
     }
 
@@ -635,7 +642,7 @@ class Auth
 
     private static function clientIp(): string
     {
-        return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+        return ClientIp::get();
     }
 
     private static function checkLockout(string $ip): void
@@ -648,7 +655,7 @@ class Auth
         }
     }
 
-    private static function recordFailedAttempt(string $ip): void
+    private static function recordFailedAttempt(string $ip, int $max = self::MAX_ATTEMPTS): void
     {
         $pdo = Database::pdo();
         $stmt = $pdo->prepare('SELECT * FROM login_attempts WHERE ip = ?');
@@ -658,7 +665,7 @@ class Auth
         if ($row) {
             $attempts = (int) $row['attempts'] + 1;
             $locked = null;
-            if ($attempts >= self::MAX_ATTEMPTS) {
+            if ($attempts >= $max) {
                 $locked = date('Y-m-d H:i:s', time() + self::LOCK_MINUTES * 60);
                 $attempts = 0;
             }

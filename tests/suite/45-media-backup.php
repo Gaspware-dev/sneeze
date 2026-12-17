@@ -183,7 +183,8 @@ if (class_exists('ZipArchive')) {
     expect('github tag validation', GitHubUpdater::validTag('../evil'), false);
     expect('github tag validation ok', GitHubUpdater::validTag('v2.0.0-rc.1'), true);
 
-    // GitHub check + install through a fake fetcher
+    // GitHub check + install through a fake fetcher (signatures need ext-sodium, which some PHP builds lack)
+    if (function_exists('sodium_crypto_sign_keypair')) {
     $ghZip = $installDir . '/gh-update.zip';
     $zip = new ZipArchive();
     $zip->open($ghZip, ZipArchive::CREATE);
@@ -192,20 +193,35 @@ if (class_exists('ZipArchive')) {
     $zip->addFromString('Gaspware-dev-sneeze-abc/lib/Hello.php', "<?php\nclass Hello {}\n");
     $zip->close();
     $ghRequests = [];
-    GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use (&$ghRequests, $ghZip): string {
+    // Releases are installed only when signed with the release key: use a throwaway key pair.
+    $ghKeys = sodium_crypto_sign_keypair();
+    ReleaseSignature::$publicKey = bin2hex(sodium_crypto_sign_publickey($ghKeys));
+    $ghSig = base64_encode(sodium_crypto_sign_detached((string) file_get_contents($ghZip), sodium_crypto_sign_secretkey($ghKeys)));
+    $ghAssets = [
+        ['name' => 'sneeze-v2.0.0.zip', 'browser_download_url' => 'https://github.com/Gaspware-dev/sneeze/releases/download/v2.0.0/sneeze-v2.0.0.zip'],
+        ['name' => 'sneeze-v2.0.0.zip.sig', 'browser_download_url' => 'https://github.com/Gaspware-dev/sneeze/releases/download/v2.0.0/sneeze-v2.0.0.zip.sig'],
+    ];
+    $ghTamper = false;
+    GitHubUpdater::$fetcher = static function (string $url, ?string $saveTo) use (&$ghRequests, $ghZip, $ghSig, $ghAssets, &$ghTamper): string {
         $ghRequests[] = $url;
-        if (str_contains($url, '/releases')) {
+        if (str_contains($url, '/releases?')) {
             return json_encode([
                 ['tag_name' => 'v2.1.0-beta.1', 'prerelease' => true, 'draft' => false, 'name' => 'Beta'],
-                ['tag_name' => 'v2.0.0', 'prerelease' => false, 'draft' => false, 'name' => 'Stable', 'published_at' => '2026-12-01T00:00:00Z'],
+                ['tag_name' => 'v2.0.0', 'prerelease' => false, 'draft' => false, 'name' => 'Stable', 'published_at' => '2026-12-01T00:00:00Z', 'assets' => $ghAssets],
                 ['tag_name' => 'v3.0.0', 'prerelease' => false, 'draft' => true, 'name' => 'Draft'],
             ]);
         }
         if (str_contains($url, '/tags')) {
             return json_encode([['name' => 'v2.0.0'], ['name' => 'v2.0.0-rc.1']]);
         }
-        if (str_contains($url, '/zipball/') && $saveTo !== null) {
+        if (str_ends_with($url, '/sneeze-v2.0.0.zip.sig')) {
+            return $ghSig;
+        }
+        if (str_ends_with($url, '/sneeze-v2.0.0.zip') && $saveTo !== null) {
             copy($ghZip, $saveTo);
+            if ($ghTamper) {
+                file_put_contents($saveTo, 'tamper', FILE_APPEND);
+            }
             return '';
         }
         throw new RuntimeException('unexpected url ' . $url);
@@ -223,15 +239,25 @@ if (class_exists('ZipArchive')) {
         $ghThrew = true;
     }
     expect('github install refuses downgrade', $ghThrew, true);
+    $ghTamper = true;
+    expectThrows('github install refuses a zip that does not match its signature', static fn () => GitHubUpdater::install('stable'), 'does not match its signature');
+    $ghTamper = false;
+    ReleaseSignature::$publicKey = '';
+    expectThrows('github install refuses without a release key', static fn () => GitHubUpdater::install('stable'), 'no release signing key');
+    ReleaseSignature::$publicKey = bin2hex(sodium_crypto_sign_publickey($ghKeys));
     $ghResult = GitHubUpdater::install('stable');
     expect('github install version', $ghResult['version'], '2.0.0');
     expect('github install tag', $ghResult['tag'], 'v2.0.0');
-    expect('github zipball url', in_array('https://api.github.com/repos/Gaspware-dev/sneeze/zipball/v2.0.0', $ghRequests, true), true);
+    expect('github signed asset url', in_array('https://github.com/Gaspware-dev/sneeze/releases/download/v2.0.0/sneeze-v2.0.0.zip', $ghRequests, true), true);
     expectContains('github install wrote index', (string) file_get_contents($installDir . '/index.php'), 'from github');
     expect('github install preserved data', is_file($installDir . '/data/keep-me.txt'), true);
     expect('github temp zip removed', glob($installDir . '/data/github-update-*.zip'), []);
     expect('github stable now current', GitHubUpdater::check('stable')['update_available'], false);
     GitHubUpdater::$fetcher = null;
+    ReleaseSignature::$publicKey = null;
+    } else {
+        echo "skip signed updater (ext-sodium missing)\n";
+    }
 } else {
     echo "skip updater (ZipArchive missing)\n";
 }
@@ -585,7 +611,7 @@ if (class_exists('ZipArchive')) {
         $mpRequests[] = $url;
         if (str_contains($url, 'raw.githubusercontent.com/Gaspware-dev/sneeze-plugins/HEAD/registry.json')) {
             return json_encode(['plugins' => [
-                ['id' => 'note', 'name' => 'Note', 'description' => 'From the marketplace', 'repo' => 'acme/sneeze-note'],
+                ['id' => 'note', 'name' => 'Note', 'description' => 'From the marketplace', 'repo' => 'acme/sneeze-note', 'versions' => ['0.1.0' => hash_file('sha256', $noteZipPath)]],
                 ['id' => 'example', 'name' => 'Clash', 'repo' => 'acme/clash'],
                 ['id' => 'beta', 'name' => 'Beta', 'repo' => 'acme/beta'],
                 ['id' => '../bad', 'repo' => 'acme/bad'],
@@ -633,6 +659,7 @@ if (class_exists('ZipArchive')) {
     } catch (PluginException $e) {
         expectContains('marketplace unknown id', $e->getMessage(), 'not in the marketplace');
     }
+    expectThrows('marketplace refuses a release with no checksum in the registry', static fn () => PluginMarketplace::install('beta'), 'does not vouch');
     $mpInstalled = PluginMarketplace::install('note');
     expect('marketplace install id', $mpInstalled['id'], 'note');
     expect('marketplace install origin', $mpInstalled['origin'], 'user');

@@ -73,7 +73,7 @@ class GitHubUpdater
      *
      * @return array{
      *   current: string, channel: string, tag: string, repo: string,
-     *   target: ?array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string},
+     *   target: ?array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, assets?: array<string, string>},
      *   update_available: bool, message: string, tags: list<string>
      * }
      */
@@ -145,12 +145,19 @@ class GitHubUpdater
         }
         $zipPath = $dataDir . '/github-update-' . bin2hex(random_bytes(8)) . '.zip';
         try {
-            $url = self::API . '/repos/' . $status['repo'] . '/zipball/' . rawurlencode($target['tag']);
-            self::fetch($url, $zipPath);
+            // Only a zip signed with the release key is installed: the signature, not the repo, is what is trusted.
+            $assets = (array) ($target['assets'] ?? []);
+            $zipName = 'sneeze-' . $target['tag'] . '.zip';
+            if (!isset($assets[$zipName], $assets[$zipName . '.sig'])) {
+                throw new RuntimeException("Release {$target['tag']} is not signed ({$zipName} and {$zipName}.sig are missing). Nothing was installed.");
+            }
+            $signature = self::fetch($assets[$zipName . '.sig'], null);
+            self::fetch($assets[$zipName], $zipPath);
             $size = is_file($zipPath) ? (int) filesize($zipPath) : 0;
             if ($size < 100) {
                 throw new RuntimeException('Downloaded update is empty');
             }
+            ReleaseSignature::verifyFile($zipPath, $signature);
             $result = Updater::applyZip($zipPath);
         } finally {
             if (is_file($zipPath)) {
@@ -164,9 +171,9 @@ class GitHubUpdater
     /**
      * Pick the release or tag a channel points at.
      *
-     * @param list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string}> $releases
+     * @param list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, assets?: array<string, string>}> $releases
      * @param list<string> $tags
-     * @return null|array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string}
+     * @return null|array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, assets?: array<string, string>}
      */
     public static function select(array $releases, array $tags, string $channel, string $tag = ''): ?array
     {
@@ -207,7 +214,7 @@ class GitHubUpdater
     }
 
     /**
-     * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string}>
+     * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, assets?: array<string, string>}>
      */
     public static function releases(string $repo): array
     {
@@ -228,7 +235,26 @@ class GitHubUpdater
                 'prerelease' => (bool) ($row['prerelease'] ?? false),
                 'published_at' => (string) ($row['published_at'] ?? ''),
                 'url' => (string) ($row['html_url'] ?? ''),
+                'assets' => self::assetUrls($row['assets'] ?? []),
             ];
+        }
+        return $out;
+    }
+
+    /**
+     * Release assets by file name, https download URLs only.
+     *
+     * @return array<string, string>
+     */
+    private static function assetUrls(mixed $assets): array
+    {
+        $out = [];
+        foreach (is_array($assets) ? $assets : [] as $asset) {
+            $name = is_array($asset) ? (string) ($asset['name'] ?? '') : '';
+            $url = is_array($asset) ? (string) ($asset['browser_download_url'] ?? '') : '';
+            if ($name !== '' && str_starts_with($url, 'https://github.com/')) {
+                $out[$name] = $url;
+            }
         }
         return $out;
     }

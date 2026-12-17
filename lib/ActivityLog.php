@@ -130,7 +130,7 @@ final class ActivityLog
             $username,
             $action,
             $target,
-            $ip ?? ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'),
+            $ip ?? ClientIp::get(),
             $source,
             self::categoryFor($source, $name),
             $json,

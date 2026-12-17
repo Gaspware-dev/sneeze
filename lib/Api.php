@@ -112,7 +112,7 @@ class Api
 
         $r->add('POST', '/api/auth/reset/request', 'public', static function (): void {
             $body = self::jsonBody();
-            PasswordReset::request(self::stringField($body, 'identifier'), (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'));
+            PasswordReset::request(self::stringField($body, 'identifier'), ClientIp::get());
             Response::json(['ok' => true]);
         });
 

@@ -256,6 +256,18 @@ final class ApiSettings
             if (isset($body['site_title'])) {
                 Config::set(ConfigKeys::SITE_TITLE, Config::normalizeTitle(Api::stringField($body, 'site_title')));
             }
+            if (array_key_exists('trusted_proxies', $body)) {
+                $entries = is_array($body['trusted_proxies']) ? $body['trusted_proxies'] : preg_split('/[\s,]+/', (string) $body['trusted_proxies'], -1, PREG_SPLIT_NO_EMPTY);
+                $clean = [];
+                foreach ((array) $entries as $entry) {
+                    $entry = trim((string) $entry);
+                    if (!ClientIp::validEntry($entry)) {
+                        Response::error('Not an IP address or range: ' . substr($entry, 0, 60));
+                    }
+                    $clean[] = $entry;
+                }
+                Config::set(ConfigKeys::TRUSTED_PROXIES, array_slice(array_values(array_unique($clean)), 0, 50));
+            }
             if (array_key_exists('visual_editors', $body)) {
                 Config::set(ConfigKeys::VISUAL_EDITORS, (bool) $body['visual_editors']);
             }

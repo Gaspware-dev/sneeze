@@ -449,6 +449,13 @@ class MediaStore
             Response::error('File type not allowed');
         }
         self::assertSize($sourcePath, $mime, true);
+        if ($mime === 'image/svg+xml') {
+            $svgTmp = self::safeSvgCopy($sourcePath);
+            if ($svgTmp === null) {
+                Response::error('That SVG could not be made safe (scripts, DOCTYPE or invalid XML)');
+            }
+            $sourcePath = $svgTmp;
+        }
         if (self::ALLOWED[$mime] !== $currentExt) {
             Response::error('The new file must be the same type (.' . $currentExt . ') so pages that use it keep working');
         }
@@ -464,6 +471,9 @@ class MediaStore
             Response::error('Failed to store upload', 500);
         }
         clearstatcache(true, $dest);
+        if (isset($svgTmp)) {
+            @unlink($svgTmp);
+        }
 
         [$width, $height] = self::dimensions($dest, $mime);
         Database::pdo()->prepare(
@@ -1414,9 +1424,35 @@ class MediaStore
         if (!is_dir($dir)) {
             mkdir($dir, 0755, true);
         }
+        if (strtolower(pathinfo($key, PATHINFO_EXTENSION)) === 'svg') {
+            // Older uploads were never cleaned: the published copy always is.
+            $clean = SvgSanitizer::clean((string) @file_get_contents($src));
+            if ($clean === null) {
+                @unlink($dest);
+                return;
+            }
+            if (!is_file($dest) || (string) @file_get_contents($dest) !== $clean) {
+                file_put_contents($dest, $clean);
+            }
+            return;
+        }
         if (!is_file($dest) || filemtime($src) > filemtime($dest) || filesize($src) !== filesize($dest)) {
             copy($src, $dest);
         }
+    }
+
+    /** A sanitized temporary copy of an SVG, or null when it cannot be made safe. */
+    private static function safeSvgCopy(string $path): ?string
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'sneeze-svg-');
+        if ($tmp === false) {
+            return null;
+        }
+        if (!@copy($path, $tmp) || !SvgSanitizer::cleanFile($tmp)) {
+            @unlink($tmp);
+            return null;
+        }
+        return $tmp;
     }
 
     // ---- Internals ---------------------------------------------------------------------------
@@ -1437,7 +1473,33 @@ class MediaStore
         if (!self::assertSize($sourcePath, $mime, $strict)) {
             return null;
         }
+        $svgTmp = null;
+        if ($mime === 'image/svg+xml') {
+            $svgTmp = self::safeSvgCopy($sourcePath);
+            if ($svgTmp === null) {
+                if (!$strict) {
+                    return null;
+                }
+                Response::error('That SVG could not be made safe (scripts, DOCTYPE or invalid XML)');
+            }
+            $sourcePath = $svgTmp;
+            $isUpload = false;
+        }
+        try {
+            return $this->storeChecked($sourcePath, $filename, $userId, $isUpload, $strict, $meta, $mime);
+        } finally {
+            if ($svgTmp !== null) {
+                @unlink($svgTmp);
+            }
+        }
+    }
 
+    /**
+     * @param array<string, mixed> $meta
+     * @return array<string, mixed>
+     */
+    private function storeChecked(string $sourcePath, string $filename, int $userId, bool $isUpload, bool $strict, array $meta, string $mime): array
+    {
         $hash = sha1_file($sourcePath) ?: null;
         if ($hash !== null && ($meta['dedupe'] ?? true)) {
             $stmt = Database::pdo()->prepare('SELECT * FROM media WHERE sha1 = ? ORDER BY id LIMIT 1');

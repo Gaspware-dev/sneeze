@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Security hardening
+- Uploaded SVGs are sanitized (scripts, event handlers, foreignObject, external references, DOCTYPE); the published copy of older SVGs is cleaned on publish.
+- Plugin `importMediaFromUrl()` fetches only public addresses on ports 80/443 and re-checks every redirect.
+- **Updates must be signed.** The GitHub updater installs only `sneeze-<tag>.zip` release assets with a valid Ed25519 `.sig` (`ReleaseSignature::PUBLIC_KEY`; see docs/RELEASING.md). Marketplace plugins install only when `registry.json` lists the SHA-256 of that exact version (`versions`).
+- New `trusted_proxies` setting: `X-Forwarded-For` is believed only from listed proxies, so lockouts and form limits work behind a CDN. Logins also wait after 10 failures for one username, from any address.
+- The form captcha secret is stored encrypted. SFTP deploy targets need a host key fingerprint (SHA-256, or MD5 for old servers).
+
 ### Plugin API 9 (slider plugins)
 - `sneeze.studio.pickMedia({multiple, max})` chooses several library items at once.
 - `registerBlockType()` `assets.lazy` ships extra JS/CSS files that are deployed but not linked; `assetUrl()` gives their URL.
