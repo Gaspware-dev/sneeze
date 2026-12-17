@@ -276,6 +276,137 @@ export function bindPlugins() {
   });
 }
 
+let marketplaceFilter = { q: '', tag: '' };
+
+function pluginAction(plugin) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn--primary btn--sm';
+  if (plugin.incompatible) {
+    button.textContent = 'Incompatible';
+    button.disabled = true;
+    button.title = plugin.incompatible;
+  } else if (plugin.bundled) {
+    button.textContent = 'Bundled';
+    button.disabled = true;
+  } else if (plugin.update_available) {
+    button.textContent = `Update to v${plugin.latest_version}`;
+  } else if (plugin.installed) {
+    button.textContent = 'Up to date';
+    button.disabled = true;
+  } else if (!plugin.latest_version) {
+    button.textContent = 'No release';
+    button.disabled = true;
+  } else {
+    button.textContent = 'Install';
+  }
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
+      showStatus(toast, plugin.installed ? `${plugin.name} updated` : `${plugin.name} installed. Enable it to load it.`);
+      await loadPlugins();
+      await mountPlugins(pluginHost());
+      await loadMarketplace();
+    } catch (error) {
+      button.disabled = false;
+      showStatus(toast, error.message, true);
+    }
+  });
+  return button;
+}
+
+function badge(text, cls = '') {
+  const span = document.createElement('span');
+  span.className = `badge ${cls}`.trim();
+  span.textContent = text;
+  return span;
+}
+
+function marketplaceCard(plugin) {
+  const card = document.createElement('article');
+  card.className = 'card card--flat';
+  const head = document.createElement('div');
+  head.className = 'plugin-card__head';
+  if (plugin.logo_url) {
+    const logo = document.createElement('img');
+    logo.src = plugin.logo_url;
+    logo.alt = '';
+    logo.width = 40;
+    logo.height = 40;
+    logo.className = 'plugin-card__logo';
+    head.appendChild(logo);
+  }
+  const title = document.createElement('div');
+  const name = document.createElement('strong');
+  name.textContent = plugin.name;
+  title.appendChild(name);
+  if (plugin.featured) title.append(' ', badge('Featured'));
+  if (plugin.verified) title.append(' ', badge('Verified'));
+  const meta = document.createElement('span');
+  meta.className = 'muted';
+  const bits = [];
+  if (plugin.author) bits.push(`by ${plugin.author}`);
+  if (plugin.license) bits.push(plugin.license);
+  bits.push(plugin.repo);
+  if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
+  if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
+  meta.textContent = ` ${bits.join(' · ')}`;
+  title.appendChild(meta);
+  const desc = document.createElement('p');
+  desc.className = 'muted';
+  desc.textContent = plugin.error || plugin.description || '';
+  title.appendChild(desc);
+  if (plugin.incompatible) {
+    const warn = document.createElement('p');
+    warn.className = 'plugin-card__error';
+    warn.textContent = plugin.incompatible;
+    title.appendChild(warn);
+  }
+  if (plugin.tags?.length) {
+    const tags = document.createElement('p');
+    plugin.tags.forEach((tag) => tags.append(badge(tag), ' '));
+    title.appendChild(tags);
+  }
+  if (plugin.homepage) {
+    const link = document.createElement('a');
+    link.href = plugin.homepage;
+    link.textContent = 'Homepage';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    title.appendChild(link);
+  }
+  if (plugin.screenshot_urls?.length || plugin.release_notes) {
+    const more = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.textContent = 'Details';
+    more.appendChild(sum);
+    if (plugin.screenshot_urls?.length) {
+      const row = document.createElement('div');
+      row.className = 'plugin-card__shots';
+      plugin.screenshot_urls.forEach((url) => {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = `${plugin.name} screenshot`;
+        img.loading = 'lazy';
+        row.appendChild(img);
+      });
+      more.appendChild(row);
+    }
+    if (plugin.release_notes) {
+      const notes = document.createElement('pre');
+      notes.className = 'muted plugin-card__notes';
+      notes.textContent = plugin.release_notes;
+      more.appendChild(notes);
+    }
+    title.appendChild(more);
+  }
+  head.appendChild(title);
+  head.appendChild(pluginAction(plugin));
+  card.appendChild(head);
+  return card;
+}
+
 export async function loadMarketplace() {
   const list = document.getElementById('marketplace-list');
   if (!list) return;
@@ -295,71 +426,65 @@ export async function loadMarketplace() {
     list.innerHTML = '<p class="muted">The marketplace list is empty.</p>';
     return;
   }
-  data.plugins.forEach((plugin) => {
-    const card = document.createElement('article');
-    card.className = 'card card--flat';
-    const head = document.createElement('div');
-    head.className = 'plugin-card__head';
-    const title = document.createElement('div');
-    title.innerHTML = '<strong></strong> <span class="muted"></span><p class="muted"></p>';
-    title.querySelector('strong').textContent = plugin.name;
-    const bits = [plugin.repo];
-    if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
-    if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
-    title.querySelector('span').textContent = bits.join(' · ');
-    title.querySelector('p').textContent = plugin.error || plugin.description || '';
-    if (plugin.homepage) {
-      const link = document.createElement('a');
-      link.href = plugin.homepage;
-      link.textContent = 'Homepage';
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      title.appendChild(link);
-    }
-    if (plugin.logo_url) {
-      const logo = document.createElement('img');
-      logo.src = plugin.logo_url;
-      logo.alt = '';
-      logo.width = 40;
-      logo.height = 40;
-      logo.className = 'plugin-card__logo';
-      head.appendChild(logo);
-    }
-    head.appendChild(title);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn--primary btn--sm';
-    if (plugin.bundled) {
-      button.textContent = 'Bundled';
-      button.disabled = true;
-    } else if (plugin.update_available) {
-      button.textContent = `Update to v${plugin.latest_version}`;
-    } else if (plugin.installed) {
-      button.textContent = 'Up to date';
-      button.disabled = true;
-    } else if (!plugin.latest_version) {
-      button.textContent = 'No release';
-      button.disabled = true;
-    } else {
-      button.textContent = 'Install';
-    }
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      try {
-        await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
-        showStatus(toast, plugin.installed ? `${plugin.name} updated` : `${plugin.name} installed. Enable it to load it.`);
-        await loadPlugins();
-        await mountPlugins(pluginHost());
-        await loadMarketplace();
-      } catch (error) {
-        button.disabled = false;
-        showStatus(toast, error.message, true);
-      }
-    });
-    head.appendChild(button);
-    card.appendChild(head);
-    list.appendChild(card);
+  const bar = document.createElement('div');
+  bar.className = 'contact-form__actions';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.placeholder = 'Search plugins';
+  search.value = marketplaceFilter.q;
+  const tagSelect = document.createElement('select');
+  const allTags = [...new Set(data.plugins.flatMap((p) => p.tags || []))].sort();
+  tagSelect.innerHTML = '<option value="">All tags</option>';
+  allTags.forEach((tag) => {
+    const option = document.createElement('option');
+    option.value = tag;
+    option.textContent = tag;
+    tagSelect.appendChild(option);
   });
+  tagSelect.value = allTags.includes(marketplaceFilter.tag) ? marketplaceFilter.tag : '';
+  bar.append(search, tagSelect);
+  const updatable = data.plugins.filter((p) => p.update_available && !p.incompatible);
+  if (updatable.length) {
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'btn btn--primary btn--sm';
+    all.textContent = `Update all (${updatable.length})`;
+    all.addEventListener('click', async () => {
+      all.disabled = true;
+      let done = 0;
+      for (const plugin of updatable) {
+        try {
+          await api('api/plugins/marketplace/install', { method: 'POST', body: JSON.stringify({ id: plugin.id }) });
+          done += 1;
+        } catch (error) {
+          showStatus(toast, `${plugin.name}: ${error.message}`, true);
+        }
+      }
+      if (done) showStatus(toast, `${done} plugin${done === 1 ? '' : 's'} updated`);
+      await loadPlugins();
+      await mountPlugins(pluginHost());
+      await loadMarketplace();
+    });
+    bar.appendChild(all);
+  }
+  list.appendChild(bar);
+  const cards = document.createElement('div');
+  cards.className = 'plugin-list';
+  list.appendChild(cards);
+  const render = () => {
+    marketplaceFilter = { q: search.value.trim().toLowerCase(), tag: tagSelect.value };
+    cards.innerHTML = '';
+    const shown = data.plugins.filter((p) => {
+      if (marketplaceFilter.tag && !(p.tags || []).includes(marketplaceFilter.tag)) return false;
+      const hay = `${p.name} ${p.description} ${p.author} ${(p.tags || []).join(' ')}`.toLowerCase();
+      return !marketplaceFilter.q || hay.includes(marketplaceFilter.q);
+    });
+    if (!shown.length) cards.innerHTML = '<p class="muted">No plugins match.</p>';
+    shown.forEach((plugin) => cards.appendChild(marketplaceCard(plugin)));
+  };
+  search.addEventListener('input', render);
+  tagSelect.addEventListener('change', render);
+  render();
 }
 
 export async function loadPlugins() {

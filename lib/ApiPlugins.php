@@ -38,7 +38,7 @@ final class ApiPlugins
         });
 
         $r->add('GET', '/api/plugins/marketplace/logo', 'admin', static function (): void {
-            $path = PluginMarketplace::logoCachePath((string) ($_GET['id'] ?? ''));
+            $path = PluginMarketplace::logoCachePath((string) ($_GET['id'] ?? ''), max(0, min(4, (int) ($_GET['n'] ?? 0))));
             $mime = $path !== null && is_file($path) ? PluginMarketplace::logoMime($path) : null;
             if ($path === null || $mime === null) {
                 Response::error('Not found', 404);

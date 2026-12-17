@@ -235,6 +235,7 @@ class GitHubUpdater
                 'prerelease' => (bool) ($row['prerelease'] ?? false),
                 'published_at' => (string) ($row['published_at'] ?? ''),
                 'url' => (string) ($row['html_url'] ?? ''),
+                'body' => mb_substr((string) ($row['body'] ?? ''), 0, 4000),
                 'assets' => self::assetUrls($row['assets'] ?? []),
             ];
         }

@@ -127,10 +127,14 @@ expect('logo path rejects absolute', PluginMarketplace::cleanLogoPath('/logo.png
 GitHubUpdater::$fetcher = static fn (string $url, ?string $saveTo): string => json_encode(['plugins' => [
     ['id' => 'pretty', 'repo' => 'acme/pretty', 'homepage' => 'https://acme.test', 'logo' => 'l.png', 'description' => '<b>x</b>'],
     ['id' => 'plain', 'repo' => 'acme/plain'],
+    ['id' => 'rich', 'repo' => 'acme/rich', 'author' => 'A <b>B</b>', 'license' => 'MIT', 'tags' => ['SEO', 'bad!', 'seo', 'forms'],
+     'featured' => true, 'verified' => 'yes', 'min_sneeze' => '99.0.0', 'min_api' => 3, 'screenshots' => ['a.png', '../b.png', 'c.svg']],
 ]]);
 $metaRows = PluginMarketplace::registry();
 GitHubUpdater::$fetcher = null;
 expect('registry keeps homepage and logo', [$metaRows[0]['homepage'], $metaRows[0]['logo']], ['https://acme.test', 'l.png']);
+expect('registry cleans author, tags, flags', [$metaRows[2]['author'], $metaRows[2]['tags'], $metaRows[2]['featured'], $metaRows[2]['verified']], ['A bB/b', ['seo', 'forms'], true, false]);
+expect('registry keeps min versions and good screenshots', [$metaRows[2]['min_sneeze'], $metaRows[2]['min_api'], $metaRows[2]['screenshots']], ['99.0.0', 3, ['a.png']]);
 expect('old registry entries stay valid', [$metaRows[1]['homepage'], $metaRows[1]['logo']], ['', '']);
 
 SiteSearch::entries();
