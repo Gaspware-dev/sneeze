@@ -43,3 +43,50 @@ $dest = tempnam(sys_get_temp_dir(), 'dl');
 expectThrows('download refuses odd ports', static fn () => PluginHttp::download('http://example.com:8080/a.png', $dest, 1024), 'port 80 or 443');
 expectThrows('download refuses file urls', static fn () => PluginHttp::download('file:///etc/passwd', $dest, 1024), 'http or https');
 @unlink($dest);
+
+// Client address: forwarded headers count only from a trusted proxy.
+$savedServer = $_SERVER;
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.7';
+Config::set(ConfigKeys::TRUSTED_PROXIES, []);
+expect('forwarded header ignored without trusted proxies', ClientIp::get(), '203.0.113.9');
+Config::set(ConfigKeys::TRUSTED_PROXIES, ['10.0.0.0/8']);
+expect('forwarded header ignored from an untrusted sender', ClientIp::get(), '203.0.113.9');
+$_SERVER['REMOTE_ADDR'] = '10.1.2.3';
+expect('forwarded header used from a trusted proxy', ClientIp::get(), '198.51.100.7');
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '6.6.6.6, 198.51.100.7, 10.9.9.9';
+expect('rightmost untrusted hop wins (spoofed prefix ignored)', ClientIp::get(), '198.51.100.7');
+$_SERVER['HTTP_X_FORWARDED_FOR'] = 'garbage';
+expect('garbage forwarded header falls back to the sender', ClientIp::get(), '10.1.2.3');
+expect('cidr match', ClientIp::matches('192.168.5.9', ['192.168.4.0/23']), true);
+expect('cidr miss', ClientIp::matches('192.168.6.9', ['192.168.4.0/23']), false);
+expect('ipv6 match', ClientIp::matches('2001:db8::5', ['2001:db8::/32']), true);
+expect('bad entries rejected', [ClientIp::validEntry('10.0.0.0/33'), ClientIp::validEntry('nope'), ClientIp::validEntry('10.0.0.1')], [false, false, true]);
+Config::set(ConfigKeys::TRUSTED_PROXIES, []);
+$_SERVER = $savedServer;
+
+// One username cannot be guessed from many addresses.
+$thUser = 'throttle-target';
+Auth::createUser($thUser, 'correct horse battery 9', 'editor');
+$thThrowBefore = Response::$throw;
+Response::$throw = true;
+$thLocked = false;
+for ($i = 1; $i <= 12 && !$thLocked; $i++) {
+    $_SERVER['REMOTE_ADDR'] = '198.18.0.' . $i;
+    try {
+        Auth::login($thUser, 'wrong-' . $i);
+    } catch (Throwable $e) {
+        $thLocked = str_contains($e->getMessage(), 'Too many');
+    }
+}
+expect('username locks after repeated failures from different addresses', $thLocked, true);
+$_SERVER['REMOTE_ADDR'] = '198.18.1.1';
+$thMsg = '';
+try {
+    Auth::login($thUser, 'correct horse battery 9');
+} catch (Throwable $e) {
+    $thMsg = $e->getMessage();
+}
+expectContains('locked username waits even with the right password', $thMsg, 'Too many');
+Response::$throw = $thThrowBefore;
+$_SERVER = $savedServer;

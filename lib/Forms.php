@@ -97,7 +97,7 @@ SQL);
             exit;
         }
 
-        $result = self::submit($_POST, (string) ($_SERVER['REMOTE_ADDR'] ?? ''), (string) ($_SERVER['HTTP_REFERER'] ?? ''));
+        $result = self::submit($_POST, ClientIp::get(), (string) ($_SERVER['HTTP_REFERER'] ?? ''));
         Response::json($result['body'], $result['status']);
     }
 
