@@ -54,7 +54,7 @@ SQL);
             'captcha_configured' => (string) Config::get(ConfigKeys::FORMS_CAPTCHA_SECRET, '') !== '',
         ];
         if ($withSecret) {
-            $s['captcha_secret'] = (string) Config::get(ConfigKeys::FORMS_CAPTCHA_SECRET, '');
+            $s['captcha_secret'] = self::captchaSecret();
         }
         return $s;
     }
@@ -78,7 +78,7 @@ SQL);
         if ($provider === 'none') {
             Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, '');
         } elseif ($secret !== '') {
-            Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, $secret);
+            Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, self::sealSecret($secret));
         }
         Config::save();
         return self::settings();
@@ -216,6 +216,25 @@ SQL);
             $body['redirect'] = mb_substr($redirect, 0, 500);
         }
         return $body;
+    }
+
+    /** The captcha secret in plain text. It is kept encrypted under data/deploy.key, apart from config.json. */
+    public static function captchaSecret(): string
+    {
+        $stored = (string) Config::get(ConfigKeys::FORMS_CAPTCHA_SECRET, '');
+        if (!str_starts_with($stored, 'v1:')) {
+            return $stored; // saved before secrets were encrypted
+        }
+        return (string) (DeploySecrets::open($stored)['secret'] ?? '');
+    }
+
+    private static function sealSecret(string $secret): string
+    {
+        try {
+            return DeploySecrets::seal(['secret' => $secret]);
+        } catch (DeployException) {
+            return $secret; // no openssl: keep working rather than lose the setting
+        }
     }
 
     private static function verifyCaptcha(string $provider, string $secret, string $token, string $ip): bool

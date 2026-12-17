@@ -90,3 +90,27 @@ try {
 expectContains('locked username waits even with the right password', $thMsg, 'Too many');
 Response::$throw = $thThrowBefore;
 $_SERVER = $savedServer;
+
+// Secrets at rest: the captcha secret is encrypted in config.json and read back in plain text.
+$capThrowBefore = Response::$throw;
+Response::$throw = true;
+Forms::saveSettings(['captcha_provider' => 'turnstile', 'captcha_secret' => 'sekrit-captcha-value']);
+Response::$throw = $capThrowBefore;
+expect('captcha secret is not stored in plain text', str_contains((string) Config::get(ConfigKeys::FORMS_CAPTCHA_SECRET, ''), 'sekrit'), false);
+expect('captcha secret reads back', Forms::captchaSecret(), 'sekrit-captcha-value');
+Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, 'old-plain-secret');
+expect('a secret saved before encryption still works', Forms::captchaSecret(), 'old-plain-secret');
+Config::set(ConfigKeys::FORMS_CAPTCHA_PROVIDER, 'none');
+Config::set(ConfigKeys::FORMS_CAPTCHA_SECRET, '');
+
+// SFTP needs a pinned host key.
+$sftpOpts = new ReflectionMethod(SftpDeployTarget::class, 'curlOptions');
+$sftpOpts->setAccessible(true);
+expectThrows('sftp without a host key is refused', static fn () => $sftpOpts->invoke(new SftpDeployTarget(['host' => 'h', 'username' => 'u', 'password' => 'p'])), 'host key fingerprint');
+$sftpMd5 = $sftpOpts->invoke(new SftpDeployTarget(['host' => 'h', 'username' => 'u', 'password' => 'p', 'host_key_md5' => str_repeat('ab', 16)]));
+expect('sftp md5 fingerprint pinned', $sftpMd5['CURLOPT_SSH_HOST_PUBLIC_KEY_MD5'] ?? null, str_repeat('ab', 16));
+if (defined('CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256')) {
+    $b64 = rtrim(base64_encode(hash('sha256', 'key', true)), '=');
+    $sftpSha = $sftpOpts->invoke(new SftpDeployTarget(['host' => 'h', 'username' => 'u', 'password' => 'p', 'host_key_sha256' => 'SHA256:' . $b64]));
+    expect('sftp sha256 fingerprint pinned', $sftpSha['CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256'] ?? null, $b64);
+}

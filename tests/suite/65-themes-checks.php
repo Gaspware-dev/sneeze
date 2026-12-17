@@ -68,7 +68,7 @@ $ftpDel = array_values(array_filter($deployCalls, static fn (array $r): bool => 
 expect('ftp deletes removed files', $ftpDel[0]['quote'] ?? null, ['DELE /public_html/robots.txt']);
 Deploy::remove($ftp['id']);
 
-$sftp = Deploy::save(['type' => 'sftp', 'name' => 'SSH', 'config' => ['host' => 'example.com', 'port' => 2222, 'username' => 'bob', 'password' => '', 'private_key' => "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", 'remote_path' => 'www']], null);
+$sftp = Deploy::save(['type' => 'sftp', 'name' => 'SSH', 'config' => ['host' => 'example.com', 'port' => 2222, 'username' => 'bob', 'password' => '', 'host_key_md5' => str_repeat('0f', 16), 'private_key' => "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", 'remote_path' => 'www']], null);
 $deployCalls = [];
 $sftpTarget = Deploy::instance($sftp['id']);
 $sftpTarget->test();
