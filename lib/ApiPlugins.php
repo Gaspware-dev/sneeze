@@ -37,6 +37,16 @@ final class ApiPlugins
             }
         });
 
+        $r->add('GET', '/api/plugins/marketplace/logo', 'admin', static function (): void {
+            $path = PluginMarketplace::logoCachePath((string) ($_GET['id'] ?? ''));
+            $mime = $path !== null && is_file($path) ? PluginMarketplace::logoMime($path) : null;
+            if ($path === null || $mime === null) {
+                Response::error('Not found', 404);
+            }
+            header("Content-Security-Policy: default-src 'none'; sandbox");
+            Response::file($path, $mime);
+        });
+
         $r->add('POST', '/api/plugins/marketplace/install', 'csrf+admin', static function (array $p, array $user): void {
             $id = (string) (Api::jsonBody()['id'] ?? '');
             try {

@@ -115,6 +115,24 @@ expect('registry keeps a valid pin per version', $pinRows[0]['versions'] ?? null
 expect('registry ignores a malformed pin', $pinRows[1]['versions'] ?? null, []);
 expect('registry reads a legacy version+sha256 pin', $pinRows[2]['versions'] ?? null, ['2.0.0' => $pin]);
 
+// Marketplace metadata: homepage and logo fields are validated.
+expect('homepage accepts https', PluginMarketplace::cleanHomepage('https://example.com/x'), 'https://example.com/x');
+expect('homepage rejects http', PluginMarketplace::cleanHomepage('http://example.com'), '');
+expect('homepage rejects javascript', PluginMarketplace::cleanHomepage('javascript:alert(1)'), '');
+expect('homepage rejects credentials', PluginMarketplace::cleanHomepage('https://a:b@example.com'), '');
+expect('logo path accepts relative png', PluginMarketplace::cleanLogoPath('assets/logo.png'), 'assets/logo.png');
+expect('logo path rejects traversal', PluginMarketplace::cleanLogoPath('../x.png'), '');
+expect('logo path rejects svg', PluginMarketplace::cleanLogoPath('logo.svg'), '');
+expect('logo path rejects absolute', PluginMarketplace::cleanLogoPath('/logo.png'), '');
+GitHubUpdater::$fetcher = static fn (string $url, ?string $saveTo): string => json_encode(['plugins' => [
+    ['id' => 'pretty', 'repo' => 'acme/pretty', 'homepage' => 'https://acme.test', 'logo' => 'l.png', 'description' => '<b>x</b>'],
+    ['id' => 'plain', 'repo' => 'acme/plain'],
+]]);
+$metaRows = PluginMarketplace::registry();
+GitHubUpdater::$fetcher = null;
+expect('registry keeps homepage and logo', [$metaRows[0]['homepage'], $metaRows[0]['logo']], ['https://acme.test', 'l.png']);
+expect('old registry entries stay valid', [$metaRows[1]['homepage'], $metaRows[1]['logo']], ['', '']);
+
 SiteSearch::entries();
 $searchCache = Config::dataDir() . '/search-text-cache.json';
 expect('search text cache written', is_file($searchCache), true);

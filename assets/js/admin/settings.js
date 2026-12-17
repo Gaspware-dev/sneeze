@@ -308,6 +308,23 @@ export async function loadMarketplace() {
     if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
     title.querySelector('span').textContent = bits.join(' · ');
     title.querySelector('p').textContent = plugin.error || plugin.description || '';
+    if (plugin.homepage) {
+      const link = document.createElement('a');
+      link.href = plugin.homepage;
+      link.textContent = 'Homepage';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      title.appendChild(link);
+    }
+    if (plugin.logo_url) {
+      const logo = document.createElement('img');
+      logo.src = plugin.logo_url;
+      logo.alt = '';
+      logo.width = 40;
+      logo.height = 40;
+      logo.className = 'plugin-card__logo';
+      head.appendChild(logo);
+    }
     head.appendChild(title);
     const button = document.createElement('button');
     button.type = 'button';

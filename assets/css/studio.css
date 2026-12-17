@@ -2587,3 +2587,14 @@ body[data-workspace='settings'] #settings-subnav { display: flex; }
 .pages-bar__all span { color: var(--color-text-muted); font-size: 0.8125rem; }
 .pages-tools input[type='search'], .pages-tools select { padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-white, #fff); color: inherit; font: inherit; }
 .pages-tools input[type='search'] { flex: 1 1 12rem; min-width: 0; }
+.plugin-card__logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 8px;
+  flex: none;
+}
+.plugin-card__head > div:not(.plugin-card__logo) {
+  flex: 1;
+  min-width: 0;
+}
