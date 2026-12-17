@@ -115,6 +115,28 @@ expect('registry keeps a valid pin per version', $pinRows[0]['versions'] ?? null
 expect('registry ignores a malformed pin', $pinRows[1]['versions'] ?? null, []);
 expect('registry reads a legacy version+sha256 pin', $pinRows[2]['versions'] ?? null, ['2.0.0' => $pin]);
 
+// Marketplace metadata: homepage and logo fields are validated.
+expect('homepage accepts https', PluginMarketplace::cleanHomepage('https://example.com/x'), 'https://example.com/x');
+expect('homepage rejects http', PluginMarketplace::cleanHomepage('http://example.com'), '');
+expect('homepage rejects javascript', PluginMarketplace::cleanHomepage('javascript:alert(1)'), '');
+expect('homepage rejects credentials', PluginMarketplace::cleanHomepage('https://a:b@example.com'), '');
+expect('logo path accepts relative png', PluginMarketplace::cleanLogoPath('assets/logo.png'), 'assets/logo.png');
+expect('logo path rejects traversal', PluginMarketplace::cleanLogoPath('../x.png'), '');
+expect('logo path rejects svg', PluginMarketplace::cleanLogoPath('logo.svg'), '');
+expect('logo path rejects absolute', PluginMarketplace::cleanLogoPath('/logo.png'), '');
+GitHubUpdater::$fetcher = static fn (string $url, ?string $saveTo): string => json_encode(['plugins' => [
+    ['id' => 'pretty', 'repo' => 'acme/pretty', 'homepage' => 'https://acme.test', 'logo' => 'l.png', 'description' => '<b>x</b>'],
+    ['id' => 'plain', 'repo' => 'acme/plain'],
+    ['id' => 'rich', 'repo' => 'acme/rich', 'author' => 'A <b>B</b>', 'license' => 'MIT', 'tags' => ['SEO', 'bad!', 'seo', 'forms'],
+     'featured' => true, 'verified' => 'yes', 'min_sneeze' => '99.0.0', 'min_api' => 3, 'screenshots' => ['a.png', '../b.png', 'c.svg']],
+]]);
+$metaRows = PluginMarketplace::registry();
+GitHubUpdater::$fetcher = null;
+expect('registry keeps homepage and logo', [$metaRows[0]['homepage'], $metaRows[0]['logo']], ['https://acme.test', 'l.png']);
+expect('registry cleans author, tags, flags', [$metaRows[2]['author'], $metaRows[2]['tags'], $metaRows[2]['featured'], $metaRows[2]['verified']], ['A bB/b', ['seo', 'forms'], true, false]);
+expect('registry keeps min versions and good screenshots', [$metaRows[2]['min_sneeze'], $metaRows[2]['min_api'], $metaRows[2]['screenshots']], ['99.0.0', 3, ['a.png']]);
+expect('old registry entries stay valid', [$metaRows[1]['homepage'], $metaRows[1]['logo']], ['', '']);
+
 SiteSearch::entries();
 $searchCache = Config::dataDir() . '/search-text-cache.json';
 expect('search text cache written', is_file($searchCache), true);

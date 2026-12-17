@@ -214,7 +214,7 @@ class GitHubUpdater
     }
 
     /**
-     * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, assets?: array<string, string>}>
+     * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, body?: string, assets?: array<string, string>}>
      */
     public static function releases(string $repo): array
     {
@@ -235,6 +235,7 @@ class GitHubUpdater
                 'prerelease' => (bool) ($row['prerelease'] ?? false),
                 'published_at' => (string) ($row['published_at'] ?? ''),
                 'url' => (string) ($row['html_url'] ?? ''),
+                'body' => mb_substr((string) ($row['body'] ?? ''), 0, 4000),
                 'assets' => self::assetUrls($row['assets'] ?? []),
             ];
         }
