@@ -183,7 +183,8 @@ if (class_exists('ZipArchive')) {
     expect('github tag validation', GitHubUpdater::validTag('../evil'), false);
     expect('github tag validation ok', GitHubUpdater::validTag('v2.0.0-rc.1'), true);
 
-    // GitHub check + install through a fake fetcher
+    // GitHub check + install through a fake fetcher (signatures need ext-sodium, which some PHP builds lack)
+    if (function_exists('sodium_crypto_sign_keypair')) {
     $ghZip = $installDir . '/gh-update.zip';
     $zip = new ZipArchive();
     $zip->open($ghZip, ZipArchive::CREATE);
@@ -254,6 +255,9 @@ if (class_exists('ZipArchive')) {
     expect('github stable now current', GitHubUpdater::check('stable')['update_available'], false);
     GitHubUpdater::$fetcher = null;
     ReleaseSignature::$publicKey = null;
+    } else {
+        echo "skip signed updater (ext-sodium missing)\n";
+    }
 } else {
     echo "skip updater (ZipArchive missing)\n";
 }

@@ -1496,9 +1496,9 @@ class MediaStore
 
     /**
      * @param array<string, mixed> $meta
-     * @return array<string, mixed>|null
+     * @return array<string, mixed>
      */
-    private function storeChecked(string $sourcePath, string $filename, int $userId, bool $isUpload, bool $strict, array $meta, string $mime): ?array
+    private function storeChecked(string $sourcePath, string $filename, int $userId, bool $isUpload, bool $strict, array $meta, string $mime): array
     {
         $hash = sha1_file($sourcePath) ?: null;
         if ($hash !== null && ($meta['dedupe'] ?? true)) {
