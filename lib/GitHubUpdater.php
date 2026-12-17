@@ -214,7 +214,7 @@ class GitHubUpdater
     }
 
     /**
-     * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, assets?: array<string, string>}>
+     * @return list<array{tag: string, version: string, name: string, prerelease: bool, published_at: string, url: string, body?: string, assets?: array<string, string>}>
      */
     public static function releases(string $repo): array
     {

@@ -133,7 +133,7 @@ class PluginMarketplace
             $incompatible = self::incompatibility($entry);
             $notes = '';
             if ($latest !== null) {
-                $notes = mb_substr(trim((string) ($latest['body'] ?? '')), 0, 1500);
+                $notes = mb_substr(trim($latest['body']), 0, 1500);
             }
             $isUser = $local !== null && ($local['origin'] ?? '') === 'user';
             unset($entry['logo'], $entry['screenshots']);
@@ -366,7 +366,7 @@ class PluginMarketplace
         $best = null;
         foreach (GitHubUpdater::releases($repo) as $release) {
             if ($best === null || Version::compare($release['version'], $best['version']) > 0) {
-                $best = ['tag' => $release['tag'], 'version' => $release['version'], 'body' => (string) ($release['body'] ?? '')];
+                $best = ['tag' => $release['tag'], 'version' => $release['version'], 'body' => $release['body'] ?? ''];
             }
         }
         return $best;
