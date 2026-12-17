@@ -32,3 +32,14 @@ MediaStore::copyToSite($legacyRow);
 $legacyPub = (string) file_get_contents(MediaStore::publishedAbs($legacySvg['storage_key']));
 expect('published copy of an old svg is cleaned', stripos($legacyPub, '<script'), false);
 expect('published svg keeps shapes', str_contains($legacyPub, '<circle'), true);
+
+// Plugin URL imports never reach private or local addresses.
+foreach (['http://127.0.0.1/a.png', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/a.png', 'http://10.0.0.5/a.png', 'http://localhost/a.png'] as $internalUrl) {
+    $dest = tempnam(sys_get_temp_dir(), 'dl');
+    expectThrows("download refuses {$internalUrl}", static fn () => PluginHttp::download($internalUrl, $dest, 1024), 'private or local');
+    @unlink($dest);
+}
+$dest = tempnam(sys_get_temp_dir(), 'dl');
+expectThrows('download refuses odd ports', static fn () => PluginHttp::download('http://example.com:8080/a.png', $dest, 1024), 'port 80 or 443');
+expectThrows('download refuses file urls', static fn () => PluginHttp::download('file:///etc/passwd', $dest, 1024), 'http or https');
+@unlink($dest);

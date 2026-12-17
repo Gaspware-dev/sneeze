@@ -90,6 +90,102 @@ final class PluginHttp
         ];
     }
 
+    /** @var (callable(string, string, int): void)|null fn(url, destPath, maxBytes) for tests */
+    public static $downloader = null;
+
+    /**
+     * Download a public http or https URL to a file: ports 80 and 443 only, public addresses only (the address is
+     * pinned for the request), redirects followed by hand and checked again at every hop, size capped.
+     *
+     * @throws PluginException
+     */
+    public static function download(string $url, string $dest, int $maxBytes, int $maxRedirects = 3): void
+    {
+        if (self::$downloader !== null) {
+            (self::$downloader)($url, $dest, $maxBytes);
+            return;
+        }
+        if (!function_exists('curl_init')) {
+            throw new PluginException('The PHP curl extension is needed to fetch files from a URL');
+        }
+        for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+            $parts = parse_url($url);
+            $scheme = is_array($parts) ? strtolower((string) ($parts['scheme'] ?? '')) : '';
+            if (!is_array($parts) || !in_array($scheme, ['http', 'https'], true) || empty($parts['host'])
+                || isset($parts['user']) || isset($parts['pass'])) {
+                throw new PluginException('Media URL must be http or https');
+            }
+            $host = strtolower((string) $parts['host']);
+            $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+            if (!in_array($port, [80, 443], true)) {
+                throw new PluginException('Media URL must use port 80 or 443');
+            }
+            $ip = self::publicAddress(trim($host, '[]'));
+            $resolved = str_contains($ip, ':') ? '[' . $ip . ']' : $ip;
+            $out = fopen($dest, 'wb');
+            if ($out === false) {
+                throw new PluginException('Could not store media');
+            }
+            $size = 0;
+            $location = '';
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $resolved],
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_TIMEOUT => 60,
+                CURLOPT_USERAGENT => 'Sneeze',
+                CURLOPT_HEADERFUNCTION => static function ($c, string $line) use (&$location): int {
+                    if (stripos($line, 'location:') === 0) {
+                        $location = trim(substr($line, 9));
+                    }
+                    return strlen($line);
+                },
+                CURLOPT_WRITEFUNCTION => static function ($c, string $chunk) use ($out, &$size, $maxBytes): int {
+                    $size += strlen($chunk);
+                    if ($size > $maxBytes) {
+                        return -1;
+                    }
+                    return (int) fwrite($out, $chunk);
+                },
+            ]);
+            $ok = curl_exec($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+            fclose($out);
+            if ($size > $maxBytes) {
+                throw new PluginException('File too large');
+            }
+            if ($status >= 300 && $status < 400 && $location !== '') {
+                $url = self::absoluteUrl($url, $location);
+                continue;
+            }
+            if ($ok === false || $status < 200 || $status >= 300) {
+                throw new PluginException('Could not fetch media');
+            }
+            return;
+        }
+        throw new PluginException('Too many redirects');
+    }
+
+    private static function absoluteUrl(string $base, string $location): string
+    {
+        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $location) === 1) {
+            return $location;
+        }
+        $p = parse_url($base);
+        $origin = ($p['scheme'] ?? 'https') . '://' . ($p['host'] ?? '') . (isset($p['port']) ? ':' . $p['port'] : '');
+        if (str_starts_with($location, '//')) {
+            return ($p['scheme'] ?? 'https') . ':' . $location;
+        }
+        if (str_starts_with($location, '/')) {
+            return $origin . $location;
+        }
+        $dir = rtrim(dirname((string) ($p['path'] ?? '/')), '/');
+        return $origin . $dir . '/' . $location;
+    }
+
     /** @param list<string> $allowed */
     public static function hostAllowed(string $host, array $allowed): bool
     {
@@ -106,7 +202,7 @@ final class PluginHttp
         return false;
     }
 
-    private static function publicAddress(string $host): string
+    public static function publicAddress(string $host): string
     {
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
             $ips = [$host];

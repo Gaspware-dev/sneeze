@@ -204,60 +204,13 @@ final class PluginApiMedia extends PluginApiPart
         if ($tmp === false) {
             throw new PluginException('Could not store media');
         }
-        $in = null;
-        $out = null;
         try {
-            $context = stream_context_create([
-                'http' => [
-                    'method' => 'GET',
-                    'timeout' => 15,
-                    'follow_location' => 1,
-                    'max_redirects' => 3,
-                    'header' => "User-Agent: Sneeze\r\n",
-                ],
-            ]);
-            $in = @fopen($url, 'rb', false, $context);
-            if ($in === false) {
-                throw new PluginException('Could not fetch media');
-            }
-            $meta = stream_get_meta_data($in);
-            $final = (string) ($meta['uri'] ?? $url);
-            $finalScheme = strtolower((string) (parse_url($final, PHP_URL_SCHEME) ?: ''));
-            if (!in_array($finalScheme, ['http', 'https'], true)) {
-                throw new PluginException('Media URL must be http or https');
-            }
-            $out = fopen($tmp, 'wb');
-            if ($out === false) {
-                throw new PluginException('Could not store media');
-            }
-            $size = 0;
-            $max = MediaStore::absoluteMaxBytes();
-            while (!feof($in)) {
-                $chunk = fread($in, 8192);
-                if ($chunk === false) {
-                    break;
-                }
-                $size += strlen($chunk);
-                if ($size > $max) {
-                    throw new PluginException('File too large');
-                }
-                fwrite($out, $chunk);
-            }
-            fclose($out);
-            $out = null;
-            fclose($in);
-            $in = null;
-            if ($size < 1) {
+            PluginHttp::download($url, $tmp, MediaStore::absoluteMaxBytes());
+            if ((int) @filesize($tmp) < 1) {
                 throw new PluginException('File is empty');
             }
             return $this->ingestFile($tmp, $filename, $options);
         } finally {
-            if (is_resource($in)) {
-                fclose($in);
-            }
-            if (is_resource($out)) {
-                fclose($out);
-            }
             if (is_file($tmp)) {
                 @unlink($tmp);
             }
