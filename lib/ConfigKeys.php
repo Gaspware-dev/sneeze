@@ -56,7 +56,9 @@ final class ConfigKeys
     public const LLMS_SUMMARY = 'llms_summary';
     public const MAINTENANCE = 'maintenance';
     public const MARKDOWN_PAGES = 'markdown_pages';
+    public const MARKETPLACE_PUBKEYS = 'marketplace_pubkeys';
     public const MARKETPLACE_REPO = 'marketplace_repo';
+    public const MARKETPLACE_URL = 'marketplace_url';
     public const NOT_FOUND_PAGE_ID = 'not_found_page_id';
     public const OG_CARDS = 'og_cards';
     public const PRINT_CSS = 'print_css';
@@ -123,7 +125,9 @@ final class ConfigKeys
             self::LLMS_SUMMARY => ['type' => 'string', 'default' => '', 'description' => 'Summary line for llms.txt.'],
             self::MAINTENANCE => ['type' => 'array', 'default' => [], 'description' => 'Maintenance page: enabled, title, message.'],
             self::MARKDOWN_PAGES => ['type' => 'bool', 'default' => false, 'description' => 'Publish a .md copy of each page.'],
-            self::MARKETPLACE_REPO => ['type' => 'string', 'default' => PluginMarketplace::DEFAULT_REPO, 'description' => 'GitHub repo of the plugin marketplace.'],
+            self::MARKETPLACE_PUBKEYS => ['type' => 'string', 'default' => '', 'description' => 'Extra base64 Ed25519 public keys (space or comma separated) that marketplace registries may be signed with, for key rotation.'],
+            self::MARKETPLACE_REPO => ['type' => 'string', 'default' => PluginMarketplace::DEFAULT_REPO, 'description' => 'GitHub repo of the fallback plugin registry.'],
+            self::MARKETPLACE_URL => ['type' => 'string', 'default' => PluginMarketplace::DEFAULT_URL, 'description' => 'Base URL of the signed plugin marketplace (empty = use the GitHub registry only).'],
             self::NOT_FOUND_PAGE_ID => ['type' => 'int', 'default' => 0, 'description' => 'Page used as the 404 page (0 = none).'],
             self::OG_CARDS => ['type' => 'bool', 'default' => true, 'description' => 'Generate social cards.'],
             self::PRINT_CSS => ['type' => 'bool', 'default' => true, 'description' => 'Add print styles.'],

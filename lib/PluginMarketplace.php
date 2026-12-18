@@ -15,12 +15,49 @@ declare(strict_types=1);
  * path inside the plugin's own repo (png, jpg, webp or gif, at most 256 KB): Sneeze
  * downloads and validates it server-side and serves it from its own origin.
  *
+ * Default source: the signed registry of https://marketplace.gaspware.dev (config marketplace_url). Its
+ * registry.json is read together with registry.json.sig and only used when the Ed25519 signature matches a key
+ * pinned in this file (PUBLIC_KEYS) or in config marketplace_pubkeys. Each plugin lists approved versions with a
+ * SHA-256 and an absolute download URL; yanked versions are never offered. A last verified copy is cached in
+ * data/. When the marketplace is empty of keys, off (marketplace_url empty), has no ext-sodium, or is
+ * unreachable with no verified copy, the GitHub registry above is used.
+ *
  * Nothing runs on its own. The admin browses, installs and updates from Plugins.
  */
 class PluginMarketplace
 {
     public const DEFAULT_REPO = 'Gaspware-dev/sneeze-plugins';
     public const REGISTRY_FILE = 'registry.json';
+    public const DEFAULT_URL = 'https://marketplace.gaspware.dev';
+
+    /**
+     * Base64 Ed25519 public keys (32 bytes) that marketplace registries must be signed with. A list so a key
+     * can be rotated: add the new key, release, drop the old one later. Fill in from <marketplace>/registry.pub.
+     */
+    public const PUBLIC_KEYS = [];
+
+    /** Tests only: replaces PUBLIC_KEYS and the config keys. @var list<string>|null */
+    public static ?array $keysOverride = null;
+
+    /**
+     * Tests only: fn(string $url, int $maxBytes, ?string $etag, ?string $saveTo): ?array{status: int, body: string, etag: string}
+     * Return null to use the real (SSRF-guarded) transport.
+     *
+     * @var callable|null
+     */
+    public static $transport = null;
+
+    /** Set by registry(): 'marketplace' or 'github', and a warning to show, if any. */
+    public static string $lastSource = 'github';
+    public static string $lastWarning = '';
+
+    /** Tests only: behave as if ext-sodium were missing. */
+    public static bool $noSodium = false;
+
+    private const REGISTRY_MAX_BYTES = 1048576;
+    private const CACHE_FILE = 'marketplace-registry.json';
+    private const CACHE_FRESH = 600;
+    private const UNREACHABLE = 1;
 
     private const MAX_ENTRIES = 200;
     private const LOGO_MAX_BYTES = 262144;
@@ -36,12 +73,184 @@ class PluginMarketplace
     /**
      * Registry entries, validated.
      *
-     * @return list<array{id: string, name: string, description: string, repo: string, homepage: string, logo: string, author: string, license: string, tags: list<string>, featured: bool, verified: bool, min_sneeze: string, min_api: int, screenshots: list<string>, versions: array<string, string>}>
+     * @return list<array{id: string, name: string, description: string, repo: string, homepage: string, logo: string, author: string, license: string, tags: list<string>, featured: bool, verified: bool, min_sneeze: string, min_api: int, screenshots: list<string>, versions: array<string, string>, source: string, type: string, download: array<string, string>, yanked: list<string>}>
      */
     public static function registry(): array
     {
+        self::$lastWarning = '';
+        self::$lastSource = 'github';
+        $base = self::baseUrl();
+        if ($base !== '') {
+            $keys = self::pinnedKeys();
+            if (self::$noSodium || !function_exists('sodium_crypto_sign_verify_detached')) {
+                // Allowed by the maintainer: no signature check is possible, so say so. The sha256 pin of every
+                // download is still enforced.
+                try {
+                    $reg = self::httpGet($base . '/' . self::REGISTRY_FILE, self::REGISTRY_MAX_BYTES, null);
+                    self::$lastSource = 'marketplace';
+                    self::$lastWarning = 'The PHP sodium extension is missing, so the marketplace registry could not be signature-checked. Downloads are still checked against their SHA-256.';
+                    return self::parseRegistry($reg['body'], 'marketplace');
+                } catch (PluginException) {
+                    self::$lastWarning = 'The marketplace could not be reached, so the GitHub registry is used.';
+                }
+            } elseif ($keys === []) {
+                self::$lastWarning = 'No marketplace signing key is set in this copy of Sneeze, so the GitHub registry is used.';
+            } else {
+                try {
+                    $body = self::signedRegistryBody($base, $keys);
+                    self::$lastSource = 'marketplace';
+                    return self::parseRegistry($body, 'marketplace');
+                } catch (RuntimeException $e) {
+                    if ($e->getCode() !== self::UNREACHABLE) {
+                        throw $e;
+                    }
+                    self::$lastWarning = 'The marketplace could not be reached, so the GitHub registry is used.';
+                }
+            }
+        }
         $url = 'https://raw.githubusercontent.com/' . self::repo() . '/HEAD/' . self::REGISTRY_FILE;
-        $body = trim(GitHubUpdater::fetch($url, null));
+        return self::parseRegistry(trim(GitHubUpdater::fetch($url, null)), 'github');
+    }
+
+    /** Marketplace base URL (https, no path), or '' when the marketplace is switched off. */
+    public static function baseUrl(): string
+    {
+        $url = rtrim(trim((string) Config::get(ConfigKeys::MARKETPLACE_URL, self::DEFAULT_URL)), '/');
+        $parts = parse_url($url);
+        if ($url === '' || !is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || ($parts['host'] ?? '') === ''
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+            || ($parts['path'] ?? '') !== '') {
+            return '';
+        }
+        return $url;
+    }
+
+    /** @return list<string> raw 32-byte public keys */
+    public static function pinnedKeys(): array
+    {
+        $list = self::$keysOverride;
+        if ($list === null) {
+            $list = self::PUBLIC_KEYS;
+            foreach (preg_split('/[\s,]+/', (string) Config::get(ConfigKeys::MARKETPLACE_PUBKEYS, ''), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $extra) {
+                $list[] = $extra;
+            }
+        }
+        $keys = [];
+        foreach ($list as $b64) {
+            $raw = base64_decode(trim((string) $b64), true);
+            if ($raw !== false && strlen($raw) === 32) {
+                $keys[] = $raw;
+            }
+        }
+        return $keys;
+    }
+
+    /** Ed25519 check of the raw registry bytes against any pinned key. */
+    public static function verifyRegistry(string $body, string $sigB64, array $keys): bool
+    {
+        $sig = base64_decode(trim($sigB64), true);
+        if ($sig === false || strlen($sig) !== 64 || !function_exists('sodium_crypto_sign_verify_detached')) {
+            return false;
+        }
+        foreach ($keys as $key) {
+            if (is_string($key) && strlen($key) === 32 && sodium_crypto_sign_verify_detached($sig, $body, $key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The raw, signature-verified registry JSON. Uses the cached copy while fresh, revalidates by ETag, retries
+     * once on a bad signature (the two files are replaced one after the other), and falls back to the last
+     * verified copy with a warning. Never returns unverified bytes.
+     *
+     * @param list<string> $keys
+     */
+    private static function signedRegistryBody(string $base, array $keys): string
+    {
+        $cacheFile = Config::dataDir() . '/' . self::CACHE_FILE;
+        $cache = null;
+        $saved = is_file($cacheFile) ? json_decode((string) @file_get_contents($cacheFile), true) : null;
+        if (is_array($saved) && is_string($saved['body'] ?? null) && is_string($saved['sig'] ?? null)
+            && self::verifyRegistry($saved['body'], $saved['sig'], $keys)) {
+            $cache = ['body' => $saved['body'], 'sig' => $saved['sig'], 'etag' => (string) ($saved['etag'] ?? ''), 'at' => (int) ($saved['at'] ?? 0)];
+            if (time() - $cache['at'] < self::CACHE_FRESH) {
+                return $cache['body'];
+            }
+        }
+        $badSignature = false;
+        try {
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $etag = $attempt === 0 && $cache !== null && $cache['etag'] !== '' ? $cache['etag'] : null;
+                $reg = self::httpGet($base . '/' . self::REGISTRY_FILE, self::REGISTRY_MAX_BYTES, $etag);
+                if ($reg['status'] === 304 && $cache !== null) {
+                    $body = $cache['body'];
+                    $sigB64 = $cache['sig'];
+                    $regEtag = $cache['etag'];
+                } else {
+                    $body = $reg['body'];
+                    $sig = self::httpGet($base . '/' . self::REGISTRY_FILE . '.sig', 4096, null);
+                    $sigB64 = $sig['body'];
+                    $regEtag = $reg['etag'];
+                }
+                if (self::verifyRegistry($body, $sigB64, $keys)) {
+                    $dir = dirname($cacheFile);
+                    if (is_dir($dir) || @mkdir($dir, 0750, true)) {
+                        @file_put_contents($cacheFile, json_encode(['body' => $body, 'sig' => $sigB64, 'etag' => $regEtag, 'at' => time()]), LOCK_EX);
+                    }
+                    return $body;
+                }
+                $badSignature = true;
+            }
+        } catch (PluginException $e) {
+            if ($cache !== null) {
+                self::$lastWarning = 'The marketplace could not be reached. Showing the last verified copy.';
+                return $cache['body'];
+            }
+            throw new RuntimeException($e->getMessage(), self::UNREACHABLE);
+        }
+        if ($badSignature && $cache !== null) {
+            self::$lastWarning = 'The marketplace registry failed its signature check. Showing the last verified copy.';
+            return $cache['body'];
+        }
+        throw new RuntimeException('The marketplace registry failed its signature check. Nothing was loaded.');
+    }
+
+    /**
+     * GET through the SSRF guard (public addresses, ports 80/443, redirects re-checked), or through the test hook.
+     *
+     * @return array{status: int, body: string, etag: string}
+     */
+    private static function httpGet(string $url, int $maxBytes, ?string $etag, ?string $saveTo = null): array
+    {
+        if (self::$transport !== null) {
+            $res = (self::$transport)($url, $maxBytes, $etag, $saveTo);
+            if (is_array($res)) {
+                return $res;
+            }
+        }
+        $dest = $saveTo ?? (Config::dataDir() . '/marketplace-get-' . bin2hex(random_bytes(8)) . '.tmp');
+        if (!is_dir(dirname($dest))) {
+            @mkdir(dirname($dest), 0750, true);
+        }
+        $info = [];
+        try {
+            PluginHttp::download($url, $dest, $maxBytes, 3, $etag !== null ? ['If-None-Match: ' . $etag] : [], $info);
+            $body = $saveTo === null && (int) ($info['status'] ?? 200) !== 304 ? (string) @file_get_contents($dest) : '';
+        } finally {
+            if ($saveTo === null && is_file($dest)) {
+                @unlink($dest);
+            }
+        }
+        return ['status' => (int) ($info['status'] ?? 200), 'body' => $body, 'etag' => (string) ($info['etag'] ?? '')];
+    }
+
+    /**
+     * @return list<array{id: string, name: string, description: string, repo: string, homepage: string, logo: string, author: string, license: string, tags: list<string>, featured: bool, verified: bool, min_sneeze: string, min_api: int, screenshots: list<string>, versions: array<string, string>, source: string, type: string, download: array<string, string>, yanked: list<string>}>
+     */
+    private static function parseRegistry(string $body, string $source): array
+    {
         if ($body === '' || $body === '{}' || $body === '[]') {
             return [];
         }
@@ -58,8 +267,10 @@ class PluginMarketplace
             }
             $id = (string) ($row['id'] ?? '');
             $repo = (string) ($row['repo'] ?? '');
+            $isMarket = $source === 'marketplace';
             if (preg_match('/^[a-z][a-z0-9-]{0,40}$/', $id) !== 1
-                || !GitHubUpdater::validRepo($repo)
+                || (!$isMarket && !GitHubUpdater::validRepo($repo))
+                || ($isMarket && $repo !== '' && !GitHubUpdater::validRepo($repo))
                 || isset($seen[$id])) {
                 continue;
             }
@@ -70,7 +281,9 @@ class PluginMarketplace
                 'description' => mb_substr((string) ($row['description'] ?? ''), 0, 300),
                 'repo' => $repo,
                 'homepage' => self::cleanHomepage((string) ($row['homepage'] ?? '')),
-                'logo' => self::cleanLogoPath((string) ($row['logo'] ?? '')),
+                'source' => $source,
+                'type' => 'plugin',
+                'logo' => $isMarket ? self::cleanImageUrl((string) ($row['logo'] ?? '')) : self::cleanLogoPath((string) ($row['logo'] ?? '')),
                 'author' => self::plain($row['author'] ?? '', 80),
                 'license' => self::plain($row['license'] ?? '', 40),
                 'tags' => self::cleanTags($row['tags'] ?? []),
@@ -78,7 +291,7 @@ class PluginMarketplace
                 'verified' => ($row['verified'] ?? false) === true,
                 'min_sneeze' => preg_match('/^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$/', (string) ($row['min_sneeze'] ?? '')) === 1 ? (string) $row['min_sneeze'] : '',
                 'min_api' => max(0, min(1000, (int) ($row['min_api'] ?? 0))),
-                'screenshots' => self::cleanScreenshots($row['screenshots'] ?? []),
+                'screenshots' => self::cleanScreenshots($row['screenshots'] ?? [], $isMarket),
             ];
             // Pins: the SHA-256 of each release zip the registry vouches for, by version.
             $pins = [];
@@ -93,7 +306,30 @@ class PluginMarketplace
             if ($legacyVersion !== '' && preg_match('/^[a-f0-9]{64}$/', $legacy) === 1) {
                 $pins[$legacyVersion] = $legacy;
             }
+            $yanked = [];
+            foreach (is_array($row['yanked'] ?? null) ? $row['yanked'] : [] as $v) {
+                if (is_string($v) && GitHubUpdater::validTag($v)) {
+                    $yanked[] = GitHubUpdater::versionFromTag($v);
+                }
+            }
+            $downloads = [];
+            if ($isMarket) {
+                foreach (is_array($row['download'] ?? null) ? $row['download'] : [] as $version => $url) {
+                    $version = GitHubUpdater::versionFromTag((string) $version);
+                    $url = (string) (is_scalar($url) ? $url : '');
+                    $parts = parse_url($url);
+                    if (GitHubUpdater::validTag($version) && is_array($parts) && ($parts['scheme'] ?? '') === 'https'
+                        && ($parts['host'] ?? '') !== '' && !isset($parts['user']) && !isset($parts['pass'])
+                        && preg_match('/[\x00-\x20<>"\'\\\\]/', $url) !== 1) {
+                        $downloads[$version] = $url;
+                    }
+                }
+                // Yanked versions are never offered, whatever the pins say.
+                $pins = array_diff_key($pins, array_flip($yanked));
+            }
             $out[array_key_last($out)]['versions'] = $pins;
+            $out[array_key_last($out)]['download'] = $downloads;
+            $out[array_key_last($out)]['yanked'] = $yanked;
             if (count($out) >= self::MAX_ENTRIES) {
                 break;
             }
@@ -105,7 +341,7 @@ class PluginMarketplace
      * Registry entries with install state and the newest stable release.
      * A repo that cannot be queried keeps its entry with an error.
      *
-     * @return array{repo: string, plugins: list<array<string, mixed>>}
+     * @return array{repo: string, source: string, warning: string, plugins: list<array<string, mixed>>}
      */
     public static function listing(): array
     {
@@ -119,7 +355,7 @@ class PluginMarketplace
             $latest = null;
             $error = null;
             try {
-                $latest = self::latest($entry['repo']);
+                $latest = $entry['source'] === 'marketplace' ? self::latestPinned($entry) : self::latest($entry['repo']);
             } catch (RuntimeException $e) {
                 $error = $e->getMessage();
             }
@@ -136,8 +372,11 @@ class PluginMarketplace
                 $notes = mb_substr(trim($latest['body']), 0, 1500);
             }
             $isUser = $local !== null && ($local['origin'] ?? '') === 'user';
-            unset($entry['logo'], $entry['screenshots']);
+            $installedYanked = $local !== null && $isUser
+                && in_array(GitHubUpdater::versionFromTag((string) ($local['version'] ?? '')), $entry['yanked'], true);
+            unset($entry['logo'], $entry['screenshots'], $entry['download']);
             $plugins[] = $entry + [
+                'installed_yanked' => $installedYanked,
                 'screenshot_urls' => $shots,
                 'incompatible' => $incompatible,
                 'release_notes' => $notes,
@@ -154,7 +393,12 @@ class PluginMarketplace
         }
         // Featured first; otherwise registry order (usort is stable).
         usort($plugins, static fn (array $a, array $b): int => (int) $b['featured'] <=> (int) $a['featured']);
-        return ['repo' => self::repo(), 'plugins' => $plugins];
+        return [
+            'repo' => self::$lastSource === 'marketplace' ? self::baseUrl() : self::repo(),
+            'source' => self::$lastSource,
+            'warning' => self::$lastWarning,
+            'plugins' => $plugins,
+        ];
     }
 
     /**
@@ -162,7 +406,7 @@ class PluginMarketplace
      *
      * @return array<string, mixed> The plugin payload
      */
-    public static function install(string $id): array
+    public static function install(string $id, ?string $version = null): array
     {
         $entry = null;
         foreach (self::registry() as $candidate) {
@@ -183,13 +427,29 @@ class PluginMarketplace
         if ($why !== null) {
             throw new PluginException($why);
         }
-        $latest = self::latest($entry['repo']);
+        $isMarket = $entry['source'] === 'marketplace';
+        if ($isMarket && $version !== null) {
+            $version = GitHubUpdater::versionFromTag($version);
+            if (in_array($version, $entry['yanked'], true)) {
+                throw new PluginException("{$id} {$version} was withdrawn by the marketplace and cannot be installed");
+            }
+            if (!isset($entry['versions'][$version])) {
+                throw new PluginException("{$id} {$version} is not an approved release");
+            }
+            $latest = ['tag' => 'v' . $version, 'version' => $version, 'body' => ''];
+        } else {
+            $latest = $isMarket ? self::latestPinned($entry) : self::latest($entry['repo']);
+        }
         if ($latest === null) {
             throw new PluginException('This plugin has no published release yet');
         }
         $pin = $entry['versions'][$latest['version']] ?? null;
         if ($pin === null) {
             throw new PluginException("The marketplace registry does not vouch for {$id} {$latest['version']} (no checksum listed). Nothing was installed.");
+        }
+        $url = $isMarket ? ($entry['download'][$latest['version']] ?? null) : null;
+        if ($isMarket && $url === null) {
+            throw new PluginException("The marketplace lists no download for {$id} {$latest['version']}. Nothing was installed.");
         }
 
         $dataDir = Config::dataDir();
@@ -199,10 +459,18 @@ class PluginMarketplace
         $zipPath = $dataDir . '/plugin-download-' . bin2hex(random_bytes(8)) . '.zip';
         try {
             try {
-                GitHubUpdater::fetch(
-                    GitHubUpdater::API . '/repos/' . $entry['repo'] . '/zipball/' . rawurlencode($latest['tag']),
-                    $zipPath
-                );
+                if ($isMarket) {
+                    try {
+                        self::httpGet((string) $url, GitHubUpdater::MAX_ZIP_BYTES, null, $zipPath);
+                    } catch (PluginException $e) {
+                        throw new PluginException("Could not download {$id} {$latest['version']} from the marketplace. It may have been withdrawn. " . $e->getMessage());
+                    }
+                } else {
+                    GitHubUpdater::fetch(
+                        GitHubUpdater::API . '/repos/' . $entry['repo'] . '/zipball/' . rawurlencode($latest['tag']),
+                        $zipPath
+                    );
+                }
             } catch (RuntimeException $e) {
                 throw new PluginException($e->getMessage());
             }
@@ -210,12 +478,63 @@ class PluginMarketplace
             if (!hash_equals($pin, (string) hash_file('sha256', $zipPath))) {
                 throw new PluginException('The download does not match the checksum in the marketplace registry. Nothing was installed.');
             }
-            return Plugins::installZipFile($zipPath, $size, $id);
+            return self::installArtifact($entry['type'], $zipPath, $size, $id);
         } finally {
             if (is_file($zipPath)) {
                 @unlink($zipPath);
             }
         }
+    }
+
+    /**
+     * Hand a verified artifact to the installer for its type. Only plugins exist today; a theme type would add
+     * its own target and manifest file here.
+     *
+     * @return array<string, mixed>
+     */
+    private static function installArtifact(string $type, string $zipPath, int $size, string $id): array
+    {
+        return match ($type) {
+            'plugin' => Plugins::installZipFile($zipPath, $size, $id),
+            default => throw new PluginException("This Sneeze cannot install extensions of type {$type}"),
+        };
+    }
+
+    /**
+     * Newest pinned, non-yanked version of a marketplace entry.
+     *
+     * @param array<string, mixed> $entry
+     * @return null|array{tag: string, version: string, body: string}
+     */
+    private static function latestPinned(array $entry): ?array
+    {
+        $best = null;
+        foreach (array_keys($entry['versions']) as $version) {
+            $version = (string) $version;
+            if (in_array($version, $entry['yanked'], true) || !isset($entry['download'][$version])) {
+                continue;
+            }
+            if ($best === null || Version::compare($version, $best) > 0) {
+                $best = $version;
+            }
+        }
+        return $best === null ? null : ['tag' => 'v' . $best, 'version' => $best, 'body' => ''];
+    }
+
+    /** An https URL on the marketplace host to a raster image, or ''. */
+    public static function cleanImageUrl(string $url): string
+    {
+        $url = trim($url);
+        $parts = parse_url($url);
+        $base = parse_url(self::baseUrl());
+        if (strlen($url) > 300 || !is_array($parts) || !is_array($base) || ($parts['scheme'] ?? '') !== 'https'
+            || strtolower((string) ($parts['host'] ?? '')) !== strtolower((string) ($base['host'] ?? '-'))
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+            || preg_match('/[\x00-\x20<>"\'\\\\]/', $url) === 1
+            || preg_match('/\.(png|jpe?g|webp|gif)$/i', (string) ($parts['path'] ?? '')) !== 1) {
+            return '';
+        }
+        return $url;
     }
 
     /** An https URL with a host, or ''. Shown as a link only, never fetched. */
@@ -292,11 +611,12 @@ class PluginMarketplace
     }
 
     /** @return list<string> */
-    private static function cleanScreenshots(mixed $paths): array
+    private static function cleanScreenshots(mixed $paths, bool $absolute = false): array
     {
         $out = [];
         foreach (is_array($paths) ? $paths : [] as $path) {
-            $clean = self::cleanLogoPath((string) (is_scalar($path) ? $path : ''));
+            $text = (string) (is_scalar($path) ? $path : '');
+            $clean = $absolute ? self::cleanImageUrl($text) : self::cleanLogoPath($text);
             if ($clean !== '') {
                 $out[] = $clean;
             }
@@ -340,17 +660,21 @@ class PluginMarketplace
         }
         $tmp = $cache . '.' . bin2hex(random_bytes(6)) . '.tmp';
         try {
-            GitHubUpdater::fetch(
-                'https://raw.githubusercontent.com/' . $entry['repo'] . '/HEAD/' . $path,
-                $tmp
-            );
+            if (str_starts_with($path, 'https://')) {
+                self::httpGet($path, $maxBytes, null, $tmp);
+            } else {
+                GitHubUpdater::fetch(
+                    'https://raw.githubusercontent.com/' . $entry['repo'] . '/HEAD/' . $path,
+                    $tmp
+                );
+            }
             $size = is_file($tmp) ? (int) filesize($tmp) : 0;
             if ($size < 1 || $size > $maxBytes || self::logoMime($tmp) === null) {
                 @unlink($tmp);
                 return is_file($cache);
             }
             return rename($tmp, $cache);
-        } catch (RuntimeException) {
+        } catch (RuntimeException | PluginException) {
             if (is_file($tmp)) {
                 @unlink($tmp);
             }

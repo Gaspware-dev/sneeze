@@ -97,9 +97,14 @@ final class PluginHttp
      * Download a public http or https URL to a file: ports 80 and 443 only, public addresses only (the address is
      * pinned for the request), redirects followed by hand and checked again at every hop, size capped.
      *
+     * $headers adds request headers (for example If-None-Match). $info, when given, receives the final
+     * status and etag; a 304 answer is then returned as a success with nothing written.
+     *
+     * @param list<string> $headers
+     * @param array<string, mixed>|null $info
      * @throws PluginException
      */
-    public static function download(string $url, string $dest, int $maxBytes, int $maxRedirects = 3): void
+    public static function download(string $url, string $dest, int $maxBytes, int $maxRedirects = 3, array $headers = [], ?array &$info = null): void
     {
         if (self::$downloader !== null) {
             (self::$downloader)($url, $dest, $maxBytes);
@@ -128,6 +133,7 @@ final class PluginHttp
             }
             $size = 0;
             $location = '';
+            $etag = '';
             $ch = curl_init($url);
             curl_setopt_array($ch, [
                 CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $resolved],
@@ -136,7 +142,11 @@ final class PluginHttp
                 CURLOPT_CONNECTTIMEOUT => 10,
                 CURLOPT_TIMEOUT => 60,
                 CURLOPT_USERAGENT => 'Sneeze',
-                CURLOPT_HEADERFUNCTION => static function ($c, string $line) use (&$location): int {
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_HEADERFUNCTION => static function ($c, string $line) use (&$location, &$etag): int {
+                    if (stripos($line, 'etag:') === 0) {
+                        $etag = trim(substr($line, 5));
+                    }
                     if (stripos($line, 'location:') === 0) {
                         $location = trim(substr($line, 9));
                     }
@@ -160,6 +170,12 @@ final class PluginHttp
             if ($status >= 300 && $status < 400 && $location !== '') {
                 $url = self::absoluteUrl($url, $location);
                 continue;
+            }
+            if ($info !== null) {
+                $info = ['status' => $status, 'etag' => $etag];
+                if ($status === 304 && $ok !== false) {
+                    return;
+                }
             }
             if ($ok === false || $status < 200 || $status >= 300) {
                 throw new PluginException('Could not fetch media');
