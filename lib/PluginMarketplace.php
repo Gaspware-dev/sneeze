@@ -34,7 +34,10 @@ class PluginMarketplace
      * Base64 Ed25519 public keys (32 bytes) that marketplace registries must be signed with. A list so a key
      * can be rotated: add the new key, release, drop the old one later. Fill in from <marketplace>/registry.pub.
      */
-    public const PUBLIC_KEYS = [];
+    public const PUBLIC_KEYS = [
+        // marketplace.gaspware.dev, pinned 2026-12-18 from /registry.pub
+        'UHOrMShcrVf8Uq/hAxhoMzsDC9fZXk8op+ltpklQwIo=',
+    ];
 
     /** Tests only: replaces PUBLIC_KEYS and the config keys. @var list<string>|null */
     public static ?array $keysOverride = null;

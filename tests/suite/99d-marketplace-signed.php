@@ -68,6 +68,8 @@ if (class_exists('ZipArchive') && function_exists('sodium_crypto_sign_keypair'))
     Config::set(ConfigKeys::MARKETPLACE_URL, $base);
     $keys = [sodium_crypto_sign_publickey($kp)];
 
+    expect('shipped key is 32 bytes', array_map(static fn ($k) => strlen((string) base64_decode($k, true)), PluginMarketplace::PUBLIC_KEYS), [32]);
+
     // Signature primitive
     $body = $state['body'];
     $sig = $state['sig'];
@@ -201,7 +203,7 @@ if (class_exists('ZipArchive') && function_exists('sodium_crypto_sign_keypair'))
     expectThrows('unknown type refused', static fn () => (new ReflectionMethod(PluginMarketplace::class, 'installArtifact'))->invoke(null, 'theme', $mkZip, 100, 'x'), 'type theme');
 
     PluginMarketplace::$transport = null;
-    PluginMarketplace::$keysOverride = null;
+    PluginMarketplace::$keysOverride = [];
     Config::set(ConfigKeys::MARKETPLACE_URL, PluginMarketplace::DEFAULT_URL);
     GitHubUpdater::$fetcher = null;
     @unlink($cacheFile);
