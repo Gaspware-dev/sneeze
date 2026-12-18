@@ -29,3 +29,6 @@ spl_autoload_register(function (string $class): void {
 require dirname(__DIR__) . '/lib/Interpolator.php';
 require dirname(__DIR__) . '/lib/Minifier.php';
 
+
+// Tests never reach the real marketplace; the signed-marketplace suite sets its own keys and transport.
+PluginMarketplace::$keysOverride = [];
