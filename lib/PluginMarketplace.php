@@ -73,7 +73,7 @@ class PluginMarketplace
     /**
      * Registry entries, validated.
      *
-     * @return list<array{id: string, name: string, description: string, repo: string, homepage: string, logo: string, author: string, license: string, tags: list<string>, featured: bool, verified: bool, min_sneeze: string, min_api: int, screenshots: list<string>, versions: array<string, string>}>
+     * @return list<array{id: string, name: string, description: string, repo: string, homepage: string, logo: string, author: string, license: string, tags: list<string>, featured: bool, verified: bool, min_sneeze: string, min_api: int, screenshots: list<string>, versions: array<string, string>, source: string, type: string, download: array<string, string>, yanked: list<string>}>
      */
     public static function registry(): array
     {
@@ -247,7 +247,7 @@ class PluginMarketplace
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * @return list<array{id: string, name: string, description: string, repo: string, homepage: string, logo: string, author: string, license: string, tags: list<string>, featured: bool, verified: bool, min_sneeze: string, min_api: int, screenshots: list<string>, versions: array<string, string>, source: string, type: string, download: array<string, string>, yanked: list<string>}>
      */
     private static function parseRegistry(string $body, string $source): array
     {
