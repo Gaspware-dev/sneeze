@@ -348,7 +348,7 @@ function marketplaceCard(plugin) {
   const bits = [];
   if (plugin.author) bits.push(`by ${plugin.author}`);
   if (plugin.license) bits.push(plugin.license);
-  bits.push(plugin.repo);
+  if (plugin.repo) bits.push(plugin.repo);
   if (plugin.installed) bits.push(`installed v${plugin.installed_version || '0'}`);
   if (plugin.latest_version) bits.push(`latest v${plugin.latest_version}`);
   meta.textContent = ` ${bits.join(' · ')}`;
@@ -361,6 +361,12 @@ function marketplaceCard(plugin) {
     const warn = document.createElement('p');
     warn.className = 'plugin-card__error';
     warn.textContent = plugin.incompatible;
+    title.appendChild(warn);
+  }
+  if (plugin.installed_yanked) {
+    const warn = document.createElement('p');
+    warn.className = 'plugin-card__error';
+    warn.textContent = `The installed version (v${plugin.installed_version}) was withdrawn by the marketplace as unsafe. ${plugin.update_available ? 'Update it now' : 'Remove it from Plugins'}.`;
     title.appendChild(warn);
   }
   if (plugin.tags?.length) {
@@ -422,8 +428,14 @@ export async function loadMarketplace() {
   const source = document.getElementById('marketplace-source');
   if (source) source.dataset.repo = data.repo;
   list.innerHTML = '';
+  if (data.warning) {
+    const note = document.createElement('p');
+    note.className = 'plugin-card__error';
+    note.textContent = data.warning;
+    list.appendChild(note);
+  }
   if (!data.plugins?.length) {
-    list.innerHTML = '<p class="muted">The marketplace list is empty.</p>';
+    list.insertAdjacentHTML('beforeend', '<p class="muted">The marketplace list is empty.</p>');
     return;
   }
   const bar = document.createElement('div');
