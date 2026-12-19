@@ -26,7 +26,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: pdo_sqlite, sqlite3, mbstring, gd, zip, curl, fileinfo
+          extensions: pdo_sqlite, sqlite3, mbstring, gd, zip, curl, fileinfo, sodium
           coverage: none
       - name: Syntax check
         shell: bash
@@ -47,7 +47,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_sqlite, sqlite3, mbstring, gd, zip, curl, fileinfo, dom
+          extensions: pdo_sqlite, sqlite3, mbstring, gd, zip, curl, fileinfo, dom, sodium
           coverage: none
       - name: Download PHPStan 2.4.0 (pinned, checksum verified)
         run: |
