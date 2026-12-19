@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, v2.1.0]
+    branches: [main, work]
 
 jobs:
   tests:

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.5
 
 ### Security hardening
 - Uploaded SVGs are sanitized (scripts, event handlers, foreignObject, external references, DOCTYPE); the published copy of older SVGs is cleaned on publish.
@@ -14,8 +14,6 @@
 - `registerBlockType()` `assets.lazy` ships extra JS/CSS files that are deployed but not linked; `assetUrl()` gives their URL.
 - Plugin routes can send downloads with `download()`, `downloadFile()` and `tempFile()`.
 - `mediaFile()` gives the path of a library item's original, published or not and with no 5 MB limit; `downloadFile()` also sends it and never deletes it.
-
-## 2.1.5
 
 ### Internals and extendability
 - Declarative route table (`php cli.php routes`); numbered schema migrations; compiler split into stage classes (byte-identical output).

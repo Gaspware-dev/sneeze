@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-// Sign a release zip: SNEEZE_RELEASE_SECRET_KEY=<hex> php tools/release-sign.php sneeze-v2.1.0.zip
-// Writes sneeze-v2.1.0.zip.sig next to it. Upload both files as assets of the GitHub release.
+// Sign a release zip: SNEEZE_RELEASE_SECRET_KEY=<hex> php tools/release-sign.php sneeze-v2.1.5.zip
+// Writes sneeze-v2.1.5.zip.sig next to it. Upload both files as assets of the GitHub release.
 
 if (!function_exists('sodium_crypto_sign_detached')) {
     fwrite(STDERR, "The PHP sodium extension is needed.\n");

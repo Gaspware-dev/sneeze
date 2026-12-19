@@ -15,9 +15,9 @@ Ed25519 release key. A changed `update_repo` setting or a hijacked repository ca
 Until the public key is set, the updater refuses to install and says so. Uploading a zip by hand still works.
 
 ## Each release
-1. Build the package zip (top folder `sneeze/` or the files at the root, containing `index.php` and `lib/`).
-2. Name it `sneeze-<tag>.zip`, for example `sneeze-v2.1.0.zip`.
-3. `SNEEZE_RELEASE_SECRET_KEY=<hex> php tools/release-sign.php sneeze-v2.1.0.zip` writes `sneeze-v2.1.0.zip.sig`.
+1. Tag the release on `main` (`git tag v2.1.5 && git push origin v2.1.5`). `VERSION` must match the tag.
+2. `php tools/build-release.php` builds `sneeze-v2.1.5.zip` from the tag (top folder `sneeze/`, no tests, docker, CI or editor config) and checks it. With `SNEEZE_RELEASE_SECRET_KEY` set it also writes the `.sig`.
+3. Or sign separately: `SNEEZE_RELEASE_SECRET_KEY=<hex> php tools/release-sign.php sneeze-v2.1.5.zip` writes `sneeze-v2.1.5.zip.sig`.
 4. Publish the GitHub release for the tag with both files attached as assets.
 
 ## Marketplace plugins
