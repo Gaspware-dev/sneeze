@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 /**
  * plugin.json schema. PluginManifest::describe() is the field list a future
- * documentation page should render. parse() accepts only those fields.
+ * documentation page should render. parse() reads only those fields; unknown keys are listed in unknown_fields and ignored.
  */
 class PluginManifest
 {
+    public const SEMVER_PATTERN = '/^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$/';
+
     public const ID_PATTERN = '/^[a-z][a-z0-9-]{0,40}$/';
 
     /** @var list<string> */
@@ -79,6 +81,31 @@ class PluginManifest
             'type' => 'object<plugin id, minimum version>',
             'required' => false,
             'summary' => 'Plugins this one needs, as {"cms": "1.2.0"} (the version is the minimum, "*" for any). API 7. A plugin whose requirement is not installed, not enabled or too old does not boot, and the Plugins screen says which one is missing.',
+        ],
+        'min_sneeze' => [
+            'type' => 'string',
+            'required' => false,
+            'summary' => 'Oldest Sneeze release this plugin runs on, as semver ("2.1.5" or "2.2.0-beta.1"). Older Sneeze refuses to install, enable or boot the plugin with "Needs Sneeze X or newer". api is the contract the plugin was written for; min_sneeze is for a fix or behaviour that only exists from a given release.',
+        ],
+        'author' => [
+            'type' => 'string',
+            'required' => false,
+            'summary' => 'Who made the plugin. Shown on the Plugins screen. Informational.',
+        ],
+        'license' => [
+            'type' => 'string',
+            'required' => false,
+            'summary' => 'SPDX license id such as MPL-2.0. Shown on the Plugins screen. Informational.',
+        ],
+        'homepage' => [
+            'type' => 'string',
+            'required' => false,
+            'summary' => 'https address of the plugin\'s home page. Shown as a link. Anything that is not an https URL is ignored. Informational.',
+        ],
+        'tags' => [
+            'type' => 'list<string>',
+            'required' => false,
+            'summary' => 'Up to 5 short labels. Informational; only the first 5 are kept.',
         ],
         'settings' => [
             'type' => 'list<{key, label, type}>',
@@ -171,10 +198,8 @@ class PluginManifest
             throw new PluginException('plugin.json is not a JSON object');
         }
 
-        $unknown = array_diff(array_keys($data), array_keys(self::FIELDS));
-        if ($unknown !== []) {
-            throw new PluginException('Unknown plugin.json field: ' . implode(', ', $unknown));
-        }
+        // Unknown top-level keys are a warning, not an error, so a field added in a later Sneeze does not break this one.
+        $unknown = array_values(array_map('strval', array_diff(array_keys($data), array_keys(self::FIELDS))));
         foreach (self::FIELDS as $name => $meta) {
             if ($meta['required'] && !array_key_exists($name, $data)) {
                 throw new PluginException('plugin.json is missing ' . $name);
@@ -254,6 +279,46 @@ class PluginManifest
         }
         $premium = !empty($data['premium']);
 
+        $minSneeze = '';
+        if (array_key_exists('min_sneeze', $data)) {
+            if (!is_string($data['min_sneeze']) || preg_match(self::SEMVER_PATTERN, $data['min_sneeze']) !== 1) {
+                throw new PluginException('plugin.json min_sneeze must be a version such as "2.1.5" or "2.2.0-beta.1"');
+            }
+            $minSneeze = $data['min_sneeze'];
+        }
+        $author = '';
+        $license = '';
+        foreach (['author', 'license'] as $key) {
+            if (array_key_exists($key, $data)) {
+                if (!is_string($data[$key])) {
+                    throw new PluginException('plugin.json ' . $key . ' must be a string');
+                }
+                $$key = mb_substr(trim($data[$key]), 0, 100);
+            }
+        }
+        $homepage = '';
+        if (array_key_exists('homepage', $data)) {
+            if (!is_string($data['homepage'])) {
+                throw new PluginException('plugin.json homepage must be a string');
+            }
+            $homepage = PluginMarketplace::cleanHomepage($data['homepage']);
+        }
+        $tags = [];
+        if (array_key_exists('tags', $data)) {
+            if (!is_array($data['tags']) || !array_is_list($data['tags'])) {
+                throw new PluginException('plugin.json tags must be a list of strings');
+            }
+            foreach ($data['tags'] as $tag) {
+                if (!is_string($tag)) {
+                    throw new PluginException('plugin.json tags must be a list of strings');
+                }
+                $tag = mb_substr(trim($tag), 0, 30);
+                if ($tag !== '' && count($tags) < 5) {
+                    $tags[] = $tag;
+                }
+            }
+        }
+
         $requires = [];
         if (array_key_exists('requires', $data)) {
             if (!is_array($data['requires']) || ($data['requires'] !== [] && array_is_list($data['requires']))) {
@@ -319,6 +384,12 @@ class PluginManifest
             'http_hosts_from_settings' => array_values($hostSettings),
             'premium' => $premium,
             'requires' => $requires,
+            'min_sneeze' => $minSneeze,
+            'author' => $author,
+            'license' => $license,
+            'homepage' => $homepage,
+            'tags' => $tags,
+            'unknown_fields' => $unknown,
             'settings' => $settings,
         ];
     }
