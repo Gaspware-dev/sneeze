@@ -178,6 +178,10 @@ class Plugins
             $zip->close();
             $packageRoot = self::detectPackageRoot($extractRoot);
             $manifest = PluginManifest::validatePackage($packageRoot);
+            $tooOld = self::sneezeVersionError($manifest);
+            if ($tooOld !== null) {
+                throw new PluginException($tooOld);
+            }
             if ($expectId !== null && $manifest['id'] !== $expectId) {
                 throw new PluginException("The download is plugin '{$manifest['id']}', not '{$expectId}'");
             }
@@ -186,7 +190,9 @@ class Plugins
             $manifest = PluginManifest::parse($dest);
             self::touchInstalled($manifest['id']);
             self::reboot();
-            return self::onePayload($manifest['id'], true);
+            $payload = self::onePayload($manifest['id'], true);
+            $payload['warnings'] = self::manifestWarnings($manifest);
+            return $payload;
         } finally {
             self::rmTree($extractRoot);
         }
@@ -198,6 +204,10 @@ class Plugins
         $record = self::record($id);
         if ($record['manifest'] === null) {
             throw new PluginException($record['error'] ?: 'Plugin cannot be enabled');
+        }
+        $tooOld = self::sneezeVersionError($record['manifest']);
+        if ($tooOld !== null) {
+            throw new PluginException($tooOld);
         }
         $wasEnabled = !empty($record['enabled']);
         self::remember($id, true);
@@ -356,6 +366,7 @@ class Plugins
                 'Lazy block assets (API 9): registerBlockType() assets.lazy is {name: "path"}: .js or .css files in the plugin folder for features only some blocks use, such as a lightbox. Sneeze writes them to plugin-assets/<plugin id>/<block slug>--<name>.js or .css in the site folder (again only when the content changed) and declares them with declareOutput(), so they are deployed, kept and removed on uninstall, but no page links them. assetUrl(slug, name) returns the published URL with a ?v= hash; call it in render() and put the URL in the block markup (for example data-lightbox="..."), and let the block script load it with import() or by adding a script or link element, only when needed. The published site stays static: nothing here runs PHP for visitors. Public event beacons for published pages were considered and not added: a published page must never need PHP, except for form submissions.',
                 'File downloads from routes (API 9): a route handler may return download(bytes, filename, contentType) or downloadFile(path, filename, contentType). Sneeze sends Content-Type, Content-Disposition: attachment, X-Content-Type-Options: nosniff and Cache-Control: private, no-store. download() holds the bytes in memory (up to 32 MB). downloadFile() reads in 64 KB chunks (up to 512 MB) and only accepts a file inside the plugin folder, one created with tempFile() (deleted after sending) or a library original returned by mediaFile() in the same request (never deleted), so a route cannot send arbitrary files. Uploads already arrive in the route\'s $files argument. Downloads need a signed-in user like any route, and do not work on signed (public link) routes.',
                 'Library file access (API 9): mediaFile(id) returns a readable absolute path to the current original of a library item, whether or not it has been published. readSiteFile() only sees published copies and refuses files over 5 MB; mediaFile() has neither limit, so a plugin can pack videos and large photos, for example an export that adds every item a slider uses with ZipArchive::addFile(). Copy or stream the file, never load it whole. Pass the path to downloadFile() in the same request to send one library file directly (the 512 MB limit applies; the original is never deleted). The path is read-only by contract: never write to, move or delete it; use replaceMedia() and deleteMedia(). Unknown ids throw "Media not found" like mediaItem(). Needs site.read.',
+                'plugin.json fields (API 9, no new API number): min_sneeze (semver such as "2.1.5" or "2.2.0-beta.1") keeps a plugin from running on an older Sneeze. Zip upload, marketplace install and enable refuse it, and a plugin already installed does not boot, with "Needs Sneeze X or newer (this is Y)" on the Plugins screen. api is the contract the plugin was written for; use min_sneeze when you need a bug fix or behaviour from a specific release. author (string), license (SPDX id such as MPL-2.0), homepage (https URL, anything else is ignored) and tags (up to 5 strings) are informational: the Plugins screen shows them and they change nothing at runtime. An unknown top-level key no longer stops a plugin: it is ignored and reported as a warning ("plugin.json has fields this Sneeze does not use: x, y") on the Plugins screen and in the warnings of the zip upload answer, so a field added in a later Sneeze never breaks an older one. The values of known fields (types, capabilities, http_hosts, requires, settings, min_sneeze) are still checked strictly. The list of known fields is PluginManifest::FIELDS (the manifest reference above); tools that check a plugin.json should read it from there.',
                 'Responsive images in compile code (API 7): responsiveImage() and rendition() write files, so they throw "cannot be called from a compile hook" in compile hooks (the compile.* hooks and filters, and a registerBlockType() render() callback, which runs during compile). Pass create: false (responsiveImage(id, {create: false}), rendition(id, {..., create: false})) to use them there: they never write, responsiveImage() builds the picture from renditions that already exist (a width that has no file yet is left out of srcset, and with none at all the markup is a plain img of the original file) and rendition() returns null when the file is not there. Make the renditions beforehand, for example in the route a block panel calls when the person picks an image.',
                 'Consent on published pages (API 7): a published page that has the consent banner (the Cookie consent block, or the site banner under Design → Header & footer → Consent and privacy) defines window.sneeze.consent = {has(category), get()}. has(category) returns true when the visitor may be given that category: category is one of necessary (always true), preferences, statistics, marketing and embed (true only after the visitor chose Accept; Reject and no choice yet give false; an unknown category gives false). get() returns "accepted", "rejected" or null (not chosen yet). The choice is kept in localStorage under sneeze-consent. When the choice changes (Accept, Reject, or the visitor reopens the banner from a #cookie-settings link) the page fires a sneeze:consent event on document with detail {choice: "accepted"|"rejected"|null, accepted: boolean}. On a page without the banner (no banner block, site banner off) window.sneeze and window.sneeze.consent may be undefined: check for them before use and fall back, for example to click-to-load for embeds. The script runs at the end of the body, so read has() after DOMContentLoaded or listen for the event. Scripts that must wait for consent can also be written as <script type="text/plain" data-sneeze-consent src="...">. Nothing here calls PHP.',
                 'Deep links into plugin workspaces (API 7): sneeze.studio.openWorkspace(id, {params}) opens a workspace of the calling plugin by its id (the full name plugin-<plugin id>-<id> also works) and hands params to it: the workspace script hears sneeze.studio.on("route", fn) with {name: <workspace id>, workspace: <workspace id>, plugin_id, params} and can read sneeze.studio.params() at any time (the params of the open workspace, a copy; {} when none). The studio address of a workspace is /plugin/<plugin id>/<workspace id>?k=v (the short form /plugin/<workspace id> finds the first workspace with that id); opening such a link, reloading it or using the back button opens the workspace and delivers the query as params, whose values are strings. PluginApi::studioUrl("plugin/<workspace id>", params) builds the link. The route event also fires for a plugin page kind\'s workspace editor, as before, with {workspace, fragment, page_id, page_kind}.',
@@ -686,6 +697,12 @@ class Plugins
             'license' => $enabled && $booted && !empty($manifest['premium']) ? self::licenseFor($id, $manifest) : null,
             'contributions' => $contributions,
             'requires' => $manifest['requires'] ?? [],
+            'min_sneeze' => (string) ($manifest['min_sneeze'] ?? ''),
+            'author' => (string) ($manifest['author'] ?? ''),
+            'license_id' => (string) ($manifest['license'] ?? ''),
+            'homepage' => (string) ($manifest['homepage'] ?? ''),
+            'tags' => $manifest['tags'] ?? [],
+            'warnings' => self::manifestWarnings($manifest),
             'health' => $enabled && $booted ? self::healthFor($id) : null,
         ];
         if ($includeSettings) {
@@ -831,6 +848,32 @@ class Plugins
     }
 
     /**
+     * Notices about plugin.json that do not stop the plugin.
+     *
+     * @param array<string, mixed> $manifest
+     * @return list<string>
+     */
+    public static function manifestWarnings(array $manifest): array
+    {
+        $unknown = (array) ($manifest['unknown_fields'] ?? []);
+        return $unknown === [] ? [] : ['plugin.json has fields this Sneeze does not use: ' . implode(', ', $unknown)];
+    }
+
+    /**
+     * Why a plugin cannot run on this Sneeze: plugin.json min_sneeze is newer than the installed version.
+     *
+     * @param array<string, mixed> $manifest
+     */
+    public static function sneezeVersionError(array $manifest): ?string
+    {
+        $min = (string) ($manifest['min_sneeze'] ?? '');
+        if ($min !== '' && Version::compare(Version::current(), $min) < 0) {
+            return 'Needs Sneeze ' . $min . ' or newer (this is ' . Version::current() . ')';
+        }
+        return null;
+    }
+
+    /**
      * Why a plugin cannot boot: a plugin it requires (plugin.json requires, API 7) is missing, off or too old.
      *
      * @param array<string, mixed> $manifest
@@ -885,6 +928,12 @@ class Plugins
             if (!PluginApi::supports((int) $manifest['api'])) {
                 $record['error'] = 'Plugin API ' . $manifest['api'] . ' is not supported (this Sneeze loads API '
                     . PluginApi::MIN_VERSION . ' to ' . PluginApi::VERSION . ')';
+                self::$records[$id] = $record;
+                return;
+            }
+            $tooOld = self::sneezeVersionError($manifest);
+            if ($tooOld !== null) {
+                $record['error'] = $tooOld;
                 self::$records[$id] = $record;
                 return;
             }

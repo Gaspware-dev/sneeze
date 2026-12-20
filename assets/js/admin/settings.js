@@ -590,6 +590,28 @@ export async function loadPlugins() {
       err.textContent = plugin.error;
       card.appendChild(err);
     }
+    (plugin.warnings || []).forEach((warning) => {
+      const note = document.createElement('p');
+      note.className = 'muted';
+      note.textContent = warning;
+      card.appendChild(note);
+    });
+    const meta = [plugin.author, plugin.license_id].filter(Boolean).join(' · ');
+    if (meta || plugin.homepage) {
+      const info = document.createElement('p');
+      info.className = 'muted';
+      info.textContent = meta;
+      if (/^https:\/\//.test(plugin.homepage || '')) {
+        if (meta) info.appendChild(document.createTextNode(' · '));
+        const link = document.createElement('a');
+        link.href = plugin.homepage;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Website';
+        info.appendChild(link);
+      }
+      card.appendChild(info);
+    }
     if (plugin.health && plugin.health.status !== 'ok') {
       const health = document.createElement('p');
       health.className = plugin.health.status === 'error' ? 'plugin-card__error' : 'muted';
